@@ -3,6 +3,141 @@
   "product": "Toolchain Universal Mobile Runtime",
   "releases": [
     {
+      "version": "0.1.37",
+      "channel": "stable",
+      "date": "2026-12-02",
+      "min_windows_build": 22000,
+      "signed": false,
+      "notes_url": "https://github.com/Jishnu2608/TUMR/releases/tag/v0.1.37",
+      "files": [
+        {
+          "kind": "installer",
+          "name": "Toolchain-Universal-Mobile-Runtime_0.1.37_x64-setup.exe",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.37/Toolchain-Universal-Mobile-Runtime_0.1.37_x64-setup.exe",
+          "size": 8746197,
+          "sha256": "fbca72fe76d0274057a793fb8ebca83fe87f42bf8e8e326232853840f67b0098"
+        },
+        {
+          "kind": "portable",
+          "name": "Toolchain-Universal-Mobile-Runtime_0.1.37_x64-portable.zip",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.37/Toolchain-Universal-Mobile-Runtime_0.1.37_x64-portable.zip",
+          "size": 12334731,
+          "sha256": "4aad075965044a0dbd8cbb43edef5c540922be1d7d295869481ce6f9c240898e"
+        },
+        {
+          "kind": "cli",
+          "name": "tumr-cli_0.1.37_x64.zip",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.37/tumr-cli_0.1.37_x64.zip",
+          "size": 9296536,
+          "sha256": "9f92131dd86304f7fc360c676ed2058817642d0bb9ccffef5ea301b41b58fef5"
+        },
+        {
+          "kind": "mcpb",
+          "name": "tumr-mcp_0.1.37_win32-x64.mcpb",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.37/tumr-mcp_0.1.37_win32-x64.mcpb",
+          "size": 64261,
+          "sha256": "aada82e28d1890f7dc7f3cf5cf27427e475ff468ff14dbbdfca12512fa119c5c"
+        },
+        {
+          "kind": "vscode",
+          "name": "tumr-vscode-0.1.8-win32-x64.vsix",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.37/tumr-vscode-0.1.8-win32-x64.vsix",
+          "size": 175272,
+          "sha256": "9bd7f48283da224fd9f32e61f4cfcfd783e0f368dd210a8e63fc1a960c336b12"
+        }
+      ]
+    },
+    {
+      "version": "0.1.36",
+      "channel": "stable",
+      "date": "2026-11-28",
+      "min_windows_build": 22000,
+      "signed": false,
+      "notes_url": "https://github.com/Jishnu2608/TUMR/releases/tag/v0.1.36",
+      "files": [
+        {
+          "kind": "installer",
+          "name": "Toolchain-Universal-Mobile-Runtime_0.1.36_x64-setup.exe",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.36/Toolchain-Universal-Mobile-Runtime_0.1.36_x64-setup.exe",
+          "size": 8665652,
+          "sha256": "c5929bc31681c073b5061e96df2f5ba122e2b663e2c27c87a9fa241ead502e99"
+        },
+        {
+          "kind": "portable",
+          "name": "Toolchain-Universal-Mobile-Runtime_0.1.36_x64-portable.zip",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.36/Toolchain-Universal-Mobile-Runtime_0.1.36_x64-portable.zip",
+          "size": 12230725,
+          "sha256": "8b4b0bdc160e7fddf69c8423c364fc85d4ffaf7eb5b5e078ee5824059c12dfed"
+        },
+        {
+          "kind": "cli",
+          "name": "tumr-cli_0.1.36_x64.zip",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.36/tumr-cli_0.1.36_x64.zip",
+          "size": 9193760,
+          "sha256": "4688af6bb3eeb4328d001bca09107748cf7b1711cff98e2f9c87b628ef87d295"
+        },
+        {
+          "kind": "mcpb",
+          "name": "tumr-mcp_0.1.36_win32-x64.mcpb",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.36/tumr-mcp_0.1.36_win32-x64.mcpb",
+          "size": 64261,
+          "sha256": "5fb0a3b7c791bd827929ff2e8d8fd7a5d28472ded2ea67cd572a1b4794a859a5"
+        },
+        {
+          "kind": "vscode",
+          "name": "tumr-vscode-0.1.7-win32-x64.vsix",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.36/tumr-vscode-0.1.7-win32-x64.vsix",
+          "size": 174247,
+          "sha256": "f970a3e29b2dfcb157c303913f44f2570ee75ae0cc1df780d72570bfab5ef5c4"
+        }
+      ]
+    },
+    {
+      "version": "0.1.35",
+      "channel": "stable",
+      "date": "2026-11-24",
+      "min_windows_build": 22000,
+      "signed": false,
+      "notes_url": "https://github.com/Jishnu2608/TUMR/releases/tag/v0.1.35",
+      "files": [
+        {
+          "kind": "installer",
+          "name": "Toolchain-Universal-Mobile-Runtime_0.1.35_x64-setup.exe",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.35/Toolchain-Universal-Mobile-Runtime_0.1.35_x64-setup.exe",
+          "size": 7653399,
+          "sha256": "e1c8639be12dd272a082411f1697e4371d8d09203570a0b0b3b54c038cd3de24"
+        },
+        {
+          "kind": "portable",
+          "name": "Toolchain-Universal-Mobile-Runtime_0.1.35_x64-portable.zip",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.35/Toolchain-Universal-Mobile-Runtime_0.1.35_x64-portable.zip",
+          "size": 10843806,
+          "sha256": "a3dca74816f20fdb1d0eb419f18a8afb71a72cbb25a8523752c58752ff02834b"
+        },
+        {
+          "kind": "cli",
+          "name": "tumr-cli_0.1.35_x64.zip",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.35/tumr-cli_0.1.35_x64.zip",
+          "size": 8028924,
+          "sha256": "8a4157478b3cc518b47aa2bb9ea433591082831ba003444b3fa55c0dcc6fb237"
+        },
+        {
+          "kind": "mcpb",
+          "name": "tumr-mcp_0.1.35_win32-x64.mcpb",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.35/tumr-mcp_0.1.35_win32-x64.mcpb",
+          "size": 64261,
+          "sha256": "7f49cb4d73f56360b93c2fc63fc0c930620094b803eada528b4957622b49a0cd"
+        },
+        {
+          "kind": "vscode",
+          "name": "tumr-vscode-0.1.6-win32-x64.vsix",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.35/tumr-vscode-0.1.6-win32-x64.vsix",
+          "size": 164290,
+          "sha256": "3560758d37a91134064a3ff654fdec749470da58acbace8690be82bab02a689c"
+        }
+      ]
+    },
+    {
       "version": "0.1.34",
       "channel": "stable",
       "date": "2026-11-24",
