@@ -187,8 +187,8 @@ enum Command {
         /// Boot the device cold.
         #[arg(long)]
         cold: bool,
-        /// Emulator GPU mode: `host` (graphics card), or the software modes `swiftshader_indirect`
-        /// / `angle_indirect` when the app shows a black screen. Kept for later runs; a running
+        /// Emulator GPU mode: `host` (graphics card), or `swiftshader` (software graphics)
+        /// when the app shows a black screen. Kept for later runs; a running
         /// emulator in another mode restarts.
         #[arg(long)]
         gpu: Option<String>,
@@ -391,7 +391,7 @@ enum DeviceAction {
         /// Show the emulator's own window (debugging).
         #[arg(long)]
         window: bool,
-        /// GPU mode: `host` (default), or software `swiftshader_indirect` / `angle_indirect`.
+        /// GPU mode: `host` (default), or `swiftshader` (software graphics).
         #[arg(long)]
         gpu: Option<String>,
         /// Print machine-readable JSON.

@@ -26,6 +26,7 @@ pub const UNSUPPORTED_ARCH: &str = "an Intel or AMD (x64) processor: the Android
 #[derive(Debug, Default)]
 struct Facts {
     x64: bool,
+    accel_note: Option<String>,
     windows11: bool,
     accel: bool,
     disk_ok: bool,
@@ -48,6 +49,7 @@ fn facts(r: &EnvReport) -> Facts {
     };
     Facts {
         x64: host_arch_supported(&r.host.arch),
+        accel_note: r.host.virtualization.note.clone(),
         windows11: r.host.windows_11,
         accel: r.host.virtualization.acceleration_available,
         disk_ok: r.host.disk_free_bytes >= MIN_FREE_DISK_BYTES,
@@ -70,13 +72,14 @@ fn facts(r: &EnvReport) -> Facts {
 #[must_use]
 pub fn evaluate(r: &EnvReport) -> Vec<ProfileReadiness> {
     let f = facts(r);
+    let accel_text = f.accel_note.as_deref().map_or_else(
+        || "hardware acceleration for the emulator (WHPX or AEHD)".to_string(),
+        |n| format!("hardware acceleration for the emulator: {n}"),
+    );
     let base: Vec<(bool, &str)> = vec![
         (f.x64, UNSUPPORTED_ARCH),
         (f.windows11, "Windows 11"),
-        (
-            f.accel,
-            "hardware acceleration for the emulator (WHPX or AEHD)",
-        ),
+        (f.accel, accel_text.as_str()),
         (f.disk_ok, "at least 20 GB free disk space"),
         (f.sdk_platform_tools, "Android SDK platform-tools (adb)"),
         (f.emulator, "Android Emulator"),
@@ -146,6 +149,7 @@ pub(crate) mod tests {
                     aehd_installed: false,
                     emulator_accel_check: None,
                     acceleration_available: true,
+                    note: None,
                 },
                 proxy: Proxy::default(),
             },
@@ -219,6 +223,21 @@ pub(crate) mod tests {
             evaluate(&rep).iter().all(|p| p.ready),
             "{:#?}",
             evaluate(&rep)
+        );
+    }
+
+    #[test]
+    fn aehd_conflict_is_named_in_readiness() {
+        let mut r = empty_report();
+        r.host.virtualization.acceleration_available = false;
+        r.host.virtualization.note = Some(crate::host::AEHD_BLOCKED.into());
+        let p = &evaluate(&r)[0];
+        assert!(
+            p.missing
+                .iter()
+                .any(|m| m.contains("AEHD") && m.contains("enable-whpx")),
+            "{:?}",
+            p.missing
         );
     }
 

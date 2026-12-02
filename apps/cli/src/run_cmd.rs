@@ -355,7 +355,7 @@ mod tests {
             None
         );
         assert_eq!(gpu_line(&j("host", "remembered")), None);
-        let l = gpu_line(&j("swiftshader_indirect", "remembered")).unwrap();
+        let l = gpu_line(&j("swiftshader", "remembered")).unwrap();
         assert!(
             l.contains("kept from an earlier run") && l.contains("--gpu host"),
             "{l}"
@@ -363,7 +363,7 @@ mod tests {
         let l = gpu_line(&j("host", "requested")).unwrap();
         assert!(!l.contains("software"), "{l}");
         assert_eq!(gpu_line(&serde_json::json!({ "mode": null })), None);
-        let l = gpu_line(&j("swiftshader_indirect", "fallback")).unwrap();
+        let l = gpu_line(&j("swiftshader", "fallback")).unwrap();
         assert!(l.contains("did not draw"), "{l}");
     }
 

@@ -5,15 +5,28 @@ The runtime needs a Windows 11 PC that can run an accelerated Android emulator. 
 <RequirementTable
   caption="PC requirements"
   rows={[
-    { item: "Windows", need: "Windows 11, x64", level: "required", notes: "Windows 10 and Arm PCs are not supported." },
+    { item: "Windows", need: "Windows 11, x64", level: "required", notes: "Windows 10 is not supported. Arm PCs (such as Snapdragon) are not supported: the Android Emulator does not run on them, and the runtime says so instead of installing anything." },
+    { item: "Processor", need: "Intel or AMD, 64-bit", level: "required", notes: "Any that Windows 11 and the Android Emulator support; the runtime has no processor-specific code." },
     { item: "CPU virtualization", need: "VT-x or AMD-V enabled in the firmware", level: "required", notes: "Task Manager → Performance → CPU shows `Virtualization: Enabled`. Software cannot turn this on." },
     { item: "Windows Hypervisor Platform", need: "On", level: "required", notes: "`tumr admin enable-whpx` turns it on (administrator prompt, then a restart)." },
     { item: "Memory", need: "16 GB", level: "recommended", notes: "8 GB is the minimum: use the `compact` profile and close other heavy apps." },
     { item: "Disk", need: "8–15 GB for toolchains and one emulator image", level: "required", notes: "About 25 MB for the app itself. Each extra emulator image takes 2–4 GB. You choose the folder." },
     { item: "Long paths", need: "Enabled", level: "recommended", notes: "`tumr admin enable-long-paths` (administrator prompt). Deep `node_modules` trees need it." },
     { item: "Network", need: "Internet for the first setup", level: "required", notes: "Windows proxy settings are used; company TLS inspection works when its root certificate is in the Windows store." },
+    { item: "Graphics", need: "A graphics card with its current driver", level: "recommended", notes: "Built-in graphics is fine. Without a driver the emulator uses software graphics: it works, but slower. `tumr doctor` lists your graphics adapters." },
   ]}
 />
+
+## What has been tested
+
+The runtime is tested on an Intel Core Ultra (Lunar Lake) PC with Intel Arc graphics, and its setup on GitHub's Windows machines (without the emulator). AMD processors, NVIDIA or AMD Radeon graphics and laptops with two graphics chips are expected to work the same way but have not been tested yet. If something does not work on your PC, include the Hardware section of `tumr doctor` when you report it.
+
+## Graphics: what the runtime does on its own
+
+- The emulator uses the graphics card. If the app's screen stays black, the runtime restarts the emulator; if it stays black, it switches to software graphics and says so in Problems.
+- After a graphics driver update, the emulator starts fresh once instead of loading its saved state.
+- `tumr run --gpu host` (graphics card) or `tumr run --gpu swiftshader` (software) chooses the mode yourself; the choice is kept for later runs.
+- The preview window draws with WebGL2, or with a simpler 2D drawing when the PC has none (for example over remote desktop).
 
 ## How virtualization fits together
 

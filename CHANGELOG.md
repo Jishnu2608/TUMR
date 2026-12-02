@@ -7,6 +7,20 @@ release it drafts, so add that section before you run it. Changes not released y
 
 ## Unreleased
 
+- **Software graphics is now called `swiftshader`.** The current Android Emulator no longer
+  lists `swiftshader_indirect` and `angle_indirect`, and treats both as SwiftShader software
+  graphics (`angle_indirect` no longer uses Direct3D). `tumr run --gpu swiftshader` is the name
+  to use; the old names still work and mean the same.
+- **Render checks show the emulator's real renderer.** `tumr doctor` now shows which renderer the
+  emulator actually picked, and marks a start where the graphics card was asked for but the
+  emulator chose software.
+- **Clearer answer when Hyper-V blocks the emulator.** If only the Android Emulator hypervisor
+  driver (AEHD) is installed while Hyper-V, WSL 2, Windows Sandbox or Memory integrity keep
+  Windows' own hypervisor running, `tumr doctor`, `tumr plan` and the setup wizard now say so and
+  point to `tumr admin enable-whpx`, which works alongside them.
+- **Requirements say what was tested.** The requirements page lists the processor and graphics
+  needs, what TUMR was tested on, and what it does on its own about graphics; troubleshooting
+  has a new entry for a slow preview or software graphics.
 - **TUMR knows your graphics card.** `tumr doctor` lists the active graphics adapters with their
   driver versions. On a PC without a graphics driver (Microsoft Basic Display Adapter) the
   emulator starts with software graphics right away. After a graphics driver update, the
@@ -37,7 +51,7 @@ release it drafts, so add that section before you run it. Changes not released y
   A graphics mode you chose yourself (`--gpu` or `config.toml`) is never replaced; `tumr run
   --gpu host` goes back to the graphics card.
 - **Choose the emulator's graphics mode with `tumr run --gpu`.** On PCs where the app's screen
-  stays black, `tumr run --gpu swiftshader_indirect` runs the emulator with software graphics
+  stays black, `tumr run --gpu swiftshader` runs the emulator with software graphics
   (slower). The mode is remembered for later runs, and `tumr run --gpu host` switches back to the
   graphics card. A running emulator in another mode restarts. `gpu` under `[device]` in
   `config.toml` sets it permanently. `tumr run` says when the emulator does not use the graphics card.

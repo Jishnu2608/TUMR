@@ -218,7 +218,7 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
     let avd = device_api::resolve_avd(state, &p.profile, p.api.as_deref())?;
     // HW-02: a GPU mode other than the running emulator's restarts it (the app stops with it)
     if let Some(want) = p.gpu.as_deref() {
-        crate::gpu_mode::validate(want)?;
+        let want = crate::gpu_mode::validate(want)?;
         if device_api::running(state)
             .iter()
             .any(|r| r.avd == avd.name && r.gpu != want)

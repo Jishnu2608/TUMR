@@ -330,8 +330,8 @@ pub struct BootDeviceParams {
     /// Show the emulator's own window (debugging only; the product preview is headless).
     #[serde(default)]
     pub window: bool,
-    /// GPU mode: `host` (default, DEC-006), or the software fallbacks `swiftshader_indirect` /
-    /// `angle_indirect` for machines whose GPU driver fails.
+    /// GPU mode: `host` (default, DEC-006), or `swiftshader` (software graphics) for machines
+    /// whose GPU driver fails; older names (`swiftshader_indirect`, `angle_indirect`) still work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<String>,
 }
@@ -509,7 +509,7 @@ pub struct StartSessionParams {
     /// Package to launch (already installed, or the APK's package).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
-    /// HW-02: GPU mode for this start (`host`, `swiftshader_indirect`, `angle_indirect`); a
+    /// HW-02: GPU mode for this start (`host` or `swiftshader`); a
     /// running emulator in another mode is restarted. Default: `[device] gpu`, else the mode of
     /// the last successful start, else `host`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -549,7 +549,7 @@ pub struct RunParams {
     /// ADP-006: reload on saved files (default on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch: Option<bool>,
-    /// HW-02: GPU mode for this start (`host`, `swiftshader_indirect`, `angle_indirect`); a
+    /// HW-02: GPU mode for this start (`host` or `swiftshader`); a
     /// running emulator in another mode is restarted. Default: `[device] gpu`, else the mode of
     /// the last successful start, else `host`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

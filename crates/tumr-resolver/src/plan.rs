@@ -295,7 +295,9 @@ pub fn build(
     }
     let v = &env.host.virtualization;
     if x64 && !v.acceleration_available {
-        let (title, reason) = if v.whpx == "not-installed" || v.whpx == "no-hypervisor" {
+        let (title, reason) = if let Some(note) = v.note.as_deref() {
+            ("Turn on Windows Hypervisor Platform", note)
+        } else if v.whpx == "not-installed" || v.whpx == "no-hypervisor" {
             ("Turn on Windows Hypervisor Platform", "the Android emulator needs hardware acceleration (WHPX); this is a Windows optional feature")
         } else {
             ("Enable CPU virtualization", "the Android emulator needs hardware acceleration; enable VT-x / AMD-V in the firmware (BIOS/UEFI) settings")
@@ -424,6 +426,7 @@ mod tests {
                     aehd_installed: false,
                     emulator_accel_check: None,
                     acceleration_available: accel,
+                    note: None,
                 },
                 proxy: Proxy::default(),
             },
@@ -530,6 +533,23 @@ mod tests {
             "accel available; long paths only for RN/Flutter"
         );
         assert!(p.disk_ok);
+    }
+
+    #[test]
+    fn aehd_conflict_explains_the_whpx_step() {
+        let pk = pack();
+        let res = crate::resolve::resolve(&native(), &pk);
+        let mut e = env(false);
+        e.host.virtualization.aehd_installed = true;
+        e.host.virtualization.note = Some(tumr_env::host::AEHD_BLOCKED.into());
+        let p = build(r"C:\p", &res, &e, &pk, MANAGED);
+        let a = p
+            .admin_actions
+            .iter()
+            .find(|a| a.id == "enable-whpx")
+            .unwrap();
+        assert_eq!(a.title, "Turn on Windows Hypervisor Platform");
+        assert!(a.reason.contains("AEHD"), "{}", a.reason);
     }
 
     #[test]

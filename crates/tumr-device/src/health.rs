@@ -60,7 +60,7 @@ pub fn assess(raw: &[u8]) -> Health {
 }
 
 /// EXPO-004: what TUMR says when the app has content but nothing is drawn.
-pub const APP_NOT_DRAWN: &str = "The emulator stopped drawing the app: Android lists the app's text and buttons, but the screen stays black (the emulator's GPU session broke). Stop the emulator and run again (`tumr device stop <profile>`, then `tumr run`); if it keeps happening, run with the software GPU: `tumr run --gpu swiftshader_indirect` (slower; later runs keep it, `tumr run --gpu host` returns to the graphics card).";
+pub const APP_NOT_DRAWN: &str = "The emulator stopped drawing the app: Android lists the app's text and buttons, but the screen stays black (the emulator's GPU session broke). Stop the emulator and run again (`tumr device stop <profile>`, then `tumr run`); if it keeps happening, run with the software GPU: `tumr run --gpu swiftshader` (slower; later runs keep it, `tumr run --gpu host` returns to the graphics card).";
 
 /// EXPO-004: is the app's content missing from the screen? The frame's content area is black
 /// although the UI tree lists at least two pieces of visible text. A dark app still draws its

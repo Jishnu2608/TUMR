@@ -27,7 +27,45 @@ pub const SNAPSHOT: &str = "tumr_warm";
 /// Sidecar file in the AVD folder: how the snapshot was taken.
 pub const RECORD_FILE: &str = "tumr-snapshot.json";
 /// GPU modes the product boots with: hardware (DEC-006) and the software fallbacks.
-pub const GPU_MODES: [&str; 3] = ["host", "swiftshader_indirect", "angle_indirect"];
+pub const GPU_MODES: [&str; 2] = ["host", "swiftshader"];
+
+/// HW-12: older mode names TUMR still accepts, and what they mean now. Measured with emulator
+/// 37.2.13 (`-help-gpu` lists `auto host software lavapipe swiftshader swangle`; headless, every
+/// software name selects `SwiftShader` for GLES, and `angle_indirect` no longer uses ANGLE /
+/// Direct3D). Re-check with `emulator -help-gpu` and the `gles_mode_selected` log line when the
+/// emulator is updated.
+pub const GPU_MODE_ALIASES: [(&str, &str); 4] = [
+    ("swiftshader_indirect", "swiftshader"),
+    ("angle_indirect", "swiftshader"),
+    ("software", "swiftshader"),
+    ("swangle", "swiftshader"),
+];
+
+/// The mode TUMR passes for a name (a [`GPU_MODES`] entry or an alias), case-insensitive.
+#[must_use]
+pub fn canonical_gpu_mode(name: &str) -> Option<&'static str> {
+    let n = name.trim().to_ascii_lowercase();
+    GPU_MODES.iter().copied().find(|m| *m == n).or_else(|| {
+        GPU_MODE_ALIASES
+            .iter()
+            .find(|(alias, _)| *alias == n)
+            .map(|(_, m)| *m)
+    })
+}
+
+/// HW-12: the GLES renderer the emulator actually selected (`gles_mode_selected:<x>` in its log,
+/// the last one), for example `host` or `swiftshader`.
+#[must_use]
+pub fn renderer_in_log(log: &str) -> Option<String> {
+    log.lines().rev().find_map(|l| {
+        let rest = l.split("gles_mode_selected:").nth(1)?;
+        let r: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        (!r.is_empty()).then_some(r)
+    })
+}
 
 /// Start of the [`boot`] error when the screen stayed black after a cold boot (HW-01 falls back
 /// to software graphics on it).
@@ -75,7 +113,7 @@ pub fn warm_usable(
     gpu_driver: Option<&str>,
 ) -> Result<SnapshotRecord, String> {
     let r = read_record(avd_dir).ok_or("no warm snapshot yet")?;
-    if r.gpu != gpu {
+    if canonical_gpu_mode(&r.gpu) != canonical_gpu_mode(gpu) {
         return Err(format!(
             "the snapshot was taken with GPU mode '{}', this boot uses '{gpu}'",
             r.gpu
@@ -606,7 +644,7 @@ mod tests {
             .contains("missing"));
         std::fs::create_dir_all(d.join("snapshots").join(SNAPSHOT)).unwrap();
         assert_eq!(warm_usable(&d, "host", "37.2.13", None).unwrap(), r);
-        assert!(warm_usable(&d, "swiftshader_indirect", "37.2.13", None)
+        assert!(warm_usable(&d, "swiftshader", "37.2.13", None)
             .unwrap_err()
             .contains("GPU mode 'host'"));
         assert!(warm_usable(&d, "host", "38.0.1", None)
@@ -625,14 +663,34 @@ mod tests {
             .contains("graphics driver changed"));
         // software graphics keeps no driver state
         let soft = SnapshotRecord {
-            gpu: "swiftshader_indirect".into(),
+            gpu: "swiftshader".into(),
             ..with
         };
         write_record(&d, &soft).unwrap();
-        assert!(warm_usable(&d, "swiftshader_indirect", "37.2.13", Some("32.0.101.9000")).is_ok());
+        assert!(warm_usable(&d, "swiftshader", "37.2.13", Some("32.0.101.9000")).is_ok());
         forget_record(&d);
         assert!(read_record(&d).is_none());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gpu_mode_names() {
+        assert_eq!(canonical_gpu_mode("host"), Some("host"));
+        assert_eq!(canonical_gpu_mode("SwiftShader"), Some("swiftshader"));
+        assert_eq!(
+            canonical_gpu_mode("swiftshader_indirect"),
+            Some("swiftshader")
+        );
+        assert_eq!(canonical_gpu_mode("angle_indirect"), Some("swiftshader"));
+        assert_eq!(
+            canonical_gpu_mode("auto"),
+            None,
+            "headless auto is software: never used"
+        );
+        assert_eq!(canonical_gpu_mode("vulkan"), None);
+        let log = "INFO | Graphics backend: gfxstream\nINFO | emuglConfig_init: vulkan_mode_selected:lavapipe gles_mode_selected:swiftshader\n";
+        assert_eq!(renderer_in_log(log).as_deref(), Some("swiftshader"));
+        assert_eq!(renderer_in_log("nothing here"), None);
     }
 
     #[test]

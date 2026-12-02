@@ -69,8 +69,8 @@ pub struct DeviceConfig {
     /// Port of the product's own adb server (never 5037, which belongs to Android Studio and the
     /// user's `adb`). If taken by another program, the next free port is used.
     pub adb_port: u16,
-    /// HW-02: the emulator's GPU mode: `host` (the PC's graphics card), or the software modes
-    /// `swiftshader_indirect` / `angle_indirect` for PCs whose graphics driver fails. Empty =
+    /// HW-02: the emulator's GPU mode: `host` (the PC's graphics card), or
+    /// `swiftshader` (software graphics) for PCs whose graphics driver fails. Empty =
     /// the mode the last successful start used with this emulator version, else `host`.
     pub gpu: String,
 }
@@ -170,8 +170,8 @@ toolchains_dir = ""
 [device]
 # Port of the product's own adb server. 5037 (Android Studio / your own adb) is never used.
 adb_port = 5137
-# Emulator GPU mode: "host" (graphics card), "swiftshader_indirect" or "angle_indirect"
-# (software, slower; for PCs where the app shows a black screen). Empty = the mode of the
+# Emulator GPU mode: "host" (graphics card) or "swiftshader" (software graphics,
+# slower; for PCs where the app shows a black screen). Empty = the mode of the
 # last successful start, else "host". `tumr run --gpu <mode>` overrides it for one run.
 gpu = ""
 

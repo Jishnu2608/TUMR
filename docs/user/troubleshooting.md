@@ -99,9 +99,9 @@ Start with `tumr problems` (or ☰ in the preview window). Every problem has a *
 | Field | Details |
 |---|---|
 | Symptoms | `hardware acceleration` or `WHPX` errors when the device boots. |
-| Likely cause | CPU virtualization is off in the firmware, or Windows Hypervisor Platform is off. |
-| How to check | See the layers on the [requirements page](/docs/requirements/#how-virtualization-fits-together). |
-| Fix | `tumr admin enable-whpx`, then restart Windows. If Task Manager shows virtualization disabled, turn it on in the firmware settings. |
+| Likely cause | CPU virtualization is off in the firmware, Windows Hypervisor Platform is off, or only the older Android Emulator hypervisor driver (AEHD) is installed while Hyper-V, WSL 2, Windows Sandbox or Memory integrity keep Windows' own hypervisor running (AEHD cannot run next to it). |
+| How to check | `tumr doctor` names the cause under Readiness and Hardware. See the layers on the [requirements page](/docs/requirements/#how-virtualization-fits-together). |
+| Fix | `tumr admin enable-whpx`, then restart Windows (Windows Hypervisor Platform works alongside Hyper-V and WSL 2). If Task Manager shows virtualization disabled, turn it on in the firmware settings. |
 
 
 ### Port already in use
@@ -155,6 +155,17 @@ Start with `tumr problems` (or ☰ in the preview window). Every problem has a *
 | How to check | `tumr session` shows the device and its state. |
 | Fix | `tumr device use <profile> --cold` reboots it cleanly; `tumr app uninstall <package>` removes an older copy with another signature. |
 
+### The preview is slow or says "Simple drawing"
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | The preview moves slowly, or shows "Simple drawing (no WebGL2 on this PC)", or the run says "Emulator GPU mode: swiftshader". |
+| Likely cause | The PC has no graphics driver (Microsoft Basic Display Adapter), runs over remote desktop, or TUMR switched the emulator to software graphics after the graphics card stopped drawing. |
+| How to check | `tumr doctor`: the Hardware section lists the graphics adapters, the emulator's graphics mode and why, and the last emulator start checks. |
+| Fix | Install or update your graphics card's driver from its maker, then run `tumr run --gpu host` to use the graphics card again. |
+
 ### The app screen stays black
 
 *Category: Device*
@@ -164,7 +175,7 @@ Start with `tumr problems` (or ☰ in the preview window). Every problem has a *
 | Symptoms | The problem "The emulator stopped drawing the app": the app runs and Android lists its buttons, but the preview stays black. |
 | Likely cause | The emulator lost its connection to the PC's graphics card, usually after a long session; some graphics drivers do this more often. |
 | How to check | `tumr screenshot` is black too; the phone's home screen may still show. |
-| Fix | TUMR first fixes this itself: it restarts the emulator and the app, and if the screen is black again right away it switches to software graphics and says so in Problems. If you still see it, stop the emulator and run again (`tumr device stop <profile>`, then `tumr run`). If it keeps happening, use software graphics: `tumr run --gpu swiftshader_indirect`. It is slower, and later runs keep it until you run `tumr run --gpu host`. To set it permanently, put `gpu = "swiftshader_indirect"` under `[device]` in `%USERPROFILE%\.tumr\config.toml`. |
+| Fix | TUMR first fixes this itself: it restarts the emulator and the app, and if the screen is black again right away it switches to software graphics and says so in Problems. If you still see it, stop the emulator and run again (`tumr device stop <profile>`, then `tumr run`). If it keeps happening, use software graphics: `tumr run --gpu swiftshader`. It is slower, and later runs keep it until you run `tumr run --gpu host`. To set it permanently, put `gpu = "swiftshader"` under `[device]` in `%USERPROFILE%\.tumr\config.toml`. |
 
 
 ## Agent connection

@@ -41,12 +41,17 @@ fn virtualization(accel_check: Option<String>) -> Virtualization {
     };
     let whpx = whpx_status();
     let aehd = aehd_installed();
+    let hypervisor = hypervisor_present();
     let accel_says_ok = accel_check.as_deref().map(accel_check_ok);
-    let acceleration_available =
-        accel_says_ok.unwrap_or(matches!(whpx, WhpxStatus::Usable) || aehd);
+    let (acceleration_available, note) = acceleration(
+        matches!(whpx, WhpxStatus::Usable),
+        aehd,
+        hypervisor,
+        accel_says_ok,
+    );
     Virtualization {
         firmware_enabled: virtualization_firmware_enabled(),
-        hypervisor_present: hypervisor_present(),
+        hypervisor_present: hypervisor,
         whpx: match whpx {
             WhpxStatus::Usable => "usable".into(),
             WhpxStatus::NoHypervisor => "no-hypervisor".into(),
@@ -56,7 +61,26 @@ fn virtualization(accel_check: Option<String>) -> Virtualization {
         aehd_installed: aehd,
         emulator_accel_check: accel_check,
         acceleration_available,
+        note,
     }
+}
+
+/// HW-10: what AEHD cannot do while Windows' own hypervisor runs.
+pub const AEHD_BLOCKED: &str = "the Android Emulator hypervisor driver (AEHD) is installed, but it cannot run while Windows' hypervisor is on (Hyper-V, WSL 2, Windows Sandbox or Memory integrity use it); turn on Windows Hypervisor Platform instead (`tumr admin enable-whpx`), which works alongside them";
+
+/// Whether the emulator gets hardware acceleration, and a note when the parts conflict.
+/// `emulator -accel-check` decides when it ran; otherwise WHPX in use, or AEHD while no other
+/// hypervisor runs (AEHD needs the CPU's virtualization to itself).
+#[must_use]
+pub fn acceleration(
+    whpx_usable: bool,
+    aehd: bool,
+    hypervisor: bool,
+    accel_check_ok: Option<bool>,
+) -> (bool, Option<String>) {
+    let available = accel_check_ok.unwrap_or(whpx_usable || (aehd && !hypervisor));
+    let conflict = !available && !whpx_usable && aehd && hypervisor;
+    (available, conflict.then(|| AEHD_BLOCKED.to_string()))
 }
 
 /// `emulator -accel-check` prints `accel:\n0\n<text>\naccel` where 0 means usable.
@@ -110,6 +134,26 @@ fn nearest_existing(p: &std::path::Path) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aehd_with_hyper_v_on_is_explained() {
+        assert_eq!(acceleration(true, false, true, None), (true, None));
+        assert_eq!(
+            acceleration(false, true, false, None),
+            (true, None),
+            "AEHD alone works"
+        );
+        let (ok, note) = acceleration(false, true, true, None);
+        assert!(!ok);
+        assert!(note.unwrap().contains("enable-whpx"));
+        // the emulator's own check wins
+        assert_eq!(acceleration(false, true, true, Some(true)), (true, None));
+        assert_eq!(
+            acceleration(false, false, false, None),
+            (false, None),
+            "nothing installed: the usual message"
+        );
+    }
 
     #[test]
     fn accel_check_parsing() {

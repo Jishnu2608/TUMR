@@ -297,7 +297,7 @@ Options:
       --api <API>  
       --cold       Ignore the warm snapshot and boot cold
       --window     Show the emulator's own window (debugging)
-      --gpu <GPU>  GPU mode: `host` (default), or software `swiftshader_indirect` / `angle_indirect`
+      --gpu <GPU>  GPU mode: `host` (default), or `swiftshader` (software graphics)
       --json       Print machine-readable JSON
   -h, --help       Print help
 ```
@@ -407,7 +407,7 @@ Arguments:
 Options:
       --profile <PROFILE>  Device size class (default: standard)
       --cold               Boot the device cold
-      --gpu <GPU>          Emulator GPU mode: `host` (graphics card), or the software modes `swiftshader_indirect` / `angle_indirect` when the app shows a black screen. Kept for later runs; a running emulator in another mode restarts
+      --gpu <GPU>          Emulator GPU mode: `host` (graphics card), or `swiftshader` (software graphics) when the app shows a black screen. Kept for later runs; a running emulator in another mode restarts
       --stop               Stop the running app and its tools instead
       --no-watch           Do not reload on saved files
       --no-preview         Do not open the preview window

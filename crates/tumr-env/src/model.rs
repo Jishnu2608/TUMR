@@ -52,6 +52,10 @@ pub struct Virtualization {
     pub emulator_accel_check: Option<String>,
     /// Overall: can the Android emulator use hardware acceleration?
     pub acceleration_available: bool,
+    /// HW-10: why acceleration is not available when the parts disagree (AEHD installed while
+    /// Windows' hypervisor runs). Older stored scans have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

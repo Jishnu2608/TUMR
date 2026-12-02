@@ -181,11 +181,40 @@ impl Probed {
     }
 }
 
+/// The `android_emulator` capability: the processor, then hardware virtualization.
+fn emulator_item(host: &HostInfo, arch_ok: bool, arm_reason: &str) -> Capability {
+    let cap = |id: &str, status, reason: &str| Capability {
+        id: id.into(),
+        status,
+        reason: reason.into(),
+    };
+    if !arch_ok {
+        cap("android_emulator", Status::Unsupported, arm_reason)
+    } else if host.virtualization.acceleration_available {
+        cap(
+            "android_emulator",
+            Status::Supported,
+            "hardware virtualization is available (WHPX or AEHD)",
+        )
+    } else if let Some(note) = &host.virtualization.note {
+        cap(
+            "android_emulator",
+            Status::Unsupported,
+            &format!("no hardware virtualization: {note}"),
+        )
+    } else {
+        cap(
+            "android_emulator",
+            Status::Unsupported,
+            "no hardware virtualization: turn on Windows Hypervisor Platform (`tumr admin enable-whpx`) or VT-x / AMD-V in the firmware settings",
+        )
+    }
+}
+
 /// Decides the profile (pure: unit-tested with made-up hosts).
 #[must_use]
 pub fn evaluate(host: &HostInfo, probed: &Probed) -> Capabilities {
     let arch_ok = host_arch_supported(&host.arch);
-    let accel = host.virtualization.acceleration_available;
     let cap = |id: &str, status, reason: &str| Capability {
         id: id.into(),
         status,
@@ -201,21 +230,7 @@ pub fn evaluate(host: &HostInfo, probed: &Probed) -> Capabilities {
     } else {
         cap("android_build", Status::Unsupported, &arm_reason)
     }];
-    let emulator = if !arch_ok {
-        cap("android_emulator", Status::Unsupported, &arm_reason)
-    } else if accel {
-        cap(
-            "android_emulator",
-            Status::Supported,
-            "hardware virtualization is available (WHPX or AEHD)",
-        )
-    } else {
-        cap(
-            "android_emulator",
-            Status::Unsupported,
-            "no hardware virtualization: turn on Windows Hypervisor Platform (`tumr admin enable-whpx`) or VT-x / AMD-V in the firmware settings",
-        )
-    };
+    let emulator = emulator_item(host, arch_ok, &arm_reason);
     let emulator_ok = emulator.status == Status::Supported;
     items.push(emulator);
     let basic = basic_display_only(&probed.gpus);
@@ -242,7 +257,7 @@ pub fn evaluate(host: &HostInfo, probed: &Probed) -> Capabilities {
         cap(
             "software_rendering",
             Status::Degraded,
-            "available as a fallback (`swiftshader_indirect`): works, but the preview is slower",
+            "available as a fallback (`swiftshader`): works, but the preview is slower",
         )
     } else {
         cap(

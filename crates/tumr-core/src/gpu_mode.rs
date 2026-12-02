@@ -21,10 +21,10 @@ pub const DEFAULT_MODE: &str = "host";
 
 /// HW-01: the software mode TUMR falls back to (documented upstream as the alternative when the
 /// computer cannot use hardware graphics).
-pub const SOFTWARE_MODE: &str = "swiftshader_indirect";
+pub const SOFTWARE_MODE: &str = "swiftshader";
 
 /// Problem text when TUMR switched to software rendering on its own.
-pub const FALLBACK_NOTE: &str = "The emulator could not draw with this PC's graphics card, so TUMR switched it to software graphics (`swiftshader_indirect`). Everything works, but the preview is slower. Later runs keep this mode; `tumr run --gpu host` tries the graphics card again (for example after a graphics driver update).";
+pub const FALLBACK_NOTE: &str = "The emulator could not draw with this PC's graphics card, so TUMR switched it to software graphics (`swiftshader`). Everything works, but the preview is slower. Later runs keep this mode; `tumr run --gpu host` tries the graphics card again (for example after a graphics driver update).";
 
 /// HW-01: the mode to fall back to after the graphics card failed to draw, if TUMR may choose it.
 /// Only a mode TUMR picked itself (the default or the remembered one) is replaced: a mode the user
@@ -32,7 +32,7 @@ pub const FALLBACK_NOTE: &str = "The emulator could not draw with this PC's grap
 #[must_use]
 pub fn fallback(choice: &Choice) -> Option<&'static str> {
     let ours = matches!(choice.source, Source::Default | Source::Remembered);
-    let software = choice.mode == SOFTWARE_MODE || choice.mode == "angle_indirect";
+    let software = choice.mode != DEFAULT_MODE;
     (ours && !software).then_some(SOFTWARE_MODE)
 }
 
@@ -65,22 +65,19 @@ struct Remembered {
     gpu: String,
 }
 
-/// Checks a mode name against the emulator's modes.
+/// The emulator mode for a name (HW-12: older names map to their current meaning).
 ///
 /// # Errors
 /// `INVALID_PARAMS` naming the valid modes.
-pub fn validate(mode: &str) -> Result<(), RpcError> {
-    if tumr_device::emulator::GPU_MODES.contains(&mode) {
-        Ok(())
-    } else {
-        Err(RpcError::new(
+pub fn validate(mode: &str) -> Result<&'static str, RpcError> {
+    tumr_device::emulator::canonical_gpu_mode(mode).ok_or_else(|| {
+        RpcError::new(
             codes::INVALID_PARAMS,
             format!(
-                "unknown GPU mode '{mode}'; choose one of {}",
-                tumr_device::emulator::GPU_MODES.join(", ")
+                "unknown GPU mode '{mode}'; choose host (graphics card) or swiftshader (software)"
             ),
-        ))
-    }
+        )
+    })
 }
 
 /// The pure decision (see the module docs); `settings` is `[device] gpu`, `remembered` is the
@@ -100,13 +97,12 @@ pub fn decide(
         source,
     };
     if let Some(m) = requested.map(str::trim).filter(|m| !m.is_empty()) {
-        validate(m)?;
-        return Ok(choice(m, Source::Requested));
+        return Ok(choice(validate(m)?, Source::Requested));
     }
     let settings = settings.trim();
     if !settings.is_empty() {
-        if validate(settings).is_ok() {
-            return Ok(choice(settings, Source::Settings));
+        if let Ok(m) = validate(settings) {
+            return Ok(choice(m, Source::Settings));
         }
         tracing::warn!(gpu = %settings, "ignoring unknown [device] gpu in config.toml");
     }
@@ -115,8 +111,8 @@ pub fn decide(
         return Ok(choice(SOFTWARE_MODE, Source::Fallback));
     }
     if let (Some((version, mode)), Some(current)) = (remembered, emulator) {
-        if version == current && validate(mode).is_ok() {
-            return Ok(choice(mode, Source::Remembered));
+        if let (true, Ok(m)) = (version == current, validate(mode)) {
+            return Ok(choice(m, Source::Remembered));
         }
     }
     Ok(choice(DEFAULT_MODE, Source::Default))
@@ -222,13 +218,13 @@ mod tests {
 
     #[test]
     fn the_request_wins_then_settings_then_memory_then_host() {
-        let mem = Some(("37.2.13", "swiftshader_indirect"));
+        let mem = Some(("37.2.13", "swiftshader"));
         let v = Some("37.2.13");
         let d = |r, s| decide(r, s, mem, v, false).unwrap();
-        assert_eq!(d(Some("angle_indirect"), "host").mode, "angle_indirect");
+        assert_eq!(d(Some("angle_indirect"), "host").mode, "swiftshader");
         assert_eq!(d(Some("angle_indirect"), "host").source, Source::Requested);
         assert_eq!(d(None, "host").source, Source::Settings);
-        assert_eq!(d(None, "").mode, "swiftshader_indirect");
+        assert_eq!(d(None, "").mode, "swiftshader");
         assert_eq!(d(None, "").source, Source::Remembered);
         let none = decide(None, "", None, v, false).unwrap();
         assert_eq!((none.mode.as_str(), none.source), ("host", Source::Default));
@@ -274,31 +270,47 @@ mod tests {
     }
 
     #[test]
+    fn older_mode_names_still_work() {
+        let c = decide(Some("swiftshader_indirect"), "", None, None, false).unwrap();
+        assert_eq!(c.mode, "swiftshader");
+        let c = decide(None, "angle_indirect", None, None, false).unwrap();
+        assert_eq!(
+            (c.mode.as_str(), c.source),
+            ("swiftshader", Source::Settings)
+        );
+        let c = decide(
+            None,
+            "",
+            Some(("37.2.13", "swiftshader_indirect")),
+            Some("37.2.13"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            (c.mode.as_str(), c.source),
+            ("swiftshader", Source::Remembered)
+        );
+    }
+
+    #[test]
     fn memory_of_another_emulator_version_is_not_used() {
         let c = decide(
             None,
             "",
-            Some(("36.5.11", "swiftshader_indirect")),
+            Some(("36.5.11", "swiftshader")),
             Some("37.2.13"),
             false,
         )
         .unwrap();
         assert_eq!(c.source, Source::Default);
-        let c = decide(
-            None,
-            "",
-            Some(("37.2.13", "swiftshader_indirect")),
-            None,
-            false,
-        )
-        .unwrap();
+        let c = decide(None, "", Some(("37.2.13", "swiftshader")), None, false).unwrap();
         assert_eq!(c.source, Source::Default, "no emulator installed");
     }
 
     #[test]
     fn unknown_modes() {
         let e = decide(Some("vulkan"), "", None, None, false).unwrap_err();
-        assert!(e.message.contains("swiftshader_indirect"), "{}", e.message);
+        assert!(e.message.contains("swiftshader"), "{}", e.message);
         // a typo in the settings or a damaged file falls through instead of blocking every run
         assert_eq!(
             decide(None, "fast", None, None, false).unwrap().source,

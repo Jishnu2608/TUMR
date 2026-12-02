@@ -58,6 +58,45 @@ jobs:
           ./target/release/tumr.exe --version
           ./target/release/tumr-core.exe --version
 
+  # HW-14 (owner, 2026-12-02): early warning for Arm PCs (Snapdragon). TUMR ships x64 only and
+  # the Android Emulator has no Windows Arm build, so this job only checks that the hardware code
+  # builds natively for aarch64 and that `tumr doctor` on a real Arm PC says the emulator cannot
+  # run, instead of offering x64 tools. The desktop app is left out (it needs the web UI build).
+  arm64:
+    name: Rust (Windows on Arm, aarch64)
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        shell: pwsh
+        run: |
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            Invoke-WebRequest https://win.rustup.rs/aarch64 -OutFile "$env:RUNNER_TEMP\rustup-init.exe"
+            & "$env:RUNNER_TEMP\rustup-init.exe" -y --default-toolchain none --profile minimal
+            Add-Content $env:GITHUB_PATH "$env:USERPROFILE\.cargo\bin"
+            $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+          }
+          rustup show active-toolchain
+          rustc -vV
+      - uses: Swatinem/rust-cache@v2
+      - name: Test (hardware detection, readiness, plan)
+        run: cargo test -p tumr-platform -p tumr-env -p tumr-resolver --locked --no-fail-fast
+      - name: Build CLI and Core
+        run: cargo build -p tumr-cli -p tumr-core --locked
+      - name: Doctor on Arm says the emulator cannot run
+        shell: pwsh
+        run: |
+          $env:TUMR_HOME = "$env:RUNNER_TEMP\tumr-home"
+          $j = ./target/debug/tumr.exe doctor --json | ConvertFrom-Json
+          ./target/debug/tumr.exe stop
+          $c = $j.environment.capabilities
+          "native_arch=$($c.native_arch) process_arch=$($c.process_arch)"
+          $c.items | Format-Table id, status, reason -AutoSize | Out-String -Width 200
+          if ($c.native_arch -ne 'aarch64') { throw "expected an aarch64 runner, got $($c.native_arch)" }
+          $emu = $c.items | Where-Object id -eq 'android_emulator'
+          if ($emu.status -ne 'unsupported') { throw "android_emulator should be unsupported on Arm, got $($emu.status)" }
+          if ($j.environment.readiness | Where-Object ready) { throw "no setup may be ready on an Arm PC" }
+
   # DEC-047 (owner, 2026-11-19): the website's checks run here too, the same as the Website step
   # of scripts/ci-local.ps1 (static export, so no server and no secrets).
   website:

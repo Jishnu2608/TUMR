@@ -487,15 +487,27 @@ pub(crate) fn boot_avd(
 
 /// HW-09: a successful boot in the render-check history.
 fn record_boot(state: &ApiState, r: &tumr_device::emulator::BootReport) {
+    // HW-12: what the emulator really used; `host` silently ending up in software means an
+    // emulator update or a driver problem changed the rules
+    let renderer = std::fs::read_to_string(&r.log)
+        .ok()
+        .and_then(|t| tumr_device::emulator::renderer_in_log(&t));
+    let fell_back = r.gpu == "host" && renderer.as_deref().is_some_and(|x| x != "host");
     crate::render_log::record(
         state,
         "boot",
         Some(&r.gpu),
-        true,
+        !fell_back,
         &format!(
-            "{:?} boot in {:.1} s, screen lit {:.0} %{}",
+            "{:?} boot in {:.1} s, renderer {}{}, screen lit {:.0} %{}",
             r.mode,
             r.seconds,
+            renderer.as_deref().unwrap_or("unknown"),
+            if fell_back {
+                " (asked for the graphics card, the emulator chose software)"
+            } else {
+                ""
+            },
             r.health.lit * 100.0,
             r.cold_reason
                 .as_deref()
