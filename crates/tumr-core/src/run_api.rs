@@ -137,20 +137,161 @@ fn events_sink(state: &ApiState) -> Sink {
 /// EXPO-004: a few seconds after the app (re)starts, checks that the emulator draws it; if not,
 /// a Device problem says so (with the fix). Runs on its own thread: the run does not wait.
 fn check_drawn_later(state: &ApiState, serial: String) {
-    let (diag, port) = (state.diag.clone(), state.adb_port);
+    let Some(weak) = state.self_ref.get().cloned() else {
+        return;
+    };
+    let port = state.adb_port;
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(8));
-        if let Some(problem) = tumr_device::health::check_app_drawn(port, &serial) {
-            tracing::warn!(serial = %serial, "the app is not drawn (black screen with content)");
-            diag.lock().unwrap_or_else(PoisonError::into_inner).problem(
-                tumr_diagnostics::from_message(
+        let problem = tumr_device::health::check_app_drawn(port, &serial);
+        let Some(state) = weak.upgrade() else { return };
+        let gpu = crate::device_api::running(&state)
+            .into_iter()
+            .find(|r| r.serial == serial)
+            .map(|r| r.gpu);
+        crate::render_log::record(
+            &state,
+            "app",
+            gpu.as_deref(),
+            problem.is_none(),
+            if problem.is_some() {
+                "app content listed, screen black"
+            } else {
+                "app drawn"
+            },
+        );
+        let Some(problem) = problem else {
+            // drawn: a later break starts again with a plain restart
+            *state
+                .render_recoveries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = 0;
+            return;
+        };
+        tracing::warn!(serial = %serial, "the app is not drawn (black screen with content)");
+        if !recover_render(&state, &serial) {
+            state
+                .diag
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .problem(tumr_diagnostics::from_message(
                     "render",
                     problem,
                     tumr_diagnostics::Category::Device,
-                ),
-            );
+                ));
         }
     });
+}
+
+/// Problem text after TUMR restarted an emulator that stopped drawing the app.
+const RESTARTED_NOTE: &str = "The emulator stopped drawing the app (its graphics session broke), so TUMR restarted the emulator with a cold boot and started the app again. If it happens again right away, TUMR switches to software graphics.";
+
+/// HW-01: what to do about an app that is not drawn, after `previous` recoveries in a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Recovery {
+    /// Cold-boot the emulator in the same mode and run the app again.
+    Restart,
+    /// Run again with this (software) mode.
+    Software(&'static str),
+    /// Only report it.
+    Report,
+}
+
+pub(crate) fn recovery(previous: u32, choice: Option<&crate::gpu_mode::Choice>) -> Recovery {
+    match (previous, choice.and_then(crate::gpu_mode::fallback)) {
+        (0, _) => Recovery::Restart,
+        (1, Some(sw)) => Recovery::Software(sw),
+        _ => Recovery::Report,
+    }
+}
+
+/// HW-01: restarts the emulator (then, if that did not help, in software mode) and runs the
+/// project again; `false` when nothing was done (the problem is then only reported).
+fn recover_render(state: &ApiState, serial: &str) -> bool {
+    let Some(run) = state
+        .run_info
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .filter(|r| r.serial == serial)
+    else {
+        return false;
+    };
+    let Some(session) = session_api::current(state) else {
+        return false;
+    };
+    let choice = state
+        .gpu_choice
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .filter(|(avd, _)| *avd == session.avd)
+        .map(|(_, c)| c);
+    let previous = {
+        let mut n = state
+            .render_recoveries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let p = *n;
+        *n += 1;
+        p
+    };
+    let step = recovery(previous, choice.as_ref());
+    let gpu = match &step {
+        Recovery::Report => return false,
+        Recovery::Restart => None,
+        Recovery::Software(sw) => Some(*sw),
+    };
+    tracing::warn!(avd = %session.avd, ?step, "recovering an emulator that stopped drawing");
+    crate::render_log::record(
+        state,
+        if gpu.is_some() { "software" } else { "restart" },
+        gpu,
+        true,
+        "automatic recovery of an emulator that stopped drawing",
+    );
+    let watching = state
+        .run_watch
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some();
+    stop_app(state);
+    crate::device_api::stop_avd(state, &session.avd);
+    let result = run_inner(
+        state,
+        &run.project,
+        Some(&session.profile),
+        true,
+        watching,
+        gpu,
+    );
+    crate::preview_api::refresh_target(state);
+    if let Err(e) = &result {
+        tracing::warn!(error = %e.message, "running the app again after the restart failed");
+    }
+    let note = if gpu.is_some() {
+        if let Some((_, c)) = state
+            .gpu_choice
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            c.source = crate::gpu_mode::Source::Fallback;
+        }
+        crate::gpu_mode::FALLBACK_NOTE
+    } else {
+        RESTARTED_NOTE
+    };
+    state
+        .diag
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .problem(tumr_diagnostics::from_message(
+            "render",
+            note,
+            tumr_diagnostics::Category::Device,
+        ));
+    true
 }
 
 fn record_message(state: &ApiState, message: &str) {
@@ -446,6 +587,7 @@ fn prepare(
     path: &str,
     profile: Option<&str>,
     cold: bool,
+    gpu: Option<&str>,
 ) -> Result<(Box<dyn Adapter>, u8, AdapterContext, tumr_session::Session), RpcError> {
     // trust is recorded as the user wrote the path; accept that spelling or the canonical one
     if crate::project_api::require_trusted(state, raw).is_err() {
@@ -480,6 +622,7 @@ fn prepare(
             cold,
             apk: None,
             package: None,
+            gpu: gpu.map(str::to_string),
         },
     )?;
     let mut s = session_api::current(state)
@@ -512,6 +655,24 @@ fn prepare(
 }
 
 /// Seconds with one decimal.
+/// HW-02: the running emulator's GPU mode and where it came from (`requested`, `settings`,
+/// `remembered`, `default`).
+fn gpu_view(state: &ApiState) -> Value {
+    let avd = session_api::current(state).map(|s| s.avd);
+    let mode = crate::device_api::running(state)
+        .into_iter()
+        .find(|r| Some(&r.avd) == avd.as_ref())
+        .map(|r| r.gpu);
+    let source = state
+        .gpu_choice
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .filter(|(a, c)| Some(a) == avd.as_ref() && Some(&c.mode) == mode.as_ref())
+        .map(|(_, c)| c.source);
+    json!({ "mode": mode, "source": source })
+}
+
 fn round1(s: f64) -> f64 {
     (s * 10.0).round() / 10.0
 }
@@ -523,6 +684,7 @@ pub fn run(state: &ApiState, id: Id, p: &RunParams) -> Response {
         p.profile.as_deref(),
         p.cold,
         p.watch.unwrap_or(true),
+        p.gpu.as_deref(),
     ) {
         Ok(v) => ok(id, &v),
         Err(e) => Response::err(Some(id), e),
@@ -537,6 +699,7 @@ pub(crate) fn run_inner(
     profile: Option<&str>,
     cold: bool,
     watch: bool,
+    gpu: Option<&str>,
 ) -> Result<Value, RpcError> {
     // AUD-P2-27: one clock for the whole run, from the request to the app on screen (the result
     // showed only the build-and-launch part: 74.4 s while the user waited 99 s)
@@ -551,7 +714,7 @@ pub(crate) fn run_inner(
         .unwrap_or_else(PoisonError::into_inner)
         .reset();
     // missing toolchain, untrusted folder, device that does not boot: shown as problems too
-    let (adapter, confidence, ctx, mut s) = prepare(state, raw_path, &path, profile, cold)
+    let (adapter, confidence, ctx, mut s) = prepare(state, raw_path, &path, profile, cold, gpu)
         .inspect_err(|e| record_message(state, &e.message))?;
     // Cancel while the emulator booted: stop before the build starts
     if is_cancelled(state) {
@@ -628,6 +791,7 @@ pub(crate) fn run_inner(
                 "serial": info.serial,
                 "seconds": round1(begun.elapsed().as_secs_f64()),
                 "device_seconds": round1(device_s),
+                "gpu": gpu_view(state),
                 "app_seconds": round1(start.elapsed().as_secs_f64()),
                 "session": s,
             }))
@@ -872,10 +1036,11 @@ pub fn check(state: &ApiState, id: Id, p: &AdapterCheckParams) -> Response {
     let path = normalise(&p.path);
     let _starting = mark_starting(state);
     stop_run(state);
-    let (adapter, _, ctx, _) = match prepare(state, &p.path, &path, p.profile.as_deref(), false) {
-        Ok(v) => v,
-        Err(e) => return Response::err(Some(id), e),
-    };
+    let (adapter, _, ctx, _) =
+        match prepare(state, &p.path, &path, p.profile.as_deref(), false, None) {
+            Ok(v) => v,
+            Err(e) => return Response::err(Some(id), e),
+        };
     let port = ctx.device.adb.port;
     let serial = ctx.device.serial.clone();
     let probe = move |pkg: &str| tumr_device::app::pid(port, &serial, pkg).is_some();
@@ -887,6 +1052,36 @@ pub fn check(state: &ApiState, id: Id, p: &AdapterCheckParams) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_black_app_is_restarted_once_then_moved_to_software() {
+        use super::{recovery, Recovery};
+        use crate::gpu_mode::{Choice, Source, SOFTWARE_MODE};
+        let host = |source| Choice {
+            mode: "host".into(),
+            source,
+        };
+        let ours = host(Source::Remembered);
+        assert_eq!(recovery(0, Some(&ours)), Recovery::Restart);
+        assert_eq!(recovery(1, Some(&ours)), Recovery::Software(SOFTWARE_MODE));
+        assert_eq!(
+            recovery(2, Some(&ours)),
+            Recovery::Report,
+            "no endless restarts"
+        );
+        // a mode the user chose is restarted, never replaced
+        assert_eq!(
+            recovery(0, Some(&host(Source::Requested))),
+            Recovery::Restart
+        );
+        assert_eq!(recovery(1, Some(&host(Source::Settings))), Recovery::Report);
+        let soft = Choice {
+            mode: SOFTWARE_MODE.into(),
+            source: Source::Fallback,
+        };
+        assert_eq!(recovery(1, Some(&soft)), Recovery::Report);
+        assert_eq!(recovery(1, None), Recovery::Report);
+    }
+
     use super::*;
 
     #[test]

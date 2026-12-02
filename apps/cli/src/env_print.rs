@@ -37,6 +37,7 @@ pub fn print(r: &EnvReport) {
     android(r);
     tools(r);
     notes(r);
+    hardware(r);
     readiness(r);
 }
 
@@ -177,6 +178,80 @@ fn notes(r: &EnvReport) {
                 Severity::Info => "[info]",
             };
             println!("  {mark} {}\n         {}", c.message, c.hint);
+        }
+    }
+}
+
+/// HW-06: the capability profile.
+fn hardware(r: &EnvReport) {
+    use tumr_env::capabilities::Status;
+    let c = &r.capabilities;
+    if c.items.is_empty() {
+        return;
+    }
+    println!(
+        "
+Hardware"
+    );
+    let cpu = c
+        .cpu_model
+        .as_deref()
+        .or(c.cpu_vendor.as_deref())
+        .unwrap_or("unknown processor");
+    let emulated = if c.emulated {
+        format!(
+            " (TUMR is {} and runs under Windows' emulation)",
+            c.process_arch
+        )
+    } else {
+        String::new()
+    };
+    println!(
+        "  {cpu}, {} logical processors, {}{emulated}",
+        c.logical_processors, c.native_arch
+    );
+    for g in &c.gpus {
+        println!(
+            "  Graphics: {}{}{}",
+            g.name,
+            g.driver_version
+                .as_deref()
+                .map(|v| format!(", driver {v}"))
+                .unwrap_or_default(),
+            if g.basic {
+                " (no graphics driver installed)"
+            } else {
+                ""
+            }
+        );
+    }
+    if let Some(mode) = &c.emulator_graphics.mode {
+        println!(
+            "  Emulator graphics: {mode} ({})",
+            c.emulator_graphics.source.as_deref().unwrap_or("default")
+        );
+    }
+    for i in &c.items {
+        let mark = match i.status {
+            Status::Supported => "[yes]    ",
+            Status::Degraded => "[slower] ",
+            Status::Unsupported => "[no]     ",
+            Status::Unknown => "[later]  ",
+            Status::NotImplemented => "[not yet]",
+        };
+        println!("  {mark} {:<22} {}", i.id, i.reason);
+    }
+    // HW-09: the last render checks, newest first (all kept ones with `--json`)
+    if !c.render_checks.is_empty() {
+        println!("  Recent render checks (newest first):");
+        for k in c.render_checks.iter().rev().take(5) {
+            println!(
+                "    {} {:<8} {:<20} {}",
+                if k.ok { "ok  " } else { "FAIL" },
+                k.what,
+                k.gpu.as_deref().unwrap_or("-"),
+                k.detail
+            );
         }
     }
 }

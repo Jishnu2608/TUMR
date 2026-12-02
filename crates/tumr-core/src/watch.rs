@@ -186,6 +186,7 @@ fn spawn(
                         r.profile.as_deref(),
                         false,
                         true,
+                        None,
                     ) {
                         Ok(v) => tracing::info!(status = %v["status"], "retried run"),
                         Err(e) => tracing::warn!(error = %e.message, "retried run"),

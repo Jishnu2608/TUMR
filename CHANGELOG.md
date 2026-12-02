@@ -7,6 +7,52 @@ release it drafts, so add that section before you run it. Changes not released y
 
 ## Unreleased
 
+- **TUMR knows your graphics card.** `tumr doctor` lists the active graphics adapters with their
+  driver versions. On a PC without a graphics driver (Microsoft Basic Display Adapter) the
+  emulator starts with software graphics right away. After a graphics driver update, the
+  emulator's saved quick-start state is not reused (a fresh start instead), which avoids black
+  screens.
+- **The emulator fits smaller PCs.** It gets half of the PC's processor threads (at least 2, at
+  most 4) instead of always 4; PCs with 8 or more threads are unchanged.
+- **Recent render checks in `tumr doctor`.** Emulator starts, app drawing checks, automatic
+  restarts and switches to software graphics are kept (last 20) and shown, which helps when
+  reporting a problem.
+- **`tumr doctor` shows what your PC's hardware allows.** A new "Hardware" section lists the
+  processor, whether TUMR runs under Windows' emulation, the emulator's graphics mode and why,
+  and for each capability (building, the emulator, graphics, software fallback, preview,
+  physical phones) whether it works here and the reason. `tumr doctor --json` has the same under
+  `environment.capabilities`.
+- **The preview works without WebGL2.** On PCs whose graphics driver offers no WebGL2 (basic
+  display driver, remote desktop, blocked drivers) the preview window now draws with a plain 2D
+  canvas instead of showing an error. After a graphics driver reset (update, sleep, unplugged
+  graphics card) it restores itself instead of freezing.
+- **Arm PCs get a clear answer.** On a PC with an Arm processor (such as Snapdragon), `tumr
+  doctor`, `tumr plan` and the setup wizard say that the Android Emulator does not run there, and
+  `tumr install` downloads nothing, instead of offering x64 tools and a Windows setting that
+  would not help.
+- **A black app screen fixes itself.** When the emulator stops drawing the app (the app runs,
+  but the screen stays black), TUMR restarts the emulator and the app. If the screen is black
+  again right away, it switches to software graphics (slower) and says so in Problems. Also
+  when the emulator's screen stays black at start, TUMR starts it again with software graphics.
+  A graphics mode you chose yourself (`--gpu` or `config.toml`) is never replaced; `tumr run
+  --gpu host` goes back to the graphics card.
+- **Choose the emulator's graphics mode with `tumr run --gpu`.** On PCs where the app's screen
+  stays black, `tumr run --gpu swiftshader_indirect` runs the emulator with software graphics
+  (slower). The mode is remembered for later runs, and `tumr run --gpu host` switches back to the
+  graphics card. A running emulator in another mode restarts. `gpu` under `[device]` in
+  `config.toml` sets it permanently. `tumr run` says when the emulator does not use the graphics card.
+- **Update now installs again.** Up to 0.1.36, **Update now** downloaded and checked the
+  new version, closed the app, and then nothing was installed: the hidden helper that runs the
+  installer was started in a way Windows PowerShell does not run at all. It now runs the installer,
+  waits for it and opens the app again. Updating with `tumr update` in a terminal, or with the
+  downloaded installer, was not affected.
+- **A failed update says so.** Every update attempt is recorded. If an update did not install
+  (the installer did not run, ended with an error, or left the old files), the update toast and
+  `tumr update` say what happened instead of offering the same version again. Details are in
+  `%USERPROFILE%\.tumr\logs\update.log`.
+- If you are on 0.1.36 or older: update once with `tumr update` in PowerShell, or with the
+  installer from the release page; **Update now** works from the next version on.
+
 ## 0.1.36
 
 - **Create a new project (TUMR Create).** Start from nothing: **Create a new project** in the app,

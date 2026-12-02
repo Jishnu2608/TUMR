@@ -407,6 +407,7 @@ Arguments:
 Options:
       --profile <PROFILE>  Device size class (default: standard)
       --cold               Boot the device cold
+      --gpu <GPU>          Emulator GPU mode: `host` (graphics card), or the software modes `swiftshader_indirect` / `angle_indirect` when the app shows a black screen. Kept for later runs; a running emulator in another mode restarts
       --stop               Stop the running app and its tools instead
       --no-watch           Do not reload on saved files
       --no-preview         Do not open the preview window

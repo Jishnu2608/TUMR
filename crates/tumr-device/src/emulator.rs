@@ -29,6 +29,10 @@ pub const RECORD_FILE: &str = "tumr-snapshot.json";
 /// GPU modes the product boots with: hardware (DEC-006) and the software fallbacks.
 pub const GPU_MODES: [&str; 3] = ["host", "swiftshader_indirect", "angle_indirect"];
 
+/// Start of the [`boot`] error when the screen stayed black after a cold boot (HW-01 falls back
+/// to software graphics on it).
+pub const RENDER_FAILED: &str = "render health check failed after a cold boot";
+
 /// How the warm-boot snapshot was taken.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotRecord {
@@ -36,6 +40,10 @@ pub struct SnapshotRecord {
     pub gpu: String,
     pub emulator: String,
     pub saved_unix: u64,
+    /// HW-07: graphics driver version when the snapshot was saved (`host` mode restores the
+    /// GPU state the driver built; a newer driver gets a cold boot). Older records have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_driver: Option<String>,
 }
 
 fn now_unix() -> u64 {
@@ -60,7 +68,12 @@ pub fn forget_record(avd_dir: &Path) {
 }
 
 /// `Ok` when the warm snapshot may be loaded; otherwise why the boot must be cold.
-pub fn warm_usable(avd_dir: &Path, gpu: &str, emulator: &str) -> Result<SnapshotRecord, String> {
+pub fn warm_usable(
+    avd_dir: &Path,
+    gpu: &str,
+    emulator: &str,
+    gpu_driver: Option<&str>,
+) -> Result<SnapshotRecord, String> {
     let r = read_record(avd_dir).ok_or("no warm snapshot yet")?;
     if r.gpu != gpu {
         return Err(format!(
@@ -73,6 +86,17 @@ pub fn warm_usable(avd_dir: &Path, gpu: &str, emulator: &str) -> Result<Snapshot
             "the snapshot was taken with emulator {}, now {emulator}",
             r.emulator
         ));
+    }
+    // HW-07: only the graphics card's mode keeps driver state in the snapshot; a record without
+    // a driver (older TUMR) is trusted rather than forcing every user into a cold boot
+    if gpu == "host" {
+        if let (Some(then), Some(now)) = (r.gpu_driver.as_deref(), gpu_driver) {
+            if then != now {
+                return Err(format!(
+                    "the graphics driver changed since the snapshot ({then} → {now})"
+                ));
+            }
+        }
     }
     if !avd_dir.join("snapshots").join(&r.name).is_dir() {
         return Err("the snapshot files are missing".into());
@@ -167,6 +191,8 @@ pub struct BootOptions {
     pub log_dir: PathBuf,
     pub discovery_dirs: Vec<PathBuf>,
     pub gpu: String,
+    /// HW-07: the graphics driver version now (recorded with a snapshot, compared at warm boot).
+    pub gpu_driver: Option<String>,
     pub force_cold: bool,
     /// Show the emulator's own window (debugging); the product preview is headless.
     pub window: bool,
@@ -190,6 +216,7 @@ impl BootOptions {
             log_dir: std::env::temp_dir(),
             discovery_dirs: Vec::new(),
             gpu: "host".into(),
+            gpu_driver: None,
             force_cold: false,
             window: false,
             save_snapshot: true,
@@ -466,6 +493,7 @@ fn save_snapshot(opts: &BootOptions, inst: &mut Instance, emulator: &str) -> Res
             gpu: opts.gpu.clone(),
             emulator: emulator.to_string(),
             saved_unix: now_unix(),
+            gpu_driver: opts.gpu_driver.clone(),
         },
     )
     .map_err(|e| e.to_string())?;
@@ -485,7 +513,12 @@ pub fn boot(opts: &BootOptions) -> Result<Instance, String> {
     let warm = if opts.force_cold {
         Err("cold boot requested".to_string())
     } else {
-        warm_usable(&opts.avd_dir, &opts.gpu, &version)
+        warm_usable(
+            &opts.avd_dir,
+            &opts.gpu,
+            &version,
+            opts.gpu_driver.as_deref(),
+        )
     };
     let mut cold_reason = warm.as_ref().err().cloned();
     let mut attempts = 1;
@@ -530,9 +563,7 @@ pub fn boot(opts: &BootOptions) -> Result<Instance, String> {
     if !inst.report.health.ok {
         let problem = inst.report.health.problem.clone().unwrap_or_default();
         inst.stop();
-        return Err(format!(
-            "render health check failed after a cold boot: {problem}"
-        ));
+        return Err(format!("{RENDER_FAILED}: {problem}"));
     }
     if opts.save_snapshot {
         if let Err(e) = save_snapshot(opts, &mut inst, &version) {
@@ -559,7 +590,7 @@ mod tests {
     #[test]
     fn warm_snapshot_only_when_gpu_and_version_match() {
         let d = tmp("warm");
-        assert!(warm_usable(&d, "host", "37.2.13")
+        assert!(warm_usable(&d, "host", "37.2.13", None)
             .unwrap_err()
             .contains("no warm snapshot"));
         let r = SnapshotRecord {
@@ -567,19 +598,38 @@ mod tests {
             gpu: "host".into(),
             emulator: "37.2.13".into(),
             saved_unix: 1,
+            gpu_driver: None,
         };
         write_record(&d, &r).unwrap();
-        assert!(warm_usable(&d, "host", "37.2.13")
+        assert!(warm_usable(&d, "host", "37.2.13", None)
             .unwrap_err()
             .contains("missing"));
         std::fs::create_dir_all(d.join("snapshots").join(SNAPSHOT)).unwrap();
-        assert_eq!(warm_usable(&d, "host", "37.2.13").unwrap(), r);
-        assert!(warm_usable(&d, "swiftshader_indirect", "37.2.13")
+        assert_eq!(warm_usable(&d, "host", "37.2.13", None).unwrap(), r);
+        assert!(warm_usable(&d, "swiftshader_indirect", "37.2.13", None)
             .unwrap_err()
             .contains("GPU mode 'host'"));
-        assert!(warm_usable(&d, "host", "38.0.1")
+        assert!(warm_usable(&d, "host", "38.0.1", None)
             .unwrap_err()
             .contains("emulator 37.2.13"));
+        // HW-07: an older record without a driver is trusted
+        assert!(warm_usable(&d, "host", "37.2.13", Some("32.0.101.8860")).is_ok());
+        let with = SnapshotRecord {
+            gpu_driver: Some("32.0.101.8860".into()),
+            ..r.clone()
+        };
+        write_record(&d, &with).unwrap();
+        assert!(warm_usable(&d, "host", "37.2.13", Some("32.0.101.8860")).is_ok());
+        assert!(warm_usable(&d, "host", "37.2.13", Some("32.0.101.9000"))
+            .unwrap_err()
+            .contains("graphics driver changed"));
+        // software graphics keeps no driver state
+        let soft = SnapshotRecord {
+            gpu: "swiftshader_indirect".into(),
+            ..with
+        };
+        write_record(&d, &soft).unwrap();
+        assert!(warm_usable(&d, "swiftshader_indirect", "37.2.13", Some("32.0.101.9000")).is_ok());
         forget_record(&d);
         assert!(read_record(&d).is_none());
         let _ = std::fs::remove_dir_all(&d);

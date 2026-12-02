@@ -47,6 +47,17 @@ fn plan_and_prepare(
     p: &ProjectPlanParams,
 ) -> Result<(tumr_resolver::plan::Plan, Prepared), Result<RpcError, InstallError>> {
     let (_, plan) = build_plan(state, p).map_err(Ok)?;
+    // HW-04: nothing downloaded on a PC whose processor cannot run the emulator
+    if let Some(c) = plan
+        .conflicts
+        .iter()
+        .find(|c| c.id == tumr_resolver::plan::ARM_PC)
+    {
+        return Err(Ok(RpcError::new(
+            codes::UNAVAILABLE,
+            format!("{} {}", c.message, c.hint),
+        )));
+    }
     let http = Http::new(Policy::official()).map_err(Err)?;
     let layout = Layout::new(&state.toolchains);
     let prepared =

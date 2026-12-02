@@ -127,6 +127,21 @@ pub fn installed_apis(sdk: &Path, tag: &str, abi: &str) -> Vec<String> {
     out
 }
 
+/// HW-08: virtual processors for the emulator: half of the PC's logical processors, at least 2
+/// and at most 4 (the former fixed value, kept on PCs with 8 or more). An unknown count keeps 4.
+/// Guest RAM stays at the catalogue's ≥ 4 GB (DEC-006, owner decision).
+#[must_use]
+pub fn guest_cores(host_logical: u32) -> u32 {
+    if host_logical == 0 {
+        return 4;
+    }
+    (host_logical / 2).clamp(2, 4)
+}
+
+fn host_logical_processors() -> u32 {
+    std::thread::available_parallelism().map_or(0, |n| u32::try_from(n.get()).unwrap_or(u32::MAX))
+}
+
 /// `config.ini` text for a profile (DEC-006 defaults).
 #[must_use]
 pub fn config_ini(p: &Profile, api: &str, tag: &str, abi: &str) -> String {
@@ -150,7 +165,10 @@ pub fn config_ini(p: &Profile, api: &str, tag: &str, abi: &str) -> String {
             "x86_64"
         },
     );
-    kv("hw.cpu.ncore", "4");
+    kv(
+        "hw.cpu.ncore",
+        &guest_cores(host_logical_processors()).to_string(),
+    );
     kv("image.sysdir.1", &image_rel(api, tag, abi));
     kv("tag.id", tag);
     kv(
@@ -267,6 +285,16 @@ pub fn list(avd_home: &Path, api: &str) -> Vec<(&'static Profile, AvdInfo)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guest_cores_follow_the_host() {
+        assert_eq!(guest_cores(0), 4, "unknown: as before");
+        assert_eq!(guest_cores(2), 2);
+        assert_eq!(guest_cores(4), 2);
+        assert_eq!(guest_cores(6), 3);
+        assert_eq!(guest_cores(8), 4);
+        assert_eq!(guest_cores(32), 4);
+    }
     use crate::catalog::find;
 
     #[test]

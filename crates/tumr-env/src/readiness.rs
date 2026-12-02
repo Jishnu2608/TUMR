@@ -11,8 +11,21 @@ pub const MIN_JDK_MAJOR: u32 = 17;
 /// Minimum free disk space recommended for a first emulator setup (system image + build caches).
 pub const MIN_FREE_DISK_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 
+/// HW-04: whether TUMR's emulator workflow can run on a PC with this native architecture
+/// (`tumr_platform::system::native_arch`). The Android Emulator has no Windows Arm64 build and
+/// TUMR downloads x64 toolchains, so Arm (and 32-bit x86) PCs cannot run it; `unknown` is not
+/// blocked.
+#[must_use]
+pub fn host_arch_supported(arch: &str) -> bool {
+    !matches!(arch, "aarch64" | "x86")
+}
+
+/// HW-04: what TUMR says on such a PC.
+pub const UNSUPPORTED_ARCH: &str = "an Intel or AMD (x64) processor: the Android Emulator does not run on Arm PCs (such as Snapdragon), so TUMR cannot run apps on this PC yet";
+
 #[derive(Debug, Default)]
 struct Facts {
+    x64: bool,
     windows11: bool,
     accel: bool,
     disk_ok: bool,
@@ -34,6 +47,7 @@ fn facts(r: &EnvReport) -> Facts {
             .any(|s| s.packages.iter().any(|p| p.path.starts_with(prefix)))
     };
     Facts {
+        x64: host_arch_supported(&r.host.arch),
         windows11: r.host.windows_11,
         accel: r.host.virtualization.acceleration_available,
         disk_ok: r.host.disk_free_bytes >= MIN_FREE_DISK_BYTES,
@@ -57,6 +71,7 @@ fn facts(r: &EnvReport) -> Facts {
 pub fn evaluate(r: &EnvReport) -> Vec<ProfileReadiness> {
     let f = facts(r);
     let base: Vec<(bool, &str)> = vec![
+        (f.x64, UNSUPPORTED_ARCH),
         (f.windows11, "Windows 11"),
         (
             f.accel,
@@ -106,7 +121,7 @@ pub fn evaluate(r: &EnvReport) -> Vec<ProfileReadiness> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::*;
 
@@ -139,6 +154,7 @@ mod tests {
             tools: vec![],
             conflicts: vec![],
             readiness: vec![],
+            capabilities: crate::capabilities::Capabilities::default(),
         }
     }
 
@@ -204,6 +220,22 @@ mod tests {
             "{:#?}",
             evaluate(&rep)
         );
+    }
+
+    #[test]
+    fn arm_pc_is_never_ready() {
+        let mut r = empty_report();
+        r.host.arch = "aarch64".into();
+        for p in evaluate(&r) {
+            assert!(!p.ready, "{}", p.profile);
+            assert_eq!(p.missing[0], UNSUPPORTED_ARCH, "{}", p.profile);
+        }
+        assert!(host_arch_supported("x86_64"));
+        assert!(
+            host_arch_supported("unknown"),
+            "never block on an unknown answer"
+        );
+        assert!(!host_arch_supported("x86"));
     }
 
     #[test]

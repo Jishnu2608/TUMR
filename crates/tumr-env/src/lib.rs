@@ -17,6 +17,7 @@
 #![allow(clippy::struct_excessive_bools, clippy::implicit_hasher)]
 
 pub mod android;
+pub mod capabilities;
 pub mod conflicts;
 pub mod context;
 pub mod host;

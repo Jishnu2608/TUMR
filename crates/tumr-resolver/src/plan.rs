@@ -85,6 +85,9 @@ pub struct Plan {
     pub android_sdk: Option<String>,
 }
 
+/// HW-04: conflict id of a PC whose processor TUMR cannot run the emulator on (install refuses it).
+pub const ARM_PC: &str = "unsupported-processor";
+
 fn is_sdk_component(component: &str) -> bool {
     component.starts_with("android-")
 }
@@ -272,8 +275,26 @@ pub fn build(
         .collect();
 
     let mut admin_actions = Vec::new();
+    let mut conflicts = res.conflicts.clone();
+    let x64 = tumr_env::readiness::host_arch_supported(&env.host.arch);
+    if !x64 {
+        // HW-04: nothing to install or switch on would make it work
+        conflicts.insert(
+            0,
+            ResolveConflict {
+                id: ARM_PC.into(),
+                message: format!(
+                    "This PC has an {} processor; TUMR needs {}.",
+                    if env.host.arch == "aarch64" { "Arm (aarch64)" } else { "x86 (32-bit)" },
+                    tumr_env::readiness::UNSUPPORTED_ARCH
+                ),
+                hint: "Use a Windows 11 PC with an Intel or AMD processor. Physical Android phones, which would work on Arm PCs, are not supported yet.".into(),
+                sources: vec!["https://learn.microsoft.com/en-us/dotnet/maui/android/emulator/hardware-acceleration".into()],
+            },
+        );
+    }
     let v = &env.host.virtualization;
-    if !v.acceleration_available {
+    if x64 && !v.acceleration_available {
         let (title, reason) = if v.whpx == "not-installed" || v.whpx == "no-hypervisor" {
             ("Turn on Windows Hypervisor Platform", "the Android emulator needs hardware acceleration (WHPX); this is a Windows optional feature")
         } else {
@@ -314,7 +335,7 @@ pub fn build(
         items,
         licences,
         admin_actions,
-        conflicts: res.conflicts.clone(),
+        conflicts,
         notes,
         total_download_bytes,
         total_disk_bytes,
@@ -442,6 +463,7 @@ mod tests {
             }],
             conflicts: vec![],
             readiness: vec![],
+            capabilities: tumr_env::capabilities::Capabilities::default(),
         }
     }
 
@@ -508,6 +530,27 @@ mod tests {
             "accel available; long paths only for RN/Flutter"
         );
         assert!(p.disk_ok);
+    }
+
+    #[test]
+    fn arm_pc_gets_a_blocking_conflict_and_no_hypervisor_step() {
+        let pk = pack();
+        let res = crate::resolve::resolve(&native(), &pk);
+        let mut e = env(false);
+        e.host.arch = "aarch64".into();
+        let p = build(r"C:\p", &res, &e, &pk, MANAGED);
+        assert_eq!(p.conflicts[0].id, ARM_PC);
+        assert!(
+            p.conflicts[0].message.contains("Arm"),
+            "{}",
+            p.conflicts[0].message
+        );
+        assert!(
+            !p.admin_actions.iter().any(|a| a.id == "enable-whpx"),
+            "turning on WHPX would not help"
+        );
+        let x64 = build(r"C:\p", &res, &env(true), &pk, MANAGED);
+        assert!(!x64.conflicts.iter().any(|c| c.id == ARM_PC));
     }
 
     #[test]

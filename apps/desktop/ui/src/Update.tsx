@@ -141,6 +141,13 @@ export function UpdateToast({ compact = false }: { compact?: boolean }) {
           What's new
         </button>
       )}
+      {info?.last_attempt && state !== "updating" && (
+        // UPD-005: an update that did not install says so, instead of offering the same version again silently
+        <p className={info.last_attempt.state === "failed" ? "upd-error" : "upd-muted"}>
+          {info.last_attempt.message}
+          {info.last_attempt.state === "failed" && " Try again, or download the installer and run it."}
+        </p>
+      )}
       {state === "updating" ? (
         <p className="upd-muted">Downloading and installing… the app closes and opens again by itself.</p>
       ) : (

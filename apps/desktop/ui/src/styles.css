@@ -169,6 +169,8 @@ pre.licence { max-height: 260px; overflow: auto; white-space: pre-wrap; backgrou
 .pv-phone.land::before { right: 22%; width: 7%; }
 .pv-phone.land::after { right: 32%; width: 12%; }
 .pv-phone > .pv-overlay { border-radius: var(--screen-r, 0); }
+/* HW-03: non-blocking note while the preview draws without WebGL2 or restores after a driver reset */
+.pv-render-note { position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(15, 18, 23, 0.82); color: var(--muted); font-size: 12px; text-align: center; pointer-events: none; }
 
 /* in-display (punch-hole) front camera */
 .pv-camera { position: absolute; left: 50%; top: calc(var(--short) * 0.035 + 6px); width: max(7px, calc(var(--short) * 0.032)); aspect-ratio: 1;

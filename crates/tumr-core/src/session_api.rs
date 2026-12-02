@@ -186,8 +186,14 @@ pub fn start(state: &ApiState, id: Id, p: &StartSessionParams) -> Response {
                 .as_ref()
                 .filter(|_| p.apk.is_none() && p.package.is_none() && v["resized"] != true);
             if let Some(run) = switched {
-                let rerun =
-                    crate::run_api::run_inner(state, &run.project, Some(&p.profile), false, true);
+                let rerun = crate::run_api::run_inner(
+                    state,
+                    &run.project,
+                    Some(&p.profile),
+                    false,
+                    true,
+                    None,
+                );
                 return ok(
                     id,
                     &serde_json::json!({ "session": v["session"], "boot": v["boot"], "run": rerun.unwrap_or_else(|e| serde_json::json!({ "status": "failed", "error": e.message })) }),
@@ -210,6 +216,17 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
         }
     }
     let avd = device_api::resolve_avd(state, &p.profile, p.api.as_deref())?;
+    // HW-02: a GPU mode other than the running emulator's restarts it (the app stops with it)
+    if let Some(want) = p.gpu.as_deref() {
+        crate::gpu_mode::validate(want)?;
+        if device_api::running(state)
+            .iter()
+            .any(|r| r.avd == avd.name && r.gpu != want)
+        {
+            crate::run_api::stop_app(state);
+            device_api::stop_avd(state, &avd.name);
+        }
+    }
     let mut s = match refresh(state) {
         // the same device is already up and nothing new to launch (whatever the app's state:
         // a crashed or failed app does not mean the device has to go)
@@ -307,7 +324,7 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
     };
 
     // Booting
-    let boot = match device_api::boot_avd(state, &avd, p.cold, false, None) {
+    let boot = match device_api::boot_avd(state, &avd, p.cold, false, p.gpu.as_deref()) {
         Ok(b) => b,
         Err(e) => {
             apply(state, &mut s, Event::DeviceFailed, Some(&e.message))?;

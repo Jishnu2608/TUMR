@@ -156,6 +156,9 @@ pub struct EnvReport {
     pub tools: Vec<Tool>,
     pub conflicts: Vec<Conflict>,
     pub readiness: Vec<ProfileReadiness>,
+    /// HW-06: what this PC's hardware allows (older stored scans have none).
+    #[serde(default)]
+    pub capabilities: crate::capabilities::Capabilities,
 }
 
 impl EnvReport {

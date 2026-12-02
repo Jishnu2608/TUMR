@@ -24,7 +24,92 @@ function shader(gl: WebGL2RenderingContext, type: number, src: string): WebGLSha
   return s;
 }
 
-export class FrameRenderer {
+/** HW-03: what draws the frames: WebGL2 (normal) or a plain 2D canvas (no WebGL2 on this PC). */
+export interface Renderer {
+  readonly kind: "webgl2" | "2d";
+  contentRect(fw: number, fh: number): { x: number; y: number; w: number; h: number };
+  draw(px: Uint8Array, fw: number, fh: number): number;
+}
+
+/** Letterboxed position of a `fw × fh` frame inside a `cw × ch` canvas. */
+export function fitRect(cw: number, ch: number, fw: number, fh: number): { x: number; y: number; w: number; h: number } {
+  const s = Math.min(cw / fw, ch / fh);
+  const w = Math.round(fw * s);
+  const h = Math.round(fh * s);
+  return { x: Math.round((cw - w) / 2), y: Math.round((ch - h) / 2), w, h };
+}
+
+/** RGB888 → RGBA8888 into `out` (alpha 255); RGBA input is copied. */
+export function toRgba(px: Uint8Array, fw: number, fh: number, out: Uint8ClampedArray): void {
+  const n = fw * fh;
+  if (px.length >= n * 4) {
+    out.set(px.subarray(0, n * 4));
+    return;
+  }
+  for (let i = 0, j = 0; i < n; i++, j += 3) {
+    const o = i * 4;
+    out[o] = px[j];
+    out[o + 1] = px[j + 1];
+    out[o + 2] = px[j + 2];
+    out[o + 3] = 255;
+  }
+}
+
+/** HW-03: draws frames with a 2D canvas when WebGL2 is not available (slower, same picture). */
+export class Canvas2DRenderer implements Renderer {
+  readonly kind = "2d" as const;
+  private ctx: CanvasRenderingContext2D;
+  private frame = document.createElement("canvas");
+  private fctx: CanvasRenderingContext2D;
+  private img: ImageData | null = null;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const fctx = this.frame.getContext("2d");
+    if (!ctx || !fctx) throw new Error("This PC can draw neither WebGL2 nor a 2D canvas");
+    this.ctx = ctx;
+    this.fctx = fctx;
+  }
+
+  contentRect(fw: number, fh: number) {
+    return fitRect(this.canvas.width, this.canvas.height, fw, fh);
+  }
+
+  draw(px: Uint8Array, fw: number, fh: number): number {
+    const t0 = performance.now();
+    if (!this.img || this.img.width !== fw || this.img.height !== fh) {
+      this.frame.width = fw;
+      this.frame.height = fh;
+      this.img = this.fctx.createImageData(fw, fh);
+    }
+    toRgba(px, fw, fh, this.img.data);
+    this.fctx.putImageData(this.img, 0, 0);
+    const r = this.contentRect(fw, fh);
+    this.ctx.fillStyle = "#0f1217";
+    this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.drawImage(this.frame, r.x, r.y, r.w, r.h);
+    return performance.now() - t0;
+  }
+}
+
+/**
+ * HW-03: WebGL2 when the PC has it, else the 2D canvas. `prefer2d` (local storage
+ * `tumr.preview.renderer = "2d"`) forces the 2D path for testing.
+ */
+export function createRenderer(canvas: HTMLCanvasElement, prefer2d = false): Renderer {
+  if (!prefer2d) {
+    try {
+      return new FrameRenderer(canvas);
+    } catch {
+      /* no WebGL2: a canvas that refused WebGL can still give a 2D context */
+    }
+  }
+  return new Canvas2DRenderer(canvas);
+}
+
+export class FrameRenderer implements Renderer {
+  readonly kind = "webgl2" as const;
   private gl: WebGL2RenderingContext;
   private tex: WebGLTexture;
   private w = 0;
@@ -56,12 +141,7 @@ export class FrameRenderer {
 
   /** Where the frame is drawn inside the canvas (letterboxed), in canvas pixels. */
   contentRect(fw: number, fh: number): { x: number; y: number; w: number; h: number } {
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
-    const s = Math.min(cw / fw, ch / fh);
-    const w = Math.round(fw * s);
-    const h = Math.round(fh * s);
-    return { x: Math.round((cw - w) / 2), y: Math.round((ch - h) / 2), w, h };
+    return fitRect(this.canvas.width, this.canvas.height, fw, fh);
   }
 
   private bpp = 0;

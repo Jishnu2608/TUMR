@@ -158,12 +158,14 @@ pub async fn run(
     path: Option<PathBuf>,
     profile: Option<String>,
     cold: bool,
+    gpu: Option<String>,
     watch: bool,
     json: bool,
 ) -> ExitCode {
     let dir = path.unwrap_or_else(|| PathBuf::from("."));
-    let params =
-        serde_json::json!({ "path": abs(&dir), "profile": profile, "cold": cold, "watch": watch });
+    let params = serde_json::json!({
+        "path": abs(&dir), "profile": profile, "cold": cold, "watch": watch, "gpu": gpu,
+    });
     if !json {
         println!("Running {} ...", abs(&dir));
     }
@@ -192,6 +194,9 @@ pub async fn run(
             v["adapter"].as_str().unwrap_or("?"),
             v["seconds"]
         );
+        if let Some(line) = gpu_line(&v["gpu"]) {
+            println!("{line}");
+        }
         let c = &v["capabilities"];
         let mut kinds = vec!["full"];
         if c["hot_reload"] == true {
@@ -317,9 +322,50 @@ pub async fn check(
     }
 }
 
+/// HW-02: says which GPU mode the emulator uses when it is not the plain default.
+fn gpu_line(g: &serde_json::Value) -> Option<String> {
+    let mode = g["mode"].as_str()?;
+    let why = match g["source"].as_str() {
+        Some("requested") => "as asked; later runs keep it",
+        Some("settings") => "from [device] gpu in config.toml",
+        // the plain default, also when remembered: nothing to say
+        _ if mode == "host" => return None,
+        Some("remembered") => "kept from an earlier run",
+        Some("fallback") => "chosen because the graphics card did not draw the emulator's screen",
+        _ => "already running",
+    };
+    let change = if mode == "host" {
+        String::new()
+    } else {
+        " (software rendering, slower; `tumr run --gpu host` to use the graphics card again)".into()
+    };
+    Some(format!("Emulator GPU mode: {mode}, {why}{change}."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_line_names_software_modes_and_stays_quiet_for_the_default() {
+        let j = |m: &str, src: &str| serde_json::json!({ "mode": m, "source": src });
+        assert_eq!(gpu_line(&j("host", "default")), None);
+        assert_eq!(
+            gpu_line(&serde_json::json!({ "mode": "host", "source": null })),
+            None
+        );
+        assert_eq!(gpu_line(&j("host", "remembered")), None);
+        let l = gpu_line(&j("swiftshader_indirect", "remembered")).unwrap();
+        assert!(
+            l.contains("kept from an earlier run") && l.contains("--gpu host"),
+            "{l}"
+        );
+        let l = gpu_line(&j("host", "requested")).unwrap();
+        assert!(!l.contains("software"), "{l}");
+        assert_eq!(gpu_line(&serde_json::json!({ "mode": null })), None);
+        let l = gpu_line(&j("swiftshader_indirect", "fallback")).unwrap();
+        assert!(l.contains("did not draw"), "{l}");
+    }
 
     #[test]
     fn event_lines() {

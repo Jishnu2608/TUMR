@@ -509,6 +509,11 @@ pub struct StartSessionParams {
     /// Package to launch (already installed, or the APK's package).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
+    /// HW-02: GPU mode for this start (`host`, `swiftshader_indirect`, `angle_indirect`); a
+    /// running emulator in another mode is restarted. Default: `[device] gpu`, else the mode of
+    /// the last successful start, else `host`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -544,6 +549,11 @@ pub struct RunParams {
     /// ADP-006: reload on saved files (default on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch: Option<bool>,
+    /// HW-02: GPU mode for this start (`host`, `swiftshader_indirect`, `angle_indirect`); a
+    /// running emulator in another mode is restarted. Default: `[device] gpu`, else the mode of
+    /// the last successful start, else `host`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

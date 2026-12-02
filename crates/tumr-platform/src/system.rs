@@ -82,6 +82,144 @@ pub fn native_arch() -> &'static str {
     }
 }
 
+/// HW-06: architecture this process was built for (`x86_64`, `aarch64`, `x86`). When it differs
+/// from [`native_arch`], Windows runs the process under emulation (for example x64 TUMR on an Arm
+/// PC).
+#[must_use]
+pub const fn process_arch() -> &'static str {
+    if cfg!(target_arch = "x86_64") {
+        "x86_64"
+    } else if cfg!(target_arch = "aarch64") {
+        "aarch64"
+    } else if cfg!(target_arch = "x86") {
+        "x86"
+    } else {
+        "unknown"
+    }
+}
+
+/// HW-06: processor vendor and model as Windows records them (first processor), plus the number
+/// of logical processors. Read-only; missing values stay `None` / 0.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CpuInfo {
+    /// `GenuineIntel`, `AuthenticAMD`, `Qualcomm Technologies Inc`, …
+    pub vendor: Option<String>,
+    pub model: Option<String>,
+    pub logical_processors: u32,
+}
+
+/// Reads [`CpuInfo`] from `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0`.
+#[must_use]
+pub fn cpu_info() -> CpuInfo {
+    use crate::registry::{read_string, Hive};
+    const KEY: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+    let read = |v: &str| {
+        read_string(Hive::LocalMachine, KEY, v)
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    CpuInfo {
+        vendor: read("VendorIdentifier"),
+        model: read("ProcessorNameString"),
+        logical_processors: std::thread::available_parallelism()
+            .map_or(0, |n| u32::try_from(n.get()).unwrap_or(u32::MAX)),
+    }
+}
+
+/// HW-07: an active display adapter, as Windows' video device map lists it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DisplayAdapter {
+    pub name: String,
+    /// PCI vendor id (`8086` Intel, `10DE` NVIDIA, `1002` AMD, `5143` Qualcomm, `1414`
+    /// Microsoft), from the driver's matching device id.
+    pub vendor_id: Option<String>,
+    pub driver_version: Option<String>,
+    pub driver_provider: Option<String>,
+    /// Microsoft Basic Display Adapter: no graphics driver installed for this device.
+    pub basic: bool,
+}
+
+/// The vendor id in a device id such as `PCI\VEN_8086&DEV_64A0&…`.
+#[must_use]
+pub fn vendor_id_of(device_id: &str) -> Option<String> {
+    let up = device_id.to_ascii_uppercase();
+    let i = up.find("VEN_")?;
+    let id: String = up[i + 4..]
+        .chars()
+        .take_while(char::is_ascii_hexdigit)
+        .collect();
+    (id.len() == 4).then_some(id)
+}
+
+/// Whether an adapter entry is Windows' fallback driver.
+#[must_use]
+pub fn is_basic_display(name: &str, device_id: &str, vendor_id: Option<&str>) -> bool {
+    name.to_ascii_lowercase().contains("basic display")
+        || name.to_ascii_lowercase().contains("basic render")
+        || device_id.to_ascii_lowercase().contains("basicdisplay")
+        || vendor_id == Some("1414")
+}
+
+/// Active display adapters (`HKLM\HARDWARE\DEVICEMAP\VIDEO` → each device's driver key), one per
+/// adapter (a GPU with several outputs is listed once). Read-only; empty when nothing is found.
+#[must_use]
+pub fn display_adapters() -> Vec<DisplayAdapter> {
+    use crate::registry::{read_dword, read_string, Hive};
+    const MAP: &str = r"HARDWARE\DEVICEMAP\VIDEO";
+    let max = read_dword(Hive::LocalMachine, MAP, "MaxObjectNumber")
+        .ok()
+        .flatten()
+        .unwrap_or(0)
+        .min(32);
+    let mut out: Vec<DisplayAdapter> = Vec::new();
+    for n in 0..=max {
+        let Some(target) = read_string(Hive::LocalMachine, MAP, &format!(r"\Device\Video{n}"))
+            .ok()
+            .flatten()
+        else {
+            continue;
+        };
+        let Some(key) = machine_key(&target) else {
+            continue;
+        };
+        let read = |v: &str| {
+            read_string(Hive::LocalMachine, &key, v)
+                .ok()
+                .flatten()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        // the BasicDisplay service entry is always listed; only device keys have a description
+        let Some(name) = read("DriverDesc") else {
+            continue;
+        };
+        let device_id = read("MatchingDeviceId").unwrap_or_default();
+        let vendor_id = vendor_id_of(&device_id);
+        let a = DisplayAdapter {
+            basic: is_basic_display(&name, &device_id, vendor_id.as_deref()),
+            name,
+            vendor_id,
+            driver_version: read("DriverVersion"),
+            driver_provider: read("ProviderName"),
+        };
+        if !out.contains(&a) {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// `\Registry\Machine\System\…` → `System\…` (keys outside HKLM are skipped).
+fn machine_key(target: &str) -> Option<String> {
+    const PREFIX: &str = r"\registry\machine\";
+    let lower = target.to_ascii_lowercase();
+    lower
+        .starts_with(PREFIX)
+        .then(|| target[PREFIX.len()..].to_string())
+}
+
 /// `PF_VIRT_FIRMWARE_ENABLED`: VT-x / AMD-V enabled in firmware.
 ///
 /// Note (POC-000): Windows reports **false** while a hypervisor (Hyper-V/WHPX) is already
@@ -202,6 +340,44 @@ mod tests {
     #[test]
     fn arch_is_known() {
         assert_ne!(native_arch(), "unknown");
+        // HW-06: TUMR is built for x64 and CI / development PCs are x64
+        assert_eq!(process_arch(), native_arch());
+        let cpu = cpu_info();
+        assert!(cpu.vendor.is_some() && cpu.model.is_some(), "{cpu:?}");
+        assert!(cpu.logical_processors >= 1);
+        // CI machines may have none (no GPU); whatever is listed has a name
+        assert!(display_adapters().iter().all(|g| !g.name.is_empty()));
+    }
+
+    #[test]
+    fn display_adapter_parsing() {
+        assert_eq!(
+            vendor_id_of(r"PCI\VEN_8086&DEV_64A0&SUBSYS_00000000").as_deref(),
+            Some("8086")
+        );
+        assert_eq!(
+            vendor_id_of(r"pci\ven_10de&dev_2820").as_deref(),
+            Some("10DE")
+        );
+        assert_eq!(vendor_id_of(r"root\basicdisplay"), None);
+        assert!(is_basic_display(
+            "Microsoft Basic Display Adapter",
+            "",
+            None
+        ));
+        assert!(is_basic_display("x", r"ROOT\BasicDisplay", None));
+        assert!(is_basic_display("x", "", Some("1414")));
+        assert!(!is_basic_display(
+            "Intel(R) Arc(TM) 140V GPU (16GB)",
+            r"PCI\VEN_8086&DEV_64A0",
+            Some("8086")
+        ));
+        assert_eq!(
+            machine_key(r"\Registry\Machine\System\CurrentControlSet\Control\Video\{X}\0000")
+                .as_deref(),
+            Some(r"System\CurrentControlSet\Control\Video\{X}\0000")
+        );
+        assert_eq!(machine_key(r"\REGISTRY\USER\x"), None);
     }
 
     #[test]

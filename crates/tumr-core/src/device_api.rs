@@ -112,7 +112,19 @@ pub fn list(state: &ApiState, id: Id) -> Response {
 }
 
 const TAG: &str = "google_apis";
-const ABI: &str = "x86_64";
+/// HW-06: the system image ABI for this PC, from the capability profile (`x86_64` on Intel /
+/// AMD PCs); refused on PCs where the Android Emulator cannot run.
+pub(crate) fn abi() -> Result<&'static str, RpcError> {
+    tumr_env::capabilities::emulator_abi(tumr_platform::system::native_arch()).ok_or_else(|| {
+        RpcError::new(
+            codes::UNAVAILABLE,
+            format!(
+                "this PC cannot run the Android Emulator: it {}",
+                tumr_env::readiness::UNSUPPORTED_ARCH.replacen("an ", "needs an ", 1)
+            ),
+        )
+    })
+}
 
 /// API level to use: the requested one, else the newest installed `google_apis` image.
 pub(crate) fn api_level(
@@ -120,13 +132,14 @@ pub(crate) fn api_level(
     wanted: Option<&str>,
 ) -> Result<(std::path::PathBuf, String), RpcError> {
     let sdk = state.toolchains.join("android-sdk");
-    let installed = tumr_device::avd::installed_apis(&sdk, TAG, ABI);
+    let abi = abi()?;
+    let installed = tumr_device::avd::installed_apis(&sdk, TAG, abi);
     match wanted {
         Some(a) if installed.iter().any(|i| i == a) => Ok((sdk, a.to_string())),
         Some(a) => Err(RpcError::new(
             codes::UNAVAILABLE,
             format!(
-                "no {TAG} {ABI} system image for API {a} is installed (installed: {installed:?})"
+                "no {TAG} {abi} system image for API {a} is installed (installed: {installed:?})"
             ),
         )),
         None => installed.first().cloned().map(|a| (sdk, a)).ok_or_else(|| {
@@ -203,7 +216,11 @@ pub fn prepare(state: &ApiState, id: Id, p: &CreateDeviceParams) -> Response {
         Ok(v) => v,
         Err(e) => return Response::err(Some(id), e),
     };
-    let info = match tumr_device::avd::ensure(&avd_home(state), &sdk, prof, &api, TAG, ABI) {
+    let abi = match abi() {
+        Ok(a) => a,
+        Err(e) => return Response::err(Some(id), e),
+    };
+    let info = match tumr_device::avd::ensure(&avd_home(state), &sdk, prof, &api, TAG, abi) {
         Ok(i) => i,
         Err(e) => return Response::err(Some(id), RpcError::new(codes::INTERNAL_ERROR, e)),
     };
@@ -274,7 +291,11 @@ pub fn create(state: &ApiState, id: Id, p: &CreateDeviceParams) -> Response {
         Ok(v) => v,
         Err(e) => return Response::err(Some(id), e),
     };
-    match tumr_device::avd::ensure(&avd_home(state), &sdk, prof, &api, TAG, ABI) {
+    let abi = match abi() {
+        Ok(a) => a,
+        Err(e) => return Response::err(Some(id), e),
+    };
+    match tumr_device::avd::ensure(&avd_home(state), &sdk, prof, &api, TAG, abi) {
         Ok(info) => {
             tracing::info!(avd = %info.name, profile = prof.id, api = %api, "AVD ready");
             ok(id, &info)
@@ -304,7 +325,7 @@ pub(crate) fn resolve_avd(
         ));
     };
     let (sdk, api) = api_level(state, api)?;
-    tumr_device::avd::ensure(&avd_home(state), &sdk, prof, &api, TAG, ABI)
+    tumr_device::avd::ensure(&avd_home(state), &sdk, prof, &api, TAG, abi()?)
         .map_err(|e| RpcError::new(codes::INTERNAL_ERROR, e))
 }
 
@@ -363,19 +384,17 @@ pub(crate) fn boot_avd(
     window: bool,
     gpu: Option<&str>,
 ) -> Result<tumr_device::emulator::BootReport, RpcError> {
-    let gpu = gpu.unwrap_or("host").to_string();
-    if !tumr_device::emulator::GPU_MODES.contains(&gpu.as_str()) {
-        return Err(RpcError::new(
-            codes::INVALID_PARAMS,
-            format!(
-                "unknown GPU mode '{gpu}'; choose one of {}",
-                tumr_device::emulator::GPU_MODES.join(", ")
-            ),
-        ));
-    }
+    // HW-02: asked for > settings > last successful mode > host
+    let mut choice = crate::gpu_mode::choose(state, gpu)?;
     if let Some(r) = running(state).into_iter().find(|r| r.avd == avd.name) {
-        return Ok(r);
+        if gpu.is_none() || r.gpu == choice.mode {
+            return Ok(r);
+        }
+        // another mode was asked for: the emulator restarts in it
+        tracing::info!(avd = %avd.name, from = %r.gpu, to = %choice.mode, "restarting the emulator in another GPU mode");
+        stop_avd(state, &avd.name);
     }
+    let gpu = choice.mode.clone();
     if !state
         .booting
         .lock()
@@ -423,11 +442,15 @@ pub(crate) fn boot_avd(
     opts.force_cold = cold;
     opts.window = window;
     opts.gpu = gpu;
+    // HW-07: a graphics driver update invalidates a `host` snapshot
+    opts.gpu_driver =
+        tumr_env::capabilities::driver_fingerprint(&tumr_env::capabilities::system_gpus());
     tracing::info!(avd = %avd.name, cold, "booting emulator");
     // DEV-003b: the console token lands in the user profile whatever the environment says
     let token = tumr_device::console::auth_token_file();
     let token_before = token.as_ref().is_some_and(|t| t.is_file());
-    match tumr_device::emulator::boot(&opts) {
+    let booted = boot_with_fallback(state, &avd.name, &mut opts, &mut choice);
+    match booted {
         Ok(inst) => {
             if let Some(t) = &token {
                 if tumr_device::console::note_token_created(&state.data_root, t, token_before) {
@@ -435,8 +458,14 @@ pub(crate) fn boot_avd(
                 }
             }
             let r = inst.report.clone();
+            record_boot(state, &r);
+            crate::gpu_mode::remember(state, &r.gpu);
+            *state
+                .gpu_choice
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((r.avd.clone(), choice));
             tracing::info!(
-                avd = %r.avd, serial = %r.serial, mode = ?r.mode, seconds = r.seconds,
+                avd = %r.avd, serial = %r.serial, mode = ?r.mode, gpu = %r.gpu, seconds = r.seconds,
                 boot_completed = r.boot_completed_seconds, attempts = r.attempts,
                 snapshot_saved = r.snapshot_saved, cold_reason = ?r.cold_reason,
                 lit = r.health.lit, "emulator ready"
@@ -449,10 +478,62 @@ pub(crate) fn boot_avd(
             Ok(r)
         }
         Err(e) => {
+            crate::render_log::record(state, "boot", Some(&opts.gpu), false, &e);
             tracing::error!(avd = %avd.name, error = %e, "emulator boot failed");
             Err(RpcError::new(codes::INTERNAL_ERROR, e))
         }
     }
+}
+
+/// HW-09: a successful boot in the render-check history.
+fn record_boot(state: &ApiState, r: &tumr_device::emulator::BootReport) {
+    crate::render_log::record(
+        state,
+        "boot",
+        Some(&r.gpu),
+        true,
+        &format!(
+            "{:?} boot in {:.1} s, screen lit {:.0} %{}",
+            r.mode,
+            r.seconds,
+            r.health.lit * 100.0,
+            r.cold_reason
+                .as_deref()
+                .map(|c| format!(" ({c})"))
+                .unwrap_or_default()
+        ),
+    );
+}
+
+/// HW-01: boots; when the graphics card did not draw even after a cold boot and the mode was
+/// TUMR's own choice, boots again with software graphics and says so in Problems.
+fn boot_with_fallback(
+    state: &ApiState,
+    avd: &str,
+    opts: &mut tumr_device::emulator::BootOptions,
+    choice: &mut crate::gpu_mode::Choice,
+) -> Result<tumr_device::emulator::Instance, String> {
+    let booted = tumr_device::emulator::boot(opts);
+    let Err(e) = &booted else { return booted };
+    let Some(sw) = crate::gpu_mode::fallback(choice) else {
+        return booted;
+    };
+    if !e.starts_with(tumr_device::emulator::RENDER_FAILED) {
+        return booted;
+    }
+    tracing::warn!(avd = %avd, from = %choice.mode, error = %e, "the graphics card did not draw; booting with software graphics");
+    crate::render_log::record(state, "boot", Some(&choice.mode), false, e);
+    opts.gpu = sw.to_string();
+    opts.force_cold = true;
+    *choice = crate::gpu_mode::Choice {
+        mode: sw.to_string(),
+        source: crate::gpu_mode::Source::Fallback,
+    };
+    let again = tumr_device::emulator::boot(opts);
+    if again.is_ok() {
+        crate::gpu_mode::note_fallback(state);
+    }
+    again
 }
 
 /// Stops the emulator of an AVD the product started; returns whether it was running.

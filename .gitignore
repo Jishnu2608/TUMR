@@ -20,6 +20,8 @@
 /Competitor.md
 /webapp/frontend/.hallmark/
 /redesign-baseline/
+# Hardware compatibility audit (owner 2026-12-02: kept local, like the other planning documents)
+/docs/audits/
 
 # Rust build output
 /target/

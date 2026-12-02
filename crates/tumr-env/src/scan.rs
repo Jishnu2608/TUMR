@@ -45,8 +45,11 @@ pub fn scan(ctx: &ScanContext) -> EnvReport {
         tools,
         conflicts,
         readiness: Vec::new(),
+        capabilities: crate::capabilities::Capabilities::default(),
     };
     report.readiness = crate::readiness::evaluate(&report);
+    report.capabilities =
+        crate::capabilities::evaluate(&report.host, &crate::capabilities::Probed::system());
     report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     report
 }

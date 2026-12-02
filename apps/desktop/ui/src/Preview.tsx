@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, RefreshCw, RotateCwSquare, ScrollText, Square, TriangleAlert } from "lucide-react";
 import { call, inApp, inTauri, setWindowTitle, widenWindow } from "./api";
-import { FrameRenderer, percentiles } from "./gl";
+import { createRenderer, FrameRenderer, percentiles, type Renderer } from "./gl";
 import { Approvals, DiagnosticsPanel, RunBanner, useProblems } from "./Problems";
 import { UpdateToast } from "./Update";
 
@@ -44,7 +44,9 @@ const SPECIAL_KEYS = new Set([
 export function Preview() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const rendererRef = useRef<FrameRenderer | null>(null);
+  const rendererRef = useRef<Renderer | null>(null);
+  // HW-03: shown while the preview draws without WebGL2, or while the graphics context restarts
+  const [renderNote, setRenderNote] = useState("");
   const helloRef = useRef<Hello | null>(null);
   const frameSize = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const draws = useRef<number[]>([]);
@@ -242,12 +244,47 @@ export function Preview() {
 
   useEffect(() => {
     const c = canvasRef.current!;
+    let prefer2d = false;
     try {
-      rendererRef.current = new FrameRenderer(c);
+      prefer2d = localStorage.getItem("tumr.preview.renderer") === "2d";
+    } catch {
+      /* storage blocked: default renderer */
+    }
+    try {
+      rendererRef.current = createRenderer(c, prefer2d);
     } catch (e) {
       setStatus(String(e));
       return;
     }
+    // shown for a while only: it sits over the bottom of the phone screen
+    let noteTimer: number | undefined;
+    if (rendererRef.current.kind === "2d") {
+      setRenderNote("Simple drawing (no WebGL2 on this PC): the preview works, a little slower.");
+      noteTimer = window.setTimeout(() => setRenderNote((n) => (n.startsWith("Simple drawing") ? "" : n)), 8000);
+    }
+    // HW-03: a graphics driver reset (update, sleep, unplugged GPU) loses the WebGL context;
+    // keep the canvas, wait for the browser to restore it, then draw the last frame again
+    const redraw = () => {
+      const r = rendererRef.current;
+      const f = lastFrame.current;
+      if (r && f) r.draw(f.data, f.w, f.h);
+    };
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      rendererRef.current = null;
+      setRenderNote("The graphics driver restarted; restoring the preview…");
+    };
+    const onRestored = () => {
+      try {
+        rendererRef.current = new FrameRenderer(c);
+        setRenderNote("");
+        redraw();
+      } catch (err) {
+        setRenderNote(`The preview could not restore its drawing: ${err}. Close and reopen the window.`);
+      }
+    };
+    c.addEventListener("webglcontextlost", onLost);
+    c.addEventListener("webglcontextrestored", onRestored);
     requestAnimationFrame(drawLoop);
     const ro = new ResizeObserver(() => sendResize());
     ro.observe(c);
@@ -268,6 +305,9 @@ export function Preview() {
     }, 3000);
     return () => {
       clearInterval(timer);
+      window.clearTimeout(noteTimer);
+      c.removeEventListener("webglcontextlost", onLost);
+      c.removeEventListener("webglcontextrestored", onRestored);
       ro.disconnect();
       so.disconnect();
       wsRef.current?.close();
@@ -699,6 +739,11 @@ export function Preview() {
           )}
           {sideKey && !bent && keyButton}
           {(status || switchStage) && <div className="pv-overlay">{switchStage || status}</div>}
+          {renderNote && !status && !switchStage && (
+            <div className="pv-render-note" role="status">
+              {renderNote}
+            </div>
+          )}
         </div>
       </div>
       {panel && (

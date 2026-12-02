@@ -58,6 +58,12 @@ pub struct ApiState {
     pub adb: Mutex<Option<tumr_device::tracker::Tracker>>,
     /// Emulators the product started (DEV-003), by AVD name.
     pub emulators: Mutex<std::collections::HashMap<String, tumr_device::emulator::Instance>>,
+    /// HW-02: the GPU mode of the last emulator start and where it came from (AVD name, choice).
+    pub gpu_choice: Mutex<Option<(String, crate::gpu_mode::Choice)>>,
+    /// HW-01: automatic recoveries in a row of an emulator that stopped drawing the app.
+    pub render_recoveries: Mutex<u32>,
+    /// HW-09: serialises writes of `render-checks.json`.
+    pub render_log_lock: Mutex<()>,
     /// AVDs being booted right now (a second `device.boot` for one of them is refused as busy).
     pub booting: Mutex<std::collections::HashSet<String>>,
     /// DEV-004: every long-lived tool the Core starts.
@@ -132,6 +138,9 @@ impl ApiState {
             adb_port: tumr_device::server::DEFAULT_PORT,
             adb: Mutex::new(None),
             emulators: Mutex::new(std::collections::HashMap::new()),
+            gpu_choice: Mutex::new(None),
+            render_recoveries: Mutex::new(0),
+            render_log_lock: Mutex::new(()),
             booting: Mutex::new(std::collections::HashSet::new()),
             supervisor: tumr_supervisor::Supervisor::new(),
             ports: tumr_supervisor::PortAllocator::new(),
@@ -589,7 +598,12 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
 
 fn env_scan(state: &ApiState, id: Id) -> Response {
     match scan_and_store(state) {
-        Ok(report) => ok(id, &report),
+        Ok(mut report) => {
+            // HW-06: the emulator's graphics mode belongs to the profile; the Core knows it
+            report.capabilities.emulator_graphics = crate::gpu_mode::graphics(state);
+            report.capabilities.render_checks = crate::render_log::read(&state.data_root);
+            ok(id, &report)
+        }
         Err(e) => internal(id, &e),
     }
 }

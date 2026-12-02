@@ -82,6 +82,8 @@ export async function pickFolder(start?: string, purpose?: "parent" | "empty"): 
 export interface UpdateInfo {
   current: string;
   configured?: boolean;
+  /** UPD-005: the last update attempt, when it has not (yet) reached its version. */
+  last_attempt?: { version: string; state: "installing" | "failed"; message: string; exit_code?: number | null } | null;
   available?: {
     version: string;
     date?: string;
@@ -93,9 +95,17 @@ export interface UpdateInfo {
 
 export async function checkUpdate(): Promise<UpdateInfo> {
   if (!inTauri) {
-    // `?update=1` shows the banner in a plain browser
-    const demo = new URLSearchParams(window.location.search).get("update") === "1";
-    return { current: "0.1.0", available: demo ? { version: "0.1.1", notes_url: "https://github.com/Jishnu2608/TUMR/releases" } : null };
+    // `?update=1` shows the banner in a plain browser; `?updatefailed=1` adds a failed attempt
+    const q = new URLSearchParams(window.location.search);
+    const demo = q.get("update") === "1" || q.get("updatefailed") === "1";
+    const failed = q.get("updatefailed") === "1";
+    return {
+      current: "0.1.0",
+      available: demo ? { version: "0.1.1", notes_url: "https://github.com/Jishnu2608/TUMR/releases" } : null,
+      last_attempt: failed
+        ? { version: "0.1.1", state: "failed", message: "The update to 0.1.1 did not install: the installer did not run or did not finish.", exit_code: null }
+        : null,
+    };
   }
   return invoke<UpdateInfo>("update_check");
 }

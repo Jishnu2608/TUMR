@@ -187,6 +187,11 @@ enum Command {
         /// Boot the device cold.
         #[arg(long)]
         cold: bool,
+        /// Emulator GPU mode: `host` (graphics card), or the software modes `swiftshader_indirect`
+        /// / `angle_indirect` when the app shows a black screen. Kept for later runs; a running
+        /// emulator in another mode restarts.
+        #[arg(long)]
+        gpu: Option<String>,
         /// Stop the running app and its tools instead.
         #[arg(long)]
         stop: bool,
@@ -834,6 +839,7 @@ fn run() -> ExitCode {
                 path,
                 profile,
                 cold,
+                gpu,
                 json,
                 no_watch,
                 no_preview,
@@ -845,7 +851,7 @@ fn run() -> ExitCode {
                         eprintln!("tumr: preview window: {e}");
                     }
                 }
-                run_cmd::run(&target, path, profile, cold, !no_watch, json).await
+                run_cmd::run(&target, path, profile, cold, gpu, !no_watch, json).await
             }
             Command::Preview { action, dock } => match action {
                 None => preview_cmd::open(&target, &dock).await,
