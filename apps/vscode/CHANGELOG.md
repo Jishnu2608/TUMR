@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+
+- The Mobile Preview keeps working on PCs without WebGL2 (basic display driver, remote desktop, blocked graphics drivers): it draws with a plain 2D canvas instead of showing an error, and it restores itself after a graphics driver reset instead of freezing.
+- With Toolchain Universal Mobile Runtime 0.1.37, the emulator in the preview recovers on its own when it stops drawing the app (restart, then software graphics if needed).
+
 ## 0.1.7
 
 - Problems from the runtime now show what to do when the cause and the fix are known. For example, a React Native native build that hits Windows' 260-character path limit says to move the project to a shorter folder, delete `android\app\.cxx` and run again (that hint needs Toolchain Universal Mobile Runtime 0.1.36).

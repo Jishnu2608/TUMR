@@ -22,6 +22,9 @@
 /redesign-baseline/
 # Hardware compatibility audit (owner 2026-12-02: kept local, like the other planning documents)
 /docs/audits/
+# USB debugging planning and audit documents (owner 2026-12-02: kept local)
+/USB_Debugging_Plan.md
+/docs/usb/
 
 # Rust build output
 /target/

@@ -7,43 +7,26 @@ release it drafts, so add that section before you run it. Changes not released y
 
 ## Unreleased
 
-- **Software graphics is now called `swiftshader`.** The current Android Emulator no longer
-  lists `swiftshader_indirect` and `angle_indirect`, and treats both as SwiftShader software
-  graphics (`angle_indirect` no longer uses Direct3D). `tumr run --gpu swiftshader` is the name
-  to use; the old names still work and mean the same.
-- **Render checks show the emulator's real renderer.** `tumr doctor` now shows which renderer the
-  emulator actually picked, and marks a start where the graphics card was asked for but the
-  emulator chose software.
-- **Clearer answer when Hyper-V blocks the emulator.** If only the Android Emulator hypervisor
-  driver (AEHD) is installed while Hyper-V, WSL 2, Windows Sandbox or Memory integrity keep
-  Windows' own hypervisor running, `tumr doctor`, `tumr plan` and the setup wizard now say so and
-  point to `tumr admin enable-whpx`, which works alongside them.
-- **Requirements say what was tested.** The requirements page lists the processor and graphics
-  needs, what TUMR was tested on, and what it does on its own about graphics; troubleshooting
-  has a new entry for a slow preview or software graphics.
-- **TUMR knows your graphics card.** `tumr doctor` lists the active graphics adapters with their
-  driver versions. On a PC without a graphics driver (Microsoft Basic Display Adapter) the
-  emulator starts with software graphics right away. After a graphics driver update, the
-  emulator's saved quick-start state is not reused (a fresh start instead), which avoids black
-  screens.
-- **The emulator fits smaller PCs.** It gets half of the PC's processor threads (at least 2, at
-  most 4) instead of always 4; PCs with 8 or more threads are unchanged.
-- **Recent render checks in `tumr doctor`.** Emulator starts, app drawing checks, automatic
-  restarts and switches to software graphics are kept (last 20) and shown, which helps when
-  reporting a problem.
-- **`tumr doctor` shows what your PC's hardware allows.** A new "Hardware" section lists the
-  processor, whether TUMR runs under Windows' emulation, the emulator's graphics mode and why,
-  and for each capability (building, the emulator, graphics, software fallback, preview,
-  physical phones) whether it works here and the reason. `tumr doctor --json` has the same under
-  `environment.capabilities`.
-- **The preview works without WebGL2.** On PCs whose graphics driver offers no WebGL2 (basic
-  display driver, remote desktop, blocked drivers) the preview window now draws with a plain 2D
-  canvas instead of showing an error. After a graphics driver reset (update, sleep, unplugged
-  graphics card) it restores itself instead of freezing.
-- **Arm PCs get a clear answer.** On a PC with an Arm processor (such as Snapdragon), `tumr
-  doctor`, `tumr plan` and the setup wizard say that the Android Emulator does not run there, and
-  `tumr install` downloads nothing, instead of offering x64 tools and a Windows setting that
-  would not help.
+## 0.1.37
+
+**If you are on 0.1.36 or older, update once with `tumr update` in PowerShell, or with the
+installer from the release page.** The **Update now** button in those versions does not install
+anything (fixed below); from 0.1.37 on it works.
+
+### Updates
+
+- **Update now installs again.** Up to 0.1.36, **Update now** downloaded and checked the
+  new version, closed the app, and then nothing was installed: the hidden helper that runs the
+  installer was started in a way Windows PowerShell does not run at all. It now runs the installer,
+  waits for it and opens the app again. Updating with `tumr update` in a terminal, or with the
+  downloaded installer, was not affected.
+- **A failed update says so.** Every update attempt is recorded. If an update did not install
+  (the installer did not run, ended with an error, or left the old files), the update toast and
+  `tumr update` say what happened instead of offering the same version again. Details are in
+  `%USERPROFILE%\.tumr\logs\update.log`.
+
+### Graphics and the emulator
+
 - **A black app screen fixes itself.** When the emulator stops drawing the app (the app runs,
   but the screen stays black), TUMR restarts the emulator and the app. If the screen is black
   again right away, it switches to software graphics (slower) and says so in Problems. Also
@@ -55,17 +38,42 @@ release it drafts, so add that section before you run it. Changes not released y
   (slower). The mode is remembered for later runs, and `tumr run --gpu host` switches back to the
   graphics card. A running emulator in another mode restarts. `gpu` under `[device]` in
   `config.toml` sets it permanently. `tumr run` says when the emulator does not use the graphics card.
-- **Update now installs again.** Up to 0.1.36, **Update now** downloaded and checked the
-  new version, closed the app, and then nothing was installed: the hidden helper that runs the
-  installer was started in a way Windows PowerShell does not run at all. It now runs the installer,
-  waits for it and opens the app again. Updating with `tumr update` in a terminal, or with the
-  downloaded installer, was not affected.
-- **A failed update says so.** Every update attempt is recorded. If an update did not install
-  (the installer did not run, ended with an error, or left the old files), the update toast and
-  `tumr update` say what happened instead of offering the same version again. Details are in
-  `%USERPROFILE%\.tumr\logs\update.log`.
-- If you are on 0.1.36 or older: update once with `tumr update` in PowerShell, or with the
-  installer from the release page; **Update now** works from the next version on.
+- **Software graphics is now called `swiftshader`.** The current Android Emulator no longer
+  lists `swiftshader_indirect` and `angle_indirect`, and treats both as SwiftShader software
+  graphics (`angle_indirect` no longer uses Direct3D). The old names still work and mean the same.
+- **TUMR knows your graphics card.** `tumr doctor` lists the active graphics adapters with their
+  driver versions. On a PC without a graphics driver (Microsoft Basic Display Adapter) the
+  emulator starts with software graphics right away. After a graphics driver update, the
+  emulator's saved quick-start state is not reused (a fresh start instead), which avoids black
+  screens.
+- **The preview works without WebGL2.** On PCs whose graphics driver offers no WebGL2 (basic
+  display driver, remote desktop, blocked drivers) the preview window now draws with a plain 2D
+  canvas instead of showing an error. After a graphics driver reset (update, sleep, unplugged
+  graphics card) it restores itself instead of freezing.
+- **The emulator fits smaller PCs.** It gets half of the PC's processor threads (at least 2, at
+  most 4) instead of always 4; PCs with 8 or more threads are unchanged.
+
+### Your PC, explained
+
+- **`tumr doctor` shows what your PC's hardware allows.** A new "Hardware" section lists the
+  processor, the graphics adapters and drivers, whether TUMR runs under Windows' emulation, the
+  emulator's graphics mode and why, and for each capability (building, the emulator, graphics,
+  software fallback, preview, physical phones) whether it works here and the reason. It also
+  shows the last emulator start and drawing checks with the renderer the emulator really used,
+  which helps when reporting a problem. `tumr doctor --json` has the same under
+  `environment.capabilities`.
+- **Clearer answer when Hyper-V blocks the emulator.** If only the Android Emulator hypervisor
+  driver (AEHD) is installed while Hyper-V, WSL 2, Windows Sandbox or Memory integrity keep
+  Windows' own hypervisor running, `tumr doctor`, `tumr plan` and the setup wizard now say so and
+  point to `tumr admin enable-whpx`, which works alongside them.
+- **Arm PCs get a clear answer.** On a PC with an Arm processor (such as Snapdragon), `tumr
+  doctor`, `tumr plan` and the setup wizard say that the Android Emulator does not run there, and
+  `tumr install` downloads nothing, instead of offering x64 tools and a Windows setting that
+  would not help.
+- **Requirements say what was tested.** The requirements page lists the processor and graphics
+  needs, what TUMR was tested on (Intel Core Ultra with Intel Arc graphics), and what it does on
+  its own about graphics; troubleshooting has new entries for a black app screen and for a slow
+  preview or software graphics.
 
 ## 0.1.36
 
