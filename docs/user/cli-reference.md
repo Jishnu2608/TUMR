@@ -229,11 +229,16 @@ Usage: tumr device <COMMAND>
 
 Commands:
   list         List devices and emulators (starts the product's private adb server if needed)
+  authorize    Wait until a phone's "Allow USB debugging?" prompt is accepted, with what to do
+  select       Make one device the active one (app, screenshot and input commands go to it)
+  watch        Show device changes as they happen (plug, unplug, authorisation, offline) until Ctrl+C
+  doctor       Find out why a phone does not work over USB (read-only)
+  info         Show details of one device (model, Android version, screen, battery, storage)
   profiles     Show the device size classes (compact, standard, large, fold, flip, tablet)
   create       Create the emulator (AVD) for a size class from the product's own hardware definition
   boot         Boot the emulator for a size class headless (creates it if needed). Warm boots from the product's snapshot when the GPU mode still matches; checks that the screen renders
   stop         Stop an emulator the product started
-  use          Start a session on a size class: boot it (switching from another device), optionally install and launch an app
+  use          Start a session on a size class: boot it (switching from another device), optionally install and launch an app. A phone's ID (`d-…` from `tumr device list`) starts the session on that phone instead
   rotate       Rotate the emulator 90° (left or right)
   posture      Fold or unfold a foldable emulator while it runs: a posture (closed, half-opened, opened) or `--angle` in degrees (0 closed, 90 half open, 180 open flat). Closed, the app moves to the cover screen. Without either it shows the hinge as it is
   fingerprint  Touch the emulator's fingerprint sensor: unlocks the lock screen and answers an app's biometric prompt once a finger is enrolled (Settings, with a screen lock set). `down` / `up` hold the finger, e.g. while Settings enrols it
@@ -250,6 +255,76 @@ Options:
 List devices and emulators (starts the product's private adb server if needed)
 
 Usage: tumr device list [OPTIONS]
+
+Options:
+      --json  Print machine-readable JSON
+  -h, --help  Print help
+```
+
+### tumr device authorize
+
+```text
+Wait until a phone's "Allow USB debugging?" prompt is accepted, with what to do
+
+Usage: tumr device authorize [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Device ID from `tumr device list` (`d-…`)
+
+Options:
+      --timeout <TIMEOUT>  Seconds to wait (at most 300; 0 only reports the state) [default: 60]
+      --json               Print machine-readable JSON
+  -h, --help               Print help
+```
+
+### tumr device select
+
+```text
+Make one device the active one (app, screenshot and input commands go to it)
+
+Usage: tumr device select [OPTIONS] [ID]
+
+Arguments:
+  [ID]  Device ID from `tumr device list` (`d-…`, or an emulator name)
+
+Options:
+      --clear  Clear the selection
+  -h, --help   Print help
+```
+
+### tumr device watch
+
+```text
+Show device changes as they happen (plug, unplug, authorisation, offline) until Ctrl+C
+
+Usage: tumr device watch [OPTIONS]
+
+Options:
+      --seconds <SECONDS>  Stop after this many seconds (default: run until Ctrl+C)
+  -h, --help               Print help
+```
+
+### tumr device doctor
+
+```text
+Find out why a phone does not work over USB (read-only)
+
+Usage: tumr device doctor [OPTIONS]
+
+Options:
+      --json  Print machine-readable JSON
+  -h, --help  Print help
+```
+
+### tumr device info
+
+```text
+Show details of one device (model, Android version, screen, battery, storage)
+
+Usage: tumr device info [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Device ID from `tumr device list` (`d-…`)
 
 Options:
       --json  Print machine-readable JSON
@@ -320,12 +395,12 @@ Options:
 ### tumr device use
 
 ```text
-Start a session on a size class: boot it (switching from another device), optionally install and launch an app
+Start a session on a size class: boot it (switching from another device), optionally install and launch an app. A phone's ID (`d-…` from `tumr device list`) starts the session on that phone instead
 
 Usage: tumr device use [OPTIONS] <PROFILE>
 
 Arguments:
-  <PROFILE>  
+  <PROFILE>  Size class, or a phone's ID (`d-…`)
 
 Options:
       --api <API>          
@@ -406,6 +481,7 @@ Arguments:
 
 Options:
       --profile <PROFILE>  Device size class (default: standard)
+      --device <DEVICE>    Run on a phone instead of an emulator: its ID from `tumr device list` (`d-…`)
       --cold               Boot the device cold
       --gpu <GPU>          Emulator GPU mode: `host` (graphics card), or `swiftshader` (software graphics) when the app shows a black screen. Kept for later runs; a running emulator in another mode restarts
       --stop               Stop the running app and its tools instead

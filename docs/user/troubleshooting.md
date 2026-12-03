@@ -178,6 +178,87 @@ Start with `tumr problems` (or ☰ in the preview window). Every problem has a *
 | Fix | TUMR first fixes this itself: it restarts the emulator and the app, and if the screen is black again right away it switches to software graphics and says so in Problems. If you still see it, stop the emulator and run again (`tumr device stop <profile>`, then `tumr run`). If it keeps happening, use software graphics: `tumr run --gpu swiftshader`. It is slower, and later runs keep it until you run `tumr run --gpu host`. To set it permanently, put `gpu = "swiftshader"` under `[device]` in `%USERPROFILE%\.tumr\config.toml`. |
 
 
+## Phone over USB
+
+Start with `tumr device doctor`: it reads what Windows sees on USB and what the adb servers list, and names the case below with its fix. It only reads; TUMR never changes phone settings, drivers or another program's adb.
+
+### Windows sees no phone
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | `tumr device doctor` says "Windows sees no Android phone on USB"; `tumr device list` shows no phone; the phone may still charge. |
+| Likely cause | A charge-only cable, a hub or monitor port that passes no data, or a locked phone that offers USB only when unlocked. |
+| How to check | File Explorer shows no phone, and Device Manager shows nothing new when you plug it in. |
+| Fix | Use a data cable (the one that came with the phone works), plug into a port on the PC itself, and unlock the phone. |
+
+### USB debugging is off
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | `tumr device doctor` shows the phone with "no ADB interface" and says it "offers no USB debugging". |
+| Likely cause | USB debugging is off, or the phone's USB mode is "Charging only" and the phone offers debugging only in File transfer mode. |
+| How to check | On the phone: Settings → Developer options → USB debugging. |
+| Fix | Turn on Developer options (Settings → About phone → tap Build number seven times), then USB debugging. Set the USB mode to File transfer from the "USB charging this device" notification. |
+
+### "Allow USB debugging?" not accepted
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | `tumr device list` shows the phone as `unauthorized`. |
+| Likely cause | The prompt on the phone was not accepted, was dismissed, or the authorisations were revoked. |
+| How to check | `tumr device authorize <id>` shows the steps and the start of your key's fingerprint, which the prompt on the phone also shows. |
+| Fix | Unlock the phone, tick "Always allow from this computer" and tap Allow; `tumr device authorize <id>` waits until it is done. No prompt? Set the USB mode to File transfer or replug; then turn USB debugging off and on. |
+
+### Windows driver missing
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | `tumr device doctor` says "Windows has no working driver for the phone's ADB interface" with a Device Manager problem number. |
+| Likely cause | No USB driver for the phone's ADB interface; Device Manager shows it with a warning sign. |
+| How to check | Device Manager → the phone or "ADB Interface" has a yellow warning sign. |
+| Fix | Install the phone maker's USB driver, or Google's USB driver (Android SDK package `extras;google;usb_driver`), then replug the phone. |
+
+### Another adb has the phone
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | `tumr device list` says "Another ADB server (port …) lists 1 device(s); TUMR leaves them alone", or `tumr device doctor` says the phone belongs to another adb server. |
+| Likely cause | Android Studio or your own `adb` started first; on Windows only one adb server can use a phone at a time. |
+| How to check | `tumr device list` names the other server's port. |
+| Fix | TUMR never stops another program's adb. To use the phone in TUMR, close Android Studio or run `adb kill-server`, then unplug and replug the phone. |
+
+### TUMR holds the phone and other tools do not see it
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | `tumr device list` says "TUMR's adb server holds 1 USB phone(s) … unplug and replug the phone"; Android Studio lists no phone. |
+| Likely cause | TUMR's adb started first and took the phone; adb on Windows cannot hand a phone over. |
+| How to check | `tumr device list` shows the phone. |
+| Fix | TUMR's adb stops 5 minutes after TUMR last needs it, or when TUMR closes. Then unplug and replug the phone; the other tool gets it. |
+
+### The phone keeps dropping out
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | The phone appears and disappears, shows `offline`, or `tumr device doctor` says it "dropped out several times in the last 10 minutes". |
+| Likely cause | A worn cable, a loose port, a hub or front-panel port, or a phone that switches USB mode. |
+| How to check | Wiggle the cable while `tumr device list` runs; the phone flips between states. |
+| Fix | Use another cable and a port on the PC itself, then replug the phone. |
+
 ## Agent connection
 
 Start with `tumr agent doctor`: it checks every connected agent's config entry, the `tumr.exe` it starts, its token and a real MCP handshake, and names the fix for each problem.

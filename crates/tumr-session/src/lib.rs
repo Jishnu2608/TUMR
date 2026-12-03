@@ -15,6 +15,12 @@
 //! Recovery: emulators live in the Core's Job Objects, so they end with the Core. On start the
 //! Core moves every session that was still active to `DeviceError` ([`Event::CoreRestarted`]);
 //! the next `session.start` for the same profile recovers it (`recover` → Booting).
+//!
+//! USB-106 (USB-D9): a session's [`Target`] is an AVD or a phone. A phone session stores only
+//! TUMR's opaque device ID (`d-…`); the phone's adb serial lives in memory
+//! ([`Session::adb_serial`]) and is never journaled or serialised. "Booting" on a phone means
+//! attaching to it. After a Core restart a phone session waits in `DeviceError` until the same
+//! phone is connected and `session.start` names it again.
 
 use serde::{Deserialize, Serialize};
 use tumr_storage::sessions::SessionRow;
@@ -248,6 +254,16 @@ impl From<StorageError> for SessionError {
     }
 }
 
+/// What a session runs on (USB-D9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Target {
+    /// An emulator of a size class.
+    Avd { profile: String, avd: String },
+    /// A phone, by TUMR's opaque device ID.
+    Phone { device_id: String },
+}
+
 /// A session and its journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Session {
@@ -261,9 +277,70 @@ pub struct Session {
     pub detail: Option<String>,
     pub created_unix: i64,
     pub updated_unix: i64,
+    /// USB-106: the phone's opaque ID for a phone session (`serial` then holds the same ID).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    /// USB-106: the phone's adb serial while it is attached; Core-internal, never stored or
+    /// serialised (USB-D10).
+    #[serde(skip)]
+    pub adb_serial: Option<String>,
 }
 
 impl Session {
+    /// The session's typed target.
+    #[must_use]
+    pub fn target(&self) -> Target {
+        match &self.device_id {
+            Some(d) => Target::Phone {
+                device_id: d.clone(),
+            },
+            None => Target::Avd {
+                profile: self.profile.clone(),
+                avd: self.avd.clone(),
+            },
+        }
+    }
+
+    #[must_use]
+    pub fn is_phone(&self) -> bool {
+        self.device_id.is_some()
+    }
+
+    /// The adb serial to talk to the device (the phone's while attached, else the emulator's).
+    #[must_use]
+    pub fn device_serial(&self) -> Option<&str> {
+        if self.is_phone() {
+            self.adb_serial.as_deref()
+        } else {
+            self.serial.as_deref()
+        }
+    }
+
+    /// USB-106: creates an `Idle` session on a phone and stores it.
+    pub fn create_phone(
+        db: &Db,
+        device_id: &str,
+        project: Option<&str>,
+    ) -> Result<Self, SessionError> {
+        let mut s = Self::create(db, "phone", "", project)?;
+        db.set_session_phone(&s.id, device_id)?;
+        s.device_id = Some(device_id.to_string());
+        s.serial = Some(device_id.to_string());
+        Ok(s)
+    }
+
+    /// USB-106: moves the session to a phone (with [`Event::SwitchDevice`]).
+    pub fn set_phone(&mut self, db: &Db, device_id: &str) -> Result<(), SessionError> {
+        db.set_session_phone(&self.id, device_id)?;
+        self.profile = "phone".into();
+        self.avd = String::new();
+        self.app = None;
+        self.device_id = Some(device_id.to_string());
+        self.serial = Some(device_id.to_string());
+        self.adb_serial = None;
+        Ok(())
+    }
+
     /// Creates an `Idle` session and stores it.
     pub fn create(
         db: &Db,
@@ -283,6 +360,8 @@ impl Session {
             detail: None,
             created_unix: at,
             updated_unix: at,
+            device_id: None,
+            adb_serial: None,
         };
         db.insert_session(&s.to_row())?;
         Ok(s)
@@ -301,6 +380,7 @@ impl Session {
             detail: self.detail.clone(),
             created_unix: self.created_unix,
             updated_unix: self.updated_unix,
+            device_id: self.device_id.clone(),
         }
     }
 
@@ -318,6 +398,8 @@ impl Session {
             detail: r.detail,
             created_unix: r.created_unix,
             updated_unix: r.updated_unix,
+            device_id: r.device_id,
+            adb_serial: None,
         }
     }
 
@@ -326,6 +408,8 @@ impl Session {
         db.set_session_device(&self.id, profile, avd)?;
         self.profile = profile.to_string();
         self.avd = avd.to_string();
+        self.device_id = None;
+        self.adb_serial = None;
         Ok(())
     }
 
@@ -373,13 +457,16 @@ pub fn recover_after_restart(db: &mut Db) -> Result<Vec<Session>, SessionError> 
         let mut s = Session::from_row(row);
         if s.state != State::DeviceError {
             let was = s.state.as_str();
-            s.apply(
-                db,
-                Event::CoreRestarted,
-                Some(&format!(
+            let detail = if s.is_phone() {
+                format!(
+                    "the Runtime Core stopped while the session was {was}; the phone is reattached when it is connected and the session is started again"
+                )
+            } else {
+                format!(
                     "the Runtime Core stopped while the session was {was}; its emulator ended with it"
-                )),
-            )?;
+                )
+            };
+            s.apply(db, Event::CoreRestarted, Some(&detail))?;
         }
         out.push(s);
     }
@@ -534,5 +621,47 @@ mod tests {
     #[test]
     fn ids_are_unique() {
         assert_ne!(new_id(), new_id());
+    }
+
+    /// USB-106: a phone session journals only the device ID, survives a Core restart as
+    /// "waiting for the phone", and an old AVD row still reads as an AVD target.
+    #[test]
+    fn phone_sessions() {
+        let (mut db, dir) = db("phone");
+        let mut s = Session::create_phone(&db, "d-0123456789ab", None).unwrap();
+        assert_eq!(
+            s.target(),
+            Target::Phone {
+                device_id: "d-0123456789ab".into()
+            }
+        );
+        s.adb_serial = Some("SECRETSERIAL".into());
+        assert_eq!(s.device_serial(), Some("SECRETSERIAL"));
+        for e in [E::Start, E::EnvReady, E::DeviceOnline, E::NothingToLaunch] {
+            s.apply(&mut db, e, None).unwrap();
+        }
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("SECRETSERIAL"), "{json}");
+        let row = db.session(&s.id).unwrap().unwrap();
+        assert_eq!(row.serial.as_deref(), Some("d-0123456789ab"));
+        // Core restart: waits for the phone
+        let back = recover_after_restart(&mut db).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].state, S::DeviceError);
+        assert!(back[0].is_phone() && back[0].adb_serial.is_none());
+        assert_eq!(
+            back[0].device_serial(),
+            None,
+            "not attached until the phone is back"
+        );
+        assert!(back[0]
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("reattached"));
+        // an AVD session reads as an AVD target
+        let a = Session::create(&db, "standard", "tumr_standard_api36", None).unwrap();
+        assert!(matches!(a.target(), Target::Avd { .. }));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

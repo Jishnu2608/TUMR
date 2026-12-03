@@ -218,14 +218,17 @@ pub fn kill_server(port: u16) -> Result<(), AdbError> {
     c.request("host:kill")
 }
 
-#[cfg(test)]
-pub(crate) mod fake {
-    //! A fake adb server for tests.
+/// A fake adb server for this crate's tests and, with the `fake-adb` feature, other crates'
+/// end-to-end tests (USB-108). Never part of a release build.
+#[cfg(any(test, feature = "fake-adb"))]
+#[allow(clippy::missing_panics_doc, clippy::must_use_candidate)]
+pub mod fake {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
+    #[derive(Debug)]
     pub struct FakeAdb {
         pub port: u16,
         pub devices: Arc<Mutex<String>>,

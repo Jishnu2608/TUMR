@@ -37,6 +37,7 @@ pub mod health;
 pub mod server;
 pub mod tracker;
 pub mod ui;
+pub mod usb_doctor;
 
 /// The well-known adb port (Android Studio, command-line `adb`). The product never sends
 /// `host:kill` there.

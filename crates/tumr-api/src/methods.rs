@@ -37,6 +37,22 @@ pub const DEVICE_LIST: &str = "device.list";
 /// Android version, API, ABI, screen, battery and storage of one authorised device, addressed by
 /// its opaque ID from `device.list` `registry`; `serial` is masked. Scope: observe.
 pub const DEVICE_INFO: &str = "device.info";
+/// `device.wait` [`SessionWaitParams`] → `{ version, changed, registry, active, notes }`
+/// (USB-108, USB-D8): long-poll for device changes (plug, unplug, authorisation, online /
+/// offline). Returns at once when `since` is 0 or older than the current version, else when the
+/// version changes or the timeout ends (at most 60 s). Several changes in one wait collapse into
+/// the latest state. Scope: observe.
+pub const DEVICE_WAIT: &str = "device.wait";
+/// `device.select` [`SelectDeviceParams`] → `{ active, previous }` (USB-105): makes one device
+/// the active one; app, screenshot and input requests without `target` go to it. `id: null`
+/// clears it. Refused (`BUSY`) while a build, launch or device operation runs. A phone is used
+/// only once it is selected (never picked implicitly). Scope: control.
+pub const DEVICE_SELECT: &str = "device.select";
+/// `device.doctor` → `{ findings: [{case, phone, summary, steps}], usb_phones }` (USB-104): why a
+/// phone does not work over USB (no phone seen, USB debugging off, Windows driver missing, prompt
+/// not accepted, another adb server, unstable cable, not listed), from the USB devices Windows
+/// sees and the adb servers. Read-only. Scope: observe.
+pub const DEVICE_DOCTOR: &str = "device.doctor";
 /// `device.authorize` [`AuthorizeParams`] → `{ id, status, authorised, waited_s, key, steps }`
 /// (USB-103): waits until a phone that shows "Allow USB debugging?" is accepted, up to
 /// `timeout_s`; `steps` say what to do on the phone, `key` is the user's adb key fingerprint.
@@ -366,6 +382,14 @@ fn default_auth_timeout() -> u64 {
     60
 }
 
+/// Parameters of [`DEVICE_SELECT`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectDeviceParams {
+    /// Opaque device ID (`d-…`) from `device.list` `registry`; `None` clears the selection.
+    #[serde(default)]
+    pub id: Option<String>,
+}
+
 /// Parameters of [`DEVICE_INFO`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfoParams {
@@ -441,6 +465,10 @@ pub struct FingerprintParams {
     /// `tap` (default), `down` or `up`.
     #[serde(default = "default_touch")]
     pub touch: String,
+}
+
+fn default_profile() -> String {
+    "standard".into()
 }
 
 fn default_finger() -> i32 {
@@ -527,7 +555,12 @@ fn default_wait_ms() -> u64 {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartSessionParams {
+    /// Device size class of the emulator (ignored when `device` is given).
+    #[serde(default = "default_profile")]
     pub profile: String,
+    /// USB-106: a phone, by its opaque ID from `device.list` (`d-…`), instead of an emulator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<String>,
     /// Boot cold (ignore the warm snapshot).
@@ -571,6 +604,9 @@ pub struct RotateParams {
 pub struct RunParams {
     /// Absolute path of the project folder.
     pub path: String,
+    /// USB-106: run on this phone (opaque ID `d-…`) instead of an emulator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
     /// Device size class (default `standard`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,

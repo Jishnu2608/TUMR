@@ -22,5 +22,9 @@ tokio-stream = "0.1"
 tumr-platform = { path = "../tumr-platform" }
 tumr-supervisor = { path = "../tumr-supervisor" }
 
+[features]
+# USB-108: the fake adb server for end-to-end tests of other crates
+fake-adb = []
+
 [lints]
 workspace = true

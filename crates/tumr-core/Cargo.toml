@@ -47,6 +47,7 @@ tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 tracing-appender = "0.2"
 
 [dev-dependencies]
+tumr-device = { path = "../tumr-device", features = ["fake-adb"] }
 tumr-platform = { path = "../tumr-platform" }
 tumr-env = { path = "../tumr-env" }
 tumr-storage = { path = "../tumr-storage" }

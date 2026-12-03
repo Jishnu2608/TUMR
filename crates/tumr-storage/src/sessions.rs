@@ -23,6 +23,8 @@ pub struct SessionRow {
     pub detail: Option<String>,
     pub created_unix: i64,
     pub updated_unix: i64,
+    /// USB-106: TUMR's opaque ID of the phone this session runs on; `None` = an AVD session.
+    pub device_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -47,17 +49,18 @@ fn row(r: &Row<'_>) -> rusqlite::Result<SessionRow> {
         detail: r.get(7)?,
         created_unix: r.get(8)?,
         updated_unix: r.get(9)?,
+        device_id: r.get(10)?,
     })
 }
 
 const COLS: &str =
-    "id, profile, avd, project, app, state, serial, detail, created_unix, updated_unix";
+    "id, profile, avd, project, app, state, serial, detail, created_unix, updated_unix, device_id";
 
 impl Db {
     pub fn insert_session(&self, s: &SessionRow) -> Result<(), StorageError> {
         self.conn().execute(
             &format!(
-                "INSERT INTO sessions ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                "INSERT INTO sessions ({COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
             ),
             params![
                 s.id,
@@ -69,7 +72,8 @@ impl Db {
                 s.serial,
                 s.detail,
                 s.created_unix,
-                s.updated_unix
+                s.updated_unix,
+                s.device_id
             ],
         )?;
         Ok(())
@@ -113,7 +117,7 @@ impl Db {
         avd: &str,
     ) -> Result<(), StorageError> {
         let n = self.conn().execute(
-            "UPDATE sessions SET profile = ?2, avd = ?3, serial = NULL, app = NULL WHERE id = ?1",
+            "UPDATE sessions SET profile = ?2, avd = ?3, serial = NULL, app = NULL, device_id = NULL WHERE id = ?1",
             params![id, profile, avd],
         )?;
         if n == 1 {
@@ -121,6 +125,18 @@ impl Db {
         } else {
             Err(StorageError::Invalid(format!("no session {id}")))
         }
+    }
+
+    /// USB-106: moves a session to a phone (by its opaque ID); the AVD fields are cleared.
+    pub fn set_session_phone(&self, id: &str, device_id: &str) -> Result<(), StorageError> {
+        let n = self.conn().execute(
+            "UPDATE sessions SET profile = 'phone', avd = '', serial = ?2, app = NULL, device_id = ?2 WHERE id = ?1",
+            params![id, device_id],
+        )?;
+        if n != 1 {
+            return Err(StorageError::Invalid(format!("no session {id}")));
+        }
+        Ok(())
     }
 
     pub fn set_session_project(&self, id: &str, project: &str) -> Result<(), StorageError> {
@@ -208,7 +224,60 @@ mod tests {
             detail: None,
             created_unix: at,
             updated_unix: at,
+            device_id: None,
         }
+    }
+
+    /// USB-106: a journal written before migration 5 (AVD sessions only) loads unchanged as AVD
+    /// sessions; a phone session stores the device ID, never a serial.
+    #[test]
+    fn migration_5_keeps_avd_sessions_and_adds_phones() {
+        let dir = std::env::temp_dir().join(format!("tumr-mig5-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let db =
+                Db::open_with(&dir.join("tumr.db"), &crate::migrations::MIGRATIONS[..4]).unwrap();
+            db.conn()
+                .execute(
+                    "INSERT INTO sessions (id, profile, avd, project, app, state, serial, detail, created_unix, updated_unix) VALUES ('s-old', 'standard', 'tumr_standard_api36', NULL, 'com.x', 'running', 'emulator-5554', NULL, 1, 2)",
+                    [],
+                )
+                .unwrap();
+        }
+        let db = Db::open_in(&dir).unwrap();
+        let old = db.session("s-old").unwrap().unwrap();
+        assert_eq!(
+            (
+                old.profile.as_str(),
+                old.avd.as_str(),
+                old.serial.as_deref(),
+                old.device_id
+            ),
+            (
+                "standard",
+                "tumr_standard_api36",
+                Some("emulator-5554"),
+                None
+            )
+        );
+        db.set_session_phone("s-old", "d-0123456789ab").unwrap();
+        let ph = db.session("s-old").unwrap().unwrap();
+        assert_eq!(ph.device_id.as_deref(), Some("d-0123456789ab"));
+        assert_eq!(
+            ph.serial.as_deref(),
+            Some("d-0123456789ab"),
+            "only the ID is stored"
+        );
+        assert_eq!(
+            (ph.profile.as_str(), ph.avd.as_str(), ph.app),
+            ("phone", "", None)
+        );
+        db.set_session_device("s-old", "large", "tumr_large_api36")
+            .unwrap();
+        assert_eq!(db.session("s-old").unwrap().unwrap().device_id, None);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

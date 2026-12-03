@@ -153,10 +153,12 @@ fn print_problems(v: &Value) {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // one per `tumr run` flag
 pub async fn run(
     target: &CoreTarget,
     path: Option<PathBuf>,
     profile: Option<String>,
+    device: Option<String>,
     cold: bool,
     gpu: Option<String>,
     watch: bool,
@@ -164,7 +166,8 @@ pub async fn run(
 ) -> ExitCode {
     let dir = path.unwrap_or_else(|| PathBuf::from("."));
     let params = serde_json::json!({
-        "path": abs(&dir), "profile": profile, "cold": cold, "watch": watch, "gpu": gpu,
+        "path": abs(&dir), "profile": profile, "device": device, "cold": cold, "watch": watch,
+        "gpu": gpu,
     });
     if !json {
         println!("Running {} ...", abs(&dir));

@@ -184,6 +184,15 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
             ),
             "device:switch".into(),
         )),
+        // USB-105: an agent selecting a device (a phone above all) asks the user first
+        methods::DEVICE_SELECT => Some((
+            "switch device".into(),
+            params["id"].as_str().map_or_else(
+                || "clear the selection".to_string(),
+                |d| format!("device {d}"),
+            ),
+            "device:switch".into(),
+        )),
         _ => None,
     }
 }
@@ -787,6 +796,7 @@ mod tests {
     fn only_run_check_and_device_switch_need_consent() {
         assert!(needs_consent(methods::PROJECT_RUN, &json!({"path": "C:\\x"})).is_some());
         assert!(needs_consent(methods::SESSION_START, &json!({"profile": "large"})).is_some());
+        assert!(needs_consent(methods::DEVICE_SELECT, &json!({"id": "d-0123456789ab"})).is_some());
         assert!(needs_consent(methods::PROJECT_RELOAD, &json!({})).is_none());
         assert!(needs_consent(methods::DEVICE_INPUT, &json!({})).is_none());
     }

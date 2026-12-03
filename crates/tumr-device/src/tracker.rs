@@ -29,7 +29,29 @@ pub struct Snapshot {
     /// USB-D12a: phones TUMR detached so other tools can use them (count since start).
     #[serde(default)]
     pub detached_total: u64,
+    /// USB-104: times a USB phone dropped out (gone or `offline`) in the last
+    /// [`DROP_WINDOW_SECS`], by full serial. Core-internal: never serialised (USB-D10).
+    #[serde(skip)]
+    pub usb_drops: Vec<(String, u64)>,
     pub updated_unix: u64,
+}
+
+/// USB-104: how long phone drop-outs are remembered (unstable cable detection).
+pub const DROP_WINDOW_SECS: u64 = 600;
+
+/// USB-104: the USB phones that were online in `old` and are gone or `offline` in `new`.
+fn dropped<'a>(old: &'a [Device], new: &'a [Device]) -> impl Iterator<Item = &'a str> + 'a {
+    old.iter()
+        .filter(|d| {
+            crate::device_model::kind_of(&d.serial, d.usb.as_deref())
+                == crate::device_model::DeviceKind::Usb
+                && d.state != "offline"
+        })
+        .filter(|d| {
+            !new.iter()
+                .any(|n| n.serial == d.serial && n.state != "offline")
+        })
+        .map(|d| d.serial.as_str())
 }
 
 /// USB-D12a: whether TUMR keeps a USB device (a phone session uses it); others are detached.
@@ -194,6 +216,12 @@ fn run(server: &AdbServer, state: &Mutex<Snapshot>, stop: &AtomicBool, keep: &Ke
                     s.connected = true;
                     s.last_error = None;
                     if s.devices != devices {
+                        let t = now();
+                        let gone: Vec<String> =
+                            dropped(&s.devices, &devices).map(str::to_string).collect();
+                        s.usb_drops.extend(gone.into_iter().map(|g| (g, t)));
+                        s.usb_drops
+                            .retain(|(_, at)| t.saturating_sub(*at) < DROP_WINDOW_SECS);
                         s.devices = devices;
                         s.changes += 1;
                     }

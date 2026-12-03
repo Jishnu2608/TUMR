@@ -768,3 +768,120 @@ async fn scoped_client_token_works_over_the_pipe_and_survives_restart() {
         .unwrap();
     assert!(agent.call_raw(methods::INFO, Value::Null).await.is_ok());
 }
+
+/// USB-108: the device API end to end against a fake adb server: a phone is listed with an
+/// opaque ID and a masked serial (never the full one), `device.wait` returns on a plug change,
+/// a phone can be selected and asked for its details, and an emulator is never mixed up with it.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one scenario in order: list, wait, select, details
+async fn phones_end_to_end_with_a_fake_adb() {
+    const SERIAL: &str = "PHONESERIAL0123";
+    let adb = tumr_device::adb::fake::FakeAdb::start(
+        tumr_device::server::PROTOCOL,
+        &format!(
+            "{SERIAL}	device product:p model:Test_Phone device:d transport_id:3
+"
+        ),
+    );
+    adb.set_shell(
+        tumr_device::device_info::SCRIPT,
+        b"ro.product.manufacturer=Acme
+ro.product.model=Test_Phone
+ro.build.version.release=15
+ro.build.version.sdk=35
+ro.product.cpu.abi=arm64-v8a
+@@wm
+Physical size: 1080x2400
+Physical density: 420
+@@battery
+  level: 50
+  status: 3
+@@df
+Filesystem 1K-blocks Used Available Use% Mounted on
+/dev/x 1000 500 500 50% /data
+",
+    );
+    let port = adb.port;
+    let f = Fixture::start_with("device-e2e", move |root| {
+        let pt = root.join("android-sdk").join("platform-tools");
+        std::fs::create_dir_all(&pt).unwrap();
+        // never run: the fake server already answers on the port
+        std::fs::write(pt.join("adb.exe"), b"not a program").unwrap();
+        std::fs::write(
+            root.join("config.toml"),
+            format!(
+                "[device]
+adb_port = {port}
+"
+            ),
+        )
+        .unwrap();
+    });
+    let mut c = f.client().await;
+    let list = c.call_raw(methods::DEVICE_LIST, Value::Null).await.unwrap();
+    let text = list.to_string();
+    assert!(!text.contains(SERIAL), "full serial leaked: {text}");
+    let reg = list["registry"].as_array().unwrap();
+    assert_eq!(reg.len(), 1, "{list}");
+    let phone = &reg[0];
+    let id = phone["id"].as_str().unwrap().to_string();
+    assert!(id.starts_with("d-"));
+    assert_eq!(phone["kind"], "usb");
+    assert_eq!(phone["status"], "authorised");
+    assert!(phone["serial"].as_str().unwrap().starts_with("••••"));
+    // device.wait: answers at once for since=0, then waits for a change
+    let w0 = c
+        .call_raw(
+            methods::DEVICE_WAIT,
+            serde_json::json!({ "since": 0, "timeout_ms": 1000 }),
+        )
+        .await
+        .unwrap();
+    let v0 = w0["version"].as_u64().unwrap();
+    let devices = adb.devices.clone();
+    let plug = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let mut d = devices.lock().unwrap();
+        d.push_str(
+            "emulator-5554	device product:sdk model:sdk device:emu transport_id:4
+",
+        );
+    });
+    let t = std::time::Instant::now();
+    let w1 = c
+        .call_raw(
+            methods::DEVICE_WAIT,
+            serde_json::json!({ "since": v0, "timeout_ms": 10000 }),
+        )
+        .await
+        .unwrap();
+    plug.await.unwrap();
+    assert_eq!(w1["changed"], true, "{w1}");
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(5),
+        "returned on the change"
+    );
+    assert_eq!(w1["registry"].as_array().unwrap().len(), 2);
+    assert!(!w1.to_string().contains(SERIAL));
+    // select the phone, then its details
+    let sel = c
+        .call_raw(methods::DEVICE_SELECT, serde_json::json!({ "id": id }))
+        .await
+        .unwrap();
+    assert_eq!(sel["active"], id.as_str());
+    let info = c
+        .call_raw(methods::DEVICE_INFO, serde_json::json!({ "id": id }))
+        .await
+        .unwrap();
+    assert_eq!(info["info"]["model"], "Test_Phone");
+    assert_eq!(info["info"]["api"], 35);
+    assert!(!info.to_string().contains(SERIAL));
+    // clearing the selection
+    let clear = c
+        .call_raw(methods::DEVICE_SELECT, serde_json::json!({ "id": null }))
+        .await
+        .unwrap();
+    assert!(clear["active"].is_null());
+    drop(c);
+    drop(f);
+}

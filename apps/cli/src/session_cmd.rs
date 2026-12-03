@@ -83,10 +83,15 @@ pub async fn use_profile(
     if !json {
         println!("Starting a session on {profile}...");
     }
-    let params = serde_json::json!({
+    // USB-106: a device ID names a phone
+    let mut params = serde_json::json!({
         "profile": profile, "api": api, "cold": cold,
         "apk": apk.as_deref().map(absolute), "package": package,
     });
+    if profile.starts_with("d-") {
+        params["device"] = profile.into();
+        params["profile"] = "standard".into();
+    }
     match call(target, methods::SESSION_START, params).await {
         Ok(v) if json => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());

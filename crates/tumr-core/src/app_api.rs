@@ -1,9 +1,12 @@
 //! Device interaction API (DEV-005/006, step 2.5): app install / launch / stop / uninstall,
 //! screenshot, UI tree, input, fold posture.
 //!
-//! Target device: the `target` serial if given, else the current session's device, else the
-//! only emulator the product started, else the only online device. Emulators the product
-//! started get gRPC (screenshot, touch, text, posture); other devices fall back to adb.
+//! Target device (USB-105): the `target` (device ID `d-…` or serial) if given, else the device
+//! selected with `device.select`, else the current session's device, else the only emulator the
+//! product started, else the only online emulator. A phone is used only when it is named or
+//! selected, never picked implicitly. Emulators the product started get gRPC (screenshot,
+//! touch, text, posture); other devices fall back to adb. A request pins its device while it
+//! runs, so the active device cannot be switched under it.
 
 use std::path::{Path, PathBuf};
 
@@ -19,10 +22,14 @@ use crate::device_api;
 /// The device a request acts on.
 pub(crate) struct Target {
     pub serial: String,
+    /// USB-D10: the device as shown outside the Core (opaque ID for phones, name for emulators).
+    pub shown: String,
     /// gRPC endpoint when the product started this emulator.
     pub grpc: Option<Emulator>,
     /// AVD name when the product started this emulator.
     pub avd: Option<String>,
+    /// USB-105: keeps the device from being switched away from while the request runs.
+    _pin: Option<device_api::Pin>,
 }
 
 fn unavailable(msg: impl Into<String>) -> RpcError {
@@ -40,22 +47,54 @@ pub(crate) fn target(state: &ApiState, wanted: Option<&str>) -> Result<Target, R
         let r = emus.iter().find(|r| r.serial == serial);
         Target {
             serial: serial.to_string(),
+            shown: device_api::display_name(state, serial),
             grpc: r.and_then(|r| r.grpc_port.map(|p| Emulator::new(p, r.grpc_token.clone()))),
             avd: r.map(|r| r.avd.clone()),
+            _pin: device_api::pin(state, serial, "running a device request"),
         }
     };
-    let online: Vec<String> = tumr_device::adb::devices(state.adb_port)
-        .map_err(|e| unavailable(e.to_string()))?
+    let devices =
+        tumr_device::adb::devices(state.adb_port).map_err(|e| unavailable(e.to_string()))?;
+    // keeps the registry (IDs, masked serials) current for messages and `d-…` targets
+    let _ = device_api::registry_views(state, &devices);
+    let online: Vec<String> = devices
         .into_iter()
         .filter(tumr_device::adb::Device::is_ready)
         .map(|d| d.serial)
         .collect();
+    let names = |list: &[String]| {
+        list.iter()
+            .map(|s| device_api::display_name(state, s))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     if let Some(w) = wanted {
-        return if online.iter().any(|s| s == w) {
-            Ok(make(w))
+        let serial = if w.starts_with("d-") {
+            state
+                .device_registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .and_then(|r| r.serial_of(w).map(str::to_string))
+        } else {
+            Some(w.to_string())
+        };
+        return match serial.filter(|s| online.contains(s)) {
+            Some(s) => Ok(make(&s)),
+            None => Err(unavailable(format!(
+                "device {w} is not online (online: {})",
+                names(&online)
+            ))),
+        };
+    }
+    // USB-105: the selected device comes first
+    if let Some(s) = device_api::active_serial(state) {
+        return if online.contains(&s) {
+            Ok(make(&s))
         } else {
             Err(unavailable(format!(
-                "device {w} is not online (online: {online:?})"
+                "the selected device {} is not online; select another with `tumr device select <id>` or clear it with `tumr device select --clear`",
+                device_api::display_name(state, &s)
             )))
         };
     }
@@ -65,21 +104,33 @@ pub(crate) fn target(state: &ApiState, wanted: Option<&str>) -> Result<Target, R
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .filter(|s| s.state.has_device())
-        .and_then(|s| s.serial.clone());
+        .and_then(|s| s.device_serial().map(str::to_string));
     if let Some(s) = session_serial.filter(|s| online.contains(s)) {
         return Ok(make(&s));
     }
     if let [only] = emus.as_slice() {
         return Ok(make(&only.serial));
     }
-    match online.as_slice() {
+    // phones are never picked implicitly (USB-105): only emulators here
+    let (emulators, phones): (Vec<String>, Vec<String>) = online.into_iter().partition(|s| {
+        tumr_device::device_model::kind_of(s, None)
+            == tumr_device::device_model::DeviceKind::Emulator
+    });
+    match emulators.as_slice() {
         [only] => Ok(make(only)),
-        [] => Err(unavailable(
+        [] if phones.is_empty() => Err(unavailable(
             "no device is running; start one with `tumr device use <profile>`",
         )),
+        [] => Err(unavailable(format!(
+            "no emulator is running; to use a phone, select it with `tumr device select <id>` ({})",
+            names(&phones)
+        ))),
         many => Err(RpcError::new(
             codes::INVALID_PARAMS,
-            format!("several devices are online ({many:?}); pass `target`"),
+            format!(
+                "several devices are online ({}); select one with `tumr device select <id>` or pass `target`",
+                names(many)
+            ),
         )),
     }
 }
@@ -147,13 +198,13 @@ pub fn screenshot(state: &ApiState, id: Id, p: &TargetParams) -> Response {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    let path = dir.join(format!("{ms}-{}.png", t.serial));
+    let path = dir.join(format!("{ms}-{}.png", t.shown));
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, &png)) {
         return Response::err(Some(id), failed(format!("{}: {e}", path.display())));
     }
     prune(&dir, 50);
     let mut v = serde_json::json!({
-        "serial": t.serial, "path": path, "width": width, "height": height,
+        "serial": t.shown, "path": path, "width": width, "height": height,
         "bytes": png.len(), "source": source,
         "ms": u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
     });
@@ -193,7 +244,7 @@ pub fn ui(state: &ApiState, id: Id, p: &TargetParams) -> Response {
         Ok(nodes) => ok(
             id,
             &serde_json::json!({
-                "serial": t.serial, "count": nodes.len(), "nodes": nodes,
+                "serial": t.shown, "count": nodes.len(), "nodes": nodes,
                 "ms": u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
             }),
         ),
@@ -256,7 +307,7 @@ fn do_input(state: &ApiState, t: &Target, p: &InputParams) -> Result<&'static st
 pub fn input(state: &ApiState, id: Id, p: &InputParams) -> Response {
     let r = target(state, p.target.as_deref()).and_then(|t| {
         let via = do_input(state, &t, p)?;
-        Ok(serde_json::json!({ "serial": t.serial, "via": via }))
+        Ok(serde_json::json!({ "serial": t.shown, "via": via }))
     });
     match r {
         Ok(v) => ok(id, &v),
@@ -311,7 +362,7 @@ pub fn auth_state(state: &ApiState, id: Id, p: &TargetParams) -> Response {
             .map_err(|e| failed(e.to_string()))?;
         let a = parse_auth_state(&out);
         Ok(json!({
-            "serial": t.serial,
+            "serial": t.shown,
             "locked": a.locked,
             "sensor_active": a.sensor_active,
             "enrolled": a.enrolled,
@@ -367,7 +418,7 @@ pub fn fingerprint(state: &ApiState, id: Id, p: &tumr_api::methods::FingerprintP
                 break;
             }
         }
-        Ok(json!({ "serial": t.serial, "id": p.id, "touch": p.touch, "after": after }))
+        Ok(json!({ "serial": t.shown, "id": p.id, "touch": p.touch, "after": after }))
     });
     match r {
         Ok(v) => ok(id, &v),
@@ -407,7 +458,7 @@ pub(crate) fn install_apk(state: &ApiState, serial: &str, apk: &str) -> Result<S
 pub fn install(state: &ApiState, id: Id, p: &InstallAppParams) -> Response {
     let r = target(state, p.target.as_deref()).and_then(|t| {
         let package = install_apk(state, &t.serial, &p.apk)?;
-        Ok(serde_json::json!({ "serial": t.serial, "package": package }))
+        Ok(serde_json::json!({ "serial": t.shown, "package": package }))
     });
     match r {
         Ok(v) => ok(id, &v),
@@ -432,7 +483,7 @@ pub fn launch(state: &ApiState, id: Id, p: &AppParams) -> Response {
         .and_then(|t| {
             let l = tumr_device::app::launch(state.adb_port, &t.serial, &p.package, p.activity.as_deref())
                 .map_err(failed)?;
-            tracing::info!(serial = %t.serial, component = %l.component, total_ms = ?l.total_ms, "app launched");
+            tracing::info!(device = %t.shown, component = %l.component, total_ms = ?l.total_ms, "app launched");
             crate::session_api::app_launched(
                 state,
                 &t.serial,
@@ -440,7 +491,7 @@ pub fn launch(state: &ApiState, id: Id, p: &AppParams) -> Response {
                 &format!("{} started in {} ms", l.component, l.total_ms.unwrap_or(0)),
             );
             Ok(serde_json::json!({
-                "serial": t.serial, "component": l.component, "total_ms": l.total_ms, "pid": l.pid,
+                "serial": t.shown, "component": l.component, "total_ms": l.total_ms, "pid": l.pid,
             }))
         });
     match r {
@@ -455,7 +506,7 @@ pub fn stop(state: &ApiState, id: Id, p: &AppParams) -> Response {
         .and_then(|t| {
             tumr_device::app::force_stop(state.adb_port, &t.serial, &p.package).map_err(failed)?;
             crate::session_api::app_stopped(state, &t.serial, &p.package);
-            Ok(serde_json::json!({ "serial": t.serial, "package": p.package }))
+            Ok(serde_json::json!({ "serial": t.shown, "package": p.package }))
         });
     match r {
         Ok(v) => ok(id, &v),
@@ -468,7 +519,7 @@ pub fn uninstall(state: &ApiState, id: Id, p: &AppParams) -> Response {
         .and_then(|()| target(state, p.target.as_deref()))
         .and_then(|t| {
             tumr_device::app::uninstall(state.adb_port, &t.serial, &p.package).map_err(failed)?;
-            Ok(serde_json::json!({ "serial": t.serial, "package": p.package }))
+            Ok(serde_json::json!({ "serial": t.shown, "package": p.package }))
         });
     match r {
         Ok(v) => ok(id, &v),

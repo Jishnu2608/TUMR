@@ -184,6 +184,7 @@ fn spawn(
                         &state,
                         &r.project,
                         r.profile.as_deref(),
+                        r.device.as_deref(),
                         false,
                         true,
                         None,

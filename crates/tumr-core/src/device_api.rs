@@ -316,6 +316,12 @@ pub fn list(state: &ApiState, id: Id) -> Response {
             // USB-101: typed kind, status, opaque ID and masked serial per device
             "registry": registry,
             "registry_changes": registry_changes,
+            // USB-105: the selected device's ID
+            "active": state
+                .active_device
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
             // USB-D12 (b, c)
             "notes": usb_notes(&snapshot, &coexistence)
                 .into_iter()
@@ -413,6 +419,368 @@ pub fn authorize(state: &ApiState, id: Id, device: &str, timeout_s: u64) -> Resp
             "waited_s": start.elapsed().as_secs(),
             "key": key,
             "steps": tumr_device::auth::steps(&view.status, &key),
+        }),
+    )
+}
+
+/// USB-105: a device operation in progress; the device cannot be switched away from until it is
+/// dropped.
+pub(crate) struct Pin {
+    state: std::sync::Weak<ApiState>,
+    serial: String,
+}
+
+impl Drop for Pin {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.upgrade() {
+            let mut pins = state
+                .device_pins
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(p) = pins.get_mut(&self.serial) {
+                p.1 = p.1.saturating_sub(1);
+                if p.1 == 0 {
+                    pins.remove(&self.serial);
+                }
+            }
+        }
+    }
+}
+
+/// USB-105: pins `serial` for `op` (a description such as "installing an app").
+pub(crate) fn pin(state: &ApiState, serial: &str, op: &str) -> Option<Pin> {
+    let weak = state.self_ref.get()?.clone();
+    let mut pins = state
+        .device_pins
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let e = pins
+        .entry(serial.to_string())
+        .or_insert_with(|| (op.to_string(), 0));
+    e.1 += 1;
+    Some(Pin {
+        state: weak,
+        serial: serial.to_string(),
+    })
+}
+
+/// USB-105: why switching the active device is not allowed now, if it is not.
+fn switch_blocker(state: &ApiState) -> Option<String> {
+    let busy_session = state
+        .session
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|s| s.state)
+        .filter(|s| {
+            matches!(
+                s,
+                tumr_session::State::Preparing
+                    | tumr_session::State::Booting
+                    | tumr_session::State::Building
+                    | tumr_session::State::Launching
+                    | tumr_session::State::Reloading
+            )
+        });
+    if let Some(s) = busy_session {
+        return Some(format!(
+            "the session is {}; switch the device after it finishes",
+            format!("{s:?}").to_lowercase()
+        ));
+    }
+    let pins = state
+        .device_pins
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    pins.values()
+        .next()
+        .map(|(op, _)| format!("TUMR is {op} on a device; switch after it finishes"))
+}
+
+/// USB-105: selects the active device (or clears it with `None`).
+pub fn select(state: &ApiState, id: Id, device: Option<&str>) -> Response {
+    // an emulator may be named by its adb name (`emulator-5554`); phones only by ID (USB-D10)
+    let named = device.filter(|d| {
+        !d.starts_with("d-")
+            && tumr_device::device_model::kind_of(d, None)
+                == tumr_device::device_model::DeviceKind::Emulator
+    });
+    let mapped = named.and_then(|d| {
+        state
+            .device_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|r| r.id_of(d))
+    });
+    let device = mapped.as_deref().or(device);
+    let previous = state
+        .active_device
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    if previous.as_deref() == device {
+        return ok(
+            id,
+            &serde_json::json!({ "active": previous, "previous": previous }),
+        );
+    }
+    if let Some(why) = switch_blocker(state) {
+        return Response::err(Some(id), RpcError::new(codes::BUSY, why));
+    }
+    if let Some(d) = device {
+        if let Err(e) = ensure_tracker(state) {
+            return Response::err(Some(id), e);
+        }
+        let Some(view) = current_view(state, d) else {
+            return Response::err(
+                Some(id),
+                RpcError::new(
+                    codes::INVALID_PARAMS,
+                    format!("no device {d}; `tumr device list` shows the IDs"),
+                ),
+            );
+        };
+        if view.status != tumr_device::device_model::DeviceStatus::Authorised {
+            return Response::err(
+                Some(id),
+                RpcError::new(
+                    codes::UNAVAILABLE,
+                    format!(
+                        "device {d} is {}; it can be selected once it is authorised",
+                        status_name(&view.status).as_str().unwrap_or("not ready")
+                    ),
+                ),
+            );
+        }
+    }
+    *state
+        .active_device
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = device.map(str::to_string);
+    tracing::info!(active = ?device, "device.select");
+    crate::preview_api::refresh_target(state);
+    ok(
+        id,
+        &serde_json::json!({ "active": device, "previous": previous }),
+    )
+}
+
+/// USB-105: the full serial of the selected device, when it is still known.
+pub(crate) fn active_serial(state: &ApiState) -> Option<String> {
+    let id = state
+        .active_device
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()?;
+    state
+        .device_registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|r| r.serial_of(&id).map(str::to_string))
+}
+
+/// USB-105: a device for messages: its opaque ID, or the emulator name.
+pub(crate) fn display_name(state: &ApiState, serial: &str) -> String {
+    let reg = state
+        .device_registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match reg.as_ref() {
+        Some(r)
+            if tumr_device::device_model::kind_of(serial, None)
+                != tumr_device::device_model::DeviceKind::Emulator =>
+        {
+            r.id_of(serial)
+        }
+        _ => serial.to_string(),
+    }
+}
+
+/// USB-108 (USB-D8): the device version: tracker list changes (plug, unplug, authorisation,
+/// online / offline, model) plus a phone selection change.
+fn device_version(state: &ApiState) -> u64 {
+    state
+        .adb
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map_or(0, |t| t.snapshot().changes)
+}
+
+/// USB-108 (USB-D8): long-poll for device changes.
+pub fn wait(state: &ApiState, id: Id, since: u64, timeout_ms: u64) -> Response {
+    if let Err(e) = ensure_tracker(state) {
+        return Response::err(Some(id), e);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms.min(60_000));
+    // the first list after a Core start
+    if let Some(t) = state
+        .adb
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
+        let _ = t.wait_ready(Duration::from_secs(10));
+    }
+    loop {
+        let v = device_version(state);
+        let done = since == 0 || v != since || std::time::Instant::now() >= deadline;
+        if done {
+            let snapshot = state
+                .adb
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map(tumr_device::tracker::Tracker::snapshot)
+                .unwrap_or_default();
+            let (registry, _) = registry_views(state, &snapshot.devices);
+            let coexistence = tumr_device::foreign::scan(state.adb_port, user_adb_port());
+            return ok(
+                id,
+                &serde_json::json!({
+                    "version": v,
+                    "changed": since != 0 && v != since,
+                    "registry": registry,
+                    "active": state
+                        .active_device
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone(),
+                    "notes": usb_notes(&snapshot, &coexistence),
+                }),
+            );
+        }
+        // keeps TUMR's adb from the idle stop while a client watches (USB-D12 a)
+        *state
+            .adb_last_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = std::time::Instant::now();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// USB-106: the adb serial of an authorised phone, or why it cannot be used now
+/// (`Err((code, message))`; `UNAVAILABLE` = temporarily, e.g. unplugged or unauthorized).
+pub(crate) fn phone_serial(state: &ApiState, device: &str) -> Result<String, RpcError> {
+    use tumr_device::device_model::{DeviceKind, DeviceStatus};
+    ensure_tracker(state)?;
+    let Some(view) = current_view(state, device) else {
+        return Err(RpcError::new(
+            codes::UNAVAILABLE,
+            format!("phone {device} is not connected; plug it in (USB debugging on) and try again"),
+        ));
+    };
+    if view.kind == DeviceKind::Emulator {
+        return Err(RpcError::new(
+            codes::INVALID_PARAMS,
+            format!("{device} is an emulator; use a size class (`--profile`) for emulators"),
+        ));
+    }
+    match view.status {
+        DeviceStatus::Authorised => {}
+        DeviceStatus::Unauthorized => {
+            return Err(RpcError::new(
+                codes::UNAVAILABLE,
+                format!("phone {device} is waiting for \"Allow USB debugging?\"; run `tumr device authorize {device}`"),
+            ))
+        }
+        DeviceStatus::Disconnected => {
+            return Err(RpcError::new(
+                codes::UNAVAILABLE,
+                format!("phone {device} is not connected; plug it in and try again"),
+            ))
+        }
+        ref other => {
+            return Err(RpcError::new(
+                codes::UNAVAILABLE,
+                format!(
+                    "phone {device} is {}; `tumr device doctor` says why",
+                    status_name(other).as_str().unwrap_or("not ready")
+                ),
+            ))
+        }
+    }
+    state
+        .device_registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|r| r.serial_of(device).map(str::to_string))
+        .ok_or_else(|| RpcError::new(codes::UNAVAILABLE, format!("phone {device} disappeared")))
+}
+
+/// USB-106: whether the phone is still online (authorised) in TUMR's adb, without waiting.
+pub(crate) fn phone_online(state: &ApiState, serial: &str) -> bool {
+    state
+        .adb
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|t| {
+            // a list from a tracker that lost adb is stale (USB-107)
+            let snap = t.snapshot();
+            snap.connected
+                && snap
+                    .devices
+                    .iter()
+                    .any(|d| d.serial == serial && d.state == "device")
+        })
+}
+
+/// USB-104: why phones do not work over USB (read-only).
+pub fn doctor(state: &ApiState, id: Id) -> Response {
+    if let Err(e) = ensure_tracker(state) {
+        return Response::err(Some(id), e);
+    }
+    let snapshot = {
+        let slot = state
+            .adb
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot.as_ref()
+            .map(|t| t.wait_ready(Duration::from_secs(10)))
+            .unwrap_or_default()
+    };
+    let (views, _) = registry_views(state, &snapshot.devices);
+    let drops: Vec<(String, usize)> = {
+        let reg = state
+            .device_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut counts: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        if let Some(reg) = reg.as_ref() {
+            for (serial, _) in &snapshot.usb_drops {
+                *counts.entry(reg.id_of(serial)).or_default() += 1;
+            }
+        }
+        counts.into_iter().collect()
+    };
+    let coexistence = tumr_device::foreign::scan(state.adb_port, user_adb_port());
+    let other: usize = coexistence.servers.iter().map(|s| s.devices).sum();
+    let nodes = tumr_platform::usb::usb_nodes();
+    let phones = tumr_device::usb_doctor::phones(&nodes);
+    let findings = tumr_device::usb_doctor::diagnose(
+        &nodes,
+        &tumr_device::usb_doctor::AdbSide {
+            views: &views,
+            other_server_devices: other,
+            drops: &drops,
+        },
+    );
+    ok(
+        id,
+        &serde_json::json!({
+            "findings": findings,
+            "usb_phones": phones.iter().map(|p| serde_json::json!({
+                "name": p.name,
+                "usb_id": format!("{:04X}:{:04X}", p.vid, p.pid),
+                "adb_interface": p.adb.is_some(),
+                "driver_problem": p.adb.flatten(),
+            })).collect::<Vec<_>>(),
+            "registry": views,
         }),
     )
 }
@@ -1043,5 +1411,49 @@ mod usb_tests {
             .contains("cannot be authorised"));
         assert_eq!(key_note(None, None), None);
         assert!(n[0].starts_with("Another ADB server (port 5037)"), "{n:?}");
+    }
+}
+
+#[cfg(test)]
+mod select_tests {
+    use super::{pin, select, switch_blocker};
+    use crate::api_server::ApiState;
+    use std::sync::Arc;
+    use tumr_api::rpc::{codes, Id};
+
+    fn state(tmp: &crate::test_support::TempRoot) -> Arc<ApiState> {
+        let auth =
+            crate::auth::AuthStore::load(&tmp.path().join("clients.json"), "tumr_admin").unwrap();
+        let db = tumr_storage::Db::open_in(tmp.path()).unwrap();
+        let s = Arc::new(ApiState::new(tmp.path().to_path_buf(), auth, db));
+        let _ = s.self_ref.set(Arc::downgrade(&s));
+        s
+    }
+
+    #[test]
+    fn a_device_operation_blocks_switching_until_it_ends() {
+        let tmp = crate::test_support::TempRoot::new("usb105-pin");
+        let s = state(&tmp);
+        assert_eq!(switch_blocker(&s), None);
+        let a = pin(&s, "emulator-5554", "installing an app").unwrap();
+        let b = pin(&s, "emulator-5554", "installing an app").unwrap();
+        let why = switch_blocker(&s).unwrap();
+        assert!(why.contains("installing an app"), "{why}");
+        // selecting another device is refused while pinned; no adb is needed to refuse
+        *s.active_device.lock().unwrap() = Some("d-aaaaaaaaaaaa".into());
+        let r = select(&s, Id::Num(1), Some("d-bbbbbbbbbbbb"));
+        assert_eq!(r.error.as_ref().map(|e| e.code), Some(codes::BUSY), "{r:?}");
+        // selecting the same device again is a no-op, even while pinned
+        let r = select(&s, Id::Num(2), Some("d-aaaaaaaaaaaa"));
+        assert!(r.error.is_none(), "{r:?}");
+        drop(a);
+        assert!(switch_blocker(&s).is_some(), "still one operation");
+        drop(b);
+        assert_eq!(switch_blocker(&s), None);
+        assert!(s.device_pins.lock().unwrap().is_empty());
+        // clearing needs no device
+        let r = select(&s, Id::Num(3), None);
+        assert!(r.error.is_none(), "{r:?}");
+        assert_eq!(*s.active_device.lock().unwrap(), None);
     }
 }

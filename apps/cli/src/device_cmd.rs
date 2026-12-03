@@ -55,14 +55,20 @@ pub async fn list(target: &CoreTarget, json_out: bool) -> ExitCode {
         }
     } else {
         println!();
+        let active = v["active"].as_str().unwrap_or("");
         for d in &registry {
             let status = d["status"].as_str().unwrap_or("?");
             let detail = d["detail"]
                 .as_str()
                 .map(|x| format!(" ({x})"))
                 .unwrap_or_default();
+            let mark = if d["id"].as_str() == Some(active) {
+                "*"
+            } else {
+                " "
+            };
             println!(
-                "  {:<16} {:<9} {:<16} {:<14} {}",
+                "{mark} {:<16} {:<9} {:<16} {:<14} {}",
                 d["id"].as_str().unwrap_or("?"),
                 d["kind"].as_str().unwrap_or("?"),
                 d["serial"].as_str().unwrap_or("?"),
@@ -149,6 +155,151 @@ pub async fn authorize(target: &CoreTarget, id: &str, timeout: u64, json_out: bo
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// `tumr device select <id>` / `--clear` (USB-105).
+pub async fn select(target: &CoreTarget, id: Option<String>) -> ExitCode {
+    let mut c = match target.connect_or_start().await {
+        Ok((c, _)) => c,
+        Err(e) => return fail(&e),
+    };
+    let cleared = id.is_none();
+    match c
+        .call::<Value>(methods::DEVICE_SELECT, serde_json::json!({ "id": id }))
+        .await
+    {
+        Ok(v) => {
+            match v["active"].as_str() {
+                Some(a) => println!("Active device: {a}"),
+                None if cleared => println!("No active device."),
+                None => println!("No active device."),
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(&e.to_string()),
+    }
+}
+
+/// `tumr device watch` (USB-108): prints each device change from `device.wait`.
+pub async fn watch(target: &CoreTarget, seconds: Option<u64>) -> ExitCode {
+    let mut c = match target.connect_or_start().await {
+        Ok((c, _)) => c,
+        Err(e) => return fail(&e),
+    };
+    let end = seconds.map(|s| std::time::Instant::now() + std::time::Duration::from_secs(s));
+    let mut since = 0u64;
+    let mut last = String::new();
+    loop {
+        let left = end.map_or(25_000, |e| {
+            u64::try_from(
+                e.saturating_duration_since(std::time::Instant::now())
+                    .as_millis(),
+            )
+            .unwrap_or(0)
+            .min(25_000)
+        });
+        if end.is_some() && left == 0 {
+            return ExitCode::SUCCESS;
+        }
+        let v: Value = match c
+            .call(
+                methods::DEVICE_WAIT,
+                serde_json::json!({ "since": since, "timeout_ms": left }),
+            )
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => return fail(&e.to_string()),
+        };
+        since = v["version"].as_u64().unwrap_or(since);
+        let rows: Vec<String> = v["registry"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|d| {
+                format!(
+                    "{} {} {}",
+                    d["id"].as_str().unwrap_or("?"),
+                    d["kind"].as_str().unwrap_or("?"),
+                    d["status"].as_str().unwrap_or("?")
+                )
+            })
+            .collect();
+        let now = rows.join(" | ");
+        if now != last {
+            let t = chrono_like_now();
+            println!(
+                "{t}  {}",
+                if now.is_empty() {
+                    "no devices".into()
+                } else {
+                    now.clone()
+                }
+            );
+            last = now;
+        }
+    }
+}
+
+/// Local time `HH:MM:SS` without a date library.
+fn chrono_like_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    format!(
+        "{:02}:{:02}:{:02} UTC",
+        (secs / 3600) % 24,
+        (secs / 60) % 60,
+        secs % 60
+    )
+}
+
+/// `tumr device doctor` (USB-104).
+pub async fn doctor(target: &CoreTarget, json_out: bool) -> ExitCode {
+    let mut c = match target.connect_or_start().await {
+        Ok((c, _)) => c,
+        Err(e) => return fail(&e),
+    };
+    let v: Value = match c.call(methods::DEVICE_DOCTOR, Value::Null).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e.to_string()),
+    };
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    for p in v["usb_phones"].as_array().into_iter().flatten() {
+        let adb = match (p["adb_interface"].as_bool(), p["driver_problem"].as_u64()) {
+            (Some(true), Some(code)) => format!("ADB interface, driver problem {code}"),
+            (Some(true), None) => "ADB interface OK".into(),
+            _ => "no ADB interface".into(),
+        };
+        println!(
+            "USB  {} ({})  ·  {adb}",
+            p["name"].as_str().unwrap_or("?"),
+            p["usb_id"].as_str().unwrap_or("?")
+        );
+    }
+    let findings = v["findings"].as_array().cloned().unwrap_or_default();
+    if findings.is_empty() {
+        println!("\nNo USB problems found.");
+    }
+    for f in &findings {
+        let phone = f["phone"].as_str().unwrap_or("");
+        println!(
+            "\n{}{}",
+            f["summary"].as_str().unwrap_or("?"),
+            if phone.is_empty() {
+                String::new()
+            } else {
+                format!("  [{phone}]")
+            }
+        );
+        for (n, s) in f["steps"].as_array().into_iter().flatten().enumerate() {
+            println!("  {}. {}", n + 1, s.as_str().unwrap_or(""));
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 /// `tumr device info <id>` (USB-102).

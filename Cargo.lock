@@ -6292,6 +6292,7 @@ name = "tumr-session"
 version = "0.1.37"
 dependencies = [
  "serde",
+ "serde_json",
  "tumr-storage",
 ]
 

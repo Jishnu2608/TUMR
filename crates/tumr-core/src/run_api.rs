@@ -78,6 +78,8 @@ pub struct RetryRun {
     pub project: String,
     pub adapter: String,
     pub profile: Option<String>,
+    /// USB-106: the phone the run was on.
+    pub device: Option<String>,
 }
 
 /// What runs now.
@@ -86,7 +88,12 @@ pub struct RunInfo {
     pub adapter: String,
     pub project: String,
     pub package: String,
+    /// The device's adb serial; Core-internal (a phone's serial is never serialised, USB-D10).
+    #[serde(skip)]
     pub serial: String,
+    /// The device as shown: emulator name or the phone's opaque ID.
+    #[serde(rename = "serial")]
+    pub shown: String,
     pub group: String,
 }
 
@@ -261,6 +268,7 @@ fn recover_render(state: &ApiState, serial: &str) -> bool {
         state,
         &run.project,
         Some(&session.profile),
+        None,
         true,
         watching,
         gpu,
@@ -586,6 +594,7 @@ fn prepare(
     raw: &str,
     path: &str,
     profile: Option<&str>,
+    device: Option<&str>,
     cold: bool,
     gpu: Option<&str>,
 ) -> Result<(Box<dyn Adapter>, u8, AdapterContext, tumr_session::Session), RpcError> {
@@ -618,6 +627,7 @@ fn prepare(
         state,
         &StartSessionParams {
             profile: wanted,
+            device: device.map(str::to_string),
             api: None,
             cold,
             apk: None,
@@ -628,8 +638,8 @@ fn prepare(
     let mut s = session_api::current(state)
         .ok_or_else(|| fail(codes::INTERNAL_ERROR, "no session after boot"))?;
     let serial = s
-        .serial
-        .clone()
+        .device_serial()
+        .map(str::to_string)
         .ok_or_else(|| fail(codes::INTERNAL_ERROR, "the session has no device"))?;
     {
         let db = state.db.lock().unwrap_or_else(PoisonError::into_inner);
@@ -682,6 +692,7 @@ pub fn run(state: &ApiState, id: Id, p: &RunParams) -> Response {
         state,
         &p.path,
         p.profile.as_deref(),
+        p.device.as_deref(),
         p.cold,
         p.watch.unwrap_or(true),
         p.gpu.as_deref(),
@@ -697,6 +708,7 @@ pub(crate) fn run_inner(
     state: &ApiState,
     raw_path: &str,
     profile: Option<&str>,
+    device: Option<&str>,
     cold: bool,
     watch: bool,
     gpu: Option<&str>,
@@ -714,8 +726,9 @@ pub(crate) fn run_inner(
         .unwrap_or_else(PoisonError::into_inner)
         .reset();
     // missing toolchain, untrusted folder, device that does not boot: shown as problems too
-    let (adapter, confidence, ctx, mut s) = prepare(state, raw_path, &path, profile, cold, gpu)
-        .inspect_err(|e| record_message(state, &e.message))?;
+    let (adapter, confidence, ctx, mut s) =
+        prepare(state, raw_path, &path, profile, device, cold, gpu)
+            .inspect_err(|e| record_message(state, &e.message))?;
     // Cancel while the emulator booted: stop before the build starts
     if is_cancelled(state) {
         cancelled_or(state, "");
@@ -750,6 +763,7 @@ pub(crate) fn run_inner(
                 project: path.clone(),
                 package: package.clone(),
                 serial: ctx.device.serial.clone(),
+                shown: crate::device_api::display_name(state, &ctx.device.serial),
                 group: ctx.group.clone(),
             };
             *state.run_app.lock().unwrap_or_else(PoisonError::into_inner) = Some(app);
@@ -788,7 +802,7 @@ pub(crate) fn run_inner(
             Ok(json!({
                 "status": "running", "adapter": adapter.id(), "confidence": confidence,
                 "capabilities": adapter.capabilities(), "package": package, "watching": watching,
-                "serial": info.serial,
+                "serial": info.shown,
                 "seconds": round1(begun.elapsed().as_secs_f64()),
                 "device_seconds": round1(device_s),
                 "gpu": gpu_view(state),
@@ -828,6 +842,7 @@ pub(crate) fn run_inner(
                         project: path.clone(),
                         adapter: adapter.id().to_string(),
                         profile: profile.map(String::from),
+                        device: device.map(String::from),
                     },
                 );
             Ok(json!({
@@ -1036,11 +1051,18 @@ pub fn check(state: &ApiState, id: Id, p: &AdapterCheckParams) -> Response {
     let path = normalise(&p.path);
     let _starting = mark_starting(state);
     stop_run(state);
-    let (adapter, _, ctx, _) =
-        match prepare(state, &p.path, &path, p.profile.as_deref(), false, None) {
-            Ok(v) => v,
-            Err(e) => return Response::err(Some(id), e),
-        };
+    let (adapter, _, ctx, _) = match prepare(
+        state,
+        &p.path,
+        &path,
+        p.profile.as_deref(),
+        None,
+        false,
+        None,
+    ) {
+        Ok(v) => v,
+        Err(e) => return Response::err(Some(id), e),
+    };
     let port = ctx.device.adb.port;
     let serial = ctx.device.serial.clone();
     let probe = move |pkg: &str| tumr_device::app::pid(port, &serial, pkg).is_some();

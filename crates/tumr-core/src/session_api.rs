@@ -100,14 +100,20 @@ pub(crate) fn current(state: &ApiState) -> Option<Session> {
 fn refresh(state: &ApiState) -> Option<Session> {
     let mut s = current(state)?;
     if s.state.has_device() {
-        let alive = device_api::running(state).iter().any(|r| r.avd == s.avd);
+        let alive = if s.is_phone() {
+            s.adb_serial
+                .as_deref()
+                .is_some_and(|serial| device_api::phone_online(state, serial))
+        } else {
+            device_api::running(state).iter().any(|r| r.avd == s.avd)
+        };
         if !alive {
-            let _ = apply(
-                state,
-                &mut s,
-                Event::DeviceFailed,
-                Some("the emulator stopped"),
-            );
+            let why = if s.is_phone() {
+                "the phone was disconnected; TUMR reattaches it when it is back"
+            } else {
+                "the emulator stopped"
+            };
+            let _ = apply(state, &mut s, Event::DeviceFailed, Some(why));
             return Some(s);
         }
     }
@@ -118,7 +124,7 @@ fn refresh(state: &ApiState) -> Option<Session> {
         .unwrap_or_else(PoisonError::into_inner)
         .is_some();
     if s.state == State::Running && !starting {
-        if let (Some(app), Some(serial)) = (s.app.clone(), s.serial.clone()) {
+        if let (Some(app), Some(serial)) = (s.app.clone(), s.device_serial().map(str::to_string)) {
             if tumr_device::app::pid(state.adb_port, &serial, &app).is_none() {
                 let _ = apply(
                     state,
@@ -190,6 +196,7 @@ pub fn start(state: &ApiState, id: Id, p: &StartSessionParams) -> Response {
                     state,
                     &run.project,
                     Some(&p.profile),
+                    p.device.as_deref(),
                     false,
                     true,
                     None,
@@ -214,6 +221,9 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
                 format!("'{pkg}' is not a valid Android package name"),
             ));
         }
+    }
+    if let Some(device) = &p.device {
+        return start_phone(state, p, device);
     }
     let avd = device_api::resolve_avd(state, &p.profile, p.api.as_deref())?;
     // HW-02: a GPU mode other than the running emulator's restarts it (the app stops with it)
@@ -276,7 +286,9 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
             // the app stops; the run's Gradle daemon stays warm for the re-run on the new device,
             // and the old emulator shuts down while the new one boots
             crate::run_api::stop_app(state);
-            device_api::stop_avd_background(state, &old.avd);
+            if !old.is_phone() {
+                device_api::stop_avd_background(state, &old.avd);
+            }
             apply(
                 state,
                 &mut old,
@@ -295,7 +307,9 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
         }
         other => {
             if let Some(mut old) = other.filter(|o| o.state.is_active()) {
-                device_api::stop_avd(state, &old.avd);
+                if !old.is_phone() {
+                    device_api::stop_avd(state, &old.avd);
+                }
                 apply(
                     state,
                     &mut old,
@@ -332,6 +346,11 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
         }
     };
     s.serial = Some(boot.serial.clone());
+    // USB-106: a phone selected for an earlier phone session no longer takes the requests
+    *state
+        .active_device
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
     // SNAP-003: the shared emulator keeps the last size it was set to (also in its snapshot):
     // set it for this profile on every boot
     if let Some(Err(e)) = device_api::apply_display(state, &boot.serial, &p.profile) {
@@ -368,39 +387,44 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
             });
     }
 
-    // Building → Launching / Running
+    launch_part(state, &mut s, &boot.serial, p, Some(&boot))
+}
+
+/// Building → Launching / Running: installs and launches the app the start names (if any).
+fn launch_part(
+    state: &ApiState,
+    s: &mut Session,
+    serial: &str,
+    p: &StartSessionParams,
+    boot: Option<&tumr_device::emulator::BootReport>,
+) -> Result<serde_json::Value, RpcError> {
     let package = match (&p.apk, &p.package) {
         (None, None) => {
-            apply(state, &mut s, Event::NothingToLaunch, Some("device only"))?;
-            return Ok(view(&s, Some(&boot)));
+            apply(state, s, Event::NothingToLaunch, Some("device only"))?;
+            return Ok(view(s, boot));
         }
         (Some(apk), _) => {
-            apply(state, &mut s, Event::ArtifactReady, Some(apk))?;
-            match app_api::install_apk(state, &boot.serial, apk) {
+            apply(state, s, Event::ArtifactReady, Some(apk))?;
+            match app_api::install_apk(state, serial, apk) {
                 Ok(pkg) => pkg,
                 Err(e) => {
-                    apply(state, &mut s, Event::LaunchFailed, Some(&e.message))?;
+                    apply(state, s, Event::LaunchFailed, Some(&e.message))?;
                     return Err(e);
                 }
             }
         }
         (None, Some(pkg)) => {
-            apply(
-                state,
-                &mut s,
-                Event::ArtifactReady,
-                Some("already installed"),
-            )?;
+            apply(state, s, Event::ArtifactReady, Some("already installed"))?;
             pkg.clone()
         }
     };
     let pkg = p.package.clone().unwrap_or(package);
     s.app = Some(pkg.clone());
-    match tumr_device::app::launch(state.adb_port, &boot.serial, &pkg, None) {
+    match tumr_device::app::launch(state.adb_port, serial, &pkg, None) {
         Ok(l) => {
             apply(
                 state,
-                &mut s,
+                s,
                 Event::AppForeground,
                 Some(&format!(
                     "{} started in {} ms",
@@ -408,13 +432,201 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
                     l.total_ms.unwrap_or(0)
                 )),
             )?;
-            Ok(view(&s, Some(&boot)))
+            Ok(view(s, boot))
         }
         Err(e) => {
-            apply(state, &mut s, Event::LaunchFailed, Some(&e))?;
+            apply(state, s, Event::LaunchFailed, Some(&e))?;
             Err(RpcError::new(codes::INTERNAL_ERROR, e))
         }
     }
+}
+
+/// USB-106: a session on a phone. "Booting" is attaching: no emulator starts. The same phone in
+/// `DeviceError` (unplugged, or the Core restarted) is recovered; another device's session moves
+/// to the phone (same session, journal continues).
+fn start_phone(
+    state: &ApiState,
+    p: &StartSessionParams,
+    device: &str,
+) -> Result<serde_json::Value, RpcError> {
+    let serial = device_api::phone_serial(state, device)?;
+    let mut s = match refresh(state) {
+        // already on this phone and nothing new to launch
+        Some(mut s)
+            if s.device_id.as_deref() == Some(device)
+                && s.state.has_device()
+                && p.apk.is_none()
+                && p.package.is_none() =>
+        {
+            s.adb_serial = Some(serial.clone());
+            publish(state, Some(s.clone()));
+            select_phone(state, device);
+            return Ok(view(&s, None));
+        }
+        // the same phone after an unplug or a Core restart: reattach
+        Some(mut s) if s.device_id.as_deref() == Some(device) && s.state == State::DeviceError => {
+            apply(
+                state,
+                &mut s,
+                Event::Recover,
+                Some("reattaching to the phone"),
+            )?;
+            s
+        }
+        // the session moves from another device (emulator or phone) to this phone
+        Some(mut old) if old.state.has_device() || old.state == State::DeviceError => {
+            crate::run_api::stop_app(state);
+            if !old.is_phone() {
+                device_api::stop_avd_background(state, &old.avd);
+            }
+            apply(
+                state,
+                &mut old,
+                Event::SwitchDevice,
+                Some(&format!("switch to phone {device}")),
+            )?;
+            {
+                let db = state.db.lock().unwrap_or_else(PoisonError::into_inner);
+                old.set_phone(&db, device).map_err(|e| journal_error(&e))?;
+            }
+            publish(state, Some(old.clone()));
+            old
+        }
+        other => {
+            if let Some(mut old) = other.filter(|o| o.state.is_active()) {
+                if !old.is_phone() {
+                    device_api::stop_avd(state, &old.avd);
+                }
+                apply(
+                    state,
+                    &mut old,
+                    Event::Stop,
+                    Some(&format!("switched to phone {device}")),
+                )?;
+            }
+            let mut s = {
+                let db = state.db.lock().unwrap_or_else(PoisonError::into_inner);
+                Session::create_phone(&db, device, None).map_err(|e| journal_error(&e))?
+            };
+            apply(state, &mut s, Event::Start, None)?;
+            apply(
+                state,
+                &mut s,
+                Event::EnvReady,
+                Some("phone: no emulator needed"),
+            )?;
+            s
+        }
+    };
+    s.adb_serial = Some(serial.clone());
+    apply(
+        state,
+        &mut s,
+        Event::DeviceOnline,
+        Some(&format!("attached to phone {device}")),
+    )?;
+    select_phone(state, device);
+    start_phone_watch(state);
+    launch_part(state, &mut s, &serial, p, None)
+}
+
+/// USB-107: how long a phone session waits for its phone to come back before it gives up.
+pub const REATTACH_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// USB-107: watches the current phone session once a second: a phone that drops out (unplug,
+/// reboot, adb restart) moves the session to `device_error`; the same phone back and authorised
+/// within [`REATTACH_WINDOW`] reattaches the same session (no duplicate session). After the window
+/// the session stays in `device_error` and says how to continue. One watcher per Core.
+pub(crate) fn start_phone_watch(state: &ApiState) {
+    if state.phone_watch.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Some(weak) = state.self_ref.get().cloned() else {
+        state.phone_watch.store(false, Ordering::SeqCst);
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("tumr-phone-watch".into())
+        .spawn(move || {
+            let mut lost_at: Option<std::time::Instant> = None;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let Some(state) = weak.upgrade() else { return };
+                let Some(mut s) = current(&state).filter(|s| s.is_phone() && s.state.is_active())
+                else {
+                    state.phone_watch.store(false, Ordering::SeqCst);
+                    return;
+                };
+                let device = s.device_id.clone().unwrap_or_default();
+                if s.state.has_device() {
+                    lost_at = None;
+                    let online = s
+                        .adb_serial
+                        .as_deref()
+                        .is_some_and(|serial| device_api::phone_online(&state, serial));
+                    if !online {
+                        let _ = apply(
+                            &state,
+                            &mut s,
+                            Event::DeviceFailed,
+                            Some("the phone was disconnected; TUMR reattaches it when it is back"),
+                        );
+                        lost_at = Some(std::time::Instant::now());
+                    }
+                    continue;
+                }
+                if s.state != State::DeviceError {
+                    continue;
+                }
+                let since = *lost_at.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= REATTACH_WINDOW {
+                    // device_error already: only the note changes (the journal keeps the drop)
+                    s.detail = Some(
+                        "the phone did not come back within 10 minutes; start the session again with `tumr device use <id>`"
+                            .into(),
+                    );
+                    publish(&state, Some(s.clone()));
+                    state.phone_watch.store(false, Ordering::SeqCst);
+                    return;
+                }
+                // the phone is back and authorised: reattach (keeps TUMR's adb in use)
+                let Ok(serial) = device_api::phone_serial(&state, &device) else {
+                    continue;
+                };
+                if state
+                    .session_busy
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_err()
+                {
+                    continue;
+                }
+                let _busy = Busy(&state);
+                if apply(&state, &mut s, Event::Recover, Some("the phone is back")).is_ok() {
+                    s.adb_serial = Some(serial);
+                    let note = if s.app.is_some() {
+                        "reattached to the phone; run the project again to rebuild"
+                    } else {
+                        "reattached to the phone"
+                    };
+                    let _ = apply(&state, &mut s, Event::DeviceOnline, Some(&format!("attached to phone {device}")));
+                    let _ = apply(&state, &mut s, Event::NothingToLaunch, Some(note));
+                    select_phone(&state, &device);
+                    tracing::info!(session = %s.id, device = %device, "phone reattached");
+                    lost_at = None;
+                }
+            }
+        });
+    if spawned.is_err() {
+        state.phone_watch.store(false, Ordering::SeqCst);
+    }
+}
+
+/// USB-106: a phone session makes its phone the active device (app requests go there).
+fn select_phone(state: &ApiState, device: &str) {
+    *state
+        .active_device
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(device.to_string());
 }
 
 pub fn status(state: &ApiState, id: Id) -> Response {
@@ -450,7 +662,9 @@ pub fn stop(state: &ApiState, id: Id) -> Response {
     };
     if s.state.is_active() {
         crate::run_api::stop_run(state);
-        device_api::stop_avd(state, &s.avd);
+        if !s.is_phone() {
+            device_api::stop_avd(state, &s.avd);
+        }
         if let Err(e) = apply(state, &mut s, Event::Stop, Some("stopped by the user")) {
             return Response::err(Some(id), e);
         }
@@ -469,7 +683,12 @@ pub fn recover(state: &ApiState) {
             for s in &list {
                 tracing::warn!(session = %s.id, avd = %s.avd, "session lost its device with the previous Core; `session.start` recovers it");
             }
+            let phone = list.first().is_some_and(Session::is_phone);
             publish(state, list.into_iter().next());
+            // USB-107: a phone session reattaches by itself when its phone is connected
+            if phone {
+                start_phone_watch(state);
+            }
         }
         Ok(_) => {}
         Err(e) => tracing::error!(error = %e, "session recovery failed"),
@@ -487,7 +706,7 @@ pub fn settle_on_shutdown(state: &ApiState) {
 /// `app.launch` on the session's device: a crashed / failed session runs again.
 pub(crate) fn app_launched(state: &ApiState, serial: &str, package: &str, detail: &str) {
     let Some(mut s) = current(state) else { return };
-    if s.serial.as_deref() != Some(serial) {
+    if s.device_serial() != Some(serial) {
         return;
     }
     let other_app = s.app.as_deref() != Some(package);
@@ -503,7 +722,7 @@ pub(crate) fn app_launched(state: &ApiState, serial: &str, package: &str, detail
 /// `app.stop` of the session's app: recorded as stopped on purpose, not as a crash.
 pub(crate) fn app_stopped(state: &ApiState, serial: &str, package: &str) {
     let Some(mut s) = current(state) else { return };
-    if s.serial.as_deref() == Some(serial)
+    if s.device_serial() == Some(serial)
         && s.app.as_deref() == Some(package)
         && s.state == State::Running
     {

@@ -62,6 +62,13 @@ pub struct ApiState {
     pub adb_last_use: Mutex<std::time::Instant>,
     /// USB-103-Q1: what `device.list` says about the user's adb key, set when TUMR starts adb.
     pub adb_key_note: Mutex<Option<String>>,
+    /// USB-105: the device ID the user selected (`device.select`).
+    pub active_device: Mutex<Option<String>>,
+    /// USB-105: device operations in progress, by serial (a pinned device cannot be switched
+    /// away from).
+    pub device_pins: Mutex<std::collections::BTreeMap<String, (String, u32)>>,
+    /// USB-107: the phone session watcher (drop-outs and reattach) is running.
+    pub phone_watch: std::sync::atomic::AtomicBool,
     /// USB-101: every device seen (typed kind/status, opaque ID, masked serial); created on first use.
     pub device_registry: Mutex<Option<tumr_device::device_model::Registry>>,
     /// HW-02: the GPU mode of the last emulator start and where it came from (AVD name, choice).
@@ -148,6 +155,9 @@ impl ApiState {
             device_registry: Mutex::new(None),
             adb_last_use: Mutex::new(std::time::Instant::now()),
             adb_key_note: Mutex::new(None),
+            active_device: Mutex::new(None),
+            device_pins: Mutex::new(std::collections::BTreeMap::new()),
+            phone_watch: std::sync::atomic::AtomicBool::new(false),
             render_recoveries: Mutex::new(0),
             render_log_lock: Mutex::new(()),
             booting: Mutex::new(std::collections::HashSet::new()),
@@ -201,7 +211,8 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::PROJECT_RUN
         | methods::PROJECT_RELOAD
         | methods::PROJECT_STOP
-        | methods::ADAPTER_CHECK => Some(Scope::Control),
+        | methods::ADAPTER_CHECK
+        | methods::DEVICE_SELECT => Some(Scope::Control),
         methods::DEVICE_INPUT
         | methods::DEVICE_FINGERPRINT
         | methods::DEVICE_POSTURE
@@ -287,6 +298,8 @@ fn is_slow(method: &str) -> bool {
             | methods::ADMIN_RUN
             | methods::DEVICE_LIST
             | methods::DEVICE_INFO
+            | methods::DEVICE_WAIT
+            | methods::DEVICE_DOCTOR
             | methods::DEVICE_AUTHORIZE
             | methods::DEVICE_BOOT
             | methods::DEVICE_PREPARE
@@ -350,6 +363,21 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             })
         }
         methods::DEVICE_LIST => crate::device_api::list(state, id),
+        methods::DEVICE_DOCTOR => crate::device_api::doctor(state, id),
+        methods::DEVICE_WAIT => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::SessionWaitParams| {
+                crate::device_api::wait(state, id, p.since, p.timeout_ms)
+            },
+        ),
+        methods::DEVICE_SELECT => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::SelectDeviceParams| {
+                crate::device_api::select(state, id, p.id.as_deref())
+            },
+        ),
         methods::DEVICE_AUTHORIZE => with_params(
             id,
             &req.params,
@@ -999,6 +1027,8 @@ mod tests {
             methods::ADMIN_RUN,
             methods::DEVICE_LIST,
             methods::DEVICE_INFO,
+            methods::DEVICE_WAIT,
+            methods::DEVICE_DOCTOR,
             methods::DEVICE_AUTHORIZE,
             methods::DEVICE_BOOT,
             methods::DEVICE_STOP,

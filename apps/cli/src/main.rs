@@ -184,6 +184,9 @@ enum Command {
         /// Device size class (default: standard).
         #[arg(long)]
         profile: Option<String>,
+        /// Run on a phone instead of an emulator: its ID from `tumr device list` (`d-…`).
+        #[arg(long, conflicts_with = "profile")]
+        device: Option<String>,
         /// Boot the device cold.
         #[arg(long)]
         cold: bool,
@@ -377,6 +380,26 @@ enum DeviceAction {
         #[arg(long)]
         json: bool,
     },
+    /// Make one device the active one (app, screenshot and input commands go to it).
+    Select {
+        /// Device ID from `tumr device list` (`d-…`, or an emulator name).
+        id: Option<String>,
+        /// Clear the selection.
+        #[arg(long, conflicts_with = "id")]
+        clear: bool,
+    },
+    /// Show device changes as they happen (plug, unplug, authorisation, offline) until Ctrl+C.
+    Watch {
+        /// Stop after this many seconds (default: run until Ctrl+C).
+        #[arg(long)]
+        seconds: Option<u64>,
+    },
+    /// Find out why a phone does not work over USB (read-only).
+    Doctor {
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show details of one device (model, Android version, screen, battery, storage).
     Info {
         /// Device ID from `tumr device list` (`d-…`).
@@ -424,8 +447,10 @@ enum DeviceAction {
         api: Option<String>,
     },
     /// Start a session on a size class: boot it (switching from another device), optionally
-    /// install and launch an app.
+    /// install and launch an app. A phone's ID (`d-…` from `tumr device list`) starts the
+    /// session on that phone instead.
     Use {
+        /// Size class, or a phone's ID (`d-…`).
         profile: String,
         #[arg(long)]
         api: Option<String>,
@@ -798,6 +823,11 @@ fn run() -> ExitCode {
             Command::Device { action } => match action {
                 DeviceAction::List { json } => device_cmd::list(&target, json).await,
                 DeviceAction::Info { id, json } => device_cmd::info(&target, &id, json).await,
+                DeviceAction::Doctor { json } => device_cmd::doctor(&target, json).await,
+                DeviceAction::Watch { seconds } => device_cmd::watch(&target, seconds).await,
+                DeviceAction::Select { id, clear } => {
+                    device_cmd::select(&target, if clear { None } else { id }).await
+                }
                 DeviceAction::Authorize { id, timeout, json } => {
                     device_cmd::authorize(&target, &id, timeout, json).await
                 }
@@ -866,15 +896,16 @@ fn run() -> ExitCode {
                 json,
                 no_watch,
                 no_preview,
+                device,
                 ..
             } => {
-                // AC-CLI-01: the app appears in the docked window
-                if !no_preview && !json {
+                // AC-CLI-01: the app appears in the docked window (phones: USB-301, later)
+                if !no_preview && !json && device.is_none() {
                     if let Err(e) = preview_cmd::open_window(&target, "right").await {
                         eprintln!("tumr: preview window: {e}");
                     }
                 }
-                run_cmd::run(&target, path, profile, cold, gpu, !no_watch, json).await
+                run_cmd::run(&target, path, profile, device, cold, gpu, !no_watch, json).await
             }
             Command::Preview { action, dock } => match action {
                 None => preview_cmd::open(&target, &dock).await,

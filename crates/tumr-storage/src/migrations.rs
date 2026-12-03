@@ -129,6 +129,16 @@ pub const MIGRATIONS: &[Migration] = &[
         CREATE INDEX session_events_by_session ON session_events (session_id, seq);
     ",
     },
+    Migration {
+        version: 5,
+        description: "sessions on a phone: device_id",
+        sql: r"
+        -- USB-106 (USB-D9): a session's target is an AVD (profile + avd, as before) or a phone
+        -- (device_id = TUMR's opaque device ID; the phone's serial is never stored). Existing
+        -- rows keep device_id NULL and stay AVD sessions.
+        ALTER TABLE sessions ADD COLUMN device_id TEXT;
+    ",
+    },
 ];
 
 /// Highest schema version this build understands.
