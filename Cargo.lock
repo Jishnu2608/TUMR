@@ -6198,7 +6198,9 @@ dependencies = [
 name = "tumr-device"
 version = "0.1.37"
 dependencies = [
+ "base64 0.22.1",
  "http",
+ "md-5",
  "prost",
  "serde",
  "serde_json",

@@ -1,0 +1,52 @@
+ro.product.manufacturer=OnePlus
+ro.product.model=CPH2745
+ro.product.marketname=
+ro.build.version.release=17
+ro.build.version.sdk=37
+ro.product.cpu.abi=arm64-v8a
+@@wm
+Physical size: 1272x2772
+Physical density: 560
+Override density: 476
+@@battery
+Current OPLUS Battery Service state:
+  Charger voltage : 4726
+  Battery current : -344
+  ChargerTechnology: 0
+  ChargeFastCharger: false
+  PlugType: 2
+  UpdatesStopped: false
+  UsbHwStatus: 0
+  BatteryHwStatus: 0
+  HwStatusIsSet: 1
+  BatteryIcStatus: 0
+  IcStatusIsSet: 1
+
+  mUsbStatus: 0
+  PhoneTemp: 360
+  ThermalFeatureOn: true
+Current Battery Service state:
+  AC powered: false
+  USB powered: true
+  Wireless powered: false
+  Dock powered: false
+  Max charging current: 1500000
+ Time when the latest updated value of the Max charging current was sent via battery changed broadcast: +14d12h20m14s895ms
+  Max charging voltage: 5000000
+  Charge counter: 5710000
+  status: 2
+  health: 2
+  present: true
+  level: 95
+  scale: 100
+  voltage: 4415
+ Time when the latest updated value of the voltage was sent via battery changed broadcast: +14d12h36m17s532ms
+ The last voltage value sent via the battery changed broadcast: 4412
+  temperature: 342
+  technology: Li-ion
+  Charging state: 0
+  Charging policy: 0
+  Capacity level: 3
+@@df
+Filesystem        1K-blocks      Used Available Use% Mounted on
+/dev/block/dm-125 229186620 172176372  56879176  76% /data/user/0

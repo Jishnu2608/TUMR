@@ -37,10 +37,13 @@ pub async fn list(target: &CoreTarget, json_out: bool) -> ExitCode {
     if let Some(e) = server["last_error"].as_str() {
         println!("            {e}");
     }
+    // USB-101: the typed registry (opaque ID, kind, status, masked serial); older Cores send only
+    // `devices`
+    let registry = v["registry"].as_array().cloned().unwrap_or_default();
     let devices = v["devices"].as_array().cloned().unwrap_or_default();
-    if devices.is_empty() {
-        println!("\nNo devices. (Emulators started by the product appear here; Phase 2.3 adds `tumr device use`.)");
-    } else {
+    if registry.is_empty() && devices.is_empty() {
+        println!("\nNo devices. Emulators TUMR starts and phones on USB (with USB debugging on) appear here.");
+    } else if registry.is_empty() {
         println!();
         for d in &devices {
             let model = d["model"].as_str().unwrap_or("");
@@ -50,16 +53,176 @@ pub async fn list(target: &CoreTarget, json_out: bool) -> ExitCode {
                 d["state"].as_str().unwrap_or("?")
             );
         }
+    } else {
+        println!();
+        for d in &registry {
+            let status = d["status"].as_str().unwrap_or("?");
+            let detail = d["detail"]
+                .as_str()
+                .map(|x| format!(" ({x})"))
+                .unwrap_or_default();
+            println!(
+                "  {:<16} {:<9} {:<16} {:<14} {}",
+                d["id"].as_str().unwrap_or("?"),
+                d["kind"].as_str().unwrap_or("?"),
+                d["serial"].as_str().unwrap_or("?"),
+                format!("{status}{detail}"),
+                d["model"].as_str().unwrap_or("")
+            );
+            if status == "unauthorized" {
+                println!(
+                    "{:>19}Accept \"Allow USB debugging?\" on the phone; `tumr device authorize {}` shows the steps and waits.",
+                    "",
+                    d["id"].as_str().unwrap_or("<id>")
+                );
+            }
+        }
+    }
+    for n in v["notes"].as_array().into_iter().flatten() {
+        if let Some(n) = n.as_str() {
+            println!("\n{n}");
+        }
     }
     let others = v["coexistence"]["servers"]
         .as_array()
         .cloned()
         .unwrap_or_default();
-    for s in &others {
+    // newer Cores already say this in `notes`
+    let noted = v["notes"].as_array().is_some_and(|n| !n.is_empty());
+    for s in others.iter().filter(|_| !noted) {
         println!(
             "\nOther adb server on port {} (protocol {}, {} devices): left alone — probably Android Studio or your own `adb`.",
             s["port"], s["protocol"], s["devices"]
         );
+    }
+    ExitCode::SUCCESS
+}
+
+/// `tumr device authorize <id>` (USB-103): shows the steps first, then waits.
+pub async fn authorize(target: &CoreTarget, id: &str, timeout: u64, json_out: bool) -> ExitCode {
+    let mut c = match target.connect_or_start().await {
+        Ok((c, _)) => c,
+        Err(e) => return fail(&e),
+    };
+    let call = |t: u64| serde_json::json!({ "id": id, "timeout_s": t });
+    // first only the state and the steps, so the user sees them while TUMR waits
+    let first: Value = match c.call(methods::DEVICE_AUTHORIZE, call(0)).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e.to_string()),
+    };
+    let v = if first["authorised"] == true || timeout == 0 {
+        first
+    } else {
+        if !json_out {
+            println!(
+                "{} {} is {}.",
+                first["id"].as_str().unwrap_or("?"),
+                first["serial"].as_str().unwrap_or("?"),
+                first["status"].as_str().unwrap_or("?")
+            );
+            for (n, s) in first["steps"].as_array().into_iter().flatten().enumerate() {
+                println!("  {}. {}", n + 1, s.as_str().unwrap_or(""));
+            }
+            println!("Waiting up to {timeout} s...");
+        }
+        match c.call(methods::DEVICE_AUTHORIZE, call(timeout)).await {
+            Ok(v) => v,
+            Err(e) => return fail(&e.to_string()),
+        }
+    };
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+    } else if v["authorised"] == true {
+        println!(
+            "{} authorised ({} s).",
+            v["id"].as_str().unwrap_or("?"),
+            v["waited_s"]
+        );
+    } else {
+        println!(
+            "Not authorised yet (status {}). Run the command again after accepting on the phone.",
+            v["status"].as_str().unwrap_or("?")
+        );
+    }
+    if v["authorised"] == true {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// `tumr device info <id>` (USB-102).
+pub async fn info(target: &CoreTarget, id: &str, json_out: bool) -> ExitCode {
+    let mut c = match target.connect_or_start().await {
+        Ok((c, _)) => c,
+        Err(e) => return fail(&e),
+    };
+    let v: Value = match c
+        .call(methods::DEVICE_INFO, serde_json::json!({ "id": id }))
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => return fail(&e.to_string()),
+    };
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    let info = &v["info"];
+    let text = |k: &str| info[k].as_str().unwrap_or("?").to_string();
+    let name = info["market_name"]
+        .as_str()
+        .map_or_else(|| text("model"), |m| format!("{m} ({})", text("model")));
+    println!(
+        "{}  {} {name}  ·  {}  {}",
+        v["id"].as_str().unwrap_or("?"),
+        text("manufacturer"),
+        v["kind"].as_str().unwrap_or("?"),
+        v["serial"].as_str().unwrap_or("?")
+    );
+    println!(
+        "  Android   {} (API {})  ·  {}",
+        text("android"),
+        info["api"],
+        text("abi")
+    );
+    let screen = &info["screen"];
+    if screen.is_object() {
+        let panel = if screen["width"] == screen["physical_width"]
+            && screen["density"] == screen["physical_density"]
+        {
+            String::new()
+        } else {
+            format!(
+                "  (panel {}×{} @ {} dpi)",
+                screen["physical_width"], screen["physical_height"], screen["physical_density"]
+            )
+        };
+        println!(
+            "  Screen    {}×{} @ {} dpi{panel}",
+            screen["width"], screen["height"], screen["density"]
+        );
+    }
+    let battery = &info["battery"];
+    if battery.is_object() {
+        let power = battery["powered_by"]
+            .as_str()
+            .map(|p| format!(", powered by {p}"))
+            .unwrap_or_default();
+        println!(
+            "  Battery   {} % ({}{power})",
+            battery["level"],
+            battery["status"].as_str().unwrap_or("?")
+        );
+    }
+    let storage = &info["storage"];
+    if let (Some(t), Some(f)) = (
+        storage["total_bytes"].as_u64(),
+        storage["free_bytes"].as_u64(),
+    ) {
+        #[allow(clippy::cast_precision_loss)]
+        let gb = |b: u64| b as f64 / 1e9;
+        println!("  Storage   {:.0} GB free of {:.0} GB", gb(f), gb(t));
     }
     ExitCode::SUCCESS
 }

@@ -58,6 +58,12 @@ pub struct ApiState {
     pub adb: Mutex<Option<tumr_device::tracker::Tracker>>,
     /// Emulators the product started (DEV-003), by AVD name.
     pub emulators: Mutex<std::collections::HashMap<String, tumr_device::emulator::Instance>>,
+    /// USB-D12 (a): last time something needed TUMR's adb server; the idle stop uses it.
+    pub adb_last_use: Mutex<std::time::Instant>,
+    /// USB-103-Q1: what `device.list` says about the user's adb key, set when TUMR starts adb.
+    pub adb_key_note: Mutex<Option<String>>,
+    /// USB-101: every device seen (typed kind/status, opaque ID, masked serial); created on first use.
+    pub device_registry: Mutex<Option<tumr_device::device_model::Registry>>,
     /// HW-02: the GPU mode of the last emulator start and where it came from (AVD name, choice).
     pub gpu_choice: Mutex<Option<(String, crate::gpu_mode::Choice)>>,
     /// HW-01: automatic recoveries in a row of an emulator that stopped drawing the app.
@@ -139,6 +145,9 @@ impl ApiState {
             adb: Mutex::new(None),
             emulators: Mutex::new(std::collections::HashMap::new()),
             gpu_choice: Mutex::new(None),
+            device_registry: Mutex::new(None),
+            adb_last_use: Mutex::new(std::time::Instant::now()),
+            adb_key_note: Mutex::new(None),
             render_recoveries: Mutex::new(0),
             render_log_lock: Mutex::new(()),
             booting: Mutex::new(std::collections::HashSet::new()),
@@ -277,6 +286,8 @@ fn is_slow(method: &str) -> bool {
             | methods::COMPONENTS_REMOVE
             | methods::ADMIN_RUN
             | methods::DEVICE_LIST
+            | methods::DEVICE_INFO
+            | methods::DEVICE_AUTHORIZE
             | methods::DEVICE_BOOT
             | methods::DEVICE_PREPARE
             | methods::DEVICE_STOP
@@ -339,6 +350,18 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             })
         }
         methods::DEVICE_LIST => crate::device_api::list(state, id),
+        methods::DEVICE_AUTHORIZE => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::AuthorizeParams| {
+                crate::device_api::authorize(state, id, &p.id, p.timeout_s)
+            },
+        ),
+        methods::DEVICE_INFO => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::DeviceInfoParams| crate::device_api::info(state, id, &p.id),
+        ),
         methods::DEVICE_PROFILES => {
             let params = if req.params.is_null() {
                 serde_json::json!({})
@@ -975,6 +998,8 @@ mod tests {
             methods::COMPONENTS_LIST,
             methods::ADMIN_RUN,
             methods::DEVICE_LIST,
+            methods::DEVICE_INFO,
+            methods::DEVICE_AUTHORIZE,
             methods::DEVICE_BOOT,
             methods::DEVICE_STOP,
             methods::DEVICE_SCREENSHOT,

@@ -24,9 +24,12 @@
 pub mod adb;
 pub mod anr;
 pub mod app;
+pub mod auth;
 pub mod avd;
 pub mod catalog;
 pub mod console;
+pub mod device_info;
+pub mod device_model;
 pub mod emulator;
 pub mod foreign;
 pub mod grpc;

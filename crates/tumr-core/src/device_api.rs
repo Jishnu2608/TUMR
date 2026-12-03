@@ -49,18 +49,166 @@ fn start_tracker(state: &ApiState) -> Result<Tracker, String> {
     Ok(Tracker::start(adb_server(state)?))
 }
 
+/// USB-D12 (a): TUMR's adb server stops after this long with no emulator, no session device, no
+/// run and no device request, so it does not sit on USB phones for nothing.
+pub const ADB_IDLE: Duration = Duration::from_secs(300);
+
 /// Starts the private adb server and tracking if they are not running yet.
 pub(crate) fn ensure_tracker(state: &ApiState) -> Result<(), RpcError> {
+    *state
+        .adb_last_use
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = std::time::Instant::now();
     let mut slot = state
         .adb
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if slot.is_none() {
+        // USB-103-Q1 (owner 2026-12-03): check the user's adb key before adb starts, because adb
+        // creates a new one by itself when it is missing; TUMR does not stop adb, it warns
+        let key_dir = tumr_device::auth::user_key_dir();
+        let before = key_dir.as_deref().map(tumr_device::auth::key_state);
+        if matches!(before, Some(tumr_device::auth::KeyState::Missing)) {
+            tracing::warn!("no adb key in the user's .android folder; adb will create a new one");
+        }
         let t = start_tracker(state).map_err(|e| RpcError::new(codes::UNAVAILABLE, e))?;
+        let after = key_dir.as_deref().map(tumr_device::auth::key_state);
+        *state
+            .adb_key_note
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            key_note(before.as_ref(), after.as_ref());
         tracing::info!(port = state.adb_port, "adb tracking started");
         *slot = Some(t);
+        start_idle_watch(state);
     }
     Ok(())
+}
+
+/// USB-103-Q1: the note about the user's adb key, from its state before and after adb started.
+fn key_note(
+    before: Option<&tumr_device::auth::KeyState>,
+    after: Option<&tumr_device::auth::KeyState>,
+) -> Option<String> {
+    use tumr_device::auth::KeyState;
+    match (before, after) {
+        (Some(KeyState::Missing), Some(KeyState::Present { fingerprint })) => Some(format!(
+            "Your user folder had no adb key (.android\\adbkey); adb created a new one ({}…) when TUMR started it. Phones you allowed before will ask \"Allow USB debugging?\" again.",
+            fingerprint.get(..5).unwrap_or(fingerprint)
+        )),
+        (_, Some(KeyState::Missing)) => Some(
+            "Your user folder has no adb key (.android\\adbkey), so phones cannot be authorised. Start Android Studio or run `adb devices` once so adb creates it."
+                .into(),
+        ),
+        (_, Some(KeyState::Unreadable)) => Some(
+            "Your adb key (.android\\adbkey.pub in your user folder) cannot be read; phones may not be authorised.".into(),
+        ),
+        _ => None,
+    }
+}
+
+/// Whether TUMR needs its adb server now (an emulator, a session device or a run).
+fn adb_in_use(state: &ApiState) -> bool {
+    !running(state).is_empty()
+        || state
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|s| s.state.has_device())
+        || state
+            .run_info
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+}
+
+/// USB-D12 (a, c): stops TUMR's adb server once it is idle for [`ADB_IDLE`]. If the server held a
+/// USB phone it could not detach, the log says how to give it back to other tools.
+fn start_idle_watch(state: &ApiState) {
+    let Some(weak) = state.self_ref.get().cloned() else {
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("tumr-adb-idle".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(30));
+            let Some(state) = weak.upgrade() else { return };
+            let idle = state
+                .adb_last_use
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .elapsed()
+                >= ADB_IDLE;
+            if !idle || adb_in_use(&state) {
+                continue;
+            }
+            let tracker = state
+                .adb
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            let Some(t) = tracker else { return };
+            let held = held_usb_phones(&t.snapshot());
+            t.shutdown();
+            tracing::info!(port = state.adb_port, "adb server stopped (idle)");
+            if held > 0 {
+                tracing::warn!(
+                    phones = held,
+                    "TUMR's adb server held USB phones it could not let go of; unplug and replug them so other tools see them"
+                );
+            }
+            return;
+        });
+}
+
+/// USB phones TUMR's server lists in a state other than `detached` (it holds them).
+fn held_usb_phones(s: &tumr_device::tracker::Snapshot) -> usize {
+    s.devices
+        .iter()
+        .filter(|d| {
+            tumr_device::device_model::kind_of(&d.serial, d.usb.as_deref())
+                == tumr_device::device_model::DeviceKind::Usb
+                && d.state != "detached"
+        })
+        .count()
+}
+
+/// USB-D12 (b, c): what `device.list` tells the user about phones and other adb servers.
+fn usb_notes(
+    snapshot: &tumr_device::tracker::Snapshot,
+    coexistence: &tumr_device::foreign::Coexistence,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    let held = held_usb_phones(snapshot);
+    let detached = snapshot
+        .devices
+        .iter()
+        .filter(|d| d.state == "detached")
+        .count();
+    if detached > 0 {
+        notes.push(format!(
+            "TUMR does not use USB phones yet; it left {detached} phone(s) free for other tools (Android Studio, your adb)."
+        ));
+    }
+    if held > 0 {
+        notes.push(if snapshot.detach_unsupported {
+            format!(
+                "TUMR's adb server holds {held} USB phone(s) and this adb cannot let go of them: other tools (Android Studio, your adb) will not see them until TUMR's adb server stops (5 minutes after TUMR last needs it, or when TUMR closes) and you unplug and replug the phone."
+            )
+        } else {
+            format!("TUMR's adb server is about to let go of {held} USB phone(s).")
+        });
+    }
+    for s in &coexistence.servers {
+        if s.devices > 0 {
+            notes.push(format!(
+                "Another ADB server (port {}) lists {} device(s); TUMR leaves them alone.",
+                s.port, s.devices
+            ));
+        }
+    }
+    notes
 }
 
 /// Reports of the running emulators the product started (exited ones are dropped).
@@ -79,6 +227,65 @@ pub(crate) fn running(state: &ApiState) -> Vec<tumr_device::emulator::BootReport
     map.values().map(|i| i.report.clone()).collect()
 }
 
+/// USB-D10: file in the home folder with the per-installation salt of device IDs.
+pub const DEVICE_SALT_FILE: &str = "device-id.salt";
+
+/// The salt for opaque device IDs: created once (32 random bytes, owner-only file).
+fn device_salt(state: &ApiState) -> Vec<u8> {
+    let path = state.data_root.join(DEVICE_SALT_FILE);
+    if let Ok(b) = std::fs::read(&path) {
+        if b.len() >= 16 {
+            return b;
+        }
+    }
+    let mut salt = vec![0u8; 32];
+    if getrandom::fill(&mut salt).is_err() {
+        // never fall back to a fixed salt silently: derive one from the home path and the time
+        salt = format!(
+            "{}:{:?}",
+            state.data_root.display(),
+            std::time::SystemTime::now()
+        )
+        .into_bytes();
+    }
+    if let Err(e) = tumr_platform::secure_file::write_private(&path, &salt) {
+        tracing::warn!(error = %e, "cannot store the device-id salt; IDs change after a restart");
+    }
+    salt
+}
+
+/// USB-101: updates the device registry from adb's list; returns the typed views.
+pub(crate) fn registry_views(
+    state: &ApiState,
+    devices: &[tumr_device::adb::Device],
+) -> (Vec<tumr_device::device_model::DeviceView>, u64) {
+    let mut slot = state
+        .device_registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let reg =
+        slot.get_or_insert_with(|| tumr_device::device_model::Registry::new(device_salt(state)));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    reg.update(devices, now);
+    (reg.views(), reg.changes())
+}
+
+/// USB-D10: adb's raw list with phone serials masked (emulator names stay).
+fn masked_raw(devices: &[tumr_device::adb::Device]) -> Vec<tumr_device::adb::Device> {
+    devices
+        .iter()
+        .map(|d| {
+            let kind = tumr_device::device_model::kind_of(&d.serial, d.usb.as_deref());
+            tumr_device::adb::Device {
+                serial: tumr_device::device_model::mask(&d.serial, kind),
+                ..d.clone()
+            }
+        })
+        .collect()
+}
+
 pub fn list(state: &ApiState, id: Id) -> Response {
     let emulators = running(state);
     if let Err(e) = ensure_tracker(state) {
@@ -94,6 +301,7 @@ pub fn list(state: &ApiState, id: Id) -> Response {
             .unwrap_or_default()
     };
     let coexistence = tumr_device::foreign::scan(state.adb_port, user_adb_port());
+    let (registry, registry_changes) = registry_views(state, &snapshot.devices);
     ok(
         id,
         &serde_json::json!({
@@ -104,11 +312,181 @@ pub fn list(state: &ApiState, id: Id) -> Response {
                 "last_error": snapshot.last_error,
                 "changes": snapshot.changes,
             },
-            "devices": snapshot.devices,
+            "devices": masked_raw(&snapshot.devices),
+            // USB-101: typed kind, status, opaque ID and masked serial per device
+            "registry": registry,
+            "registry_changes": registry_changes,
+            // USB-D12 (b, c)
+            "notes": usb_notes(&snapshot, &coexistence)
+                .into_iter()
+                .chain(
+                    state
+                        .adb_key_note
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone(),
+                )
+                .collect::<Vec<_>>(),
+            "detach_unsupported": snapshot.detach_unsupported,
             "emulators": emulators,
             "coexistence": coexistence,
         }),
     )
+}
+
+/// The status word (`authorised`, `unauthorized`, …) of a device status.
+fn status_name(s: &tumr_device::device_model::DeviceStatus) -> serde_json::Value {
+    serde_json::to_value(s).map_or(serde_json::Value::Null, |v| v["status"].clone())
+}
+
+/// The device's current view, after refreshing the registry from the tracker.
+fn current_view(state: &ApiState, device: &str) -> Option<tumr_device::device_model::DeviceView> {
+    let snapshot = {
+        let slot = state
+            .adb
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot.as_ref()
+            .map(|t| t.wait_ready(Duration::from_secs(10)))
+            .unwrap_or_default()
+    };
+    registry_views(state, &snapshot.devices)
+        .0
+        .into_iter()
+        .find(|v| v.id == device)
+}
+
+/// USB-103: waits (up to `timeout_s`, at most 300 s) until the phone is authorised; reports the
+/// steps for the user and the fingerprint of their adb key. Never touches phone settings.
+pub fn authorize(state: &ApiState, id: Id, device: &str, timeout_s: u64) -> Response {
+    use tumr_device::device_model::DeviceStatus;
+    let key = tumr_device::auth::user_key_dir()
+        .map_or(tumr_device::auth::KeyState::Unreadable, |d| {
+            tumr_device::auth::key_state(&d)
+        });
+    let start = std::time::Instant::now();
+    let limit = Duration::from_secs(timeout_s.min(300));
+    let mut view = None;
+    loop {
+        // keeps the adb server from the idle stop while the user is at the phone (USB-D12 a)
+        if let Err(e) = ensure_tracker(state) {
+            return Response::err(Some(id), e);
+        }
+        let v = current_view(state, device);
+        if v.is_none() && view.is_none() {
+            return Response::err(
+                Some(id),
+                RpcError::new(
+                    codes::INVALID_PARAMS,
+                    format!("no device {device}; `tumr device list` shows the IDs"),
+                ),
+            );
+        }
+        if v.is_some() {
+            view = v;
+        }
+        let status = view.as_ref().map(|v| v.status.clone());
+        let done = matches!(
+            status,
+            Some(DeviceStatus::Authorised | DeviceStatus::Unsupported(_))
+        );
+        if done || start.elapsed() >= limit {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let Some(view) = view else {
+        return Response::err(
+            Some(id),
+            RpcError::new(codes::UNAVAILABLE, format!("device {device} disappeared")),
+        );
+    };
+    let authorised = view.status == DeviceStatus::Authorised;
+    tracing::info!(device = %view.id, authorised, "device.authorize");
+    ok(
+        id,
+        &serde_json::json!({
+            "id": view.id,
+            "serial": view.serial,
+            "status": status_name(&view.status),
+            "authorised": authorised,
+            "waited_s": start.elapsed().as_secs(),
+            "key": key,
+            "steps": tumr_device::auth::steps(&view.status, &key),
+        }),
+    )
+}
+
+/// USB-102: details of one authorised device, by opaque ID (the full serial stays in the Core).
+pub fn info(state: &ApiState, id: Id, device: &str) -> Response {
+    if let Err(e) = ensure_tracker(state) {
+        return Response::err(Some(id), e);
+    }
+    let snapshot = {
+        let slot = state
+            .adb
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot.as_ref()
+            .map(|t| t.wait_ready(Duration::from_secs(10)))
+            .unwrap_or_default()
+    };
+    let (views, _) = registry_views(state, &snapshot.devices);
+    let Some(view) = views.into_iter().find(|v| v.id == device) else {
+        return Response::err(
+            Some(id),
+            RpcError::new(
+                codes::INVALID_PARAMS,
+                format!("no device {device}; `tumr device list` shows the IDs"),
+            ),
+        );
+    };
+    if view.status != tumr_device::device_model::DeviceStatus::Authorised {
+        let hint = match view.status {
+            tumr_device::device_model::DeviceStatus::Unauthorized => {
+                " Accept \"Allow USB debugging?\" on the phone."
+            }
+            _ => "",
+        };
+        return Response::err(
+            Some(id),
+            RpcError::new(
+                codes::UNAVAILABLE,
+                format!("device {device} is not ready ({:?}).{hint}", view.status),
+            ),
+        );
+    }
+    let serial = state
+        .device_registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|r| r.serial_of(device).map(str::to_string));
+    let Some(serial) = serial else {
+        return Response::err(
+            Some(id),
+            RpcError::new(codes::UNAVAILABLE, format!("device {device} disappeared")),
+        );
+    };
+    match tumr_device::device_info::read(state.adb_port, &serial) {
+        Ok(info) => ok(
+            id,
+            &serde_json::json!({
+                "id": view.id,
+                "kind": view.kind,
+                "serial": view.serial,
+                "status": status_name(&view.status),
+                "info": info,
+            }),
+        ),
+        Err(e) => Response::err(
+            Some(id),
+            RpcError::new(
+                codes::UNAVAILABLE,
+                format!("cannot read device {device}: {e}"),
+            ),
+        ),
+    }
 }
 
 const TAG: &str = "google_apis";
@@ -600,5 +978,70 @@ pub fn stop_all(state: &ApiState) {
     for (name, inst) in all {
         inst.stop();
         tracing::info!(avd = %name, "emulator stopped");
+    }
+}
+
+#[cfg(test)]
+mod usb_tests {
+    use super::{held_usb_phones, key_note, usb_notes};
+    use tumr_device::adb::Device;
+    use tumr_device::auth::KeyState;
+    use tumr_device::foreign::{Coexistence, ForeignServer};
+    use tumr_device::tracker::Snapshot;
+
+    fn dev(serial: &str, state: &str) -> Device {
+        Device {
+            serial: serial.into(),
+            state: state.into(),
+            product: None,
+            model: None,
+            device: None,
+            transport_id: None,
+            usb: None,
+        }
+    }
+
+    #[test]
+    fn notes_say_what_tumr_does_with_phones() {
+        let mut s = Snapshot {
+            devices: vec![dev("emulator-5554", "device"), dev("PHONE4f2c", "detached")],
+            ..Snapshot::default()
+        };
+        assert_eq!(
+            held_usb_phones(&s),
+            0,
+            "emulators and detached phones are not held"
+        );
+        let n = usb_notes(&s, &Coexistence::default());
+        assert!(n[0].contains("left 1 phone(s) free"), "{n:?}");
+        // the fallback: this adb cannot detach → replug guidance (USB-D12 c)
+        s.devices = vec![dev("PHONE4f2c", "device")];
+        s.detach_unsupported = true;
+        assert_eq!(held_usb_phones(&s), 1);
+        let n = usb_notes(&s, &Coexistence::default());
+        assert!(n[0].contains("unplug and replug"), "{n:?}");
+        assert!(!n[0].contains("PHONE4f2c"), "no serial in notes");
+        // another server's devices are left alone (USB-D2 wording: "another ADB server")
+        let c = Coexistence {
+            servers: vec![ForeignServer {
+                port: 5037,
+                protocol: 41,
+                devices: 1,
+            }],
+            adb_processes: 2,
+        };
+        let n = usb_notes(&Snapshot::default(), &c);
+        // USB-103-Q1: the key note
+        let present = KeyState::Present {
+            fingerprint: "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89".into(),
+        };
+        assert_eq!(key_note(Some(&present), Some(&present)), None);
+        let created = key_note(Some(&KeyState::Missing), Some(&present)).unwrap();
+        assert!(created.contains("created a new one (AB:CD…)"), "{created}");
+        assert!(key_note(Some(&KeyState::Missing), Some(&KeyState::Missing))
+            .unwrap()
+            .contains("cannot be authorised"));
+        assert_eq!(key_note(None, None), None);
+        assert!(n[0].starts_with("Another ADB server (port 5037)"), "{n:?}");
     }
 }

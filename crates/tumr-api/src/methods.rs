@@ -33,6 +33,15 @@ pub const PROJECT_TRUST: &str = "project.trust";
 /// "coexistence": Coexistence }`. Starts the product's private adb server on first use
 /// (never touches port 5037). Scope: observe.
 pub const DEVICE_LIST: &str = "device.list";
+/// `device.info` [`DeviceInfoParams`] → `{ id, kind, serial, status, info }` (USB-102): model,
+/// Android version, API, ABI, screen, battery and storage of one authorised device, addressed by
+/// its opaque ID from `device.list` `registry`; `serial` is masked. Scope: observe.
+pub const DEVICE_INFO: &str = "device.info";
+/// `device.authorize` [`AuthorizeParams`] → `{ id, status, authorised, waited_s, key, steps }`
+/// (USB-103): waits until a phone that shows "Allow USB debugging?" is accepted, up to
+/// `timeout_s`; `steps` say what to do on the phone, `key` is the user's adb key fingerprint.
+/// Never changes phone settings. Scope: observe.
+pub const DEVICE_AUTHORIZE: &str = "device.authorize";
 /// `device.profiles` [`ProfilesParams`] → `{ "api": "36", "profiles": [{profile, avd}] }`:
 /// the size-class catalogue and which AVDs exist. Scope: observe.
 pub const DEVICE_PROFILES: &str = "device.profiles";
@@ -341,6 +350,27 @@ pub struct DeviceRefParams {
     pub profile: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<String>,
+}
+
+/// Parameters of [`DEVICE_AUTHORIZE`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthorizeParams {
+    /// Opaque device ID (`d-…`) from `device.list` `registry`.
+    pub id: String,
+    /// Seconds to wait for the user to accept (default 60, at most 300; 0 = only report).
+    #[serde(default = "default_auth_timeout")]
+    pub timeout_s: u64,
+}
+
+fn default_auth_timeout() -> u64 {
+    60
+}
+
+/// Parameters of [`DEVICE_INFO`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceInfoParams {
+    /// Opaque device ID (`d-…`) from `device.list` `registry`.
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

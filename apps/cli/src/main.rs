@@ -366,6 +366,25 @@ enum DeviceAction {
         #[arg(long)]
         json: bool,
     },
+    /// Wait until a phone's "Allow USB debugging?" prompt is accepted, with what to do.
+    Authorize {
+        /// Device ID from `tumr device list` (`d-…`).
+        id: String,
+        /// Seconds to wait (at most 300; 0 only reports the state).
+        #[arg(long, default_value_t = 60)]
+        timeout: u64,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show details of one device (model, Android version, screen, battery, storage).
+    Info {
+        /// Device ID from `tumr device list` (`d-…`).
+        id: String,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the device size classes (compact, standard, large, fold, flip, tablet).
     Profiles {
         /// Print machine-readable JSON.
@@ -778,6 +797,10 @@ fn run() -> ExitCode {
             } => path_cmd::run(&target, &action, keep_choice, json),
             Command::Device { action } => match action {
                 DeviceAction::List { json } => device_cmd::list(&target, json).await,
+                DeviceAction::Info { id, json } => device_cmd::info(&target, &id, json).await,
+                DeviceAction::Authorize { id, timeout, json } => {
+                    device_cmd::authorize(&target, &id, timeout, json).await
+                }
                 DeviceAction::Profiles { json } => device_cmd::profiles(&target, json).await,
                 DeviceAction::Create { profile, api } => {
                     device_cmd::create(&target, &profile, api).await

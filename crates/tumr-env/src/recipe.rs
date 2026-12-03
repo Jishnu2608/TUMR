@@ -129,6 +129,9 @@ pub fn child_env(ctx: &ScanContext, sel: &Selection) -> HashMap<String, String> 
     env.insert("TMP".into(), s(&dirs.tmp));
     if let Some(port) = sel.adb_port {
         env.insert("ANDROID_ADB_SERVER_PORT".into(), port.to_string());
+        // USB-D12a (owner 2026-12-03): no `ADB_LIBUSB` — the libusb backend gave contradicting
+        // device lists after `detach` and a server stuck in USB I/O; TUMR uses adb's default
+        // backend and tells the user to replug instead (USB-D12 a + b + c)
     }
 
     // Caches and settings that would otherwise land in AppData or ~/.expo (step 1.11)
@@ -261,6 +264,10 @@ mod tests {
         assert_eq!(
             with_adb["ANDROID_ADB_SERVER_PORT"], "5137",
             "tools use our private adb server"
+        );
+        assert!(
+            !with_adb.contains_key("ADB_LIBUSB"),
+            "USB-D12a dropped: default adb backend"
         );
     }
 

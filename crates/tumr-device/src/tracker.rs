@@ -22,8 +22,18 @@ pub struct Snapshot {
     pub last_error: Option<String>,
     /// Device-list changes seen so far (for "what changed since" cursors).
     pub changes: u64,
+    /// USB-D12a: this adb cannot `detach` (not the libusb backend, or not supported): USB phones
+    /// it lists stay held by TUMR's server until replugged.
+    #[serde(default)]
+    pub detach_unsupported: bool,
+    /// USB-D12a: phones TUMR detached so other tools can use them (count since start).
+    #[serde(default)]
+    pub detached_total: u64,
     pub updated_unix: u64,
 }
+
+/// USB-D12a: whether TUMR keeps a USB device (a phone session uses it); others are detached.
+pub type KeepUsb = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 #[derive(Debug)]
 pub struct Tracker {
@@ -39,9 +49,15 @@ fn now() -> u64 {
 }
 
 impl Tracker {
-    /// Starts the server (if needed) and the tracking thread.
+    /// Starts the server (if needed) and the tracking thread; detaches every USB device.
     #[must_use]
     pub fn start(server: AdbServer) -> Self {
+        Self::start_with(server, Arc::new(|_| false))
+    }
+
+    /// Like [`Self::start`], keeping the USB devices `keep` accepts (USB-D12a).
+    #[must_use]
+    pub fn start_with(server: AdbServer, keep: KeepUsb) -> Self {
         let state = Arc::new(Mutex::new(Snapshot {
             port: server.port,
             ..Snapshot::default()
@@ -50,7 +66,7 @@ impl Tracker {
         let (st, sp, sv) = (state.clone(), stop.clone(), server.clone());
         std::thread::Builder::new()
             .name("adb-tracker".into())
-            .spawn(move || run(&sv, &st, &sp))
+            .spawn(move || run(&sv, &st, &sp, &keep))
             .ok();
         Self {
             state,
@@ -100,7 +116,55 @@ fn update(state: &Mutex<Snapshot>, f: impl FnOnce(&mut Snapshot)) {
     s.updated_unix = now();
 }
 
-fn run(server: &AdbServer, state: &Mutex<Snapshot>, stop: &AtomicBool) {
+/// USB-D12a: `adb -s <serial> detach` for USB devices TUMR does not use. With adb's default backend
+/// on Windows this answers "not supported" once; TUMR then stops trying and tells the user to
+/// replug (USB-D12 c). The libusb backend, which supports it, was dropped (owner 2026-12-03). Returns whether any device
+/// was detached. When this adb cannot detach, it is not tried again (`detach_unsupported`).
+fn detach_unused(
+    server: &AdbServer,
+    state: &Mutex<Snapshot>,
+    devices: &[Device],
+    keep: &KeepUsb,
+) -> bool {
+    let mut any = false;
+    if state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .detach_unsupported
+    {
+        return false;
+    }
+    for d in devices {
+        let usb = crate::device_model::kind_of(&d.serial, d.usb.as_deref())
+            == crate::device_model::DeviceKind::Usb;
+        if !usb || d.state == "detached" || keep(&d.serial) {
+            continue;
+        }
+        let out = std::process::Command::new(&server.adb_exe)
+            .args(["-P", &server.port.to_string(), "-s", &d.serial, "detach"])
+            .envs(&server.env)
+            .stdin(std::process::Stdio::null())
+            .output();
+        let text = match &out {
+            Ok(o) => format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+            Err(e) => e.to_string(),
+        };
+        if text.contains("detached") {
+            update(state, |s| s.detached_total += 1);
+            any = true;
+        } else if text.contains("not supported") {
+            update(state, |s| s.detach_unsupported = true);
+            return any;
+        }
+    }
+    any
+}
+
+fn run(server: &AdbServer, state: &Mutex<Snapshot>, stop: &AtomicBool, keep: &KeepUsb) {
     let mut backoff = Duration::from_millis(250);
     while !stop.load(Ordering::SeqCst) {
         let result = (|| -> Result<(), String> {
@@ -111,16 +175,21 @@ fn run(server: &AdbServer, state: &Mutex<Snapshot>, stop: &AtomicBool) {
             c.request("host:track-devices-l")
                 .map_err(|e| e.to_string())?;
             c.wait_forever().map_err(|e| e.to_string())?;
-            update(state, |s| {
-                s.connected = true;
-                s.last_error = None;
-            });
+            // `connected` is set with the first device list below, so `wait_ready` never returns
+            // an empty list from before adb answered (seen live 2026-12-03, USB-102)
             loop {
                 let text = c.read_payload().map_err(|e| e.to_string())?;
                 if stop.load(Ordering::SeqCst) {
                     return Ok(());
                 }
-                let devices = parse_devices(&text);
+                let mut devices = parse_devices(&text);
+                // adb's tracking stream does not announce `detached` (seen on Windows,
+                // USB-109): read the list again after a detach
+                if detach_unused(server, state, &devices, keep) {
+                    if let Ok(fresh) = crate::adb::devices(server.port) {
+                        devices = fresh;
+                    }
+                }
                 update(state, |s| {
                     s.connected = true;
                     s.last_error = None;

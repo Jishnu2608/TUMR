@@ -21,6 +21,9 @@ pub struct Device {
     pub model: Option<String>,
     pub device: Option<String>,
     pub transport_id: Option<u64>,
+    /// USB path from `devices -l` (`usb:1-1`), when adb reports it (USB-002: not on Windows).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb: Option<String>,
 }
 
 impl Device {
@@ -50,6 +53,7 @@ pub fn parse_devices(text: &str) -> Vec<Device> {
                 model: None,
                 device: None,
                 transport_id: None,
+                usb: None,
             };
             for kv in parts {
                 match kv.split_once(':') {
@@ -57,6 +61,7 @@ pub fn parse_devices(text: &str) -> Vec<Device> {
                     Some(("model", v)) => d.model = Some(v.into()),
                     Some(("device", v)) => d.device = Some(v.into()),
                     Some(("transport_id", v)) => d.transport_id = v.parse().ok(),
+                    Some(("usb", v)) => d.usb = Some(v.into()),
                     _ => {}
                 }
             }
