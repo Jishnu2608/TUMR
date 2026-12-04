@@ -42,10 +42,12 @@ pub enum State {
     Crashed,
     DeviceError,
     Stopped,
+    /// USB-202-Q1: the user stopped the app (`app.stop`); the device stays up. Not a crash.
+    AppStopped,
 }
 
 impl State {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Idle,
         Self::Preparing,
         Self::EnvBlocked,
@@ -59,6 +61,7 @@ impl State {
         Self::Crashed,
         Self::DeviceError,
         Self::Stopped,
+        Self::AppStopped,
     ];
 
     #[must_use]
@@ -77,6 +80,7 @@ impl State {
             Self::Crashed => "crashed",
             Self::DeviceError => "device_error",
             Self::Stopped => "stopped",
+            Self::AppStopped => "app_stopped",
         }
     }
 
@@ -103,6 +107,7 @@ impl State {
                 | Self::Running
                 | Self::Reloading
                 | Self::Crashed
+                | Self::AppStopped
         )
     }
 }
@@ -127,6 +132,8 @@ pub enum Event {
     HotChange,
     Reloaded,
     ProcessDied,
+    /// USB-202-Q1: the user stopped the app on purpose.
+    AppStop,
     Restart,
     Recover,
     CoreRestarted,
@@ -153,6 +160,7 @@ impl Event {
             Self::HotChange => "hot_change",
             Self::Reloaded => "reloaded",
             Self::ProcessDied => "process_died",
+            Self::AppStop => "app_stop",
             Self::Restart => "restart",
             Self::Recover => "recover",
             Self::CoreRestarted => "core_restarted",
@@ -186,7 +194,8 @@ pub fn next(s: State, e: Event) -> Option<State> {
             | S::LaunchFailed
             | S::Reloading
             | S::Launching
-            | S::Building,
+            | S::Building
+            | S::AppStopped,
             E::Rebuild,
         ) => S::Building,
         // the next save after a failed hot reload reloads again; success means it compiles
@@ -196,7 +205,8 @@ pub fn next(s: State, e: Event) -> Option<State> {
         (S::Building, E::NothingToLaunch) => S::Running,
         (S::Launching, E::AppForeground) => S::Running,
         (S::Launching, E::LaunchFailed) => S::LaunchFailed,
-        (S::LaunchFailed | S::Crashed | S::Running, E::Restart) => S::Launching,
+        (S::LaunchFailed | S::Crashed | S::Running | S::AppStopped, E::Restart) => S::Launching,
+        (S::Running | S::Reloading | S::Crashed | S::LaunchFailed, E::AppStop) => S::AppStopped,
         (S::Running, E::HotChange) => S::Reloading,
         (S::Reloading, E::Reloaded) => S::Running,
         (S::Running | S::Reloading, E::ProcessDied) => S::Crashed,
@@ -663,5 +673,16 @@ mod tests {
         let a = Session::create(&db, "standard", "tumr_standard_api36", None).unwrap();
         assert!(matches!(a.target(), Target::Avd { .. }));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// USB-202-Q1: stopping the app on purpose is not a crash; it can start or rebuild again.
+    #[test]
+    fn app_stop_is_not_a_crash() {
+        assert_eq!(next(S::Running, E::AppStop), Some(S::AppStopped));
+        assert_eq!(next(S::AppStopped, E::Restart), Some(S::Launching));
+        assert_eq!(next(S::AppStopped, E::Rebuild), Some(S::Building));
+        assert!(S::AppStopped.has_device() && S::AppStopped.is_active());
+        assert_eq!(State::parse("app_stopped"), Some(S::AppStopped));
+        assert_eq!(next(S::Idle, E::AppStop), None);
     }
 }

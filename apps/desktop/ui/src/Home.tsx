@@ -37,7 +37,8 @@ const STATE: Record<string, string> = {
   build_failed: "Build failed",
   crashed: "Crashed",
   launch_failed: "Did not start",
-  device_error: "Emulator problem",
+  app_stopped: "App stopped",
+  device_error: "Device problem",
   stopped: "Stopped",
   idle: "Idle",
 };

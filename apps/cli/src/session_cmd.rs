@@ -70,6 +70,29 @@ fn print_session(v: &Value) {
     }
 }
 
+/// USB-207: asks the user to type the package name before data is deleted. A terminal that
+/// cannot ask (scripts, agents) refuses; `--yes` skips the question.
+pub fn confirm_package(what: &str, package: &str) -> bool {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        eprintln!("tumr: this would {what} {package} on the device and cannot be undone; run it in a terminal to confirm, or add --yes");
+        return false;
+    }
+    print!(
+        "This will {what} {package} on the device. It cannot be undone.
+Type the package name to continue: "
+    );
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    if line.trim() == package {
+        true
+    } else {
+        eprintln!("tumr: not confirmed; nothing was changed");
+        false
+    }
+}
+
 #[allow(clippy::fn_params_excessive_bools)]
 pub async fn use_profile(
     target: &CoreTarget,

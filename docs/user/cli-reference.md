@@ -1000,8 +1000,11 @@ Usage: tumr app <COMMAND>
 Commands:
   install    
   launch     
-  stop       
-  uninstall  
+  stop       Stop the app gently (Android 14+: its alarms and jobs stay); `--force` force-stops
+  restart    Force-stop and start the app again
+  info       Show the app's version, Android levels, whether it is debuggable and who installed it
+  clear      Delete the app's data and cache on the device (asks first; cannot be undone)
+  uninstall  Remove the app and its data from the device (asks first; cannot be undone)
   help       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1038,7 +1041,25 @@ Options:
 ### tumr app stop
 
 ```text
+Stop the app gently (Android 14+: its alarms and jobs stay); `--force` force-stops
+
 Usage: tumr app stop [OPTIONS] <PACKAGE>
+
+Arguments:
+  <PACKAGE>  
+
+Options:
+      --force            Force-stop (also cancels the app's alarms and jobs)
+      --target <TARGET>  
+  -h, --help             Print help
+```
+
+### tumr app restart
+
+```text
+Force-stop and start the app again
+
+Usage: tumr app restart [OPTIONS] <PACKAGE>
 
 Arguments:
   <PACKAGE>  
@@ -1048,15 +1069,49 @@ Options:
   -h, --help             Print help
 ```
 
+### tumr app info
+
+```text
+Show the app's version, Android levels, whether it is debuggable and who installed it
+
+Usage: tumr app info [OPTIONS] <PACKAGE>
+
+Arguments:
+  <PACKAGE>  
+
+Options:
+      --target <TARGET>  
+  -h, --help             Print help
+```
+
+### tumr app clear
+
+```text
+Delete the app's data and cache on the device (asks first; cannot be undone)
+
+Usage: tumr app clear [OPTIONS] <PACKAGE>
+
+Arguments:
+  <PACKAGE>  
+
+Options:
+      --yes              Do not ask (for scripts)
+      --target <TARGET>  
+  -h, --help             Print help
+```
+
 ### tumr app uninstall
 
 ```text
+Remove the app and its data from the device (asks first; cannot be undone)
+
 Usage: tumr app uninstall [OPTIONS] <PACKAGE>
 
 Arguments:
   <PACKAGE>  
 
 Options:
+      --yes              Do not ask (for scripts)
       --target <TARGET>  
   -h, --help             Print help
 ```

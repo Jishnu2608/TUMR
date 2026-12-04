@@ -726,13 +726,42 @@ enum AppAction {
         #[arg(long)]
         target: Option<String>,
     },
+    /// Stop the app gently (Android 14+: its alarms and jobs stay); `--force` force-stops.
     Stop {
+        package: String,
+        /// Force-stop (also cancels the app's alarms and jobs).
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// Force-stop and start the app again.
+    Restart {
         package: String,
         #[arg(long)]
         target: Option<String>,
     },
+    /// Show the app's version, Android levels, whether it is debuggable and who installed it.
+    Info {
+        package: String,
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// Delete the app's data and cache on the device (asks first; cannot be undone).
+    Clear {
+        package: String,
+        /// Do not ask (for scripts).
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// Remove the app and its data from the device (asks first; cannot be undone).
     Uninstall {
         package: String,
+        /// Do not ask (for scripts).
+        #[arg(long)]
+        yes: bool,
         #[arg(long)]
         target: Option<String>,
     },
@@ -993,14 +1022,36 @@ fn run() -> ExitCode {
                         methods::APP_LAUNCH,
                         serde_json::json!({ "package": package, "activity": activity, "target": t }),
                     ),
-                    AppAction::Stop { package, target: t } => (
-                        methods::APP_STOP,
+                    AppAction::Stop { package, force, target: t } => (
+                        if force { methods::APP_FORCE_STOP } else { methods::APP_STOP },
                         serde_json::json!({ "package": package, "target": t }),
                     ),
-                    AppAction::Uninstall { package, target: t } => (
-                        methods::APP_UNINSTALL,
+                    AppAction::Restart { package, target: t } => (
+                        methods::APP_RESTART,
                         serde_json::json!({ "package": package, "target": t }),
                     ),
+                    AppAction::Info { package, target: t } => (
+                        methods::APP_INFO,
+                        serde_json::json!({ "package": package, "target": t }),
+                    ),
+                    AppAction::Clear { package, yes, target: t } => {
+                        if !yes && !session_cmd::confirm_package("delete all data of", &package) {
+                            return ExitCode::from(3);
+                        }
+                        (
+                            methods::APP_CLEAR_DATA,
+                            serde_json::json!({ "package": package, "target": t, "confirm": true }),
+                        )
+                    }
+                    AppAction::Uninstall { package, yes, target: t } => {
+                        if !yes && !session_cmd::confirm_package("uninstall (and delete the data of)", &package) {
+                            return ExitCode::from(3);
+                        }
+                        (
+                            methods::APP_UNINSTALL,
+                            serde_json::json!({ "package": package, "target": t, "confirm": true }),
+                        )
+                    }
                 };
                 session_cmd::call_print(&target, method, params).await
             }

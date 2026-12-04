@@ -702,13 +702,20 @@ pub(crate) fn phone_serial(state: &ApiState, device: &str) -> Result<String, Rpc
             ))
         }
     }
-    state
+    let serial = state
         .device_registry
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .and_then(|r| r.serial_of(device).map(str::to_string))
-        .ok_or_else(|| RpcError::new(codes::UNAVAILABLE, format!("phone {device} disappeared")))
+        .ok_or_else(|| RpcError::new(codes::UNAVAILABLE, format!("phone {device} disappeared")))?;
+    // owner 2026-12-04: phones from Android 10
+    if let Some(api) = tumr_device::target_check::device_api(state.adb_port, &serial) {
+        if let Some(why) = tumr_device::target_check::phone_too_old(api, device) {
+            return Err(RpcError::new(codes::UNAVAILABLE, why));
+        }
+    }
+    Ok(serial)
 }
 
 /// USB-106: whether the phone is still online (authorised) in TUMR's adb, without waiting.

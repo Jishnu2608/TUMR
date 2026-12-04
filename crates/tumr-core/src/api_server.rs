@@ -69,6 +69,8 @@ pub struct ApiState {
     pub device_pins: Mutex<std::collections::BTreeMap<String, (String, u32)>>,
     /// USB-107: the phone session watcher (drop-outs and reattach) is running.
     pub phone_watch: std::sync::atomic::AtomicBool,
+    /// USB-206: the current run / reload and the last finished ones.
+    pub operations: Mutex<crate::operation::Operations>,
     /// USB-101: every device seen (typed kind/status, opaque ID, masked serial); created on first use.
     pub device_registry: Mutex<Option<tumr_device::device_model::Registry>>,
     /// HW-02: the GPU mode of the last emulator start and where it came from (AVD name, choice).
@@ -158,6 +160,7 @@ impl ApiState {
             active_device: Mutex::new(None),
             device_pins: Mutex::new(std::collections::BTreeMap::new()),
             phone_watch: std::sync::atomic::AtomicBool::new(false),
+            operations: Mutex::new(crate::operation::Operations::default()),
             render_recoveries: Mutex::new(0),
             render_log_lock: Mutex::new(()),
             booting: Mutex::new(std::collections::HashSet::new()),
@@ -205,6 +208,9 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::APP_INSTALL
         | methods::APP_LAUNCH
         | methods::APP_STOP
+        | methods::APP_FORCE_STOP
+        | methods::APP_RESTART
+        | methods::APP_CLEAR_DATA
         | methods::APP_UNINSTALL
         | methods::SESSION_START
         | methods::SESSION_STOP
@@ -313,6 +319,10 @@ fn is_slow(method: &str) -> bool {
             | methods::APP_INSTALL
             | methods::APP_LAUNCH
             | methods::APP_STOP
+            | methods::APP_FORCE_STOP
+            | methods::APP_RESTART
+            | methods::APP_INFO
+            | methods::APP_CLEAR_DATA
             | methods::APP_UNINSTALL
             | methods::SESSION_START
             | methods::SESSION_STATUS
@@ -445,6 +455,18 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
         }),
         methods::APP_UNINSTALL => with_params(id, &req.params, |id, p: AppParams| {
             crate::app_api::uninstall(state, id, &p)
+        }),
+        methods::APP_FORCE_STOP => with_params(id, &req.params, |id, p: AppParams| {
+            crate::app_api::force_stop(state, id, &p)
+        }),
+        methods::APP_RESTART => with_params(id, &req.params, |id, p: AppParams| {
+            crate::app_api::restart(state, id, &p)
+        }),
+        methods::APP_INFO => with_params(id, &req.params, |id, p: AppParams| {
+            crate::app_api::info(state, id, &p)
+        }),
+        methods::APP_CLEAR_DATA => with_params(id, &req.params, |id, p: AppParams| {
+            crate::app_api::clear_data(state, id, &p)
         }),
         methods::SESSION_START => with_params(id, &req.params, |id, p: StartSessionParams| {
             crate::session_api::start(state, id, &p)

@@ -105,7 +105,28 @@ fn fail(code: i64, msg: impl Into<String>) -> RpcError {
 fn events_sink(state: &ApiState) -> Sink {
     let log = state.run_events.clone();
     let diag = state.diag.clone();
+    let weak = state.self_ref.get().cloned();
     Arc::new(move |e: Event| {
+        // USB-206: an adapter's phase is the operation's step
+        if let (Event::Phase { phase, .. }, Some(st)) =
+            (&e, weak.as_ref().and_then(std::sync::Weak::upgrade))
+        {
+            let step = match phase {
+                tumr_adapter::Phase::Building => crate::operation::OpState::Building,
+                tumr_adapter::Phase::Installing => crate::operation::OpState::Installing,
+                tumr_adapter::Phase::Launching => crate::operation::OpState::Launching,
+                tumr_adapter::Phase::Reloading => crate::operation::OpState::Reloading,
+            };
+            if let Some(op) = st
+                .operations
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .current
+                .as_mut()
+            {
+                op.enter(step);
+            }
+        }
         {
             let mut d = diag.lock().unwrap_or_else(PoisonError::into_inner);
             match &e {
@@ -646,6 +667,8 @@ fn prepare(
         s.set_project(&db, path)
             .map_err(|e| fail(codes::INTERNAL_ERROR, e.to_string()))?;
     }
+    // USB-201: the project must fit the device before anything is built
+    device_fits(state, path, &serial, tools.flutter.as_deref())?;
     let group = format!("run:{}", s.id);
     let ctx = context(state, path, &serial, &group, tools)?;
     // from here Cancel stops the run's processes (the build); before, it stops at this point
@@ -662,6 +685,69 @@ fn prepare(
         return Err(fail(codes::UNAVAILABLE, text.join("; ")));
     }
     Ok((adapter, confidence, ctx, s))
+}
+
+/// USB-204: whether the device shows its lock screen.
+fn device_locked(state: &ApiState, serial: &str) -> bool {
+    tumr_device::adb::shell(
+        state.adb_port,
+        serial,
+        "dumpsys window | grep -E 'isKeyguardShowing='",
+    )
+    .is_ok_and(|o| crate::app_api::parse_auth_state(&o).locked)
+}
+
+/// USB-204: tells the running app that its device is back (adb reverse for Metro, …).
+/// `None` = no app runs; `Some(ok)` = the restore worked or not.
+pub(crate) fn device_back(state: &ApiState) -> Option<bool> {
+    let mut slot = state.run_app.lock().unwrap_or_else(PoisonError::into_inner);
+    let app = slot.as_mut()?;
+    let sink = events_sink(state);
+    match app.device_back(&sink) {
+        Ok(()) => Some(true),
+        Err(e) => {
+            tracing::warn!(error = %e, "restoring the app's device connection failed");
+            Some(false)
+        }
+    }
+}
+
+/// USB-201: refuses a run the device cannot take: the project's `minSdk` above the device's API
+/// level, or too little free storage. Unknown values (a `minSdk` computed by the build script, a
+/// device that does not answer) do not refuse; the install checks the built APK again.
+fn device_fits(
+    state: &ApiState,
+    project: &str,
+    serial: &str,
+    flutter_root: Option<&Path>,
+) -> Result<(), RpcError> {
+    use tumr_device::target_check as tc;
+    let shown = crate::device_api::display_name(state, serial);
+    let mut facts = tumr_resolver::project::read(Path::new(project));
+    if let Some(root) = flutter_root {
+        tumr_resolver::project::apply_flutter_defaults(&mut facts, Path::new(project), root);
+    }
+    let min_sdk = facts
+        .android
+        .as_ref()
+        .and_then(|a| a.min_sdk.as_deref())
+        .and_then(|m| m.trim().parse::<u32>().ok());
+    if let (Some(min), Some(api)) = (min_sdk, tc::device_api(state.adb_port, serial)) {
+        if let Some(why) = tc::api_refusal(min, api, &shown) {
+            return Err(fail(codes::UNAVAILABLE, why));
+        }
+    }
+    let free = tumr_device::adb::shell(state.adb_port, serial, "df /data")
+        .ok()
+        .and_then(|t| {
+            tumr_device::device_info::parse(&format!("@@df\n{t}"))
+                .storage
+                .map(|s| s.free_bytes)
+        });
+    if let Some(why) = free.and_then(|f| tc::storage_refusal(f, &shown)) {
+        return Err(fail(codes::UNAVAILABLE, why));
+    }
+    Ok(())
 }
 
 /// Seconds with one decimal.
@@ -717,6 +803,12 @@ pub(crate) fn run_inner(
     // showed only the build-and-launch part: 74.4 s while the user waited 99 s)
     let begun = std::time::Instant::now();
     let path = normalise(raw_path);
+    // USB-206: the run's operation record
+    state
+        .operations
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .begin(crate::operation::Operation::start("run"));
     // #52: marked before the old app stops, so its exit is not taken for a crash
     let _starting = mark_starting(state);
     stop_run(state);
@@ -727,8 +819,28 @@ pub(crate) fn run_inner(
         .reset();
     // missing toolchain, untrusted folder, device that does not boot: shown as problems too
     let (adapter, confidence, ctx, mut s) =
-        prepare(state, raw_path, &path, profile, device, cold, gpu)
-            .inspect_err(|e| record_message(state, &e.message))?;
+        match prepare(state, raw_path, &path, profile, device, cold, gpu) {
+            Ok(v) => v,
+            Err(e) => {
+                record_message(state, &e.message);
+                let code = if e.code == codes::UNAVAILABLE {
+                    "unavailable"
+                } else {
+                    "failed"
+                };
+                end_operation(state, |op| op.fail(code, &e.message, true));
+                return Err(e);
+            }
+        };
+    if let Some(op) = state
+        .operations
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .current
+        .as_mut()
+    {
+        op.device = Some(crate::device_api::display_name(state, &ctx.device.serial));
+    }
     // Cancel while the emulator booted: stop before the build starts
     if is_cancelled(state) {
         cancelled_or(state, "");
@@ -799,8 +911,10 @@ pub(crate) fn run_inner(
                 .run_info
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = Some(info.clone());
+            let operation = end_operation(state, crate::operation::Operation::succeed);
             Ok(json!({
                 "status": "running", "adapter": adapter.id(), "confidence": confidence,
+                "operation": operation,
                 "capabilities": adapter.capabilities(), "package": package, "watching": watching,
                 "serial": info.shown,
                 "seconds": round1(begun.elapsed().as_secs_f64()),
@@ -845,9 +959,37 @@ pub(crate) fn run_inner(
                         device: device.map(String::from),
                     },
                 );
+            // USB-204: an app started behind a locked screen never comes to the front (it does
+            // not load, a React Native app never asks Metro): say so
+            let mut error = e.to_string();
+            // USB-206: a failure while the device is gone is a disconnect, whatever adb said
+            let online = crate::device_api::phone_online(state, &ctx.device.serial);
+            let code = if status == "cancelled" {
+                "cancelled"
+            } else {
+                match &e {
+                    AdapterError::BuildFailed { .. } => "build_failed",
+                    AdapterError::InstallFailed(_) => "install_failed",
+                    AdapterError::LaunchFailed(_) => "launch_failed",
+                    AdapterError::Missing(_) => "missing",
+                    _ => "failed",
+                }
+            };
+            let operation = end_operation(state, |op| op.fail(code, &error, online));
+            if let Some(err) = operation.as_ref().and_then(|o| o.error.as_ref()) {
+                if err.code == "device_disconnected" {
+                    error.clone_from(&err.message);
+                }
+            }
+            if online && status != "build_failed" && device_locked(state, &ctx.device.serial) {
+                error.push_str(
+                    " — the device is locked: unlock it (and keep the screen on) and run again",
+                );
+            }
             Ok(json!({
-                "status": status, "adapter": adapter.id(), "error": e.to_string(),
+                "status": status, "adapter": adapter.id(), "error": error,
                 "problems": problems_of(&e), "session": s, "watching": retrying,
+                "operation": operation,
             }))
         }
     }
@@ -897,6 +1039,7 @@ pub fn reload(state: &ApiState, id: Id, p: &ReloadParams) -> Response {
 }
 
 /// Runs one reload (API and file watcher); the result describes what happened.
+#[allow(clippy::too_many_lines)] // one reload in order: operation, session, adapter, result
 pub(crate) fn reload_kind(state: &ApiState, kind: ReloadKind) -> Result<Value, RpcError> {
     let sink = events_sink(state);
     let mut guard = state.run_app.lock().unwrap_or_else(PoisonError::into_inner);
@@ -906,6 +1049,23 @@ pub(crate) fn reload_kind(state: &ApiState, kind: ReloadKind) -> Result<Value, R
             "nothing is running; start it with `tumr run <folder>`",
         ));
     };
+    // USB-206: one operation per reload
+    let device = state
+        .run_info
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|i| (i.shown.clone(), i.serial.clone()));
+    {
+        let mut op = crate::operation::Operation::start("reload");
+        op.device = device.as_ref().map(|d| d.0.clone());
+        op.enter(crate::operation::OpState::Reloading);
+        state
+            .operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .begin(op);
+    }
     let mut s = session_api::current(state);
     let full = kind == ReloadKind::Full;
     if let Some(s) = s.as_mut() {
@@ -968,9 +1128,19 @@ pub(crate) fn reload_kind(state: &ApiState, kind: ReloadKind) -> Result<Value, R
                     check_drawn_later(state, serial);
                 }
             }
-            Ok(json!({ "status": "reloaded", "kind": kind, "ms": ms }))
+            let operation = end_operation(state, crate::operation::Operation::succeed);
+            Ok(json!({ "status": "reloaded", "kind": kind, "ms": ms, "operation": operation }))
         }
         Err(e) => {
+            let online = device
+                .as_ref()
+                .is_some_and(|d| crate::device_api::phone_online(state, &d.1));
+            let code = match &e {
+                AdapterError::BuildFailed { .. } => "build_failed",
+                AdapterError::Unsupported(_) => "unsupported",
+                _ => "failed",
+            };
+            end_operation(state, |op| op.fail(code, &e.to_string(), online));
             if !matches!(e, AdapterError::Unsupported(_)) {
                 record_error(state, &e);
             }
@@ -1040,10 +1210,33 @@ pub fn status(state: &ApiState, id: Id, p: &RunStatusParams) -> Response {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .since(p.since.unwrap_or(0), p.limit.unwrap_or(100).min(500));
+    let (operation, operations) = {
+        let ops = state
+            .operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        (ops.current.clone(), ops.recent(10))
+    };
     ok(
         id,
-        &json!({ "run": info, "alive": alive, "events": events, "cursor": cursor }),
+        &json!({
+            "run": info, "alive": alive, "events": events, "cursor": cursor,
+            // USB-206: the operation in progress and the last finished ones (newest first)
+            "operation": operation, "operations": operations,
+        }),
     )
+}
+
+/// USB-206: ends the current operation with `f`; returns it.
+fn end_operation(
+    state: &ApiState,
+    f: impl FnOnce(&mut crate::operation::Operation),
+) -> Option<crate::operation::Operation> {
+    state
+        .operations
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .end(f)
 }
 
 /// ADP-001: the contract kit live on the session's device.

@@ -565,6 +565,22 @@ pub fn install(ctx: &AdapterContext, apk: &Path, sink: &Sink) -> Result<String, 
         .ok_or_else(|| AdapterError::Missing("Android build-tools (aapt2)".into()))?;
     let package =
         tumr_device::app::apk_package(&aapt2, apk).map_err(AdapterError::InstallFailed)?;
+    // USB-201: the APK must fit the device (CPU type, Android version) before adb tries
+    let (port, serial) = (ctx.device.adb.port, ctx.device.serial.as_str());
+    if let Ok(abis) = tumr_device::target_check::apk_abis(apk) {
+        let device = tumr_device::target_check::device_abis(port, serial);
+        if let Some(why) = tumr_device::target_check::abi_refusal(&abis, &device) {
+            return Err(AdapterError::InstallFailed(why));
+        }
+    }
+    if let (Some(min), Some(api)) = (
+        tumr_device::target_check::apk_min_sdk(&aapt2, apk),
+        tumr_device::target_check::device_api(port, serial),
+    ) {
+        if let Some(why) = tumr_device::target_check::api_refusal(min, api, "this device") {
+            return Err(AdapterError::InstallFailed(why));
+        }
+    }
     // AUD-P1-45: after a device switch the emulator usually has this very APK already
     if tumr_device::app::installed_same(ctx.device.adb.port, &ctx.device.serial, &package, apk) {
         sink(Event::Log {
@@ -586,6 +602,10 @@ pub fn launch(ctx: &AdapterContext, package: &str, sink: &Sink) -> Result<(), Ad
         phase: Phase::Launching,
         message: package.to_string(),
     });
+    // USB-204: a run starts the app fresh. When the APK was installed already (no reinstall), an
+    // old process may still live, stuck (seen on a phone: a React Native app sent to the
+    // background before it loaded never asked Metro again); `am start` would only bring it back
+    let _ = tumr_device::app::force_stop(ctx.device.adb.port, &ctx.device.serial, package);
     let l = tumr_device::app::launch(ctx.device.adb.port, &ctx.device.serial, package, None)
         .map_err(AdapterError::LaunchFailed)?;
     sink(Event::AppStarted {

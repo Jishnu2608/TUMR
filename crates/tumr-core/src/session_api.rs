@@ -602,11 +602,25 @@ pub(crate) fn start_phone_watch(state: &ApiState) {
                 }
                 let _busy = Busy(&state);
                 if apply(&state, &mut s, Event::Recover, Some("the phone is back")).is_ok() {
-                    s.adb_serial = Some(serial);
-                    let note = if s.app.is_some() {
-                        "reattached to the phone; run the project again to rebuild"
-                    } else {
-                        "reattached to the phone"
+                    s.adb_serial = Some(serial.clone());
+                    // USB-206: an app that is not running on the device any more (a failed
+                    // install, or killed while away) is not claimed as running, so it is not
+                    // reported as a crash a moment later
+                    let mut app_gone = false;
+                    if let Some(app) = s.app.clone() {
+                        if tumr_device::app::pid(state.adb_port, &serial, &app).is_none() {
+                            s.app = None;
+                            app_gone = true;
+                        }
+                    }
+                    // USB-204: the running app's tools reconnect (React Native: adb reverse)
+                    let restored = crate::run_api::device_back(&state);
+                    let note = match (s.app.is_some(), restored) {
+                        (true, Some(true)) => "reattached to the phone; the app's tools are connected again",
+                        (true, Some(false)) => "reattached to the phone; the app's tools could not reconnect: run the project again",
+                        (true, None) => "reattached to the phone; run the project again to rebuild",
+                        (false, _) if app_gone => "reattached to the phone; the app is not running: run the project again",
+                        (false, _) => "reattached to the phone",
                     };
                     let _ = apply(&state, &mut s, Event::DeviceOnline, Some(&format!("attached to phone {device}")));
                     let _ = apply(&state, &mut s, Event::NothingToLaunch, Some(note));
@@ -710,8 +724,10 @@ pub(crate) fn app_launched(state: &ApiState, serial: &str, package: &str, detail
         return;
     }
     let other_app = s.app.as_deref() != Some(package);
-    let relaunch = matches!(s.state, State::Crashed | State::LaunchFailed)
-        || (s.state == State::Running && other_app);
+    let relaunch = matches!(
+        s.state,
+        State::Crashed | State::LaunchFailed | State::AppStopped
+    ) || (s.state == State::Running && other_app);
     if relaunch {
         s.app = Some(package.to_string());
         let _ = apply(state, &mut s, Event::Restart, Some(package));
@@ -729,7 +745,7 @@ pub(crate) fn app_stopped(state: &ApiState, serial: &str, package: &str) {
         let _ = apply(
             state,
             &mut s,
-            Event::ProcessDied,
+            Event::AppStop,
             Some(&format!("{package} stopped with app.stop")),
         );
     }

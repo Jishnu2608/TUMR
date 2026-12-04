@@ -111,9 +111,25 @@ pub const DEVICE_AUTH_STATE: &str = "device.auth_state";
 pub const APP_INSTALL: &str = "app.install";
 /// `app.launch` [`AppParams`] → `{ serial, component, total_ms, pid }`. Scope: control.
 pub const APP_LAUNCH: &str = "app.launch";
-/// `app.stop` [`AppParams`] → `{ serial, package }` (force-stop). Scope: control.
+/// `app.stop` [`AppParams`] → `{ serial, package, how }` (USB-207): a gentle stop (`am stop-app`,
+/// Android 14+; scheduled alarms and jobs stay); older Android force-stops and `how` says so.
+/// Scope: control.
 pub const APP_STOP: &str = "app.stop";
-/// `app.uninstall` [`AppParams`] → `{ serial, package }`. Scope: control.
+/// `app.force_stop` [`AppParams`] → `{ serial, package }` (`am force-stop`: also cancels alarms
+/// and jobs). Scope: control.
+pub const APP_FORCE_STOP: &str = "app.force_stop";
+/// `app.restart` [`AppParams`] → `{ serial, component, total_ms, pid }`: force-stop, then launch.
+/// Scope: control.
+pub const APP_RESTART: &str = "app.restart";
+/// `app.info` [`AppParams`] → `{ serial, info }` (version, minSdk/targetSdk, debuggable,
+/// install times, installer) from `dumpsys package`. Scope: observe.
+pub const APP_INFO: &str = "app.info";
+/// `app.clear_data` [`AppParams`] with `confirm: true` → `{ serial, package }`: deletes the
+/// app's data and cache (cannot be undone). Refused without `confirm`; agents also need the
+/// user's approval. Scope: control.
+pub const APP_CLEAR_DATA: &str = "app.clear_data";
+/// `app.uninstall` [`AppParams`] with `confirm: true` → `{ serial, package }`: removes the app
+/// and its data. Refused without `confirm`; agents also need the user's approval. Scope: control.
 pub const APP_UNINSTALL: &str = "app.uninstall";
 
 // ---- sessions (step 2.6) ---------------------------------------------------------------------
@@ -495,6 +511,9 @@ pub struct AppParams {
     /// `app.launch` only: activity (`.Main` or `pkg/.Main`); default the launcher activity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
+    /// USB-207: `app.clear_data` / `app.uninstall` only: the user confirmed (data is deleted).
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 /// Parameters of [`AGENT_CHECK`].

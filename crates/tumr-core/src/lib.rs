@@ -25,6 +25,7 @@ pub mod instance;
 pub mod launcher;
 pub mod logging;
 pub mod manage_api;
+pub mod operation;
 pub mod paths;
 pub mod preview_api;
 pub mod project_api;

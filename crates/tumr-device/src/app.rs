@@ -114,8 +114,50 @@ pub fn install(server: &AdbServer, serial: &str, apk: &Path) -> Result<(), Strin
             .lines()
             .find(|l| l.contains("Failure") || l.contains("error"))
             .unwrap_or(text.trim());
-        Err(format!("install failed: {}", reason.trim()))
+        Err(format!(
+            "install failed: {}",
+            explain_install_failure(reason.trim())
+        ))
     }
+}
+
+/// USB-202: what an install failure means and what to do, keeping adb's own code at the end.
+/// TUMR never uninstalls an app by itself (that deletes the app's data on the device).
+#[must_use]
+pub fn explain_install_failure(reason: &str) -> String {
+    let has = |code: &str| reason.contains(code);
+    let what = if has("INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+        || reason.contains("signatures do not match")
+    {
+        "the app is already on the device, signed with another key (an app-store version or a build from another PC). Uninstall it on the device, or with `tumr app uninstall <package>`, then run again. Uninstalling deletes that app's data; TUMR never does it by itself"
+    } else if has("INSTALL_FAILED_VERSION_DOWNGRADE") {
+        "the device has a newer version of the app (higher versionCode). Uninstall it on the device or raise `versionCode` in build.gradle, then run again"
+    } else if has("INSTALL_FAILED_INSUFFICIENT_STORAGE") {
+        "the device is out of storage. Free some space (Settings → Storage) and run again"
+    } else if has("INSTALL_FAILED_OLDER_SDK") {
+        "the app needs a newer Android version than the device has (its minSdk is higher)"
+    } else if has("INSTALL_FAILED_NO_MATCHING_ABIS") {
+        "the app has no native code for this device's CPU type; build it for the device's CPU"
+    } else if has("INSTALL_FAILED_USER_RESTRICTED") {
+        "the phone refused installs over USB. Allow them on the phone: accept the install prompt if one shows, or turn on Developer options → \"Install via USB\" (Xiaomi and some other makers)"
+    } else if has("INSTALL_FAILED_ABORTED") || has("INSTALL_FAILED_USER_REJECTED") {
+        "the install was declined or cancelled on the phone. Run again and accept the prompt on the phone"
+    } else if has("INSTALL_FAILED_VERIFICATION_FAILURE")
+        || has("INSTALL_FAILED_VERIFICATION_TIMEOUT")
+    {
+        "the phone's app verification (Google Play Protect) blocked the install. Allow it on the phone, or turn off \"Verify apps over USB\" in Developer options, then run again"
+    } else if has("INSTALL_FAILED_DUPLICATE_PERMISSION")
+        || has("INSTALL_FAILED_CONFLICTING_PROVIDER")
+    {
+        "another app on the device already defines the same permission or content provider (often an older copy under another package name). Uninstall that app, then run again"
+    } else if has("INSTALL_FAILED_INVALID_APK") || has("INSTALL_PARSE_FAILED") {
+        "the device could not read the APK. Rebuild (`tumr reload full`) and run again"
+    } else if reason.contains("device offline") || reason.contains("not found") {
+        "the device was disconnected during the install. Check the cable and run again"
+    } else {
+        return reason.to_string();
+    };
+    format!("{what} ({reason})")
 }
 
 /// The launcher activity (`pkg/.MainActivity`) of an installed package.
@@ -211,6 +253,112 @@ pub fn force_stop(port: u16, serial: &str, package: &str) -> Result<(), String> 
     adb::shell(port, serial, &format!("am force-stop {package}"))
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// USB-207: stops an app gently (`am stop-app`, Android 14+): its scheduled alarms and jobs
+/// stay. Older Android has no gentle stop: then it force-stops and says so. Returns how.
+///
+/// # Errors
+/// Invalid package or adb failure.
+pub fn stop_app(port: u16, serial: &str, package: &str) -> Result<&'static str, String> {
+    check_package(package)?;
+    let out =
+        adb::shell(port, serial, &format!("am stop-app {package}")).map_err(|e| e.to_string())?;
+    if out.contains("Unknown command") || out.contains("Error") || out.contains("Exception") {
+        force_stop(port, serial, package)?;
+        return Ok("force-stop (this Android has no gentle stop)");
+    }
+    Ok("stop-app")
+}
+
+/// USB-207: deletes the app's data and cache on the device (`pm clear`). The caller asks the
+/// user first: this cannot be undone.
+///
+/// # Errors
+/// Invalid package, adb failure, or the device refused.
+pub fn clear_data(port: u16, serial: &str, package: &str) -> Result<(), String> {
+    check_package(package)?;
+    let out =
+        adb::shell(port, serial, &format!("pm clear {package}")).map_err(|e| e.to_string())?;
+    if out.trim().ends_with("Success") {
+        Ok(())
+    } else {
+        Err(format!("clearing the app's data failed: {}", out.trim()))
+    }
+}
+
+/// USB-207: what `dumpsys package <pkg>` says about an installed app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct PackageInfo {
+    pub package: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_code: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_sdk: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_sdk: Option<u32>,
+    pub debuggable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_install: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_update: Option<String>,
+    /// Who installed it (`com.android.shell` = adb, `com.android.vending` = Play Store).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installer: Option<String>,
+}
+
+/// USB-207: package information, `None` when the app is not installed.
+#[must_use]
+pub fn package_info(port: u16, serial: &str, package: &str) -> Option<PackageInfo> {
+    if !valid_package(package) {
+        return None;
+    }
+    let out = adb::shell(port, serial, &format!("dumpsys package {package}")).ok()?;
+    parse_package_info(&out, package)
+}
+
+/// Parses the `Package [<pkg>]` block of `dumpsys package <pkg>`.
+#[must_use]
+pub fn parse_package_info(text: &str, package: &str) -> Option<PackageInfo> {
+    let head = format!("Package [{package}]");
+    let start = text.find(&head)?;
+    let block: Vec<&str> = text[start..]
+        .lines()
+        .skip(1)
+        .take_while(|l| !l.trim_start().starts_with("Package ["))
+        .collect();
+    let mut info = PackageInfo {
+        package: package.to_string(),
+        ..PackageInfo::default()
+    };
+    for l in block {
+        let t = l.trim();
+        for part in t.split_whitespace() {
+            if let Some(v) = part.strip_prefix("versionCode=") {
+                info.version_code = info.version_code.or_else(|| v.parse().ok());
+            } else if let Some(v) = part.strip_prefix("minSdk=") {
+                info.min_sdk = info.min_sdk.or_else(|| v.parse().ok());
+            } else if let Some(v) = part.strip_prefix("targetSdk=") {
+                info.target_sdk = info.target_sdk.or_else(|| v.parse().ok());
+            }
+        }
+        if let Some(v) = t.strip_prefix("versionName=") {
+            info.version_name.get_or_insert_with(|| v.to_string());
+        } else if let Some(v) = t.strip_prefix("flags=[") {
+            info.debuggable |= v.split_whitespace().any(|f| f == "DEBUGGABLE");
+        } else if let Some(v) = t.strip_prefix("firstInstallTime=") {
+            info.first_install.get_or_insert_with(|| v.to_string());
+        } else if let Some(v) = t.strip_prefix("lastUpdateTime=") {
+            info.last_update.get_or_insert_with(|| v.to_string());
+        } else if let Some(v) = t.strip_prefix("installerPackageName=") {
+            if v != "null" {
+                info.installer.get_or_insert_with(|| v.to_string());
+            }
+        }
+    }
+    Some(info)
 }
 
 /// Whether the package is installed (`pm path`).
@@ -316,6 +464,60 @@ pub fn installed_same(port: u16, serial: &str, package: &str, apk: &Path) -> boo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn package_info_from_dumpsys() {
+        let text = "Packages:
+  Package [com.x.calc] (8f2c1a):
+    userId=10301
+    codePath=/data/app/~~a==/com.x.calc-b==
+    versionCode=7 minSdk=24 targetSdk=35
+    minExtensionVersions=[]
+    versionName=1.2.0
+    flags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]
+    privateFlags=[ PRIVATE_FLAG_ACTIVITIES_RESIZE_MODE_RESIZEABLE ]
+    firstInstallTime=2026-12-05 10:00:01
+    lastUpdateTime=2026-12-05 10:05:09
+    installerPackageName=com.android.shell
+  Package [com.other] (1):
+    versionCode=99 minSdk=21 targetSdk=30
+";
+        let i = super::parse_package_info(text, "com.x.calc").unwrap();
+        assert_eq!(
+            (i.version_code, i.min_sdk, i.target_sdk),
+            (Some(7), Some(24), Some(35))
+        );
+        assert_eq!(i.version_name.as_deref(), Some("1.2.0"));
+        assert!(i.debuggable);
+        assert_eq!(i.installer.as_deref(), Some("com.android.shell"));
+        assert_eq!(i.last_update.as_deref(), Some("2026-12-05 10:05:09"));
+        assert_eq!(super::parse_package_info(text, "com.none"), None);
+    }
+
+    #[test]
+    fn install_failures_say_what_to_do() {
+        let m = super::explain_install_failure("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package com.x signatures do not match previously installed version; ignoring!]");
+        assert!(
+            m.contains("signed with another key") && m.contains("tumr app uninstall"),
+            "{m}"
+        );
+        assert!(
+            m.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE"),
+            "keeps adb's code: {m}"
+        );
+        assert!(super::explain_install_failure(
+            "Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]"
+        )
+        .contains("Install via USB"));
+        assert!(
+            super::explain_install_failure("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]")
+                .contains("versionCode")
+        );
+        assert_eq!(
+            super::explain_install_failure("something new"),
+            "something new"
+        );
+    }
+
     use super::*;
     use crate::adb::fake::FakeAdb;
 

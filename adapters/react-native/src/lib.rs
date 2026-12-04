@@ -494,7 +494,11 @@ fn native_build(ctx: &AdapterContext, port: u16, sink: &Sink) -> Result<String, 
     .iter()
     .map(|f| ctx.project.join(f))
     .collect();
-    let apk = match tumr_adapter_gradle::up_to_date_apk(&g.project, &module, &extra) {
+    // USB-201: an APK built for another CPU (the emulator's x86_64) is rebuilt for this device
+    let fits = |apk: &PathBuf| {
+        tumr_device::target_check::apk_abis(apk).is_ok_and(|a| a.is_empty() || a.contains(&abi))
+    };
+    let apk = match tumr_adapter_gradle::up_to_date_apk(&g.project, &module, &extra).filter(fits) {
         Some(apk) => {
             sink(Event::Phase {
                 phase: Phase::Building,
@@ -567,6 +571,8 @@ fn open_dev_client(
         message: format!("{package} (Expo dev build, Metro on port {port})"),
     });
     let (aport, serial) = (ctx.device.adb.port, ctx.device.serial.clone());
+    // USB-204: a fresh start, not an old process brought back (see the gradle adapter's launch)
+    let _ = tumr_device::app::force_stop(aport, &serial, package);
     let out = tumr_device::adb::shell(aport, &serial, &open_dev_client_cmd(scheme, port, package))
         .map_err(|e| AdapterError::LaunchFailed(e.to_string()))?;
     if out.contains("Error") {
@@ -694,14 +700,30 @@ impl Adapter for ReactNative {
             run_tool(ctx, pm, &[pm, "install"], &sink)?;
         }
         let mode = mode(root);
+        if mode == Mode::ExpoGo {
+            expo_go_checks(ctx, &sink)?;
+        }
         let mut metro = start_metro(ctx, mode, &sink)?;
+        // a failed build or start ends Metro and its adb reverse, so the next run can start
+        // them again (USB-204: seen as "metro:… is already running" after a failed build)
+        let end_metro = |m: &Metro| {
+            ctx.supervisor.stop(&m.name);
+            let _ = ctx.supervisor.wait_exit(&m.name, Duration::from_secs(5));
+            let _ = adb(ctx, &["reverse", "--remove", &format!("tcp:{}", m.port)]);
+        };
         let package = match mode {
-            // Expo CLI installs / opens Expo Go itself (`--android`)
+            // Expo CLI opens Expo Go itself (`--android`); it is installed only with consent
             Mode::ExpoGo => EXPO_GO.to_string(),
-            Mode::Native => native_build(ctx, metro.port, &sink)?,
+            Mode::Native => match native_build(ctx, metro.port, &sink) {
+                Ok(p) => p,
+                Err(e) => {
+                    end_metro(&metro);
+                    return Err(e);
+                }
+            },
         };
         if let Err(e) = wait_ready(ctx, &mut metro, &package, &sink) {
-            ctx.supervisor.stop(&metro.name);
+            end_metro(&metro);
             return Err(e);
         }
         if mode == Mode::ExpoGo {
@@ -718,6 +740,68 @@ impl Adapter for ReactNative {
         }))
     }
 }
+
+/// USB-205: Expo Go on a phone. TUMR installs Expo Go only on its own emulators; on a phone the
+/// owner installs it (Google Play), so nothing lands on a phone without the owner's consent. A
+/// project that needs a dev build (`expo-dev-client`) is told why and how; TUMR never runs
+/// `expo prebuild` by itself.
+fn expo_go_checks(ctx: &AdapterContext, sink: &Sink) -> Result<(), AdapterError> {
+    let p = package_json(&ctx.project);
+    let deps: Vec<String> = ["dependencies", "devDependencies"]
+        .iter()
+        .filter_map(|k| p[k].as_object())
+        .flat_map(|o| o.keys().cloned())
+        .collect();
+    if deps.iter().any(|d| d == "expo-dev-client") {
+        return Err(AdapterError::Missing(
+            "this project uses expo-dev-client, so it needs a dev build, not Expo Go (fix: run `npx expo prebuild --platform android` once to create the android folder, then run again; TUMR never runs prebuild by itself)".into(),
+        ));
+    }
+    // native modules Expo Go does not contain make the app fail when it loads
+    let unknown: Vec<&String> = deps
+        .iter()
+        .filter(|d| {
+            (d.starts_with("react-native-") || d.starts_with("@react-native-"))
+                && !EXPO_GO_MODULES.contains(&d.as_str())
+        })
+        .collect();
+    if !unknown.is_empty() {
+        sink(Event::Log {
+            line: format!(
+                "note: {} may contain native code that Expo Go does not have; if the app shows \"Native module … not found\", the project needs a dev build (`npx expo prebuild --platform android`)",
+                unknown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+            ),
+        });
+    }
+    let phone = tumr_device::device_model::kind_of(&ctx.device.serial, None)
+        != tumr_device::device_model::DeviceKind::Emulator;
+    if phone && !tumr_device::app::is_installed(ctx.device.adb.port, &ctx.device.serial, EXPO_GO) {
+        return Err(AdapterError::Missing(
+            "Expo Go is not installed on the phone (fix: install \"Expo Go\" from Google Play on the phone, then run again; TUMR does not install apps on your phone by itself)".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Native modules that Expo Go contains (the common ones; others need a dev build).
+const EXPO_GO_MODULES: &[&str] = &[
+    "react-native-reanimated",
+    "react-native-gesture-handler",
+    "react-native-screens",
+    "react-native-safe-area-context",
+    "react-native-svg",
+    "react-native-webview",
+    "react-native-maps",
+    "react-native-pager-view",
+    "react-native-worklets",
+    "@react-native-async-storage/async-storage",
+    "@react-native-community/datetimepicker",
+    "@react-native-community/slider",
+    "@react-native-community/netinfo",
+    "@react-native-picker/picker",
+    "@react-native-masked-view/masked-view",
+    "react-native-web",
+];
 
 #[derive(Debug)]
 struct RnApp {
@@ -752,6 +836,24 @@ impl RnApp {
 impl RunningApp for RnApp {
     fn package(&self) -> &str {
         &self.package
+    }
+
+    /// USB-204: `adb reverse` lives in the device's adb connection and is gone after an unplug,
+    /// reboot or adb restart: set it again so the app reaches Metro.
+    fn device_back(&mut self, sink: &Sink) -> Result<(), AdapterError> {
+        let Some(port) = self.metro.as_ref().map(|m| m.port) else {
+            return Ok(());
+        };
+        adb(
+            &self.ctx,
+            &["reverse", &format!("tcp:{port}"), &format!("tcp:{port}")],
+        )?;
+        sink(Event::Log {
+            line: format!("the device is back: adb reverse tcp:{port} restored (Metro)"),
+        });
+        // the app's connection to Metro (Fast Refresh) does not come back by itself after a
+        // drop (seen on a phone): restart the JavaScript so it connects again
+        self.reload(ReloadKind::Restart, sink).map(|_| ())
     }
 
     fn reload(&mut self, kind: ReloadKind, sink: &Sink) -> Result<Duration, AdapterError> {

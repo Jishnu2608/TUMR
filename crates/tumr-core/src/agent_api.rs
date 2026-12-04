@@ -184,6 +184,17 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
             ),
             "device:switch".into(),
         )),
+        // USB-207: deleting an app's data asks the user first, even when the agent confirmed
+        methods::APP_CLEAR_DATA | methods::APP_UNINSTALL => Some((
+            if method == methods::APP_UNINSTALL {
+                "uninstall app"
+            } else {
+                "clear app data"
+            }
+            .into(),
+            params["package"].as_str().unwrap_or("").to_string(),
+            format!("app-data:{}", params["package"].as_str().unwrap_or("")),
+        )),
         // USB-105: an agent selecting a device (a phone above all) asks the user first
         methods::DEVICE_SELECT => Some((
             "switch device".into(),

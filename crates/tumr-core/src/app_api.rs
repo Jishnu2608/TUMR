@@ -450,7 +450,8 @@ pub(crate) fn install_apk(state: &ApiState, serial: &str, apk: &str) -> Result<S
         .ok_or_else(|| unavailable("Android build-tools (aapt2) are not installed"))?;
     let package = tumr_device::app::apk_package(&aapt2, &path).map_err(failed)?;
     let server = device_api::adb_server(state).map_err(unavailable)?;
-    tumr_device::app::install(&server, serial, &path).map_err(failed)?;
+    tumr_device::app::install(&server, serial, &path)
+        .map_err(|e| failed(format!("install failed: {e}")))?;
     tracing::info!(serial, package = %package, "app installed");
     Ok(package)
 }
@@ -500,12 +501,94 @@ pub fn launch(state: &ApiState, id: Id, p: &AppParams) -> Response {
     }
 }
 
+/// USB-207: a gentle stop (`am stop-app`), or a force-stop where Android has no gentle one.
 pub fn stop(state: &ApiState, id: Id, p: &AppParams) -> Response {
+    let r = check_package(&p.package)
+        .and_then(|()| target(state, p.target.as_deref()))
+        .and_then(|t| {
+            let how = tumr_device::app::stop_app(state.adb_port, &t.serial, &p.package)
+                .map_err(failed)?;
+            crate::session_api::app_stopped(state, &t.serial, &p.package);
+            Ok(serde_json::json!({ "serial": t.shown, "package": p.package, "how": how }))
+        });
+    match r {
+        Ok(v) => ok(id, &v),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
+/// USB-207: `am force-stop` (also cancels the app's alarms and jobs).
+pub fn force_stop(state: &ApiState, id: Id, p: &AppParams) -> Response {
     let r = check_package(&p.package)
         .and_then(|()| target(state, p.target.as_deref()))
         .and_then(|t| {
             tumr_device::app::force_stop(state.adb_port, &t.serial, &p.package).map_err(failed)?;
             crate::session_api::app_stopped(state, &t.serial, &p.package);
+            Ok(serde_json::json!({ "serial": t.shown, "package": p.package, "how": "force-stop" }))
+        });
+    match r {
+        Ok(v) => ok(id, &v),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
+/// USB-207: force-stop, then launch (a fresh process).
+pub fn restart(state: &ApiState, id: Id, p: &AppParams) -> Response {
+    if let Err(e) = check_package(&p.package)
+        .and_then(|()| target(state, p.target.as_deref()))
+        .and_then(|t| {
+            tumr_device::app::force_stop(state.adb_port, &t.serial, &p.package).map_err(failed)
+        })
+    {
+        return Response::err(Some(id), e);
+    }
+    launch(state, id, p)
+}
+
+/// USB-207: package information from `dumpsys package`.
+pub fn info(state: &ApiState, id: Id, p: &AppParams) -> Response {
+    let r = check_package(&p.package)
+        .and_then(|()| target(state, p.target.as_deref()))
+        .and_then(|t| {
+            let info = tumr_device::app::package_info(state.adb_port, &t.serial, &p.package)
+                .ok_or_else(|| {
+                    RpcError::new(
+                        codes::INVALID_PARAMS,
+                        format!("{} is not installed on {}", p.package, t.shown),
+                    )
+                })?;
+            Ok(serde_json::json!({ "serial": t.shown, "info": info }))
+        });
+    match r {
+        Ok(v) => ok(id, &v),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
+/// USB-207: refused unless the user confirmed a step that deletes data.
+fn require_confirm(p: &AppParams, what: &str) -> Result<(), RpcError> {
+    if p.confirm {
+        Ok(())
+    } else {
+        Err(RpcError::new(
+            codes::INVALID_PARAMS,
+            format!(
+                "{what} {} deletes its data on the device and cannot be undone; confirm it (`confirm: true`, or `--yes` on the command line)",
+                p.package
+            ),
+        ))
+    }
+}
+
+/// USB-207: deletes the app's data and cache (`pm clear`), only when confirmed.
+pub fn clear_data(state: &ApiState, id: Id, p: &AppParams) -> Response {
+    let r = check_package(&p.package)
+        .and_then(|()| require_confirm(p, "clearing the data of"))
+        .and_then(|()| target(state, p.target.as_deref()))
+        .and_then(|t| {
+            tumr_device::app::clear_data(state.adb_port, &t.serial, &p.package).map_err(failed)?;
+            crate::session_api::app_stopped(state, &t.serial, &p.package);
+            tracing::info!(package = %p.package, device = %t.shown, "app data cleared (confirmed)");
             Ok(serde_json::json!({ "serial": t.shown, "package": p.package }))
         });
     match r {
@@ -514,8 +597,10 @@ pub fn stop(state: &ApiState, id: Id, p: &AppParams) -> Response {
     }
 }
 
+/// USB-207: uninstalls, only when confirmed (the app's data goes with it).
 pub fn uninstall(state: &ApiState, id: Id, p: &AppParams) -> Response {
     let r = check_package(&p.package)
+        .and_then(|()| require_confirm(p, "uninstalling"))
         .and_then(|()| target(state, p.target.as_deref()))
         .and_then(|t| {
             tumr_device::app::uninstall(state.adb_port, &t.serial, &p.package).map_err(failed)?;
@@ -529,6 +614,25 @@ pub fn uninstall(state: &ApiState, id: Id, p: &AppParams) -> Response {
 
 #[cfg(test)]
 mod tests {
+    /// USB-207: deleting data is refused unless confirmed.
+    #[test]
+    fn clear_and_uninstall_need_confirmation() {
+        let mut p = AppParams {
+            target: None,
+            package: "com.x.app".into(),
+            activity: None,
+            confirm: false,
+        };
+        let e = require_confirm(&p, "uninstalling").unwrap_err();
+        assert!(
+            e.message.contains("cannot be undone") && e.message.contains("--yes"),
+            "{}",
+            e.message
+        );
+        p.confirm = true;
+        assert!(require_confirm(&p, "uninstalling").is_ok());
+    }
+
     use super::*;
 
     #[test]

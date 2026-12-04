@@ -13,6 +13,16 @@
 | Long paths | Recommended | `tumr admin enable-long-paths` (administrator prompt) |
 | Graphics | A graphics card with its current driver (built-in graphics is fine) | The emulator draws with the graphics card. Without a driver ("Microsoft Basic Display Adapter"), it uses software graphics, which works but is slower. `tumr doctor` lists your graphics adapters |
 
+## Your phone (optional)
+| Item | Needed | Notes |
+|---|---|---|
+| Android | Android 10 (API 29) or newer | Older phones are refused with a clear message; emulators are not affected |
+| USB debugging | On (Settings → Developer options) | Accept "Allow USB debugging?" on the phone; `tumr device authorize <id>` shows the steps |
+| Cable | A USB data cable | Many cables only charge; `tumr device doctor` tells you when Windows sees no phone |
+| Windows driver | Usually installed by Windows | If Device Manager shows the phone with a warning sign, install the phone maker's USB driver |
+
+Phones are used from the command line (`tumr device list`, `tumr device use <id>`, `tumr run --device <id>`); the live preview window shows emulators only for now. Tested on a Xiaomi 12 Pro (Android 15) and a OnePlus 15 (Android 17).
+
 ## What has been tested
 TUMR is tested on an Intel Core Ultra (Lunar Lake) PC with Intel Arc graphics, and its setup on
 GitHub's Windows machines (without the emulator). Other combinations (AMD processors, NVIDIA or
@@ -46,4 +56,4 @@ Every download comes from the official source over HTTPS and is checked against 
 Your system `PATH`, `JAVA_HOME`, `ANDROID_HOME`, existing JDKs or SDKs, or Android Studio. The runtime uses its own adb server port (5137), so Android Studio and your own `adb` (port 5037) keep working. It also does not modify your project's files.
 
 ## Not yet supported
-macOS and Linux hosts, iOS, physical Android devices, more than one device at a time.
+macOS and Linux hosts, iOS, the live preview window for phones, phones over Wi-Fi, more than one running session at a time.

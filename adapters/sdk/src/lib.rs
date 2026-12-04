@@ -264,6 +264,14 @@ pub trait RunningApp: Send + std::fmt::Debug {
     fn reload(&mut self, kind: ReloadKind, sink: &Sink) -> Result<Duration, AdapterError>;
     /// Whether the app (and the adapter's tool, if it needs one) still runs.
     fn is_alive(&mut self) -> bool;
+    /// USB-204: the phone came back after an unplug, reboot or adb restart; restores what lives
+    /// on the device side of adb (port reverses). Default: nothing to restore.
+    ///
+    /// # Errors
+    /// The restore failed (the caller reports it; the app may need a new run).
+    fn device_back(&mut self, _sink: &Sink) -> Result<(), AdapterError> {
+        Ok(())
+    }
     /// Stops the app and the adapter's own tool (Flutter tool, Metro). Background helpers in
     /// the run's Supervisor group (Gradle daemon) stay warm until the Core ends the run, so a
     /// device switch or a restart does not pay their start-up again.

@@ -35,6 +35,7 @@ pub mod foreign;
 pub mod grpc;
 pub mod health;
 pub mod server;
+pub mod target_check;
 pub mod tracker;
 pub mod ui;
 pub mod usb_doctor;
