@@ -104,6 +104,10 @@ pub fn sanitize_diagnostic(d: &crate::Diagnostic) -> crate::Diagnostic {
     d.message = sanitize(&d.message);
     d.file = d.file.as_deref().map(sanitize);
     d.stack = d.stack.iter().map(|f| sanitize(f)).collect();
+    // USB-402: the project path holds the user's name
+    if let Some(c) = d.context.as_mut() {
+        c.project = c.project.as_deref().map(sanitize);
+    }
     d
 }
 

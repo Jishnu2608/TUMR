@@ -37,6 +37,21 @@ pub const DEVICE_LIST: &str = "device.list";
 /// Android version, API, ABI, screen, battery and storage of one authorised device, addressed by
 /// its opaque ID from `device.list` `registry`; `serial` is masked. Scope: observe.
 pub const DEVICE_INFO: &str = "device.info";
+/// `device.logs` [`DeviceLogsParams`] → `{ device, lines, cursor, streaming }` (USB-401): the
+/// device log (logcat) of a device TUMR streams (the session's device by default), filtered by
+/// package / PID / level / tag / text / time; sanitised. Scope: observe.
+pub const DEVICE_LOGS: &str = "device.logs";
+/// `device.logs_clear` [`DeviceLogsParams`] → `{ device }`: empties the visible log only; the
+/// phone's own log and the retained files stay (USB-D6). Scope: control.
+pub const DEVICE_LOGS_CLEAR: &str = "device.logs_clear";
+/// `device.logs_export` [`DeviceLogsParams`] → `{ path, warning, runs }`: a sanitised export of
+/// the retained runs (current + previous), with a personal-data warning; no raw export
+/// (USB-D6). Scope: control.
+pub const DEVICE_LOGS_EXPORT: &str = "device.logs_export";
+/// `device.logs_delete` [`DeviceLogsParams`] with `confirm: true` → `{ deleted }`: removes the
+/// retained device logs (of one device, or all with `all: true`). Agents need the user's
+/// approval. Scope: control.
+pub const DEVICE_LOGS_DELETE: &str = "device.logs_delete";
 /// `device.wait` [`SessionWaitParams`] → `{ version, changed, registry, active, notes }`
 /// (USB-108, USB-D8): long-poll for device changes (plug, unplug, authorisation, online /
 /// offline). Returns at once when `since` is 0 or older than the current version, else when the
@@ -124,6 +139,11 @@ pub const APP_RESTART: &str = "app.restart";
 /// `app.info` [`AppParams`] → `{ serial, info }` (version, minSdk/targetSdk, debuggable,
 /// install times, installer) from `dumpsys package`. Scope: observe.
 pub const APP_INFO: &str = "app.info";
+/// `app.perf` [`AppParams`] → `{ serial, perf, startup_ms, limits }` (USB-404): a basic snapshot
+/// of an app (the session's app when `package` is empty): memory (PSS/RSS, heaps) from `dumpsys
+/// meminfo`, CPU from one `top` sample, the last start-up time Android logged. Not a profiler.
+/// Scope: observe.
+pub const APP_PERF: &str = "app.perf";
 /// `app.clear_data` [`AppParams`] with `confirm: true` → `{ serial, package }`: deletes the
 /// app's data and cache (cannot be undone). Refused without `confirm`; agents also need the
 /// user's approval. Scope: control.
@@ -396,6 +416,42 @@ pub struct AuthorizeParams {
 
 fn default_auth_timeout() -> u64 {
     60
+}
+
+/// Parameters of the `device.logs*` methods (USB-401).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceLogsParams {
+    /// Device ID (`d-…`); default: the session's device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    /// Only lines of this app's processes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// Lowest level: `V` `D` `I` `W` `E` `F`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// Case-insensitive text (or tag) search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grep: Option<String>,
+    /// Only lines at or after this time (Unix ms, device clock).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_ms: Option<u64>,
+    /// `device.logs_delete`: the user confirmed.
+    #[serde(default)]
+    pub confirm: bool,
+    /// `device.logs_delete`: every device's retained logs.
+    #[serde(default)]
+    pub all: bool,
 }
 
 /// Parameters of [`DEVICE_SELECT`].

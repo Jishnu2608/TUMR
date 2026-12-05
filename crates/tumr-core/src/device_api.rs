@@ -736,6 +736,222 @@ pub(crate) fn phone_online(state: &ApiState, serial: &str) -> bool {
         })
 }
 
+/// USB-401: the storage cap of retained device logs (config).
+fn device_logs_cap(state: &ApiState) -> u64 {
+    tumr_storage::config::Config::load_in(&state.data_root)
+        .unwrap_or_default()
+        .storage
+        .device_logs_cap()
+}
+
+/// USB-401: streams the device log of the session's device (a new run), and only that one.
+pub(crate) fn follow_session_device_log(state: &ApiState) {
+    let current = crate::session_api::current(state)
+        .filter(|s| s.state.has_device())
+        .and_then(|s| s.device_serial().map(str::to_string));
+    let Some(serial) = current else {
+        let ids: Vec<String> = state
+            .device_logs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .streams
+            .keys()
+            .cloned()
+            .collect();
+        for id in ids {
+            crate::device_logs::stop(&state.device_logs, &id);
+        }
+        return;
+    };
+    let id = {
+        let _ = registry_views(state, &[]);
+        state
+            .device_registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|r| r.id_of(&serial))
+    };
+    let Some(id) = id else { return };
+    let others: Vec<String> = state
+        .device_logs
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .streams
+        .keys()
+        .filter(|k| **k != id)
+        .cloned()
+        .collect();
+    for o in others {
+        crate::device_logs::stop(&state.device_logs, &o);
+    }
+    let adb = state
+        .toolchains
+        .join("android-sdk")
+        .join("platform-tools")
+        .join("adb.exe");
+    if let Err(e) = crate::device_logs::start(
+        &state.device_logs,
+        &state.data_root,
+        (&adb, state.adb_port),
+        &serial,
+        &id,
+        device_logs_cap(state),
+    ) {
+        tracing::warn!(error = %e, "device log stream did not start");
+    }
+}
+
+/// USB-401: `device.logs`, `device.logs_clear`, `device.logs_export`, `device.logs_delete`.
+#[allow(clippy::too_many_lines)] // four small methods sharing the device and its buffer
+pub fn logs(
+    state: &ApiState,
+    id: Id,
+    method: &str,
+    p: &tumr_api::methods::DeviceLogsParams,
+) -> Response {
+    use tumr_api::methods as m;
+    let device = p.id.clone().or_else(|| {
+        let s = crate::session_api::current(state)?;
+        s.device_id.clone().or_else(|| {
+            let serial = s.device_serial()?.to_string();
+            state
+                .device_registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map(|r| r.id_of(&serial))
+        })
+    });
+    if method == m::DEVICE_LOGS_DELETE {
+        if !p.confirm {
+            return Response::err(
+                Some(id),
+                RpcError::new(
+                    codes::INVALID_PARAMS,
+                    "deleting retained device logs cannot be undone; confirm it (`confirm: true`, or `--yes` on the command line)",
+                ),
+            );
+        }
+        let which = if p.all { None } else { device.as_deref() };
+        if which.is_none() && !p.all {
+            return Response::err(
+                Some(id),
+                RpcError::new(
+                    codes::INVALID_PARAMS,
+                    "which device? pass `id`, or `all: true`",
+                ),
+            );
+        }
+        let n = crate::device_logs::delete_retained(&state.device_logs, &state.data_root, which);
+        tracing::info!(files = n, device = ?which, "retained device logs deleted (confirmed)");
+        return ok(id, &serde_json::json!({ "deleted": n, "device": which }));
+    }
+    let Some(device) = device else {
+        return Response::err(
+            Some(id),
+            RpcError::new(
+                codes::UNAVAILABLE,
+                "no device: start a session (`tumr device use …`) or pass the device ID",
+            ),
+        );
+    };
+    if method == m::DEVICE_LOGS_EXPORT {
+        let files =
+            crate::device_logs::runs(&crate::device_logs::root(&state.data_root).join(&device));
+        if files.is_empty() {
+            return Response::err(
+                Some(id),
+                RpcError::new(codes::UNAVAILABLE, format!("no retained logs for {device}")),
+            );
+        }
+        let text = crate::device_logs::export_text(&device, &files);
+        let dir = state.data_root.join("exports");
+        let path = dir.join(format!(
+            "device-log-{device}-{}.txt",
+            crate::diag_api::now_ms()
+        ));
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, text)) {
+            return Response::err(
+                Some(id),
+                RpcError::new(codes::INTERNAL_ERROR, e.to_string()),
+            );
+        }
+        return ok(
+            id,
+            &serde_json::json!({ "path": path, "warning": crate::device_logs::EXPORT_WARNING, "runs": files.len() }),
+        );
+    }
+    let stream = state
+        .device_logs
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .streams
+        .get(&device)
+        .map(|s| s.buffer.clone());
+    let Some(buffer) = stream else {
+        return ok(
+            id,
+            &serde_json::json!({ "device": device, "lines": [], "cursor": 0, "streaming": false }),
+        );
+    };
+    if method == m::DEVICE_LOGS_CLEAR {
+        buffer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        return ok(id, &serde_json::json!({ "device": device }));
+    }
+    // a package filter becomes that app's process IDs now
+    let pids = match (&p.package, p.pid) {
+        (Some(pkg), _) => {
+            let serial = state
+                .device_registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .and_then(|r| r.serial_of(&device).map(str::to_string));
+            let ps = serial
+                .filter(|_| tumr_device::app::valid_package(pkg))
+                .and_then(|s| {
+                    tumr_device::adb::shell(state.adb_port, &s, &format!("pidof {pkg}")).ok()
+                })
+                .unwrap_or_default();
+            Some(
+                ps.split_whitespace()
+                    .filter_map(|x| x.parse().ok())
+                    .collect(),
+            )
+        }
+        (None, Some(pid)) => Some(vec![pid]),
+        (None, None) => None,
+    };
+    let f = crate::device_logs::Filter {
+        since: p.since.unwrap_or(0),
+        pids,
+        min_level: p.level.as_deref().and_then(|l| l.chars().next()),
+        tag: p.tag.clone(),
+        grep: p.grep.clone(),
+        from_ms: p.from_ms,
+        to_ms: p.to_ms,
+    };
+    let (lines, cursor) = buffer
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .read(&f, p.limit.unwrap_or(500).clamp(1, 5000));
+    let lines: Vec<serde_json::Value> = lines
+        .into_iter()
+        .map(|mut l| {
+            l.text = tumr_diagnostics::sanitize(&l.text);
+            serde_json::to_value(l).unwrap_or_default()
+        })
+        .collect();
+    ok(
+        id,
+        &serde_json::json!({ "device": device, "lines": lines, "cursor": cursor, "streaming": true }),
+    )
+}
+
 /// USB-104: why phones do not work over USB (read-only).
 pub fn doctor(state: &ApiState, id: Id) -> Response {
     if let Err(e) = ensure_tracker(state) {

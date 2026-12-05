@@ -15,6 +15,7 @@ pub mod auth;
 pub mod create_api;
 pub mod daemon;
 pub mod device_api;
+pub mod device_logs;
 pub mod diag_api;
 pub mod doctor;
 pub mod fold_api;

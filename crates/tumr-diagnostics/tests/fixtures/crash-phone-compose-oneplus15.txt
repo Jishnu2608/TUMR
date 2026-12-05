@@ -1,0 +1,15 @@
+1700000000.462  4242  4242 E AndroidRuntime: FATAL EXCEPTION: main
+1700000000.462  4242  4242 E AndroidRuntime: Process: com.tumr.samples.kotlincalc, PID: 4242
+1700000000.462  4242  4242 E AndroidRuntime: java.lang.IllegalStateException: USB-402 seeded crash
+1700000000.462  4242  4242 E AndroidRuntime: 	at com.tumr.samples.kotlincalc.MainActivityKt.CalculatorScreen$lambda$4$0$0$0$0$0$0(MainActivity.kt:108)
+1700000000.462  4242  4242 E AndroidRuntime: 	at com.tumr.samples.kotlincalc.MainActivityKt.$r8$lambda$WvXTAWXsuZSThdfyI8wOrGZO4Ys(MainActivity.kt:0)
+1700000000.462  4242  4242 E AndroidRuntime: 	at com.tumr.samples.kotlincalc.MainActivityKt$$ExternalSyntheticLambda0.invoke(D8$$SyntheticClass:0)
+1700000000.462  4242  4242 E AndroidRuntime: 	at com.tumr.samples.kotlincalc.MainActivityKt.CalculatorScreen$press(MainActivity.kt:57)
+1700000000.462  4242  4242 E AndroidRuntime: 	at com.tumr.samples.kotlincalc.MainActivityKt.CalculatorScreen$lambda$4$0$0$0$0$0(MainActivity.kt:104)
+1700000000.462  4242  4242 E AndroidRuntime: 	at com.tumr.samples.kotlincalc.MainActivityKt.$r8$lambda$zTzg0Vv7d1KDy_T9bYwd_qR5zFI(MainActivity.kt:0)
+1700000000.462  4242  4242 E AndroidRuntime: 	at com.tumr.samples.kotlincalc.MainActivityKt$$ExternalSyntheticLambda3.invoke(D8$$SyntheticClass:0)
+1700000000.462  4242  4242 E AndroidRuntime: 	at androidx.compose.foundation.ClickableNode.onPointerEvent-H0pRuoY(Clickable.kt:935)
+1700000000.462  4242  4242 E AndroidRuntime: 	at androidx.compose.ui.input.pointer.Node.dispatchMainEventPass(HitPathTracker.kt:446)
+1700000000.462  4242  4242 E AndroidRuntime: 	at androidx.compose.ui.input.pointer.NodeParent.dispatchMainEventPass(HitPathTracker.kt:285)
+1700000000.462  4242  4242 E AndroidRuntime: 	at androidx.compose.ui.input.pointer.HitPathTracker.dispatchChanges(HitPathTracker.kt:181)
+1700000000.462  4242  4242 E AndroidRuntime: 	at androidx.compose.ui.input.pointer.PointerInputEventProcessor.process-BIzXfog(PointerInputEventProcessor.kt:118)

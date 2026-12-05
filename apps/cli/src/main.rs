@@ -388,6 +388,48 @@ enum DeviceAction {
         #[arg(long, conflicts_with = "id")]
         clear: bool,
     },
+    /// The device log (logcat) of the session's device, sanitised; filters, follow, clear the
+    /// view, sanitised export, delete retained logs (asks first).
+    #[allow(clippy::struct_excessive_bools)]
+    Logs {
+        /// Device ID (`d-…`); default: the session's device.
+        id: Option<String>,
+        /// Keep printing new lines until Ctrl+C.
+        #[arg(short, long)]
+        follow: bool,
+        /// Only lines of this app.
+        #[arg(long)]
+        package: Option<String>,
+        #[arg(long)]
+        pid: Option<u32>,
+        /// Lowest level: V D I W E F.
+        #[arg(long)]
+        level: Option<String>,
+        #[arg(long)]
+        tag: Option<String>,
+        /// Text (or tag) to search for.
+        #[arg(long)]
+        grep: Option<String>,
+        /// Only the last N minutes.
+        #[arg(long)]
+        minutes: Option<u64>,
+        /// Empty TUMR's view of the log (the phone's log and retained files stay).
+        #[arg(long, conflicts_with_all = ["export", "delete"])]
+        clear: bool,
+        /// Write a sanitised copy of the retained logs (current and previous run).
+        #[arg(long, conflicts_with = "delete")]
+        export: bool,
+        /// Delete the retained logs of this device (`--all`: every device); asks first.
+        #[arg(long)]
+        delete: bool,
+        #[arg(long, requires = "delete")]
+        all: bool,
+        /// Do not ask (for scripts).
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Show device changes as they happen (plug, unplug, authorisation, offline) until Ctrl+C.
     Watch {
         /// Stop after this many seconds (default: run until Ctrl+C).
@@ -741,6 +783,13 @@ enum AppAction {
         #[arg(long)]
         target: Option<String>,
     },
+    /// A basic performance snapshot: memory, CPU, last start-up time (not a profiler). Without a
+    /// package: the running project's app.
+    Perf {
+        package: Option<String>,
+        #[arg(long)]
+        target: Option<String>,
+    },
     /// Show the app's version, Android levels, whether it is debuggable and who installed it.
     Info {
         package: String,
@@ -854,6 +903,13 @@ fn run() -> ExitCode {
                 DeviceAction::Info { id, json } => device_cmd::info(&target, &id, json).await,
                 DeviceAction::Doctor { json } => device_cmd::doctor(&target, json).await,
                 DeviceAction::Watch { seconds } => device_cmd::watch(&target, seconds).await,
+                DeviceAction::Logs { id, follow, package, pid, level, tag, grep, minutes, clear, export, delete, all, yes, json } => {
+                    device_cmd::logs(
+                        &target,
+                        device_cmd::LogsArgs { id, follow, package, pid, level, tag, grep, minutes, clear, export, delete, all, yes, json },
+                    )
+                    .await
+                }
                 DeviceAction::Select { id, clear } => {
                     device_cmd::select(&target, if clear { None } else { id }).await
                 }
@@ -1029,6 +1085,10 @@ fn run() -> ExitCode {
                     AppAction::Restart { package, target: t } => (
                         methods::APP_RESTART,
                         serde_json::json!({ "package": package, "target": t }),
+                    ),
+                    AppAction::Perf { package, target: t } => (
+                        methods::APP_PERF,
+                        serde_json::json!({ "package": package.unwrap_or_default(), "target": t }),
                     ),
                     AppAction::Info { package, target: t } => (
                         methods::APP_INFO,

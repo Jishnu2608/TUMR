@@ -71,6 +71,8 @@ pub struct ApiState {
     pub phone_watch: std::sync::atomic::AtomicBool,
     /// USB-206: the current run / reload and the last finished ones.
     pub operations: Mutex<crate::operation::Operations>,
+    /// USB-401: device log streams (one per device in use).
+    pub device_logs: Mutex<crate::device_logs::DeviceLogs>,
     /// USB-101: every device seen (typed kind/status, opaque ID, masked serial); created on first use.
     pub device_registry: Mutex<Option<tumr_device::device_model::Registry>>,
     /// HW-02: the GPU mode of the last emulator start and where it came from (AVD name, choice).
@@ -161,6 +163,7 @@ impl ApiState {
             device_pins: Mutex::new(std::collections::BTreeMap::new()),
             phone_watch: std::sync::atomic::AtomicBool::new(false),
             operations: Mutex::new(crate::operation::Operations::default()),
+            device_logs: Mutex::new(crate::device_logs::DeviceLogs::default()),
             render_recoveries: Mutex::new(0),
             render_log_lock: Mutex::new(()),
             booting: Mutex::new(std::collections::HashSet::new()),
@@ -218,7 +221,10 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::PROJECT_RELOAD
         | methods::PROJECT_STOP
         | methods::ADAPTER_CHECK
-        | methods::DEVICE_SELECT => Some(Scope::Control),
+        | methods::DEVICE_SELECT
+        | methods::DEVICE_LOGS_CLEAR
+        | methods::DEVICE_LOGS_EXPORT
+        | methods::DEVICE_LOGS_DELETE => Some(Scope::Control),
         methods::DEVICE_INPUT
         | methods::DEVICE_FINGERPRINT
         | methods::DEVICE_POSTURE
@@ -304,6 +310,8 @@ fn is_slow(method: &str) -> bool {
             | methods::ADMIN_RUN
             | methods::DEVICE_LIST
             | methods::DEVICE_INFO
+            | methods::DEVICE_LOGS
+            | methods::DEVICE_LOGS_EXPORT
             | methods::DEVICE_WAIT
             | methods::DEVICE_DOCTOR
             | methods::DEVICE_AUTHORIZE
@@ -322,6 +330,7 @@ fn is_slow(method: &str) -> bool {
             | methods::APP_FORCE_STOP
             | methods::APP_RESTART
             | methods::APP_INFO
+            | methods::APP_PERF
             | methods::APP_CLEAR_DATA
             | methods::APP_UNINSTALL
             | methods::SESSION_START
@@ -374,6 +383,16 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
         }
         methods::DEVICE_LIST => crate::device_api::list(state, id),
         methods::DEVICE_DOCTOR => crate::device_api::doctor(state, id),
+        methods::DEVICE_LOGS
+        | methods::DEVICE_LOGS_CLEAR
+        | methods::DEVICE_LOGS_EXPORT
+        | methods::DEVICE_LOGS_DELETE => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::DeviceLogsParams| {
+                crate::device_api::logs(state, id, req.method.as_str(), &p)
+            },
+        ),
         methods::DEVICE_WAIT => with_params(
             id,
             &req.params,
@@ -464,6 +483,9 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
         }),
         methods::APP_INFO => with_params(id, &req.params, |id, p: AppParams| {
             crate::app_api::info(state, id, &p)
+        }),
+        methods::APP_PERF => with_params(id, &req.params, |id, p: AppParams| {
+            crate::app_api::perf(state, id, &p)
         }),
         methods::APP_CLEAR_DATA => with_params(id, &req.params, |id, p: AppParams| {
             crate::app_api::clear_data(state, id, &p)

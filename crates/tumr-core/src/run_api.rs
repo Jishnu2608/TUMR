@@ -46,6 +46,17 @@ impl EventLog {
 
     pub(crate) fn push(&mut self, e: &Event) {
         self.next += 1;
+        // USB-403: tool output lines are cut before they are kept
+        let clipped;
+        let e = match e {
+            Event::Log { line } if line.len() > crate::device_logs::MAX_LINE => {
+                clipped = Event::Log {
+                    line: crate::device_logs::clip(line, crate::device_logs::MAX_LINE),
+                };
+                &clipped
+            }
+            other => other,
+        };
         let ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
@@ -832,15 +843,34 @@ pub(crate) fn run_inner(
                 return Err(e);
             }
         };
-    if let Some(op) = state
-        .operations
+    let shown_device = crate::device_api::display_name(state, &ctx.device.serial);
+    let op_id = {
+        let mut ops = state
+            .operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        ops.current.as_mut().map(|op| {
+            op.device = Some(shown_device.clone());
+            op.id.clone()
+        })
+    };
+    // USB-402: every problem of this run says where it happened
+    let model = tumr_device::adb::devices(state.adb_port)
+        .ok()
+        .and_then(|l| l.into_iter().find(|d| d.serial == ctx.device.serial))
+        .and_then(|d| d.model);
+    state
+        .diag
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .current
-        .as_mut()
-    {
-        op.device = Some(crate::device_api::display_name(state, &ctx.device.serial));
-    }
+        .context = Some(tumr_diagnostics::Context {
+        project: Some(path.clone()),
+        package: None,
+        device: Some(shown_device),
+        model,
+        session: Some(s.id.clone()),
+        operation: op_id,
+    });
     // Cancel while the emulator booted: stop before the build starts
     if is_cancelled(state) {
         cancelled_or(state, "");
@@ -862,6 +892,15 @@ pub(crate) fn run_inner(
         Ok(app) => {
             let package = app.package().to_string();
             s.app = Some(package.clone());
+            if let Some(c) = state
+                .diag
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .context
+                .as_mut()
+            {
+                c.package = Some(package.clone());
+            }
             let _ = session_api::apply(
                 state,
                 &mut s,

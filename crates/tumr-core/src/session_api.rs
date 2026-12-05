@@ -372,6 +372,8 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
     )
     .to_lowercase();
     apply(state, &mut s, Event::DeviceOnline, Some(&how))?;
+    // USB-401: the device log of this run
+    device_api::follow_session_device_log(state);
     // AUD-P1-9: in the first minute and a half after a boot Android's System UI is often slow
     // and shows "isn't responding" over the app: choose Wait for the user
     if let Some(weak) = state.self_ref.get().cloned() {
@@ -526,6 +528,8 @@ fn start_phone(
         Some(&format!("attached to phone {device}")),
     )?;
     select_phone(state, device);
+    // USB-401: the device log of this run
+    device_api::follow_session_device_log(state);
     start_phone_watch(state);
     launch_part(state, &mut s, &serial, p, None)
 }
@@ -572,6 +576,8 @@ pub(crate) fn start_phone_watch(state: &ApiState) {
                             Some("the phone was disconnected; TUMR reattaches it when it is back"),
                         );
                         lost_at = Some(std::time::Instant::now());
+                        // USB-402: a run that loses its phone reports it as a device problem
+                        report_disconnect(&state, &device);
                         // USB-303: the preview shows "waiting" instead of a frozen picture
                         crate::preview_api::refresh_target(&state);
                     }
@@ -629,6 +635,8 @@ pub(crate) fn start_phone_watch(state: &ApiState) {
                     select_phone(&state, &device);
                     // USB-303: open preview windows start the phone stream again
                     crate::preview_api::refresh_target(&state);
+                    // USB-401: a new run of the device log
+                    device_api::follow_session_device_log(&state);
                     tracing::info!(session = %s.id, device = %device, "phone reattached");
                     lost_at = None;
                 }
@@ -637,6 +645,29 @@ pub(crate) fn start_phone_watch(state: &ApiState) {
     if spawned.is_err() {
         state.phone_watch.store(false, Ordering::SeqCst);
     }
+}
+
+/// USB-402: the phone went away while a project ran on it: a device problem with the run's
+/// context (not a crash of the app).
+pub(crate) fn report_disconnect(state: &ApiState, device: &str) {
+    let running = state
+        .run_info
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some();
+    if !running {
+        return;
+    }
+    let d = tumr_diagnostics::from_message(
+        "device",
+        &format!("the phone {device} was disconnected during the run (unplugged, rebooted or the USB connection dropped)"),
+        tumr_diagnostics::Category::Device,
+    );
+    state
+        .diag
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .problem(d);
 }
 
 /// USB-106: a phone session makes its phone the active device (app requests go there).
@@ -686,6 +717,8 @@ pub fn stop(state: &ApiState, id: Id) -> Response {
         if let Err(e) = apply(state, &mut s, Event::Stop, Some("stopped by the user")) {
             return Response::err(Some(id), e);
         }
+        // USB-401: the session's device log ends with it (the file stays as a retained run)
+        device_api::follow_session_device_log(state);
     }
     ok(id, &serde_json::json!({ "session": s }))
 }

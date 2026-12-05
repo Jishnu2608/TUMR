@@ -508,3 +508,19 @@ fn ordinary_problems_have_no_fix() {
         .fix
         .is_none());
 }
+
+/// USB-402: a real crash captured from a phone (`OnePlus` 15, Android 17; the Kotlin sample with a
+/// seeded `throw` on its "%" key; process ID and times replaced): the crash is the app's, at the
+/// file and line of the `throw`, even though R8-desugared Compose lambdas sit around it.
+#[test]
+fn real_phone_compose_crash() {
+    let text = include_str!("../tests/fixtures/crash-phone-compose-oneplus15.txt");
+    let d = crash(text);
+    assert_eq!(d.category, Category::Crash);
+    assert_eq!(d.origin, Origin::App);
+    assert_eq!(
+        (d.file.as_deref(), d.line),
+        (Some("MainActivity.kt"), Some(108))
+    );
+    assert!(d.message.contains("USB-402 seeded crash"), "{}", d.message);
+}

@@ -131,6 +131,27 @@ pub async fn show(target: &CoreTarget, fingerprint: &str, json: bool) -> ExitCod
     if !loc.is_empty() {
         println!("at {}", loc.trim_end());
     }
+    // USB-402: where it happened
+    let c = &e["context"];
+    if c.is_object() {
+        let part = |k: &str| c[k].as_str().map(str::to_string);
+        let device = match (part("device"), part("model")) {
+            (Some(d), Some(m)) => Some(format!("{d} ({m})")),
+            (d, _) => d,
+        };
+        let bits: Vec<String> = [
+            device.map(|d| format!("device {d}")),
+            part("package").map(|p| format!("app {p}")),
+            part("operation").map(|o| format!("run {o}")),
+            part("session").map(|s| format!("session {s}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !bits.is_empty() {
+            println!("on {}", bits.join(" · "));
+        }
+    }
     println!("{}", e["message"].as_str().unwrap_or(""));
     if let Some(fix) = e["fix"].as_str() {
         println!("fix: {fix}"); // RN-001

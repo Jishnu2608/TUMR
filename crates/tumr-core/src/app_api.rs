@@ -565,6 +565,61 @@ pub fn info(state: &ApiState, id: Id, p: &AppParams) -> Response {
     }
 }
 
+/// USB-404: a basic performance snapshot of an app (the session's app by default).
+pub fn perf(state: &ApiState, id: Id, p: &AppParams) -> Response {
+    let package = if p.package.is_empty() {
+        crate::session_api::current(state).and_then(|s| s.app)
+    } else {
+        Some(p.package.clone())
+    };
+    let Some(package) = package else {
+        return Response::err(
+            Some(id),
+            RpcError::new(
+                codes::INVALID_PARAMS,
+                "which app? pass a package, or run a project first",
+            ),
+        );
+    };
+    let r = check_package(&package)
+        .and_then(|()| target(state, p.target.as_deref()))
+        .map(|t| {
+            let perf = tumr_device::perf::app_perf(state.adb_port, &t.serial, &package);
+            // the start-up time Android logged, from TUMR's device log (USB-401)
+            let log_id = state
+                .device_registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map(|r| r.id_of(&t.serial));
+            let startup_ms = log_id.and_then(|lid| {
+                let buf = state
+                    .device_logs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .streams
+                    .get(&lid)
+                    .map(|s| s.buffer.clone())?;
+                let b = buf
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                b.newest(|l| {
+                    tumr_device::perf::parse_displayed(&format!("{}: {}", l.tag, l.text), &package)
+                })
+            });
+            serde_json::json!({
+                "serial": t.shown,
+                "perf": perf,
+                "startup_ms": startup_ms,
+                "limits": tumr_device::perf::LIMITS,
+            })
+        });
+    match r {
+        Ok(v) => ok(id, &v),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
 /// USB-207: refused unless the user confirmed a step that deletes data.
 fn require_confirm(p: &AppParams, what: &str) -> Result<(), RpcError> {
     if p.confirm {

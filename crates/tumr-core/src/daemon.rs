@@ -63,6 +63,25 @@ fn toolchains_folder(home: &std::path::Path) -> std::path::PathBuf {
 /// STOR-001: audit entries and environment scans older than `[storage] retention_days` go at
 /// start-up.
 fn prune_old_records(db: &tumr_storage::Db, paths: &CorePaths) {
+    // USB-401 / USB-D6: retained device logs: two runs per device, 7 days, the storage cap
+    let cap = tumr_storage::config::Config::load_in(paths.root())
+        .unwrap_or_default()
+        .storage
+        .device_logs_cap();
+    let removed = crate::device_logs::prune(
+        &crate::device_logs::root(paths.root()),
+        &[],
+        crate::device_logs::KEEP_RUNS,
+        crate::device_logs::MAX_AGE,
+        cap,
+        std::time::SystemTime::now(),
+    );
+    if !removed.is_empty() {
+        tracing::info!(
+            files = removed.len(),
+            "device logs: retention removed old runs at start"
+        );
+    }
     let retention = tumr_storage::config::Config::load_in(paths.root())
         .unwrap_or_default()
         .storage

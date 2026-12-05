@@ -230,6 +230,7 @@ fn make(
         stack,
         fingerprint: String::new(),
         fix: fix_for(message),
+        context: None,
     };
     d.fingerprint = fingerprint(&d);
     d

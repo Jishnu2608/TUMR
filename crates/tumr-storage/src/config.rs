@@ -94,6 +94,9 @@ pub struct StorageConfig {
     /// STOR-001: audit-log entries and environment scans older than this many days are deleted
     /// when the Core starts. 0 = keep forever. Missing = [`DEFAULT_RETENTION_DAYS`].
     pub retention_days: Option<u32>,
+    /// USB-401 / USB-D6: the most the retained device logs (`<home>/device-logs`) may use, in
+    /// MB, over all devices. Missing = 200.
+    pub device_logs_cap_mb: Option<u64>,
 }
 
 /// Default for `[storage] retention_days`.
@@ -104,6 +107,12 @@ impl StorageConfig {
     #[must_use]
     pub fn retention(&self) -> u32 {
         self.retention_days.unwrap_or(DEFAULT_RETENTION_DAYS)
+    }
+
+    /// The device-log storage cap in bytes (USB-D6).
+    #[must_use]
+    pub fn device_logs_cap(&self) -> u64 {
+        self.device_logs_cap_mb.unwrap_or(200).max(1) * 1024 * 1024
     }
 }
 

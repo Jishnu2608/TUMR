@@ -231,6 +231,7 @@ Commands:
   list         List devices and emulators (starts the product's private adb server if needed)
   authorize    Wait until a phone's "Allow USB debugging?" prompt is accepted, with what to do
   select       Make one device the active one (app, screenshot and input commands go to it)
+  logs         The device log (logcat) of the session's device, sanitised; filters, follow, clear the view, sanitised export, delete retained logs (asks first)
   watch        Show device changes as they happen (plug, unplug, authorisation, offline) until Ctrl+C
   doctor       Find out why a phone does not work over USB (read-only)
   info         Show details of one device (model, Android version, screen, battery, storage)
@@ -290,6 +291,33 @@ Arguments:
 Options:
       --clear  Clear the selection
   -h, --help   Print help
+```
+
+### tumr device logs
+
+```text
+The device log (logcat) of the session's device, sanitised; filters, follow, clear the view, sanitised export, delete retained logs (asks first)
+
+Usage: tumr device logs [OPTIONS] [ID]
+
+Arguments:
+  [ID]  Device ID (`d-…`); default: the session's device
+
+Options:
+  -f, --follow             Keep printing new lines until Ctrl+C
+      --package <PACKAGE>  Only lines of this app
+      --pid <PID>          
+      --level <LEVEL>      Lowest level: V D I W E F
+      --tag <TAG>          
+      --grep <GREP>        Text (or tag) to search for
+      --minutes <MINUTES>  Only the last N minutes
+      --clear              Empty TUMR's view of the log (the phone's log and retained files stay)
+      --export             Write a sanitised copy of the retained logs (current and previous run)
+      --delete             Delete the retained logs of this device (`--all`: every device); asks first
+      --all                
+      --yes                Do not ask (for scripts)
+      --json               
+  -h, --help               Print help
 ```
 
 ### tumr device watch
@@ -1002,6 +1030,7 @@ Commands:
   launch     
   stop       Stop the app gently (Android 14+: its alarms and jobs stay); `--force` force-stops
   restart    Force-stop and start the app again
+  perf       A basic performance snapshot: memory, CPU, last start-up time (not a profiler). Without a package: the running project's app
   info       Show the app's version, Android levels, whether it is debuggable and who installed it
   clear      Delete the app's data and cache on the device (asks first; cannot be undone)
   uninstall  Remove the app and its data from the device (asks first; cannot be undone)
@@ -1063,6 +1092,21 @@ Usage: tumr app restart [OPTIONS] <PACKAGE>
 
 Arguments:
   <PACKAGE>  
+
+Options:
+      --target <TARGET>  
+  -h, --help             Print help
+```
+
+### tumr app perf
+
+```text
+A basic performance snapshot: memory, CPU, last start-up time (not a profiler). Without a package: the running project's app
+
+Usage: tumr app perf [OPTIONS] [PACKAGE]
+
+Arguments:
+  [PACKAGE]  
 
 Options:
       --target <TARGET>  

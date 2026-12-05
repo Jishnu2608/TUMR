@@ -185,6 +185,12 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
             "device:switch".into(),
         )),
         // USB-207: deleting an app's data asks the user first, even when the agent confirmed
+        // USB-401: deleting retained device logs asks the user first
+        methods::DEVICE_LOGS_DELETE => Some((
+            "delete retained device logs".into(),
+            params["id"].as_str().unwrap_or("all devices").to_string(),
+            "device-logs:delete".into(),
+        )),
         methods::APP_CLEAR_DATA | methods::APP_UNINSTALL => Some((
             if method == methods::APP_UNINSTALL {
                 "uninstall app"

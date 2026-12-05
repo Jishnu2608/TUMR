@@ -34,6 +34,7 @@ pub mod emulator;
 pub mod foreign;
 pub mod grpc;
 pub mod health;
+pub mod perf;
 pub mod server;
 pub mod target_check;
 pub mod tracker;

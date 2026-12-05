@@ -35,7 +35,7 @@ pub use classify::{
     is_dependency_warning, missing_expo_module,
 };
 pub use fingerprint::{Added, Dedupe, Entry};
-pub use model::{Category, Diagnostic, Origin, Severity};
+pub use model::{Category, Context, Diagnostic, Origin, Severity};
 pub use sanitize::{sanitize, sanitize_diagnostic};
 
 pub use js::{

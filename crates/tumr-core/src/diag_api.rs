@@ -63,6 +63,8 @@ pub struct DiagStore {
     /// running ("checking the fix"). They stay listed until that build ends; the ones it does
     /// not report again are dropped then. Fingerprint → when the check started.
     pub checking: HashMap<String, u64>,
+    /// USB-402: the current run's context, attached to every problem it reports.
+    pub context: Option<tumr_diagnostics::Context>,
 }
 
 /// One line of the agent-fix feed on the home screen.
@@ -87,6 +89,7 @@ impl Default for DiagStore {
             told: HashMap::new(),
             feed: VecDeque::new(),
             checking: HashMap::new(),
+            context: None,
         }
     }
 }
@@ -104,6 +107,7 @@ impl DiagStore {
         self.flagged.clear();
         self.told.clear();
         self.checking.clear();
+        self.context = None;
     }
 
     /// Records what an agent check found: problems it reports now are "told"; problems told
@@ -163,7 +167,14 @@ impl DiagStore {
         }
     }
 
-    pub fn problem(&mut self, d: Diagnostic) {
+    pub fn problem(&mut self, mut d: Diagnostic) {
+        // USB-403: a problem's text and stack are bounded too
+        d.message = crate::device_logs::clip(&d.message, crate::device_logs::MAX_LINE);
+        d.stack.truncate(200);
+        // USB-402: device, session, operation, project and app of the run
+        if d.context.is_none() {
+            d.context.clone_from(&self.context);
+        }
         // EXPO-006: a warning inside a dependency is not a problem of the project: Logs view only
         if tumr_diagnostics::is_dependency_warning(&d) {
             let at = d.file.as_deref().map(sanitize).unwrap_or_default();
@@ -243,14 +254,16 @@ impl DiagStore {
         text: &str,
     ) {
         self.next_log += 1;
+        // USB-403: a tool that prints a huge line (a minified bundle, a base64 blob) cannot make
+        // the run's log big: lines and tags are cut
         self.logs.push_back(LogLine {
             seq: self.next_log,
             at_ms: now_ms(),
             source,
             level,
-            tag,
+            tag: tag.map(|t| crate::device_logs::clip(&t, crate::device_logs::MAX_TAG)),
             pid,
-            text: text.to_string(),
+            text: crate::device_logs::clip(text, crate::device_logs::MAX_LINE),
         });
         while self.logs.len() > Self::KEEP_LOGS {
             self.logs.pop_front();
@@ -442,9 +455,14 @@ impl Poll {
     }
 
     fn shell(&self, cmd: &str) -> String {
+        self.try_shell(cmd).unwrap_or_default()
+    }
+
+    /// `None` when adb could not ask the device (unplugged, rebooting): not "nothing there".
+    fn try_shell(&self, cmd: &str) -> Option<String> {
         tumr_device::adb::shell_bytes(self.port, &self.serial, cmd, Duration::from_secs(10))
+            .ok()
             .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default()
     }
 
     fn run(&mut self, store: &Mutex<DiagStore>) {
@@ -455,7 +473,11 @@ impl Poll {
         }
         let since = since_arg(self.since_ms);
         // crash buffer: count only this package's crashes after the run started
-        let text = self.shell(&format!("logcat -d -b crash -v epoch -t {since}"));
+        // USB-402: an unreachable device is skipped, not read as an empty (cleared) buffer, or
+        // its crashes would be counted again after a reconnect
+        let Some(text) = self.try_shell(&format!("logcat -d -b crash -v epoch -t {since}")) else {
+            return;
+        };
         let crashes: Vec<_> = tumr_diagnostics::parse_crash_buffer(&text)
             .into_iter()
             .filter(|c| c.package.as_deref() == Some(self.package.as_str()))

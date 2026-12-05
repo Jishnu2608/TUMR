@@ -416,14 +416,20 @@ function LogsTab() {
   const box = useRef<HTMLDivElement>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  // USB-401: the whole device log (logcat) instead of the run's lines
+  const device = source === "device";
+  const [exportNote, setExportNote] = useState("");
   useEffect(() => {
     let cursor = 0;
     let stop = false;
+    setLines([]);
     const loop = async () => {
       while (!stop) {
         if (!pausedRef.current) {
           try {
-            const r = await call<{ lines: LogLine[]; cursor: number }>("logs.tail", { since: cursor, limit: KEEP_LOGS });
+            const r = device
+              ? await call<{ lines: LogLine[]; cursor: number }>("device.logs", { since: cursor, limit: KEEP_LOGS })
+              : await call<{ lines: LogLine[]; cursor: number }>("logs.tail", { since: cursor, limit: KEEP_LOGS });
             if (stop) return;
             if (r.cursor < cursor) cursor = 0;
             else if (r.lines.length) {
@@ -441,7 +447,7 @@ function LogsTab() {
     return () => {
       stop = true;
     };
-  }, []);
+  }, [device]);
   // follow the end unless the user scrolled up
   useEffect(() => {
     const b = box.current;
@@ -451,7 +457,7 @@ function LogsTab() {
   const f = filter.toLowerCase();
   const shown = lines.filter(
     (l) =>
-      (!source || l.source === source) &&
+      (!source || device || l.source === source) &&
       (!level || rank(l.level) >= rank(level)) &&
       (!f || l.text.toLowerCase().includes(f) || (l.tag ?? "").toLowerCase().includes(f)),
   );
@@ -464,6 +470,7 @@ function LogsTab() {
           <option value="logcat">app</option>
           <option value="tool">tool</option>
           <option value="tumr">tumr</option>
+          <option value="device">whole device</option>
         </select>
         <select value={level} onChange={(e) => setLevel(e.target.value)} title="Lowest level">
           <option value="">any</option>
@@ -472,8 +479,37 @@ function LogsTab() {
           <option value="E">E+</option>
         </select>
         <button onClick={() => setPaused(!paused)} title={paused ? "Resume" : "Pause"}>{paused ? "▶" : "❚❚"}</button>
-        <button onClick={() => setLines([])} title="Clear the view">✕</button>
+        <button
+          onClick={() => {
+            setLines([]);
+            // USB-D6: Clear empties the view only; the phone's log and retained files stay
+            if (device) call("device.logs_clear", {}).catch(() => undefined);
+          }}
+          title="Clear the view (the phone's own log and the kept files are not touched)"
+        >✕</button>
+        {device && (
+          <button
+            title="Save a sanitised copy of the kept device logs (this run and the previous one)"
+            onClick={() =>
+              call<{ path: string; warning: string }>("device.logs_export", {})
+                .then((r) => setExportNote(`${r.warning} Saved: ${r.path}`))
+                .catch((e) => setExportNote(`Export failed: ${e}`))
+            }
+          >Export</button>
+        )}
+        {device && (
+          <button
+            title="Delete the kept device logs of this device (asks first; cannot be undone)"
+            onClick={() => {
+              if (!window.confirm("Delete the kept device logs of this device? This cannot be undone. The phone's own log is not touched.")) return;
+              call<{ deleted: number }>("device.logs_delete", { confirm: true })
+                .then((r) => setExportNote(`Deleted ${r.deleted} kept log file(s).`))
+                .catch((e) => setExportNote(`Delete failed: ${e}`));
+            }}
+          >Delete kept logs</button>
+        )}
       </div>
+      {exportNote && <div className="dg-empty">{exportNote}</div>}
       <div className="dg-lines" ref={box}>
         {shown.map((l) => (
           <div key={l.seq} className={`dg-line lv-${l.level}`}>
@@ -488,17 +524,66 @@ function LogsTab() {
   );
 }
 
+interface Perf {
+  package: string;
+  pid?: number;
+  pss_kb?: number;
+  rss_kb?: number;
+  java_heap_kb?: number;
+  native_heap_kb?: number;
+  cpu_percent?: number;
+}
+
+/** USB-404: a basic snapshot of the running app (every 3 s), with its limits stated. */
+function PerfTab() {
+  const [v, setV] = useState<{ perf: Perf; startup_ms?: number | null; limits: string } | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let stop = false;
+    const tick = () =>
+      call<{ perf: Perf; startup_ms?: number | null; limits: string }>("app.perf", { package: "" })
+        .then((r) => {
+          if (!stop) {
+            setV(r);
+            setErr("");
+          }
+        })
+        .catch((e) => !stop && setErr(String(e)));
+    tick();
+    const id = window.setInterval(tick, 3000);
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
+  }, []);
+  const mb = (kb?: number) => (kb == null ? "—" : `${(kb / 1024).toFixed(1)} MB`);
+  if (!v) return <div className="dg-empty">{err || "Reading the app's numbers…"}</div>;
+  const p = v.perf;
+  return (
+    <div className="dg-logs">
+      <div className="dg-lines">
+        <div className="dg-line"><strong>{p.package}</strong>{p.pid ? ` · process ${p.pid}` : " · not running"}</div>
+        <div className="dg-line">Memory: {mb(p.pss_kb)} PSS · {mb(p.rss_kb)} RSS · Java heap {mb(p.java_heap_kb)} · native heap {mb(p.native_heap_kb)}</div>
+        <div className="dg-line">CPU: {p.cpu_percent == null ? "—" : `${p.cpu_percent.toFixed(1)} % of one core`}</div>
+        <div className="dg-line">Last start-up: {v.startup_ms == null ? "— (start the app while TUMR reads the device log)" : `${v.startup_ms} ms`}</div>
+        <div className="dg-empty">{v.limits}</div>
+      </div>
+    </div>
+  );
+}
+
 export function DiagnosticsPanel({ problems, onClose, focus }: { problems: Problem[]; onClose: () => void; focus?: string }) {
-  const [tab, setTab] = useState<"problems" | "logs">("problems");
+  const [tab, setTab] = useState<"problems" | "logs" | "perf">("problems");
   return (
     <div className="dg">
       <div className="dg-tabs">
         <button className={tab === "problems" ? "on" : ""} onClick={() => setTab("problems")}>Problems {problems.length ? `(${problems.length})` : ""}</button>
         <button className={tab === "logs" ? "on" : ""} onClick={() => setTab("logs")}>Logs</button>
+        <button className={tab === "perf" ? "on" : ""} onClick={() => setTab("perf")} title="Memory, CPU and start-up time of the running app (basic, not a profiler)">App</button>
         {tab === "problems" && problems.length > 0 && <CopyAll problems={problems} />}
         <button className="dg-close" title="Close" onClick={onClose}>✕</button>
       </div>
-      {tab === "problems" ? <ProblemsTab problems={problems} focus={focus} /> : <LogsTab />}
+      {tab === "problems" ? <ProblemsTab problems={problems} focus={focus} /> : tab === "logs" ? <LogsTab /> : <PerfTab />}
     </div>
   );
 }

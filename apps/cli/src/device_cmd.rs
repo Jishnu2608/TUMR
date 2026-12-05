@@ -180,6 +180,122 @@ pub async fn select(target: &CoreTarget, id: Option<String>) -> ExitCode {
     }
 }
 
+/// `tumr device logs` options (USB-401).
+#[allow(clippy::struct_excessive_bools)]
+pub struct LogsArgs {
+    pub id: Option<String>,
+    pub follow: bool,
+    pub package: Option<String>,
+    pub pid: Option<u32>,
+    pub level: Option<String>,
+    pub tag: Option<String>,
+    pub grep: Option<String>,
+    pub minutes: Option<u64>,
+    pub clear: bool,
+    pub export: bool,
+    pub delete: bool,
+    pub all: bool,
+    pub yes: bool,
+    pub json: bool,
+}
+
+/// `tumr device logs` (USB-401).
+pub async fn logs(target: &CoreTarget, a: LogsArgs) -> ExitCode {
+    let mut c = match target.connect_or_start().await {
+        Ok((c, _)) => c,
+        Err(e) => return fail(&e),
+    };
+    let mut params = serde_json::json!({ "id": a.id });
+    if a.delete {
+        let what = if a.all {
+            "all devices".to_string()
+        } else {
+            a.id.clone()
+                .unwrap_or_else(|| "the session's device".into())
+        };
+        if !a.yes
+            && !crate::session_cmd::confirm_package("delete the retained device logs of", &what)
+        {
+            return ExitCode::from(3);
+        }
+        params["confirm"] = true.into();
+        params["all"] = a.all.into();
+        return match c.call::<Value>(methods::DEVICE_LOGS_DELETE, params).await {
+            Ok(v) => {
+                println!("Deleted {} retained log file(s).", v["deleted"]);
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(&e.to_string()),
+        };
+    }
+    if a.clear {
+        return match c.call::<Value>(methods::DEVICE_LOGS_CLEAR, params).await {
+            Ok(_) => {
+                println!("TUMR's view of the log is empty now (the phone's log and the retained files are unchanged).");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(&e.to_string()),
+        };
+    }
+    if a.export {
+        return match c.call::<Value>(methods::DEVICE_LOGS_EXPORT, params).await {
+            Ok(v) => {
+                println!(
+                    "{}
+
+Sanitised export ({} run(s)): {}",
+                    v["warning"].as_str().unwrap_or(""),
+                    v["runs"],
+                    v["path"].as_str().unwrap_or("?")
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(&e.to_string()),
+        };
+    }
+    params["package"] = a.package.clone().into();
+    params["pid"] = a.pid.into();
+    params["level"] = a.level.clone().into();
+    params["tag"] = a.tag.clone().into();
+    params["grep"] = a.grep.clone().into();
+    if let Some(m) = a.minutes {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+        params["from_ms"] = now.saturating_sub(m * 60_000).into();
+    }
+    let mut since = 0u64;
+    loop {
+        params["since"] = since.into();
+        let v: Value = match c.call(methods::DEVICE_LOGS, params.clone()).await {
+            Ok(v) => v,
+            Err(e) => return fail(&e.to_string()),
+        };
+        if v["streaming"] == false && since == 0 && !a.json {
+            println!("TUMR is not reading this device's log now (it does while a session uses the device).");
+        }
+        for l in v["lines"].as_array().into_iter().flatten() {
+            if a.json {
+                println!("{l}");
+            } else {
+                println!(
+                    "{} {:>6} {} {}: {}",
+                    l["at_ms"],
+                    l["pid"],
+                    l["level"].as_str().unwrap_or("?"),
+                    l["tag"].as_str().unwrap_or(""),
+                    l["text"].as_str().unwrap_or("")
+                );
+            }
+        }
+        since = v["cursor"].as_u64().unwrap_or(since);
+        if !a.follow {
+            return ExitCode::SUCCESS;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    }
+}
+
 /// `tumr device watch` (USB-108): prints each device change from `device.wait`.
 pub async fn watch(target: &CoreTarget, seconds: Option<u64>) -> ExitCode {
     let mut c = match target.connect_or_start().await {
