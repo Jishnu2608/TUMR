@@ -174,6 +174,173 @@
     }
   },
   {
+    "name": "list_devices",
+    "title": "Devices",
+    "description": "Emulators and USB phones TUMR sees: opaque id (use it as `device`), kind (emulator / usb), status (authorised, unauthorized — the user must tap Allow on the phone —, offline), model, which one is active, and notes. Phone serials are never shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Devices",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "device_info",
+    "title": "Device details",
+    "description": "One device by id: model, maker, Android version and API level, ABI, screen size and density, battery, free storage.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string",
+          "description": "id from list_devices"
+        }
+      },
+      "required": [
+        "device"
+      ]
+    },
+    "annotations": {
+      "title": "Device details",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "device_capabilities",
+    "title": "Device hardware",
+    "description": "What hardware the device reports and whether it is on: cameras, microphone, fingerprint, face, location, sensors, Bluetooth, Wi-Fi, NFC, vibration, storage. Status: available, unavailable, user_action_required (switched off or blocked: only the user can change it), unknown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string",
+          "description": "id from list_devices"
+        }
+      },
+      "required": [
+        "device"
+      ]
+    },
+    "annotations": {
+      "title": "Device hardware",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "build_status",
+    "title": "Build / deploy status",
+    "description": "The build-install-launch operation in progress (if any) and the last ones: id, kind (run, reload), device, state, which steps passed, and the error with its stage when one failed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Build / deploy status",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "device_logs",
+    "title": "Device log",
+    "description": "The whole device's log as TUMR reads it live while a session runs (sanitised): filter by package, level, text; `minutes` back. Some phones keep only seconds of log: the `note` says so. For the app's own lines see get_logs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string",
+          "description": "id from list_devices; default: the session's device"
+        },
+        "package": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "V",
+            "D",
+            "I",
+            "W",
+            "E",
+            "F"
+          ],
+          "description": "Lowest level shown: W = warnings and errors."
+        },
+        "grep": {
+          "type": "string"
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Default 50 (newest)."
+        }
+      }
+    },
+    "annotations": {
+      "title": "Device log",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "app_permissions",
+    "title": "Permissions and hardware use",
+    "description": "The app's permissions diagnosed (denied, permanently denied, not declared, restricted by the Android version, hardware missing or off, granted but failing) with a fix each, and per hardware whether the app really used it. TUMR never grants permissions: the user answers the prompts on the phone.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string",
+          "description": "default: the running app"
+        }
+      }
+    },
+    "annotations": {
+      "title": "Permissions and hardware use",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "app_perf",
+    "title": "App memory / CPU",
+    "description": "A basic snapshot of the app: memory (PSS, RSS, heaps), CPU, last start-up time. Not a profiler.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string",
+          "description": "default: the running app"
+        }
+      }
+    },
+    "annotations": {
+      "title": "App memory / CPU",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "tap",
     "title": "Tap",
     "description": "Tap at device pixels (x, y).",
@@ -412,13 +579,17 @@
   {
     "name": "run_project",
     "title": "Run project",
-    "description": "Build, install and launch a project folder on the device (stops what runs). Takes up to a few minutes. A folder the user has not granted yet waits for their approval.",
+    "description": "Build, install and launch a project folder on the device (stops what runs). Takes up to a few minutes. A folder the user has not granted yet waits for their approval. `device` (an id from list_devices) runs it on that phone or emulator.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "path": {
           "type": "string",
           "description": "Absolute project folder."
+        },
+        "device": {
+          "type": "string",
+          "description": "id from list_devices; default: the active device"
         },
         "profile": {
           "type": "string",
@@ -433,6 +604,101 @@
       "title": "Run project",
       "readOnlyHint": false,
       "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "select_device",
+    "title": "Select device",
+    "description": "Make a device (an id from list_devices) the active one: app, screenshot and input tools then act on it. Waits for the user's approval. Omit `device` to clear the selection. A phone is never picked without this.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "title": "Select device",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "start_app",
+    "title": "Start app",
+    "description": "Launch the app (default: the running project's app) on the active device without rebuilding.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "title": "Start app",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "restart_app",
+    "title": "Restart app",
+    "description": "Force-stop and launch the app again (default: the running project's app), e.g. to test a cold start. No rebuild.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "title": "Restart app",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "clear_app_data",
+    "title": "Clear app data",
+    "description": "Delete the app's data and cache on the device (logins, settings, databases). Cannot be undone, so the user approves it every time; it waits for their answer.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "title": "Clear app data",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "uninstall_app",
+    "title": "Uninstall app",
+    "description": "Remove the app and its data from the device. Cannot be undone, so the user approves it every time; it waits for their answer. run_project installs it again.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "title": "Uninstall app",
+      "readOnlyHint": false,
+      "destructiveHint": true,
       "openWorldHint": false
     }
   },

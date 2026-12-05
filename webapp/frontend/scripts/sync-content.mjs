@@ -3,7 +3,7 @@
 // Runs before `dev` and `build`. Generated files are committed so the site also builds without
 // the Rust toolchain; the MCP tool list is refreshed when a built `tumr.exe` is present.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -53,7 +53,11 @@ for (const [from, to] of files) {
 // (content/mcp-tools.json, kept current by the tumr-mcp test `site_tool_list_is_current`) is
 // used where no tumr.exe is built, as on the CI runners.
 const tools = join(site, "content", "mcp-tools.json");
-const tumr = ["target/release/tumr.exe", "target/debug/tumr.exe"].map((p) => join(repo, p)).find(existsSync);
+// the newest build: an old release build next to a current debug build would list old tools
+const tumr = ["target/release/tumr.exe", "target/debug/tumr.exe"]
+  .map((p) => join(repo, p))
+  .filter(existsSync)
+  .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 if (tumr) {
   try {
     const json = execFileSync(tumr, ["mcp", "--list-tools"], { encoding: "utf8" });
