@@ -193,9 +193,9 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
         )),
         methods::APP_CLEAR_DATA | methods::APP_UNINSTALL => Some((
             if method == methods::APP_UNINSTALL {
-                "uninstall app"
+                "uninstall app (deletes the app and its data; cannot be undone)"
             } else {
-                "clear app data"
+                "clear app data (cannot be undone)"
             }
             .into(),
             params["package"].as_str().unwrap_or("").to_string(),
@@ -212,6 +212,13 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
         )),
         _ => None,
     }
+}
+
+/// USB-602: actions that delete something ask the user every time: an "always" answer is not
+/// remembered and an old grant does not cover them.
+#[must_use]
+pub fn always_asks(grant: &str) -> bool {
+    grant.starts_with("app-data:") || grant == "device-logs:delete"
 }
 
 /// MCP-003: lets the call through, or asks the user first. `None` = go ahead.
@@ -235,7 +242,7 @@ pub(crate) fn gate_with(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .grants(&p.client_id);
-    if covered(&grants, &grant) {
+    if covered(&grants, &grant) && !always_asks(&grant) {
         return None;
     }
     let denied = |msg: String| {
@@ -246,7 +253,7 @@ pub(crate) fn gate_with(
     };
     match state.approvals.ask(p, &action, &detail, &grant, timeout) {
         Answer::Allow { always } => {
-            if always {
+            if always && !always_asks(&grant) {
                 let _ = state
                     .auth
                     .lock()
@@ -816,5 +823,14 @@ mod tests {
         assert!(needs_consent(methods::DEVICE_SELECT, &json!({"id": "d-0123456789ab"})).is_some());
         assert!(needs_consent(methods::PROJECT_RELOAD, &json!({})).is_none());
         assert!(needs_consent(methods::DEVICE_INPUT, &json!({})).is_none());
+    }
+
+    /// USB-602: deleting asks every time, even after "always" or with an old grant.
+    #[test]
+    fn destructive_actions_always_ask() {
+        assert!(always_asks("app-data:com.x"));
+        assert!(always_asks("device-logs:delete"));
+        assert!(!always_asks("device:switch"));
+        assert!(!always_asks("project:d:/p"));
     }
 }

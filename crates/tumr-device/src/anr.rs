@@ -62,6 +62,21 @@ pub fn dismiss(port: u16, serial: &str) -> bool {
     system_anr(port, serial).is_none()
 }
 
+/// USB-601: the package of the focused window (the first non-null `mCurrentFocus`; Android 17
+/// lists one per display), `None` when nothing app-like is focused.
+#[must_use]
+pub fn focused_package(dump: &str) -> Option<String> {
+    dump.lines()
+        .filter_map(|l| l.trim_start().strip_prefix("mCurrentFocus="))
+        .filter(|v| !v.starts_with("null"))
+        .find_map(|v| {
+            // `Window{40d2a90 u0 com.x.app/com.x.app.MainActivity}`
+            let inner = v.trim_end_matches('}').rsplit(' ').next()?;
+            let pkg = inner.split('/').next()?;
+            (pkg.contains('.') && !pkg.contains(':')).then(|| pkg.to_string())
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,5 +97,16 @@ mod tests {
         let normal = "  mCurrentFocus=Window{2 u0 com.tumr.samples.rncalc/com.tumr.samples.rncalc.MainActivity}";
         assert_eq!(focused_anr(normal), None);
         assert_eq!(focused_anr(""), None);
+    }
+
+    #[test]
+    fn focused_package_of_the_front_app() {
+        let d = "  mCurrentFocus=null\n  mCurrentFocus=Window{40d2a90 u0 com.x.app/com.x.app.MainActivity}\n";
+        assert_eq!(focused_package(d).as_deref(), Some("com.x.app"));
+        assert_eq!(
+            focused_package("  mCurrentFocus=Window{1 u0 NotificationShade}"),
+            None
+        );
+        assert_eq!(focused_package("  mCurrentFocus=null"), None);
     }
 }

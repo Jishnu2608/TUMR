@@ -5,11 +5,18 @@
 //! | `runtime_status` | `runtime.digest` (cursor kept by the server) | observe |
 //! | `get_diagnostics`, `get_diagnostic` | `diagnostics.list`, `diagnostics.get` | observe |
 //! | `get_logs` | `logs.tail` | observe |
-//! | `screenshot`, `ui_tree`, `list_device_profiles` | `device.screenshot` (scaled), `device.ui`, `device.profiles` | observe |
+//! | `screenshot`, `ui_tree`, `list_device_profiles` | `device.screenshot` (scaled), `device.ui`, `device.profiles` (on phones: only while the app is in front) | observe |
+//! | USB-601: `list_devices`, `device_info`, `device_capabilities` | `device.list`, `device.info`, `device.capabilities` | observe |
+//! | USB-601: `build_status`, `device_logs`, `app_permissions`, `app_perf` | `project.status`, `device.logs`, `app.permissions`, `app.perf` | observe |
 //! | `tap`, `swipe`, `type_text`, `press_key`, `rotate` | `device.input`, `device.rotate` | interact |
 //! | `fingerprint` | `device.fingerprint` (+ `device.auth_state` after the touch) | interact |
 //! | `fold` | `device.posture` (hinge angle; closed = cover screen) | interact |
 //! | `reload`, `run_project`, `stop_app`, `switch_device` | `project.reload`, `project.run`, `project.stop`, `session.start` | control (+ user approval for new folders / device switches) |
+//! | USB-602: `select_device` | `device.select` | control + the user's approval |
+//! | USB-602: `start_app`, `restart_app` | `app.launch`, `app.restart` | control |
+//! | USB-602: `clear_app_data`, `uninstall_app` | `app.clear_data`, `app.uninstall` | control + the user's approval **every time** |
+//!
+//! There is no shell tool: agents reach the device only through these tools.
 //!
 //! Results are compact text (and a PNG for `screenshot`); errors come back as tool errors
 //! (`isError`) with the Core's message, so the agent can read and react.
@@ -91,6 +98,61 @@ const TOOLS: &[Tool] = &[
         read_only: true,
     },
     Tool {
+        name: "list_devices",
+        title: "Devices",
+        description: "Emulators and USB phones TUMR sees: opaque id (use it as `device`), kind (emulator / usb), status (authorised, unauthorized — the user must tap Allow on the phone —, offline), model, which one is active, and notes. Phone serials are never shown.",
+        schema: no_args,
+        read_only: true,
+    },
+    Tool {
+        name: "device_info",
+        title: "Device details",
+        description: "One device by id: model, maker, Android version and API level, ABI, screen size and density, battery, free storage.",
+        schema: || json!({ "type": "object", "properties": { "device": { "type": "string", "description": "id from list_devices" } }, "required": ["device"] }),
+        read_only: true,
+    },
+    Tool {
+        name: "device_capabilities",
+        title: "Device hardware",
+        description: "What hardware the device reports and whether it is on: cameras, microphone, fingerprint, face, location, sensors, Bluetooth, Wi-Fi, NFC, vibration, storage. Status: available, unavailable, user_action_required (switched off or blocked: only the user can change it), unknown.",
+        schema: || json!({ "type": "object", "properties": { "device": { "type": "string", "description": "id from list_devices" } }, "required": ["device"] }),
+        read_only: true,
+    },
+    Tool {
+        name: "build_status",
+        title: "Build / deploy status",
+        description: "The build-install-launch operation in progress (if any) and the last ones: id, kind (run, reload), device, state, which steps passed, and the error with its stage when one failed.",
+        schema: no_args,
+        read_only: true,
+    },
+    Tool {
+        name: "device_logs",
+        title: "Device log",
+        description: "The whole device's log as TUMR reads it live while a session runs (sanitised): filter by package, level, text; `minutes` back. Some phones keep only seconds of log: the `note` says so. For the app's own lines see get_logs.",
+        schema: || json!({ "type": "object", "properties": {
+            "device": { "type": "string", "description": "id from list_devices; default: the session's device" },
+            "package": { "type": "string" },
+            "level": { "type": "string", "enum": ["V", "D", "I", "W", "E", "F"], "description": "Lowest level shown: W = warnings and errors." },
+            "grep": { "type": "string" },
+            "minutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Default 50 (newest)." } } }),
+        read_only: true,
+    },
+    Tool {
+        name: "app_permissions",
+        title: "Permissions and hardware use",
+        description: "The app's permissions diagnosed (denied, permanently denied, not declared, restricted by the Android version, hardware missing or off, granted but failing) with a fix each, and per hardware whether the app really used it. TUMR never grants permissions: the user answers the prompts on the phone.",
+        schema: || json!({ "type": "object", "properties": { "package": { "type": "string", "description": "default: the running app" } } }),
+        read_only: true,
+    },
+    Tool {
+        name: "app_perf",
+        title: "App memory / CPU",
+        description: "A basic snapshot of the app: memory (PSS, RSS, heaps), CPU, last start-up time. Not a profiler.",
+        schema: || json!({ "type": "object", "properties": { "package": { "type": "string", "description": "default: the running app" } } }),
+        read_only: true,
+    },
+    Tool {
         name: "tap",
         title: "Tap",
         description: "Tap at device pixels (x, y).",
@@ -165,11 +227,47 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "run_project",
         title: "Run project",
-        description: "Build, install and launch a project folder on the device (stops what runs). Takes up to a few minutes. A folder the user has not granted yet waits for their approval.",
+        description: "Build, install and launch a project folder on the device (stops what runs). Takes up to a few minutes. A folder the user has not granted yet waits for their approval. `device` (an id from list_devices) runs it on that phone or emulator.",
         schema: || json!({ "type": "object", "properties": {
             "path": { "type": "string", "description": "Absolute project folder." },
+            "device": { "type": "string", "description": "id from list_devices; default: the active device" },
             "profile": { "type": "string", "description": "Device profile; default: the current one." } },
             "required": ["path"] }),
+        read_only: false,
+    },
+    Tool {
+        name: "select_device",
+        title: "Select device",
+        description: "Make a device (an id from list_devices) the active one: app, screenshot and input tools then act on it. Waits for the user's approval. Omit `device` to clear the selection. A phone is never picked without this.",
+        schema: || json!({ "type": "object", "properties": { "device": { "type": "string" } } }),
+        read_only: false,
+    },
+    Tool {
+        name: "start_app",
+        title: "Start app",
+        description: "Launch the app (default: the running project's app) on the active device without rebuilding.",
+        schema: || json!({ "type": "object", "properties": { "package": { "type": "string" } } }),
+        read_only: false,
+    },
+    Tool {
+        name: "restart_app",
+        title: "Restart app",
+        description: "Force-stop and launch the app again (default: the running project's app), e.g. to test a cold start. No rebuild.",
+        schema: || json!({ "type": "object", "properties": { "package": { "type": "string" } } }),
+        read_only: false,
+    },
+    Tool {
+        name: "clear_app_data",
+        title: "Clear app data",
+        description: "Delete the app's data and cache on the device (logins, settings, databases). Cannot be undone, so the user approves it every time; it waits for their answer.",
+        schema: || json!({ "type": "object", "properties": { "package": { "type": "string" } } }),
+        read_only: false,
+    },
+    Tool {
+        name: "uninstall_app",
+        title: "Uninstall app",
+        description: "Remove the app and its data from the device. Cannot be undone, so the user approves it every time; it waits for their answer. run_project installs it again.",
+        schema: || json!({ "type": "object", "properties": { "package": { "type": "string" } } }),
         read_only: false,
     },
     Tool {
@@ -200,7 +298,9 @@ pub fn catalogue() -> Vec<Value> {
                 "description": t.description,
                 "inputSchema": (t.schema)(),
                 "annotations": { "title": t.title, "readOnlyHint": t.read_only,
-                    "destructiveHint": false, "openWorldHint": false },
+                    // USB-603: deleting tools say so, so agents' UIs can warn
+                    "destructiveHint": matches!(t.name, "clear_app_data" | "uninstall_app"),
+                    "openWorldHint": false },
             })
         })
         .collect()
@@ -373,7 +473,10 @@ pub async fn run<C: Core>(
             let max = args["max_width"].as_u64().unwrap_or(540).clamp(200, 1440);
             let v = s
                 .core
-                .call("device.screenshot", json!({ "max_width": max }))
+                .call(
+                    "device.screenshot",
+                    json!({ "max_width": max, "own_app_only": true }),
+                )
                 .await?;
             let path = v["path"]
                 .as_str()
@@ -397,7 +500,10 @@ pub async fn run<C: Core>(
             ])
         }
         "ui_tree" => {
-            let v = s.core.call("device.ui", json!({})).await?;
+            let v = s
+                .core
+                .call("device.ui", json!({ "own_app_only": true }))
+                .await?;
             let nodes: Vec<String> = v["nodes"]
                 .as_array()
                 .into_iter()
@@ -542,7 +648,7 @@ pub async fn run<C: Core>(
                 .core
                 .call(
                     "project.run",
-                    json!({ "path": path, "profile": args["profile"].as_str(), "watch": true }),
+                    json!({ "path": path, "profile": args["profile"].as_str(), "device": args["device"].as_str(), "watch": true }),
                 )
                 .await?;
             let mut r = json!({ "status": v["status"], "adapter": v["adapter"], "package": v["package"],
@@ -570,6 +676,201 @@ pub async fn run<C: Core>(
             let s = &v["session"];
             Ok(vec![text(&compact(
                 &json!({ "profile": s["profile"], "state": s["state"], "device": s["serial"], "app": s["app"] }),
+            ))])
+        }
+        "select_device" => {
+            let v = s
+                .core
+                .call("device.select", json!({ "id": args["device"].as_str() }))
+                .await?;
+            Ok(vec![text(&compact(
+                &json!({ "active": v["active"], "previous": v["previous"] }),
+            ))])
+        }
+        "start_app" | "restart_app" | "clear_app_data" | "uninstall_app" => {
+            let package = match args["package"].as_str() {
+                Some(p) if !p.is_empty() => p.to_string(),
+                _ => {
+                    let st = s
+                        .core
+                        .call("project.status", json!({ "since": u64::MAX, "limit": 1 }))
+                        .await?;
+                    st["run"]["package"]
+                        .as_str()
+                        .ok_or("which app? pass `package`, or run a project first")?
+                        .to_string()
+                }
+            };
+            let (method, confirm) = match name {
+                "start_app" => ("app.launch", false),
+                "restart_app" => ("app.restart", false),
+                "clear_app_data" => ("app.clear_data", true),
+                _ => ("app.uninstall", true),
+            };
+            let mut p = json!({ "package": package });
+            if confirm {
+                p["confirm"] = json!(true);
+            }
+            let v = s.core.call(method, p).await?;
+            let done = match name {
+                "start_app" => "started",
+                "restart_app" => "restarted",
+                "clear_app_data" => "data cleared",
+                _ => "uninstalled",
+            };
+            let mut r = json!({ "package": package, "result": done, "device": v["serial"] });
+            if let Some(pid) = v["pid"].as_u64() {
+                r["pid"] = json!(pid);
+            }
+            if let Some(how) = v["how"].as_str() {
+                r["how"] = json!(how);
+            }
+            if let Some(ms) = v["total_ms"].as_u64() {
+                r["ms"] = json!(ms);
+            }
+            Ok(vec![text(&compact(&r))])
+        }
+        "list_devices" => {
+            let v = s.core.call("device.list", json!({})).await?;
+            let devices: Vec<Value> = v["registry"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|d| {
+                    json!({ "device": d["id"], "kind": d["kind"], "status": d["status"],
+                    "model": d["model"], "serial": d["serial"] })
+                })
+                .collect();
+            Ok(vec![text(&compact(
+                &json!({ "devices": devices, "active": v["active"], "notes": v["notes"] }),
+            ))])
+        }
+        "device_info" => {
+            let d = args["device"].as_str().ok_or("'device' is required")?;
+            let v = s.core.call("device.info", json!({ "id": d })).await?;
+            Ok(vec![text(&compact(
+                &json!({ "device": d, "status": v["status"], "info": v["info"] }),
+            ))])
+        }
+        "device_capabilities" => {
+            let d = args["device"].as_str().ok_or("'device' is required")?;
+            let v = s
+                .core
+                .call("device.capabilities", json!({ "id": d }))
+                .await?;
+            let caps: Vec<Value> = v["capabilities"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| {
+                    let mut o = json!({ "id": c["id"], "status": c["status"] });
+                    if !c["note"].is_null() {
+                        o["note"] = c["note"].clone();
+                    }
+                    o
+                })
+                .collect();
+            Ok(vec![text(&compact(
+                &json!({ "device": d, "capabilities": caps }),
+            ))])
+        }
+        "build_status" => {
+            let v = s
+                .core
+                .call("project.status", json!({ "since": u64::MAX, "limit": 1 }))
+                .await?;
+            let brief = |o: &Value| {
+                json!({ "id": o["id"], "kind": o["kind"], "device": o["device"], "state": o["state"],
+                    "steps": o["steps"].as_array().into_iter().flatten()
+                        .map(|st| json!({ "step": st["state"], "ok": st["ok"] })).collect::<Vec<_>>(),
+                    "error": o["error"] })
+            };
+            let recent: Vec<Value> = v["operations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(3)
+                .map(brief)
+                .collect();
+            Ok(vec![text(&compact(&json!({
+                "running": v["operation"].as_object().map(|_| brief(&v["operation"])),
+                "recent": recent, "app_alive": v["alive"] })))])
+        }
+        "device_logs" => {
+            let limit = args["limit"].as_u64().unwrap_or(50).clamp(1, 200);
+            let mut p = json!({ "limit": 5000, "package": args["package"].as_str(),
+                "level": args["level"].as_str(), "grep": args["grep"].as_str() });
+            if let Some(d) = args["device"].as_str() {
+                p["id"] = json!(d);
+            }
+            if let Some(m) = args["minutes"].as_u64() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+                p["from_ms"] = json!(now.saturating_sub(m * 60_000));
+            }
+            let v = s.core.call("device.logs", p).await?;
+            let all: Vec<&Value> = v["lines"].as_array().into_iter().flatten().collect();
+            let lines: Vec<String> = all[all
+                .len()
+                .saturating_sub(usize::try_from(limit).unwrap_or(50))..]
+                .iter()
+                .map(|l| {
+                    format!(
+                        "{} {}: {}",
+                        l["level"].as_str().unwrap_or("I"),
+                        l["tag"].as_str().unwrap_or(""),
+                        first_line(l["text"].as_str().unwrap_or(""), 400)
+                    )
+                })
+                .collect();
+            let mut out = if v["streaming"] == false {
+                "TUMR is not reading this device's log now (it does while a session uses the device).".to_string()
+            } else if lines.is_empty() {
+                "no matching lines".to_string()
+            } else {
+                lines.join("\n")
+            };
+            if let Some(n) = v["note"].as_str() {
+                let _ = write!(out, "\nnote: {n}");
+            }
+            Ok(vec![text(&out)])
+        }
+        "app_permissions" => {
+            let v = s
+                .core
+                .call(
+                    "app.permissions",
+                    json!({ "package": args["package"].as_str().unwrap_or("") }),
+                )
+                .await?;
+            let findings: Vec<Value> = v["findings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|f| json!({ "case": f["kind"], "permission": f["permission"], "msg": f["message"], "fix": f["fix"] }))
+                .collect();
+            let hardware: Vec<Value> = v["hardware"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|h| h["permission"].is_string())
+                .map(|h| json!({ "hw": h["capability"], "phone": h["phone"], "permission": h["permission_state"], "used": h["app_use"] }))
+                .collect();
+            Ok(vec![text(&compact(
+                &json!({ "package": v["package"], "findings": findings, "hardware": hardware }),
+            ))])
+        }
+        "app_perf" => {
+            let v = s
+                .core
+                .call(
+                    "app.perf",
+                    json!({ "package": args["package"].as_str().unwrap_or("") }),
+                )
+                .await?;
+            Ok(vec![text(&compact(
+                &json!({ "perf": v["perf"], "startup_ms": v["startup_ms"], "limits": v["limits"] }),
             ))])
         }
         other => Err(format!("unknown tool '{other}'")),

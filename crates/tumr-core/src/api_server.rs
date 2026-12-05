@@ -1058,6 +1058,37 @@ mod tests {
     use crate::test_support::TempRoot;
     use serde_json::json;
 
+    /// USB-601/602: what an agent's MCP tools need. Observe-only agents read devices, logs and
+    /// permissions but cannot select a device, start, stop or delete anything.
+    #[test]
+    fn agent_device_tools_scopes() {
+        for m in [
+            methods::DEVICE_LIST,
+            methods::DEVICE_INFO,
+            methods::DEVICE_CAPABILITIES,
+            methods::DEVICE_LOGS,
+            methods::PROJECT_STATUS,
+            methods::APP_PERF,
+            methods::APP_PERMISSIONS,
+            methods::DEVICE_SCREENSHOT,
+        ] {
+            assert_eq!(required_scope(m), Some(Scope::Observe), "{m}");
+        }
+        for m in [
+            methods::DEVICE_SELECT,
+            methods::APP_LAUNCH,
+            methods::APP_RESTART,
+            methods::APP_CLEAR_DATA,
+            methods::APP_UNINSTALL,
+            methods::PROJECT_RUN,
+            methods::PROJECT_STOP,
+            methods::PROJECT_RELOAD,
+            methods::DEVICE_LOGS_DELETE,
+        ] {
+            assert_eq!(required_scope(m), Some(Scope::Control), "{m}");
+        }
+    }
+
     #[test]
     fn install_methods_need_admin_except_status() {
         for m in [

@@ -5,29 +5,29 @@
 /// Short form, sent in the MCP `initialize` result.
 pub const INSTRUCTIONS: &str = "\
 Toolchain Universal Mobile Runtime runs the user's Android app (Kotlin/Java, Flutter, React Native/Expo) on an \
-emulator and reports what happens. Loop: edit code → saved files reload by themselves (Flutter hot \
-reload, Metro Fast Refresh, an incremental Gradle rebuild for Kotlin/Java; wait_for_app waits for a long build) → call runtime_status → if it shows \
-new problems, get_diagnostic <fp> → fix → runtime_status again. Use screenshot (or ui_tree for exact \
-coordinates) to check what the user sees; tap/swipe/type_text take device pixels; fingerprint \
-touches the fingerprint sensor (lock screen, BiometricPrompt). runtime_status \
-remembers its cursor, so each call shows only what changed. Problems say whether they are in the \
-app's code (origin app) or the toolchain/device/network (origin environment): do not edit app code \
-for environment problems — tell the user. run_project and switch_device may wait for the user's \
-approval. Do not run `tumr` shell commands to get around a refusal.";
+emulator or a USB phone and reports what happens. Loop: edit code → saved files reload by themselves \
+(wait_for_app waits for a long build) → runtime_status → new problems: get_diagnostic <fp> → fix → \
+again. screenshot / ui_tree show the screen; tap/swipe/type_text take device pixels. list_devices \
+shows emulators and phones (opaque ids, never serials); a phone is used only after select_device or \
+run_project with `device`. On a phone, only the human can: accept the USB-debugging prompt, \
+authenticate (fingerprint/face), answer permission prompts, change settings or unlock — ask them; \
+screenshot works only while the app is in front. Problems with origin environment are not app \
+code: tell the user. select_device, run_project (new folders), clear_app_data and uninstall_app \
+wait for the user's approval; never work around a refusal with `tumr` shell commands.";
 
 /// Long form: `SKILL.md` for Claude Code and the `AGENTS.md` section for Codex.
 #[must_use]
 pub fn skill_markdown(with_frontmatter: bool) -> String {
     let front = if with_frontmatter {
-        "---\nname: tumr-runtime\ndescription: Run and check the user's Android app (Kotlin/Java, Flutter, React Native/Expo) on the Toolchain Universal Mobile Runtime emulator through the `tumr` MCP tools — status after edits, problems with file:line, screenshots, taps, reloads. Use when changing mobile app code or when the user asks to run, test or fix the app.\n---\n\n"
+        "---\nname: tumr-runtime\ndescription: Run and check the user's Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator or a USB phone through the Toolchain Universal Mobile Runtime `tumr` MCP tools — status after edits, problems with file:line, device logs, screenshots, taps, reloads, permissions. Use when changing mobile app code or when the user asks to run, test or fix the app.\n---\n\n"
     } else {
         ""
     };
     format!(
         "{front}# Toolchain Universal Mobile Runtime (`tumr` MCP tools)
 
-The user's app runs on an Android emulator managed by Toolchain Universal Mobile Runtime. Its MCP server (`tumr`)
-lets you see and drive it.
+The user's app runs on an Android emulator or a USB phone managed by Toolchain Universal Mobile
+Runtime. Its MCP server (`tumr`) lets you see and drive it.
 
 ## The loop
 1. `runtime_status` — what runs, and only what changed since your last call (problem counts,
@@ -43,19 +43,44 @@ lets you see and drive it.
    times in a row it stops and tells the user. If a problem cannot be fixed in the code, say
    why in one line.
 3. `runtime_status` again. New problems → `get_diagnostic` with the `fp` (message, `file:line`,
-   stack) → fix → repeat.
+   stack, the device and run it happened on) → fix → repeat.
 4. Check the result: `screenshot` (scaled image; it says the device size) or `ui_tree` (texts,
    ids, bounds and centres in device pixels). Then `tap`, `swipe`, `type_text`, `press_key`.
+
+## Emulator or phone
+- `list_devices` shows emulators and USB phones with an opaque `device` id (`d-…`); phone serials
+  are never shown. `device_info`, `device_capabilities` (what hardware the phone has and whether
+  it is on) and `build_status` (the build / install / launch steps and where one failed) read
+  them.
+- A phone is never used by itself: `select_device` (the user approves) or `run_project` with
+  `device`. An emulator can be rotated, folded and given test fingerprints (`rotate`, `fold`,
+  `fingerprint`); a phone cannot — those need the human holding it.
+- On a phone **only the human** can: accept \"Allow USB debugging?\" (a device that shows
+  `unauthorized`), authenticate with a fingerprint or face, answer the app's permission prompts,
+  unlock the screen, plug the cable back in, or change a setting (Wi-Fi, Bluetooth, NFC, camera /
+  microphone access). TUMR never grants permissions or changes settings. When a step needs one
+  of these, say exactly what the user must do on the phone and wait; do not promise it.
+- `screenshot` and `ui_tree` on a phone work only while the user's app is in front (privacy).
+  If they are refused, ask the user to open the app.
+- `app_permissions` explains permission problems (denied, permanently denied, not declared,
+  restricted by the Android version, hardware missing or off, granted but failing) with a fix;
+  `app_perf` gives memory / CPU / start-up time (a snapshot, not a profiler).
+
+## Logs
+- `get_logs`: the app's own log lines and tool output (`source`: `logcat`, `tool`, `tumr`).
+- `device_logs`: the whole device's log, read live while a session runs; `package`, `grep`,
+  `minutes`. `level` is the lowest level shown: `W` returns warnings **and** errors. Some phones
+  keep only seconds of log (the result says so in a `note`). Keep `limit` small.
 
 ## Rules
 - Problems have an `origin`: `app` = the project's own code (fix it); `environment` = toolchain,
   device or network (do not change app code for it — tell the user what is wrong).
-- `run_project` (a folder the user has not granted yet) and `switch_device` wait for the user's
-  approval in the preview window or `tumr approvals`. If refused, ask the user; do not run `tumr`
-  shell commands to get around it.
-- `get_logs` for the app's device log and tool output (`source`: `logcat`, `tool`, `tumr`;
-  `level`: `W`, `E`). Keep `limit` small.
-- Everything you read is sanitised (tokens, keys, e-mails, user names masked).
+- These wait for the user's approval in the TUMR window or `tumr approvals`: `run_project` (a
+  folder not granted yet), `switch_device`, `select_device`, and every `clear_app_data` /
+  `uninstall_app` (they delete data, so the user is asked each time). If refused, accept it and
+  tell the user; do not run `tumr` shell commands to get around it. There is no shell tool.
+- Everything you read is sanitised (tokens, keys, e-mails, user names, places and nearby device
+  addresses masked).
 "
     )
 }
@@ -70,6 +95,18 @@ mod tests {
         let s = skill_markdown(true);
         assert!(s.starts_with("---\nname: tumr-runtime\n"));
         assert!(s.contains("runtime_status") && s.contains("get_diagnostic"));
+        // USB-603: phones, and what only the human can do there
+        for want in [
+            "list_devices",
+            "select_device",
+            "only the human",
+            "USB debugging",
+            "permission prompts",
+            "W` returns warnings",
+        ] {
+            assert!(s.contains(want), "{want}");
+        }
+        assert!(INSTRUCTIONS.contains("only the human can"));
         assert!(!skill_markdown(false).starts_with("---"));
     }
 }

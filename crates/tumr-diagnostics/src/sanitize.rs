@@ -92,7 +92,20 @@ pub fn privacy_mask(text: &str) -> String {
     let r = rules();
     let t = r.data_uri.replace_all(text, "[file data]");
     let t = r.base64_blob.replace_all(&t, "[file data]");
-    let t = r.coords.replace_all(&t, "[location]");
+    // a place is a pair; a pair inside a longer list of numbers (camera statistics, matrices)
+    // is left alone (USB-601: seen masking a phone camera's debug output)
+    let src = t.clone();
+    let t = r.coords.replace_all(&src, |c: &Captures| {
+        let m = c.get(0).map_or(0..0, |m| m.range());
+        let before = src[..m.start].trim_end();
+        let after = src[m.end..].trim_start();
+        let listed = |x: &str| x.starts_with(|ch: char| ch.is_ascii_digit() || ch == '-');
+        if before.ends_with(',') || (after.starts_with(',') && listed(after[1..].trim_start())) {
+            c[0].to_string()
+        } else {
+            "[location]".to_string()
+        }
+    });
     let t = r.named_coord.replace_all(&t, "${1}[location]");
     r.mac.replace_all(&t, "[device address]").into_owned()
 }
@@ -252,6 +265,9 @@ mod tests {
             sanitize("Location[fused 12.971599,77.594566 hAcc=13.0]"),
             "Location[fused [location] hAcc=13.0]"
         );
+        // a list of numbers is not a place
+        let cam = "cs_stat_output=(0.532100, 0.441000, 0.125000, 4512.000000, 0.250000)";
+        assert_eq!(sanitize(cam), cam);
         assert_eq!(
             sanitize("lat=12.9716 lng: -77.5946"),
             "lat=[location] lng: [location]"

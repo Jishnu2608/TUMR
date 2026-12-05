@@ -1199,6 +1199,22 @@ fn strip_legacy(c: &Client, scope: Scope, project: &Path) -> Result<bool, String
     Ok(found)
 }
 
+/// USB-601: the changes that point an agent's entry at `exe`, as setup writes them (config,
+/// instructions, stop hook — DEC-055), but for the all-projects scope never a file inside
+/// `project`: the installer runs a repoint from any folder, and Codex's setup would otherwise
+/// drop an `AGENTS.md` there.
+fn repoint_plan(
+    c: &Client,
+    scope: Scope,
+    project: &Path,
+    exe: &str,
+) -> Result<Vec<Change>, String> {
+    Ok(plan(c, scope, project, exe, false)?
+        .into_iter()
+        .filter(|ch| scope != Scope::User || !ch.path.starts_with(project))
+        .collect())
+}
+
 /// DEC-055 (owner, 2026-11-19): agent configs hold the absolute path of `tumr.exe`. After an
 /// install (the installer runs `tumr agent repoint`), every all-projects entry that starts another
 /// `tumr.exe` is rewritten for this one: config, instructions and stop hook, as setup writes them.
@@ -1244,7 +1260,8 @@ pub fn repoint() -> ExitCode {
         if command.eq_ignore_ascii_case(&exe) {
             continue;
         }
-        match plan(c, Scope::User, &project, &exe, false).and_then(|ch| apply_backed(&ch, &project))
+        match repoint_plan(c, Scope::User, &project, &exe)
+            .and_then(|ch| apply_backed(&ch, &project))
         {
             Ok(()) => {
                 changed += 1;
@@ -1686,7 +1703,7 @@ pub async fn doctor(
         let mut fixed = Vec::new();
         if fix {
             for scope in &stale {
-                match plan(c, *scope, &project, &exe, false)
+                match repoint_plan(c, *scope, &project, &exe)
                     .and_then(|ch| apply_backed(&ch, &project))
                 {
                     Ok(()) => fixed.push(scope.word()),
@@ -1741,6 +1758,25 @@ pub async fn doctor(
 
 #[cfg(test)]
 mod tests {
+    /// USB-601: a repoint for all projects never writes into the folder it runs from (Codex's
+    /// full setup would create `AGENTS.md` there).
+    #[test]
+    fn user_scope_repoint_writes_nothing_into_the_current_folder() {
+        let dir = std::env::temp_dir().join("tumr-repoint-test");
+        let _ = std::fs::create_dir_all(&dir);
+        for c in agent_clients::CLIENTS.iter().filter(|c| c.setup) {
+            if let Ok(ch) = repoint_plan(c, Scope::User, &dir, "C:/x/tumr.exe") {
+                assert!(
+                    ch.iter().all(|x| !x.path.starts_with(&dir)),
+                    "{}: {:?}",
+                    c.name,
+                    ch.iter().map(|x| &x.path).collect::<Vec<_>>()
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     /// PLUG-001: the plugin folders carry the same instructions `tumr agent setup` writes, and the

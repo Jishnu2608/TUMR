@@ -484,6 +484,10 @@ pub struct DeviceInfoParams {
 pub struct TargetParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// USB-601: `device.screenshot` / `device.ui` for agents: on a phone, refused unless the
+    /// session's app is in front (an agent never captures the user's other apps).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_app_only: bool,
     /// `device.screenshot` only: scale the image down to at most this width (emulators scale
     /// on their side; physical devices return full size).
     #[serde(default, skip_serializing_if = "Option::is_none")]

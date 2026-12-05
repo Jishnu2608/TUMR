@@ -167,6 +167,26 @@ pub fn screenshot(state: &ApiState, id: Id, p: &TargetParams) -> Response {
         Ok(t) => t,
         Err(e) => return Response::err(Some(id), e),
     };
+    // USB-601: an agent never captures a phone screen showing another app
+    if p.own_app_only && !t.serial.starts_with("emulator-") {
+        let app = crate::session_api::current(state).and_then(|s| s.app);
+        let front = tumr_device::adb::shell(
+            state.adb_port,
+            &t.serial,
+            "dumpsys window | grep mCurrentFocus",
+        )
+        .ok()
+        .and_then(|d| tumr_device::anr::focused_package(&d));
+        if app.is_none() || front != app {
+            return Response::err(
+                Some(id),
+                RpcError::new(
+                    codes::UNAVAILABLE,
+                    "the phone is not showing your app right now (another app, the home screen or the lock screen is in front); for privacy TUMR only captures the app it runs — ask the user to open it",
+                ),
+            );
+        }
+    }
     let start = std::time::Instant::now();
     let scaled = |g: &Emulator, max: u32| {
         // a box `max` wide and far taller than any screen: the emulator fits the image into it
@@ -239,6 +259,26 @@ pub fn ui(state: &ApiState, id: Id, p: &TargetParams) -> Response {
         Ok(t) => t,
         Err(e) => return Response::err(Some(id), e),
     };
+    // USB-601: an agent never captures a phone screen showing another app
+    if p.own_app_only && !t.serial.starts_with("emulator-") {
+        let app = crate::session_api::current(state).and_then(|s| s.app);
+        let front = tumr_device::adb::shell(
+            state.adb_port,
+            &t.serial,
+            "dumpsys window | grep mCurrentFocus",
+        )
+        .ok()
+        .and_then(|d| tumr_device::anr::focused_package(&d));
+        if app.is_none() || front != app {
+            return Response::err(
+                Some(id),
+                RpcError::new(
+                    codes::UNAVAILABLE,
+                    "the phone is not showing your app right now (another app, the home screen or the lock screen is in front); for privacy TUMR only captures the app it runs — ask the user to open it",
+                ),
+            );
+        }
+    }
     let start = std::time::Instant::now();
     match tumr_device::ui::dump(state.adb_port, &t.serial) {
         Ok(nodes) => ok(
@@ -785,10 +825,11 @@ pub fn clear_data(state: &ApiState, id: Id, p: &AppParams) -> Response {
         .and_then(|()| require_confirm(p, "clearing the data of"))
         .and_then(|()| target(state, p.target.as_deref()))
         .and_then(|t| {
-            tumr_device::app::clear_data(state.adb_port, &t.serial, &p.package).map_err(failed)?;
+            let how = tumr_device::app::clear_data(state.adb_port, &t.serial, &p.package)
+                .map_err(failed)?;
             crate::session_api::app_stopped(state, &t.serial, &p.package);
             tracing::info!(package = %p.package, device = %t.shown, "app data cleared (confirmed)");
-            Ok(serde_json::json!({ "serial": t.shown, "package": p.package }))
+            Ok(serde_json::json!({ "serial": t.shown, "package": p.package, "how": how }))
         });
     match r {
         Ok(v) => ok(id, &v),
