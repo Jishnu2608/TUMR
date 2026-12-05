@@ -1334,6 +1334,10 @@ pub(crate) fn apply_display(
     profile: &str,
 ) -> Option<Result<String, String>> {
     let cmd = tumr_device::catalog::display_command(profile)?;
+    // USB-702: a display override is an emulator profile; on a phone it would change a setting
+    if !serial.starts_with("emulator-") {
+        return Some(Err("display sizes apply to emulators only".into()));
+    }
     Some(
         tumr_device::adb::shell(state.adb_port, serial, &cmd)
             .map(|_| cmd)

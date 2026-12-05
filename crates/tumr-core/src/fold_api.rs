@@ -210,10 +210,12 @@ pub fn set_angle(
     let had_cover = before.as_ref().is_some_and(|b| b.cover.is_some());
     match cover {
         Some((_, _, w, h)) if !had_cover => {
+            // tumr-guard: allow — foldable emulators only (fold profiles have an AVD)
             tumr_device::adb::shell(state.adb_port, serial, &format!("wm size {w}x{h}"))
                 .map_err(|e| RpcError::new(codes::UNAVAILABLE, e.to_string()))?;
         }
         None if had_cover => {
+            // tumr-guard: allow — foldable emulators only (fold profiles have an AVD)
             tumr_device::adb::shell(state.adb_port, serial, "wm size reset")
                 .map_err(|e| RpcError::new(codes::UNAVAILABLE, e.to_string()))?;
         }
@@ -250,6 +252,7 @@ pub fn on_boot(
         let _ = g.set_hinge_angle(180.0);
     }
     if fold.cover.is_some() {
+        // tumr-guard: allow — foldable emulators only (fold profiles have an AVD)
         let _ = tumr_device::adb::shell(state.adb_port, serial, "wm size reset");
     }
     *state.fold.lock().unwrap_or_else(PoisonError::into_inner) = Some(FoldState {

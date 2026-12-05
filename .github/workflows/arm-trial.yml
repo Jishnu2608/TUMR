@@ -1,0 +1,131 @@
+name: Windows on Arm trial
+
+# USB-705 (owner decision USB-D4), manual only. The x64 TUMR on a GitHub-hosted Windows 11 Arm
+# runner under Windows' x64 emulation: steps (1) TUMR itself and (2) adb. Steps (3)-(6) of the
+# trial (scrcpy-server on a phone, USB discovery and authorisation, streaming and input,
+# deploy and debug) need a real phone on a real Arm PC and stay "Not tested".
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arm-trial
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-x64:
+    name: Build x64 TUMR
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Build tumr and tumr-core (x64)
+        run: cargo build --release --locked -p tumr-core -p tumr-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tumr-x64
+          path: |
+            target/release/tumr.exe
+            target/release/tumr-core.exe
+          retention-days: 3
+
+  arm:
+    name: x64 TUMR and adb on Windows 11 Arm
+    needs: build-x64
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tumr-x64
+          path: bin
+
+      - name: Machine and binaries
+        shell: pwsh
+        run: |
+          "OS architecture: $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
+          "PROCESSOR_ARCHITECTURE (this shell): $env:PROCESSOR_ARCHITECTURE"
+          Get-CimInstance Win32_Processor | Select-Object Name, Architecture | Format-List
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
+          # the PE machine of each binary: 0x8664 = x64 (so it runs under emulation here)
+          foreach ($f in 'bin/tumr.exe', 'bin/tumr-core.exe') {
+            $b = [IO.File]::ReadAllBytes($f)
+            $pe = [BitConverter]::ToInt32($b, 0x3c)
+            "{0}: machine 0x{1:x4}" -f $f, [BitConverter]::ToUInt16($b, $pe + 4)
+          }
+          New-Item -ItemType Directory -Force trial | Out-Null
+
+      - name: Step 1 - x64 TUMR under emulation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:TUMR_CORE_BIN = "$PWD\bin\tumr-core.exe"
+          ./bin/tumr.exe --version | Tee-Object trial/1-version.txt
+          ./bin/tumr-core.exe --version | Tee-Object -Append trial/1-version.txt
+          ./bin/tumr.exe start | Tee-Object trial/1-start.txt
+          ./bin/tumr.exe status | Tee-Object trial/1-status.txt
+          ./bin/tumr.exe doctor | Tee-Object trial/1-doctor.txt
+          ./bin/tumr.exe doctor --json | Out-File -Encoding utf8 trial/1-doctor.json
+          # TUMR must see the Arm hardware through the emulation and say honestly that the
+          # Android Emulator cannot run here (HW-04)
+          $caps = (Get-Content trial/1-doctor.json -Raw | ConvertFrom-Json).environment.capabilities
+          "native_arch=$($caps.native_arch) process_arch=$($caps.process_arch)" | Tee-Object trial/1-arch.txt
+          if ($caps.native_arch -ne 'aarch64') {
+            throw "TUMR under emulation sees native_arch '$($caps.native_arch)', not the Arm PC (aarch64)"
+          }
+          if ((Get-Content trial/1-doctor.txt -Raw) -notmatch 'Arm PCs') {
+            throw "doctor did not say that the Android Emulator cannot run on Arm PCs (HW-04)"
+          }
+          "PASS step 1: TUMR runs under emulation and reports the Arm PC" | Tee-Object trial/1-result.txt
+
+      - name: Step 2 - x64 adb under emulation (TUMR's own server)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:TUMR_CORE_BIN = "$PWD\bin\tumr-core.exe"
+          # the official x64 platform-tools, into a TUMR toolchains folder
+          $tc = "$env:RUNNER_TEMP\tumr-toolchains"
+          New-Item -ItemType Directory -Force "$tc\android-sdk" | Out-Null
+          Invoke-WebRequest https://dl.google.com/android/repository/platform-tools-latest-windows.zip -OutFile "$env:RUNNER_TEMP\pt.zip"
+          Expand-Archive "$env:RUNNER_TEMP\pt.zip" "$tc\android-sdk" -Force
+          $home2 = "$env:USERPROFILE\.tumr"
+          New-Item -ItemType Directory -Force $home2 | Out-Null
+          "[storage]`ntoolchains_dir = '$tc'" | Set-Content -Encoding utf8 "$home2\config.toml"
+          ./bin/tumr.exe stop
+          $adb = "$tc\android-sdk\platform-tools\adb.exe"
+          & $adb version | Tee-Object trial/2-adb-version.txt
+          # TUMR starts its adb server on its own port (5137), never the user's 5037
+          ./bin/tumr.exe device list | Tee-Object trial/2-device-list.txt
+          & $adb -P 5137 devices | Tee-Object trial/2-adb-devices.txt
+          if ((Get-Content trial/2-adb-devices.txt -Raw) -notmatch 'List of devices attached') {
+            throw "TUMR's adb server on 5137 did not answer"
+          }
+          ./bin/tumr.exe stop
+          & $adb -P 5137 kill-server
+          Start-Sleep 2
+          $left = Get-Process adb, tumr-core -ErrorAction SilentlyContinue
+          if ($left) { $left | Format-Table Name, Id; throw "processes left behind" }
+          "PASS step 2: x64 adb runs under emulation; TUMR's server on 5137 answers and stops cleanly" | Tee-Object trial/2-result.txt
+
+      - name: Steps 3-6
+        if: always()
+        shell: pwsh
+        run: |
+          "Steps 3-6 (scrcpy-server on a phone, USB discovery and authorisation, streaming and input, deploy and debug) need a real phone on a real Arm PC: Not tested." | Tee-Object trial/3-6-not-tested.txt
+
+      - name: Collect
+        if: always()
+        shell: pwsh
+        run: Copy-Item "$env:USERPROFILE\.tumr\logs" trial/home-logs -Recurse -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm-trial-results
+          path: trial/
+          retention-days: 14

@@ -68,6 +68,26 @@ pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
 /// Native CPU architecture of the machine (not of this process): `x86_64`, `aarch64`, `x86`, or `unknown`.
 #[must_use]
 pub fn native_arch() -> &'static str {
+    // USB-705: an x64 program emulated on an Arm PC is told "x64" by GetNativeSystemInfo;
+    // IsWow64Process2 reports the real hardware in its native-machine value
+    {
+        use windows_sys::Win32::System::SystemInformation::{
+            IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
+            IMAGE_FILE_MACHINE_I386,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
+        let (mut process, mut native): (IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE) = (0, 0);
+        // SAFETY: the pseudo handle of this process and two valid out-pointers.
+        let ok = unsafe { IsWow64Process2(GetCurrentProcess(), &raw mut process, &raw mut native) };
+        if ok != 0 {
+            match native {
+                IMAGE_FILE_MACHINE_ARM64 => return "aarch64",
+                IMAGE_FILE_MACHINE_AMD64 => return "x86_64",
+                IMAGE_FILE_MACHINE_I386 => return "x86",
+                _ => {}
+            }
+        }
+    }
     // SAFETY: plain-data out struct, filled by the call.
     let mut si: SYSTEM_INFO = unsafe { std::mem::zeroed() };
     // SAFETY: `si` is a valid out-pointer.

@@ -202,6 +202,7 @@ pub struct Connection {
 /// Unknown methods also require a login (observe), so probing without a token reveals
 /// nothing; after login they are rejected as "method not found".
 #[must_use]
+#[allow(clippy::match_same_arms)] // the admin methods stay listed, though unknown ones need admin too
 pub fn required_scope(method: &str) -> Option<Scope> {
     match method {
         methods::DEVICE_CREATE
@@ -256,8 +257,40 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::AUDIT_LIST
         | methods::DIAGNOSTICS_FLAG
         | methods::HOME_SUMMARY => Some(Scope::Admin),
-        // core.info, core.doctor and unknown methods
-        _ => Some(Scope::Observe),
+        // USB-702: read-only methods are listed; anything else — a method added later without a
+        // scope here — needs admin, so it is never reachable by an agent by accident
+        methods::INFO
+        | methods::DOCTOR
+        | methods::ENV_SCAN
+        | methods::PROJECT_PLAN
+        | methods::PROJECT_DETECT
+        | methods::DEVICE_LIST
+        | methods::DEVICE_INFO
+        | methods::DEVICE_CAPABILITIES
+        | methods::DEVICE_LOGS
+        | methods::DEVICE_WAIT
+        | methods::DEVICE_DOCTOR
+        | methods::DEVICE_AUTHORIZE
+        | methods::DEVICE_PROFILES
+        | methods::DEVICE_SCREENSHOT
+        | methods::DEVICE_UI
+        | methods::DEVICE_AUTH_STATE
+        | methods::APP_INFO
+        | methods::APP_PERF
+        | methods::APP_PERMISSIONS
+        | methods::SESSION_STATUS
+        | methods::SESSION_WAIT
+        | methods::PROJECT_STATUS
+        | methods::DIAGNOSTICS_LIST
+        | methods::DIAGNOSTICS_GET
+        | methods::LOGS_TAIL
+        | methods::PREVIEW_STATUS
+        | methods::INSTALL_STATUS
+        | methods::COMPONENTS_LIST
+        | methods::RUNTIME_DIGEST
+        | methods::AGENT_CHECK
+        | methods::AGENT_NOTE => Some(Scope::Observe),
+        _ => Some(Scope::Admin),
     }
 }
 
@@ -352,10 +385,46 @@ fn is_slow(method: &str) -> bool {
     )
 }
 
+/// USB-702: masks secrets and personal data in every string of `v`, except `path` values (files
+/// the Core wrote for the client to read, such as screenshots).
+pub(crate) fn sanitize_strings(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) => {
+            let t = tumr_diagnostics::sanitize(s);
+            if t != *s {
+                *s = t;
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(sanitize_strings),
+        serde_json::Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                if k != "path" {
+                    sanitize_strings(x);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Handles one request on a connection (blocking; env.scan takes seconds — the server runs it
 /// on a blocking thread).
 pub fn dispatch(state: &ApiState, conn: &mut Connection, req: &Request) -> Response {
-    let resp = dispatch_checked(state, conn, req);
+    let mut resp = dispatch_checked(state, conn, req);
+    // USB-702: everything an agent (a non-admin client) reads is sanitised here, whatever the
+    // method: tool output, log lines in evidence, error messages
+    if conn
+        .principal
+        .as_ref()
+        .is_some_and(|p| !p.allows(Scope::Admin))
+    {
+        if let Some(v) = resp.result.as_mut() {
+            sanitize_strings(v);
+        }
+        if let Some(e) = resp.error.as_mut() {
+            e.message = tumr_diagnostics::sanitize(&e.message);
+        }
+    }
     crate::agent_api::audit(state, conn.principal.as_ref(), req, &resp);
     resp
 }
@@ -368,6 +437,27 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
     if let Some(denied) = crate::agent_api::gate(state, conn.principal.as_ref(), req) {
         return denied;
     }
+    // USB-702: an agent's screenshot / screen read of a phone is limited to the app under test
+    // by the Core itself, not only by `tumr mcp` (an agent may talk to the API directly)
+    let forced;
+    let req = if matches!(
+        req.method.as_str(),
+        methods::DEVICE_SCREENSHOT | methods::DEVICE_UI
+    ) && conn
+        .principal
+        .as_ref()
+        .is_some_and(|p| !p.allows(Scope::Admin))
+    {
+        let mut r = req.clone();
+        if !r.params.is_object() {
+            r.params = serde_json::json!({});
+        }
+        r.params["own_app_only"] = serde_json::json!(true);
+        forced = r;
+        &forced
+    } else {
+        req
+    };
     let id = req.id.clone();
     match req.method.as_str() {
         methods::ENV_SCAN => env_scan(state, id),
@@ -1057,6 +1147,32 @@ mod tests {
     use super::*;
     use crate::test_support::TempRoot;
     use serde_json::json;
+
+    /// USB-702: answers to agents are masked everywhere but in file paths they must open.
+    #[test]
+    fn agent_answers_are_sanitised_except_paths() {
+        let mut v = serde_json::json!({
+            "events": [{ "line": "token=abcdefgh123 mail someone@example.com" }],
+            "path": "C:/Users/alex/shot.png",
+            "evidence": "Location[fused 12.971599,77.594566]",
+        });
+        sanitize_strings(&mut v);
+        let t = v.to_string();
+        assert!(
+            !t.contains("abcdefgh123") && !t.contains("someone@example.com"),
+            "{t}"
+        );
+        assert!(!t.contains("12.971599"), "{t}");
+        assert_eq!(v["path"], "C:/Users/alex/shot.png");
+    }
+
+    /// USB-702: a method nobody gave a scope needs admin (fail closed).
+    #[test]
+    fn unknown_methods_need_admin() {
+        assert_eq!(required_scope("some.new_method"), Some(Scope::Admin));
+        assert_eq!(required_scope(methods::INFO), Some(Scope::Observe));
+        assert_eq!(required_scope(methods::PING), None);
+    }
 
     /// USB-601/602: what an agent's MCP tools need. Observe-only agents read devices, logs and
     /// permissions but cannot select a device, start, stop or delete anything.

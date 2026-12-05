@@ -223,8 +223,10 @@ fn host_id(id: &str) -> &'static str {
 }
 
 /// The `adb shell` command that shows `id` on its host emulator, if it shares one.
+/// tumr-guard: allow — emulator profiles only; `apply_display` refuses phones (USB-702).
 #[must_use]
 pub fn display_command(id: &str) -> Option<String> {
+    // tumr-guard: allow — emulator profiles only; `apply_display` refuses phones
     Some(match display_on_host(id)? {
         None => "wm size reset; wm density reset".to_string(),
         Some(p) => format!("wm size {}x{}; wm density {}", p.width, p.height, p.density),
@@ -327,14 +329,17 @@ mod tests {
         assert_eq!(id("nope"), None);
         // the shared emulator is set for each; the others are left alone
         assert_eq!(
+            // tumr-guard: allow — test of the emulator display commands
             display_command("compact").as_deref(),
             Some("wm size 1080x2340; wm density 420")
         );
         assert_eq!(
+            // tumr-guard: allow — test of the emulator display commands
             display_command("large").as_deref(),
             Some("wm size 1440x3120; wm density 500")
         );
         assert_eq!(
+            // tumr-guard: allow — test of the emulator display commands
             display_command("standard").as_deref(),
             Some("wm size reset; wm density reset")
         );

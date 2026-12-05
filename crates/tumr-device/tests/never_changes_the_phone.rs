@@ -22,6 +22,22 @@ fn forbidden() -> Vec<(String, &'static str)> {
             "TUMR never flips privacy switches",
         ),
         (j("svc", "wifi"), "TUMR never switches radios"),
+        // USB-702
+        (
+            "setprop ".to_string(),
+            "TUMR never changes system properties",
+        ),
+        (j("su", "-c"), "TUMR never uses root"),
+        (j("adb", "root"), "TUMR never restarts adb as root"),
+        (
+            "remount".to_string(),
+            "TUMR never remounts system partitions",
+        ),
+        (j("wm", "size"), "display overrides are for emulators only"),
+        (
+            j("wm", "density"),
+            "display overrides are for emulators only",
+        ),
         (j("svc", "bluetooth"), "TUMR never switches radios"),
         (
             j("dumpsys", "fingerprint"),
@@ -87,7 +103,21 @@ fn no_code_changes_the_phone_or_reads_private_records() {
                 continue;
             }
             for (cmd, why) in forbidden() {
-                if line.contains(&cmd) {
+                // `wm size` / `wm density` alone read the screen; only a value or `reset` sets it
+                let sets = |l: &str| {
+                    l.match_indices(&cmd).any(|(i, _)| {
+                        let rest = &l[i + cmd.len()..];
+                        rest.starts_with(" reset")
+                            || rest.starts_with(" {")
+                            || rest.trim_start().starts_with(|c: char| c.is_ascii_digit())
+                    })
+                };
+                let hit = if cmd.starts_with("wm ") {
+                    sets(line)
+                } else {
+                    line.contains(&cmd)
+                };
+                if hit {
                     hits.push(format!("{}:{}: `{cmd}` — {why}", f.display(), n + 1));
                 }
             }
