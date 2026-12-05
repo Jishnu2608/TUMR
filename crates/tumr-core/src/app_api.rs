@@ -351,14 +351,24 @@ pub(crate) fn parse_auth_state(out: &str) -> AuthState {
 }
 
 /// One shell call: lock screen, fingerprint operation, enrolled count, lock screen disabled.
+/// Emulators only (tumr-guard: allow — USB-506, phones use [`AUTH_STATE_PHONE_CMD`]).
 const AUTH_STATE_CMD: &str = "dumpsys window | grep -E 'isKeyguardShowing='; \
      dumpsys fingerprint | grep -E 'Current operation:|\"prints\"'; \
      echo lock_disabled=$(cmd lock_settings get-disabled 2>/dev/null)";
 
-/// `device.auth_state` (PRV-016).
+/// USB-506: on a phone only the lock-screen state; its fingerprint records are never read.
+const AUTH_STATE_PHONE_CMD: &str = "dumpsys window | grep -E 'isKeyguardShowing='";
+
+/// `device.auth_state` (PRV-016). The fingerprint part is for emulators (their test fingers).
 pub fn auth_state(state: &ApiState, id: Id, p: &TargetParams) -> Response {
     let r = target(state, p.target.as_deref()).and_then(|t| {
-        let out = tumr_device::adb::shell(state.adb_port, &t.serial, AUTH_STATE_CMD)
+        let phone = !t.serial.starts_with("emulator-");
+        let cmd = if phone {
+            AUTH_STATE_PHONE_CMD
+        } else {
+            AUTH_STATE_CMD
+        };
+        let out = tumr_device::adb::shell(state.adb_port, &t.serial, cmd)
             .map_err(|e| failed(e.to_string()))?;
         let a = parse_auth_state(&out);
         Ok(json!({
@@ -613,6 +623,140 @@ pub fn perf(state: &ApiState, id: Id, p: &AppParams) -> Response {
                 "startup_ms": startup_ms,
                 "limits": tumr_device::perf::LIMITS,
             })
+        });
+    match r {
+        Ok(v) => ok(id, &v),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
+/// USB-503/504: the app's permissions, the six diagnoses and the hardware view. Read only:
+/// never grants or revokes (USB-D5).
+#[allow(clippy::too_many_lines)] // read, diagnose, report: one flow
+pub fn permissions(state: &ApiState, id: Id, p: &AppParams) -> Response {
+    let package = if p.package.is_empty() {
+        crate::session_api::current(state).and_then(|s| s.app)
+    } else {
+        Some(p.package.clone())
+    };
+    let Some(package) = package else {
+        return Response::err(
+            Some(id),
+            RpcError::new(
+                codes::INVALID_PARAMS,
+                "which app? pass a package, or run a project first",
+            ),
+        );
+    };
+    let r = check_package(&package)
+        .and_then(|()| target(state, p.target.as_deref()))
+        .and_then(|t| {
+            let port = state.adb_port;
+            let dump =
+                tumr_device::adb::shell(port, &t.serial, &format!("dumpsys package {package}"))
+                    .map_err(|e| {
+                        RpcError::new(codes::UNAVAILABLE, format!("cannot read the app: {e}"))
+                    })?;
+            let pkg = tumr_device::permissions::parse_package(&dump);
+            if pkg.requested.is_empty() && pkg.runtime.is_empty() && pkg.target_sdk.is_none() {
+                return Err(RpcError::new(
+                    codes::INVALID_PARAMS,
+                    format!("{package} is not installed on {}", t.shown),
+                ));
+            }
+            let ops = tumr_device::adb::shell(
+                port,
+                &t.serial,
+                &format!("dumpsys appops --package {package}"),
+            )
+            .map(|o| tumr_device::permissions::parse_appops(&o, &package))
+            .unwrap_or_default();
+            let api = tumr_device::adb::shell(port, &t.serial, "getprop ro.build.version.sdk")
+                .ok()
+                .and_then(|s| s.trim().parse().ok());
+            let caps = tumr_device::capabilities::read(port, &t.serial);
+            // the app's warnings and errors from TUMR's device log (USB-401), and the system's
+            // lines about it ("Permission Denial … ProcessRecord{… <pid>:<package>/…}")
+            let pid = tumr_device::app::pid(port, &t.serial, &package);
+            let log_id = state
+                .device_registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map(|r| r.id_of(&t.serial));
+            let log: Vec<String> = log_id
+                .and_then(|lid| {
+                    let buf = state
+                        .device_logs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .streams
+                        .get(&lid)
+                        .map(|s| s.buffer.clone())?;
+                    let b = buf
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let f = crate::device_logs::Filter {
+                        min_level: Some('W'),
+                        ..crate::device_logs::Filter::default()
+                    };
+                    let (lines, _) = b.read(&f, 5000);
+                    Some(
+                        lines
+                            .into_iter()
+                            .filter(|l| Some(l.pid) == pid || l.text.contains(&package))
+                            .map(|l| format!("{}: {}", l.tag, l.text))
+                            .collect(),
+                    )
+                })
+                .unwrap_or_default();
+            // the phone's recent warnings too (read only, never cleared): TUMR's stream may have
+            // started after the line, and some phones drop an app's own lines (USB-502-Q1)
+            let mut log = log;
+            if let Ok(recent) = tumr_device::adb::shell(port, &t.serial, "logcat -d *:W") {
+                let pid_mark = pid.map(|p| format!(" {p} "));
+                let all: Vec<&str> = recent.lines().collect();
+                for &l in &all[all.len().saturating_sub(5000)..] {
+                    if l.contains(&package) || pid_mark.as_deref().is_some_and(|m| l.contains(m)) {
+                        let text = l.split_once(": ").map_or(l, |(_, t)| t);
+                        if !log.iter().any(|x| x.ends_with(text)) {
+                            log.push(l.to_string());
+                        }
+                    }
+                }
+            }
+            let findings = tumr_device::permissions::diagnose(&pkg, &ops, api, &caps, &log);
+            let hardware = tumr_device::permissions::hardware_rows(&pkg, &ops, &caps);
+            {
+                let mut diag = state
+                    .diag
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                for f in &findings {
+                    let category = if f.case == 5 {
+                        tumr_diagnostics::Category::Device
+                    } else {
+                        tumr_diagnostics::Category::Runtime
+                    };
+                    let mut d = tumr_diagnostics::from_message(
+                        "permissions",
+                        &format!("{package}: {}", f.message),
+                        category,
+                    );
+                    d.category = category;
+                    d.fix = Some(f.fix.clone());
+                    diag.problem_once(d);
+                }
+            }
+            Ok(serde_json::json!({
+                "serial": t.shown,
+                "package": package,
+                "api": api,
+                "target_sdk": pkg.target_sdk,
+                "findings": findings,
+                "hardware": hardware,
+                "permissions": pkg.runtime,
+            }))
         });
     match r {
         Ok(v) => ok(id, &v),

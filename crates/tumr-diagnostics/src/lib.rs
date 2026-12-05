@@ -36,7 +36,7 @@ pub use classify::{
 };
 pub use fingerprint::{Added, Dedupe, Entry};
 pub use model::{Category, Context, Diagnostic, Origin, Severity};
-pub use sanitize::{sanitize, sanitize_diagnostic};
+pub use sanitize::{privacy_mask, sanitize, sanitize_diagnostic};
 
 pub use js::{
     bundle_frames, group_js_errors, metro_port, parse_js_error, parse_symbolicated,

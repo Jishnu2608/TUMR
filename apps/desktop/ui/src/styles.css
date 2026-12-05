@@ -232,6 +232,9 @@ pre.licence { max-height: 260px; overflow: auto; white-space: pre-wrap; backgrou
 .dg-lines { font-family: ui-monospace, Consolas, monospace; font-size: 11px; padding: 2px 0 6px; }
 .dg-line { padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
 .dg-line.lv-W { color: var(--warn); }
+.hw-table { width: calc(100% - 16px); margin: 6px 8px; border-collapse: collapse; font-family: inherit; font-size: 12px; }
+.hw-table th { text-align: left; font-weight: 600; color: var(--muted); padding: 3px 6px; border-bottom: 1px solid var(--line, var(--muted-2)); }
+.hw-table td { padding: 3px 6px; border-bottom: 1px solid var(--line, transparent); }
 .dg-line.lv-E, .dg-line.lv-F { color: var(--bad); }
 .dg-line.lv-V, .dg-line.lv-D { color: var(--muted-2); }
 .dg-lv { display: inline-block; width: 12px; color: var(--muted-2); }

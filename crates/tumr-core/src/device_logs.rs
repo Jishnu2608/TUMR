@@ -307,16 +307,62 @@ pub struct Stream {
     pub device_id: String,
     pub file: PathBuf,
     pub buffer: Arc<Mutex<Buffer>>,
-    child: Option<std::process::Child>,
+    /// USB-502-Q1: "this phone keeps only about N s of log", measured after the start.
+    pub note: Arc<Mutex<Option<String>>>,
+    /// The running `adb logcat`; replaced when the reader restarts it (USB-507).
+    child: Arc<Mutex<Option<std::process::Child>>>,
+    /// Set when the stream ends, so the reader does not restart it.
+    stopped: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if let Some(mut c) = self.child.take() {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(mut c) = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
             let _ = c.kill();
             let _ = c.wait();
         }
     }
+}
+
+/// USB-507: the line TUMR adds where the phone's log reader stopped and was restarted.
+pub const GAP_MARKER: &str =
+    "TUMR: the phone's log reader stopped (the phone dropped it, often under a log flood) and was restarted; lines in between may be missing";
+
+/// `adb logcat` for one device: new lines only, or from `since` (`-v epoch` time) after a restart.
+fn spawn_logcat(
+    adb: (&Path, u16),
+    serial: &str,
+    since: Option<&str>,
+) -> Result<std::process::Child, String> {
+    let mut cmd = std::process::Command::new(adb.0);
+    cmd.args([
+        "-P",
+        &adb.1.to_string(),
+        "-s",
+        serial,
+        "logcat",
+        "-v",
+        "epoch",
+        "-T",
+    ])
+    .arg(since.unwrap_or("1"))
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("cannot start adb logcat: {e}"))
 }
 
 /// All device streams of the Core.
@@ -353,31 +399,21 @@ pub fn start(
     let file = dir.join(format!("{started}.log"));
     // exists before the retention check below, so it counts as the newest run
     std::fs::File::create(&file).map_err(|e| e.to_string())?;
-    let mut cmd = std::process::Command::new(adb.0);
-    cmd.args([
-        "-P",
-        &adb.1.to_string(),
-        "-s",
-        serial,
-        "logcat",
-        "-v",
-        "epoch",
-        "-T",
-        "1",
-    ])
-    .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("cannot start adb logcat: {e}"))?;
+    let mut child = spawn_logcat(adb, serial, None)?;
     let stdout = child.stdout.take().ok_or("adb logcat gave no output")?;
+    let child = Arc::new(Mutex::new(Some(child)));
+    let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let buffer = Arc::new(Mutex::new(Buffer::default()));
+    // USB-502-Q1: measured in the background (reads the phone's buffer once, read only)
+    let note = Arc::new(Mutex::new(None));
+    {
+        let (note, serial, port) = (note.clone(), serial.to_string(), adb.1);
+        std::thread::spawn(move || {
+            let n = tumr_device::perf::log_window(port, &serial)
+                .and_then(tumr_device::perf::log_window_note);
+            *note.lock().unwrap_or_else(PoisonError::into_inner) = n;
+        });
+    }
     {
         let mut g = logs.lock().unwrap_or_else(PoisonError::into_inner);
         // a new run: the previous stream of this device ends (its file is the previous run)
@@ -388,7 +424,9 @@ pub fn start(
                 device_id: device_id.to_string(),
                 file: file.clone(),
                 buffer: buffer.clone(),
-                child: Some(child),
+                note,
+                child: child.clone(),
+                stopped: stopped.clone(),
             },
         );
         let active = g.active();
@@ -408,6 +446,7 @@ pub fn start(
         }
     }
     let home = home.to_path_buf();
+    let (adb_path, adb_port, serial) = (adb.0.to_path_buf(), adb.1, serial.to_string());
     let _ = std::thread::Builder::new()
         .name("tumr-device-log".into())
         .spawn(move || {
@@ -421,38 +460,86 @@ pub fn start(
             let mut out = std::io::BufWriter::new(f);
             let mut written: u64 = 0;
             let mut since_prune: u64 = 0;
-            for line in std::io::BufReader::new(stdout)
-                .lines()
-                .map_while(Result::ok)
-            {
-                // the run's own file never grows past the whole cap
-                if written + (line.len() as u64) < cap_bytes {
-                    let _ = writeln!(out, "{line}");
-                    written += line.len() as u64 + 1;
-                    since_prune += line.len() as u64 + 1;
-                }
-                if let Some((ms, pid, level, tag, text)) = crate::diag_api::parse_epoch_line(&line)
+            let mut stdout = Some(stdout);
+            let mut last_time: Option<String> = None;
+            let mut restarts: u32 = 0;
+            // USB-507: the phone may drop a reader that falls behind (seen under a 10 000
+            // lines/s flood); restart from the last line seen while the stream is wanted
+            loop {
+                let Some(reader) = stdout.take() else { break };
+                let mut got_any = false;
+                for line in std::io::BufReader::new(reader)
+                    .lines()
+                    .map_while(Result::ok)
                 {
+                    got_any = true;
+                    if let Some(t) = line.split_whitespace().next() {
+                        if t.contains('.') && t.starts_with(|c: char| c.is_ascii_digit()) {
+                            last_time = Some(t.to_string());
+                        }
+                    }
+                    // USB-506: file contents, places and nearby devices never reach the disk
+                    let line = tumr_diagnostics::privacy_mask(&line);
+                    // the run's own file never grows past the whole cap
+                    if written + (line.len() as u64) < cap_bytes {
+                        let _ = writeln!(out, "{line}");
+                        written += line.len() as u64 + 1;
+                        since_prune += line.len() as u64 + 1;
+                    }
+                    if let Some((ms, pid, level, tag, text)) =
+                        crate::diag_api::parse_epoch_line(&line)
+                    {
+                        buffer
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push(ms, pid, level, &tag, &text);
+                    }
+                    // the cap over all devices, now and then while writing
+                    if since_prune > 4 * 1024 * 1024 {
+                        since_prune = 0;
+                        let _ = out.flush();
+                        let _ = prune(
+                            &root(&home),
+                            std::slice::from_ref(&file),
+                            KEEP_RUNS,
+                            MAX_AGE,
+                            cap_bytes,
+                            SystemTime::now(),
+                        );
+                    }
+                }
+                let _ = out.flush();
+                if stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                // a reader that keeps dying (device gone): back off, give up after ~2 minutes
+                restarts = if got_any { 0 } else { restarts + 1 };
+                if restarts > 20 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(
+                    500 * u64::from(restarts.min(10)) + 200,
+                ));
+                if stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut c) = spawn_logcat((&adb_path, adb_port), &serial, last_time.as_deref())
+                else {
+                    restarts += 1;
+                    continue;
+                };
+                stdout = c.stdout.take();
+                *child.lock().unwrap_or_else(PoisonError::into_inner) = Some(c);
+                if got_any {
+                    tracing::warn!("device log: the phone's log reader stopped; restarted");
+                    let at = crate::diag_api::now_ms();
+                    let _ = writeln!(out, "# {GAP_MARKER}");
                     buffer
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .push(ms, pid, level, &tag, &text);
-                }
-                // the cap over all devices, now and then while writing
-                if since_prune > 4 * 1024 * 1024 {
-                    since_prune = 0;
-                    let _ = out.flush();
-                    let _ = prune(
-                        &root(&home),
-                        std::slice::from_ref(&file),
-                        KEEP_RUNS,
-                        MAX_AGE,
-                        cap_bytes,
-                        SystemTime::now(),
-                    );
+                        .push(at, 0, 'W', "TUMR", GAP_MARKER);
                 }
             }
-            let _ = out.flush();
         });
     Ok(())
 }
@@ -670,6 +757,39 @@ mod tests {
         assert_eq!(clip("short", MAX_LINE), "short");
     }
 
+    /// USB-506: an export holds no file contents, places or nearby devices, and no serial.
+    #[test]
+    fn exports_hold_no_file_payloads_or_places() {
+        let home = tmp("privacy");
+        let dev = root(&home).join("d-0123456789ab");
+        std::fs::create_dir_all(&dev).unwrap();
+        let f = dev.join("1000.log");
+        let png = format!("data:image/jpeg;base64,{}", "/9j/4AAQSkZJRg".repeat(30));
+        std::fs::write(
+            &f,
+            format!(
+                "1.0 1 1 I Cam: frame {png}\n1.0 1 1 I Loc: Location[fused 12.971599,77.594566]\n1.0 1 1 I Bt: seen AA:BB:CC:DD:EE:FF\n"
+            ),
+        )
+        .unwrap();
+        let t = export_text(
+            "d-0123456789ab",
+            &[RunFile {
+                path: f,
+                started_ms: 1000,
+                size: 0,
+                modified: SystemTime::now(),
+            }],
+        );
+        for bad in ["base64,", "/9j/4AAQ", "12.971599", "AA:BB:CC:DD:EE:FF"] {
+            assert!(!t.contains(bad), "{bad} in the export:\n{t}");
+        }
+        assert!(
+            t.contains("[file data]") && t.contains("[location]") && t.contains("[device address]")
+        );
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     #[test]
     fn clear_hides_the_view_only() {
         let root = tmp("clear");
@@ -698,7 +818,9 @@ mod tests {
                 device_id: "d-0123456789ab".into(),
                 file: cur.clone(),
                 buffer: Arc::default(),
-                child: None,
+                note: Arc::default(),
+                child: Arc::default(),
+                stopped: Arc::default(),
             },
         );
         assert_eq!(delete_retained(&logs, &home, Some("d-0123456789ab")), 2);
@@ -737,5 +859,47 @@ mod tests {
         for bad in ["logcat\", \"-c", "\"-c\"", "http://", "https://", "reqwest"] {
             assert!(!code.contains(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod reader_speed {
+    /// USB-507-F1: what one device-log line costs in the reader (mask, parse, buffer).
+    /// `cargo test -p tumr-core --release reader_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement"]
+    fn per_line_cost() {
+        let line = "1700000000.269  4242  4242 I TumrHw  : flood line 5992900 of the USB-507 memory test, padding to a typical log line length";
+        let n: u32 = 200_000;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(tumr_diagnostics::privacy_mask(line));
+        }
+        let mask = t.elapsed().as_secs_f64();
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(crate::diag_api::parse_epoch_line(line));
+        }
+        let parse = t.elapsed().as_secs_f64();
+        let mut b = super::Buffer::default();
+        let t = std::time::Instant::now();
+        for i in 0..n {
+            b.push(
+                u64::from(i),
+                1,
+                'I',
+                "TumrHw",
+                "flood line padding to a typical log line length",
+            );
+        }
+        let push = t.elapsed().as_secs_f64();
+        let per = |s: f64| s / f64::from(n) * 1e6;
+        println!(
+            "per line: mask {:.2} µs, parse {:.2} µs, push {:.2} µs -> {:.0} lines/s",
+            per(mask),
+            per(parse),
+            per(push),
+            f64::from(n) / (mask + parse + push)
+        );
     }
 }

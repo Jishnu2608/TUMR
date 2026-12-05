@@ -211,9 +211,11 @@ pub fn selftest(state: &ApiState, id: Id, p: &SelfTestParams) -> Response {
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         return Response::err(Some(id), fail(codes::INTERNAL_ERROR, "no runtime"));
     };
+    // tumr-guard: allow — emulators only, refused on phones above; restored below
     let _ = sh("settings put system pointer_location 1");
     std::thread::sleep(std::time::Duration::from_millis(800));
     let r = handle.block_on(tumr_stream::selftest::run(&target, taps));
+    // tumr-guard: allow — restores the emulator setting
     let _ = sh("settings put system pointer_location 0");
     // the drag may have moved the launcher to another page
     let _ = sh("input keyevent KEYCODE_HOME");

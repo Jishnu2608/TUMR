@@ -419,6 +419,8 @@ function LogsTab() {
   // USB-401: the whole device log (logcat) instead of the run's lines
   const device = source === "device";
   const [exportNote, setExportNote] = useState("");
+  // USB-502-Q1: "this phone keeps only about N s of log"
+  const [windowNote, setWindowNote] = useState("");
   useEffect(() => {
     let cursor = 0;
     let stop = false;
@@ -428,7 +430,10 @@ function LogsTab() {
         if (!pausedRef.current) {
           try {
             const r = device
-              ? await call<{ lines: LogLine[]; cursor: number }>("device.logs", { since: cursor, limit: KEEP_LOGS })
+              ? await call<{ lines: LogLine[]; cursor: number; note?: string | null }>("device.logs", { since: cursor, limit: KEEP_LOGS }).then((v) => {
+                  setWindowNote(v.note ?? "");
+                  return v;
+                })
               : await call<{ lines: LogLine[]; cursor: number }>("logs.tail", { since: cursor, limit: KEEP_LOGS });
             if (stop) return;
             if (r.cursor < cursor) cursor = 0;
@@ -510,6 +515,7 @@ function LogsTab() {
         )}
       </div>
       {exportNote && <div className="dg-empty">{exportNote}</div>}
+      {device && windowNote && <div className="dg-empty">{windowNote}</div>}
       <div className="dg-lines" ref={box}>
         {shown.map((l) => (
           <div key={l.seq} className={`dg-line lv-${l.level}`}>
@@ -572,18 +578,115 @@ function PerfTab() {
   );
 }
 
+interface HwRow {
+  capability: string;
+  name: string;
+  phone: string;
+  permission?: string;
+  permission_state: string;
+  app_use: string;
+}
+interface PermFinding {
+  case: number;
+  kind: string;
+  permission: string;
+  message: string;
+  fix: string;
+}
+
+const PHONE: Record<string, string> = {
+  available: "has it",
+  unavailable: "not on this phone",
+  user_action_required: "switched off",
+  permission_required: "needs permission",
+  restricted: "restricted",
+  unknown: "unknown",
+  unsupported: "not checked",
+};
+const PERM: Record<string, string> = {
+  granted: "granted",
+  denied: "denied",
+  not_asked: "not asked yet",
+  install: "granted at install",
+  not_declared: "not declared",
+  none: "no permission needed",
+};
+const USE: Record<string, string> = {
+  used: "✓ used by the app",
+  refused: "refused by Android",
+  not_used: "not used yet",
+  not_tracked: "Android keeps no record",
+};
+
+/**
+ * USB-504: the phone's hardware, the app's permission and what the app really used, kept apart:
+ * only hardware Android recorded the app using gets a tick. Read on demand (not polled).
+ */
+function HardwareTab() {
+  const [v, setV] = useState<{ package: string; hardware: HwRow[]; findings: PermFinding[] } | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => {
+    setBusy(true);
+    call<{ package: string; hardware: HwRow[]; findings: PermFinding[] }>("app.permissions", { package: "" })
+      .then((r) => {
+        setV(r);
+        setErr("");
+      })
+      .catch((e) => setErr(String(e)))
+      .finally(() => setBusy(false));
+  };
+  useEffect(load, []);
+  return (
+    <div className="dg-logs">
+      <div className="dg-line">
+        <button onClick={load} disabled={busy}>{busy ? "Reading…" : "Refresh"}</button>{" "}
+        <span className="muted">Read from the phone; TUMR never grants permissions or changes settings.</span>
+      </div>
+      {!v ? (
+        <div className="dg-empty">{err || "Reading the app's permissions…"}</div>
+      ) : (
+        <div className="dg-lines">
+          <div className="dg-line"><strong>{v.package}</strong></div>
+          {v.findings.map((f) => (
+            <div key={f.kind + f.permission} className="dg-line warn" title={f.fix}>
+              {f.message}. <span className="muted">{f.fix}</span>
+            </div>
+          ))}
+          <table className="hw-table">
+            <thead>
+              <tr><th>Hardware</th><th>Phone</th><th>App permission</th><th>Tested by this app</th></tr>
+            </thead>
+            <tbody>
+              {v.hardware.map((h) => (
+                <tr key={h.capability}>
+                  <td>{h.name}</td>
+                  <td className={h.phone === "available" ? "" : "muted"}>{PHONE[h.phone] ?? h.phone}</td>
+                  <td className={h.permission_state === "denied" ? "warn" : ""}>{PERM[h.permission_state] ?? h.permission_state}</td>
+                  <td className={h.app_use === "used" ? "ok" : h.app_use === "refused" ? "warn" : "muted"}>{USE[h.app_use] ?? h.app_use}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function DiagnosticsPanel({ problems, onClose, focus }: { problems: Problem[]; onClose: () => void; focus?: string }) {
-  const [tab, setTab] = useState<"problems" | "logs" | "perf">("problems");
+  const [tab, setTab] = useState<"problems" | "logs" | "perf" | "hw">("problems");
   return (
     <div className="dg">
       <div className="dg-tabs">
         <button className={tab === "problems" ? "on" : ""} onClick={() => setTab("problems")}>Problems {problems.length ? `(${problems.length})` : ""}</button>
         <button className={tab === "logs" ? "on" : ""} onClick={() => setTab("logs")}>Logs</button>
         <button className={tab === "perf" ? "on" : ""} onClick={() => setTab("perf")} title="Memory, CPU and start-up time of the running app (basic, not a profiler)">App</button>
+        <button className={tab === "hw" ? "on" : ""} onClick={() => setTab("hw")} title="The phone's hardware, the app's permissions and what the app really used">Hardware</button>
         {tab === "problems" && problems.length > 0 && <CopyAll problems={problems} />}
         <button className="dg-close" title="Close" onClick={onClose}>✕</button>
       </div>
-      {tab === "problems" ? <ProblemsTab problems={problems} focus={focus} /> : tab === "logs" ? <LogsTab /> : <PerfTab />}
+      {tab === "problems" ? <ProblemsTab problems={problems} focus={focus} /> : tab === "logs" ? <LogsTab /> : tab === "perf" ? <PerfTab /> : <HardwareTab />}
     </div>
   );
 }

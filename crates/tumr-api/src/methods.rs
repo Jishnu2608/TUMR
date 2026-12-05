@@ -37,6 +37,11 @@ pub const DEVICE_LIST: &str = "device.list";
 /// Android version, API, ABI, screen, battery and storage of one authorised device, addressed by
 /// its opaque ID from `device.list` `registry`; `serial` is masked. Scope: observe.
 pub const DEVICE_INFO: &str = "device.info";
+/// `device.capabilities` [`DeviceInfoParams`] → `{ id, capabilities: [{ id, name, status,
+/// evidence, note? }] }` (USB-501): the hardware an authorised device reports and whether it is
+/// on; statuses available / unavailable / `user_action_required` / unknown (never "unavailable"
+/// when unread). Read only. Scope: observe.
+pub const DEVICE_CAPABILITIES: &str = "device.capabilities";
 /// `device.logs` [`DeviceLogsParams`] → `{ device, lines, cursor, streaming }` (USB-401): the
 /// device log (logcat) of a device TUMR streams (the session's device by default), filtered by
 /// package / PID / level / tag / text / time; sanitised. Scope: observe.
@@ -144,6 +149,12 @@ pub const APP_INFO: &str = "app.info";
 /// meminfo`, CPU from one `top` sample, the last start-up time Android logged. Not a profiler.
 /// Scope: observe.
 pub const APP_PERF: &str = "app.perf";
+/// `app.permissions` [`AppParams`] → `{ serial, package, findings, hardware, permissions }`
+/// (USB-503/504): the app's permissions and what it did with the phone's hardware, read from
+/// `dumpsys package` and `dumpsys appops`; findings name six cases (denied, permanently
+/// denied, not declared, restricted by the Android version, hardware unavailable, granted but
+/// failing) and are also added to the problems. Never grants or revokes (USB-D5). Scope: observe.
+pub const APP_PERMISSIONS: &str = "app.permissions";
 /// `app.clear_data` [`AppParams`] with `confirm: true` → `{ serial, package }`: deletes the
 /// app's data and cache (cannot be undone). Refused without `confirm`; agents also need the
 /// user's approval. Scope: control.

@@ -888,8 +888,8 @@ pub fn logs(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .streams
         .get(&device)
-        .map(|s| s.buffer.clone());
-    let Some(buffer) = stream else {
+        .map(|s| (s.buffer.clone(), s.note.clone()));
+    let Some((buffer, note)) = stream else {
         return ok(
             id,
             &serde_json::json!({ "device": device, "lines": [], "cursor": 0, "streaming": false }),
@@ -948,7 +948,14 @@ pub fn logs(
         .collect();
     ok(
         id,
-        &serde_json::json!({ "device": device, "lines": lines, "cursor": cursor, "streaming": true }),
+        &serde_json::json!({
+            "device": device,
+            "lines": lines,
+            "cursor": cursor,
+            "streaming": true,
+            // USB-502-Q1: phones that keep only seconds of log
+            "note": note.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+        }),
     )
 }
 
@@ -1008,11 +1015,13 @@ pub fn doctor(state: &ApiState, id: Id) -> Response {
     )
 }
 
-/// USB-102: details of one authorised device, by opaque ID (the full serial stays in the Core).
-pub fn info(state: &ApiState, id: Id, device: &str) -> Response {
-    if let Err(e) = ensure_tracker(state) {
-        return Response::err(Some(id), e);
-    }
+/// An authorised device by opaque ID: its view and (Core-only) serial.
+fn authorised(
+    state: &ApiState,
+    device: &str,
+) -> Result<(tumr_device::device_model::DeviceView, String), RpcError> {
+    ensure_tracker(state)?;
+
     let snapshot = {
         let slot = state
             .adb
@@ -1024,13 +1033,10 @@ pub fn info(state: &ApiState, id: Id, device: &str) -> Response {
     };
     let (views, _) = registry_views(state, &snapshot.devices);
     let Some(view) = views.into_iter().find(|v| v.id == device) else {
-        return Response::err(
-            Some(id),
-            RpcError::new(
-                codes::INVALID_PARAMS,
-                format!("no device {device}; `tumr device list` shows the IDs"),
-            ),
-        );
+        return Err(RpcError::new(
+            codes::INVALID_PARAMS,
+            format!("no device {device}; `tumr device list` shows the IDs"),
+        ));
     };
     if view.status != tumr_device::device_model::DeviceStatus::Authorised {
         let hint = match view.status {
@@ -1039,13 +1045,10 @@ pub fn info(state: &ApiState, id: Id, device: &str) -> Response {
             }
             _ => "",
         };
-        return Response::err(
-            Some(id),
-            RpcError::new(
-                codes::UNAVAILABLE,
-                format!("device {device} is not ready ({:?}).{hint}", view.status),
-            ),
-        );
+        return Err(RpcError::new(
+            codes::UNAVAILABLE,
+            format!("device {device} is not ready ({:?}).{hint}", view.status),
+        ));
     }
     let serial = state
         .device_registry
@@ -1054,10 +1057,33 @@ pub fn info(state: &ApiState, id: Id, device: &str) -> Response {
         .as_ref()
         .and_then(|r| r.serial_of(device).map(str::to_string));
     let Some(serial) = serial else {
-        return Response::err(
-            Some(id),
-            RpcError::new(codes::UNAVAILABLE, format!("device {device} disappeared")),
-        );
+        return Err(RpcError::new(
+            codes::UNAVAILABLE,
+            format!("device {device} disappeared"),
+        ));
+    };
+    Ok((view, serial))
+}
+
+/// USB-501: the hardware an authorised device reports (read only).
+pub fn capabilities(state: &ApiState, id: Id, device: &str) -> Response {
+    match authorised(state, device) {
+        Ok((view, serial)) => ok(
+            id,
+            &serde_json::json!({
+                "id": view.id,
+                "capabilities": tumr_device::capabilities::read(state.adb_port, &serial),
+            }),
+        ),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
+/// USB-102: details of one authorised device, by opaque ID (the full serial stays in the Core).
+pub fn info(state: &ApiState, id: Id, device: &str) -> Response {
+    let (view, serial) = match authorised(state, device) {
+        Ok(v) => v,
+        Err(e) => return Response::err(Some(id), e),
     };
     match tumr_device::device_info::read(state.adb_port, &serial) {
         Ok(info) => ok(

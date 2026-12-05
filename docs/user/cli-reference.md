@@ -228,23 +228,24 @@ Devices seen by the product's adb server
 Usage: tumr device <COMMAND>
 
 Commands:
-  list         List devices and emulators (starts the product's private adb server if needed)
-  authorize    Wait until a phone's "Allow USB debugging?" prompt is accepted, with what to do
-  select       Make one device the active one (app, screenshot and input commands go to it)
-  logs         The device log (logcat) of the session's device, sanitised; filters, follow, clear the view, sanitised export, delete retained logs (asks first)
-  watch        Show device changes as they happen (plug, unplug, authorisation, offline) until Ctrl+C
-  doctor       Find out why a phone does not work over USB (read-only)
-  info         Show details of one device (model, Android version, screen, battery, storage)
-  profiles     Show the device size classes (compact, standard, large, fold, flip, tablet)
-  create       Create the emulator (AVD) for a size class from the product's own hardware definition
-  boot         Boot the emulator for a size class headless (creates it if needed). Warm boots from the product's snapshot when the GPU mode still matches; checks that the screen renders
-  stop         Stop an emulator the product started
-  use          Start a session on a size class: boot it (switching from another device), optionally install and launch an app. A phone's ID (`d-…` from `tumr device list`) starts the session on that phone instead
-  rotate       Rotate the emulator 90° (left or right)
-  posture      Fold or unfold a foldable emulator while it runs: a posture (closed, half-opened, opened) or `--angle` in degrees (0 closed, 90 half open, 180 open flat). Closed, the app moves to the cover screen. Without either it shows the hinge as it is
-  fingerprint  Touch the emulator's fingerprint sensor: unlocks the lock screen and answers an app's biometric prompt once a finger is enrolled (Settings, with a screen lock set). `down` / `up` hold the finger, e.g. while Settings enrols it
-  auth         Lock screen and fingerprint state: locked, sensor waiting for a finger, fingers enrolled
-  help         Print this message or the help of the given subcommand(s)
+  list          List devices and emulators (starts the product's private adb server if needed)
+  authorize     Wait until a phone's "Allow USB debugging?" prompt is accepted, with what to do
+  select        Make one device the active one (app, screenshot and input commands go to it)
+  logs          The device log (logcat) of the session's device, sanitised; filters, follow, clear the view, sanitised export, delete retained logs (asks first)
+  watch         Show device changes as they happen (plug, unplug, authorisation, offline) until Ctrl+C
+  doctor        Find out why a phone does not work over USB (read-only)
+  capabilities  Show the hardware a device reports (camera, sensors, Bluetooth, NFC…) and whether it is on
+  info          Show details of one device (model, Android version, screen, battery, storage)
+  profiles      Show the device size classes (compact, standard, large, fold, flip, tablet)
+  create        Create the emulator (AVD) for a size class from the product's own hardware definition
+  boot          Boot the emulator for a size class headless (creates it if needed). Warm boots from the product's snapshot when the GPU mode still matches; checks that the screen renders
+  stop          Stop an emulator the product started
+  use           Start a session on a size class: boot it (switching from another device), optionally install and launch an app. A phone's ID (`d-…` from `tumr device list`) starts the session on that phone instead
+  rotate        Rotate the emulator 90° (left or right)
+  posture       Fold or unfold a foldable emulator while it runs: a posture (closed, half-opened, opened) or `--angle` in degrees (0 closed, 90 half open, 180 open flat). Closed, the app moves to the cover screen. Without either it shows the hinge as it is
+  fingerprint   Touch the emulator's fingerprint sensor: unlocks the lock screen and answers an app's biometric prompt once a finger is enrolled (Settings, with a screen lock set). `down` / `up` hold the finger, e.g. while Settings enrols it
+  auth          Lock screen and fingerprint state: locked, sensor waiting for a finger, fingers enrolled
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help  Print help
@@ -338,6 +339,21 @@ Options:
 Find out why a phone does not work over USB (read-only)
 
 Usage: tumr device doctor [OPTIONS]
+
+Options:
+      --json  Print machine-readable JSON
+  -h, --help  Print help
+```
+
+### tumr device capabilities
+
+```text
+Show the hardware a device reports (camera, sensors, Bluetooth, NFC…) and whether it is on
+
+Usage: tumr device capabilities [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Device ID from `tumr device list` (`d-…`)
 
 Options:
       --json  Print machine-readable JSON
@@ -1026,15 +1042,16 @@ Install, launch, stop or uninstall an app on the current device
 Usage: tumr app <COMMAND>
 
 Commands:
-  install    
-  launch     
-  stop       Stop the app gently (Android 14+: its alarms and jobs stay); `--force` force-stops
-  restart    Force-stop and start the app again
-  perf       A basic performance snapshot: memory, CPU, last start-up time (not a profiler). Without a package: the running project's app
-  info       Show the app's version, Android levels, whether it is debuggable and who installed it
-  clear      Delete the app's data and cache on the device (asks first; cannot be undone)
-  uninstall  Remove the app and its data from the device (asks first; cannot be undone)
-  help       Print this message or the help of the given subcommand(s)
+  install      
+  launch       
+  stop         Stop the app gently (Android 14+: its alarms and jobs stay); `--force` force-stops
+  restart      Force-stop and start the app again
+  perf         A basic performance snapshot: memory, CPU, last start-up time (not a profiler). Without a package: the running project's app
+  permissions  Diagnose the app's permissions (denied, permanently denied, not declared, restricted, hardware missing, granted but failing) and show which hardware it really used. Read only: never grants or revokes. Without a package: the running project's app
+  info         Show the app's version, Android levels, whether it is debuggable and who installed it
+  clear        Delete the app's data and cache on the device (asks first; cannot be undone)
+  uninstall    Remove the app and its data from the device (asks first; cannot be undone)
+  help         Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help  Print help
@@ -1104,6 +1121,21 @@ Options:
 A basic performance snapshot: memory, CPU, last start-up time (not a profiler). Without a package: the running project's app
 
 Usage: tumr app perf [OPTIONS] [PACKAGE]
+
+Arguments:
+  [PACKAGE]  
+
+Options:
+      --target <TARGET>  
+  -h, --help             Print help
+```
+
+### tumr app permissions
+
+```text
+Diagnose the app's permissions (denied, permanently denied, not declared, restricted, hardware missing, granted but failing) and show which hardware it really used. Read only: never grants or revokes. Without a package: the running project's app
+
+Usage: tumr app permissions [OPTIONS] [PACKAGE]
 
 Arguments:
   [PACKAGE]  

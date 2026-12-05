@@ -310,6 +310,7 @@ fn is_slow(method: &str) -> bool {
             | methods::ADMIN_RUN
             | methods::DEVICE_LIST
             | methods::DEVICE_INFO
+            | methods::DEVICE_CAPABILITIES
             | methods::DEVICE_LOGS
             | methods::DEVICE_LOGS_EXPORT
             | methods::DEVICE_WAIT
@@ -331,6 +332,7 @@ fn is_slow(method: &str) -> bool {
             | methods::APP_RESTART
             | methods::APP_INFO
             | methods::APP_PERF
+            | methods::APP_PERMISSIONS
             | methods::APP_CLEAR_DATA
             | methods::APP_UNINSTALL
             | methods::SESSION_START
@@ -414,6 +416,13 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
                 crate::device_api::authorize(state, id, &p.id, p.timeout_s)
             },
         ),
+        methods::DEVICE_CAPABILITIES => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::DeviceInfoParams| {
+                crate::device_api::capabilities(state, id, &p.id)
+            },
+        ),
         methods::DEVICE_INFO => with_params(
             id,
             &req.params,
@@ -483,6 +492,9 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
         }),
         methods::APP_INFO => with_params(id, &req.params, |id, p: AppParams| {
             crate::app_api::info(state, id, &p)
+        }),
+        methods::APP_PERMISSIONS => with_params(id, &req.params, |id, p: AppParams| {
+            crate::app_api::permissions(state, id, &p)
         }),
         methods::APP_PERF => with_params(id, &req.params, |id, p: AppParams| {
             crate::app_api::perf(state, id, &p)
@@ -1071,6 +1083,7 @@ mod tests {
             methods::ADMIN_RUN,
             methods::DEVICE_LIST,
             methods::DEVICE_INFO,
+            methods::DEVICE_CAPABILITIES,
             methods::DEVICE_WAIT,
             methods::DEVICE_DOCTOR,
             methods::DEVICE_AUTHORIZE,

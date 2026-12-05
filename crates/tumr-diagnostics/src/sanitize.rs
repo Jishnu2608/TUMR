@@ -12,6 +12,10 @@
 //! | e-mail addresses | `someone@example.com` | `[email]` |
 //! | the Windows / Unix user name in home paths | `C:\Users\alex\…`, `/home/alex/…` | `C:\Users\[user]\…` |
 //!
+//! | USB-506: file contents | `data:image/png;base64,…`, base64 runs of 200+ characters | `[file data]` |
+//! | USB-506: places | `12.971599,77.594566`, `lat=12.9716 lng=77.5946` | `[location]` |
+//! | USB-506: nearby device addresses (Bluetooth / Wi-Fi MAC) | `AA:BB:CC:DD:EE:FF` | `[device address]` |
+//!
 //! Not masked on purpose: hashes and ids (SHA-256 of an APK, fingerprints, package names) —
 //! they carry no secret and agents need them to correlate.
 
@@ -29,6 +33,11 @@ struct Rules {
     email: Regex,
     win_home: Regex,
     unix_home: Regex,
+    data_uri: Regex,
+    base64_blob: Regex,
+    coords: Regex,
+    named_coord: Regex,
+    mac: Regex,
 }
 
 fn rules() -> &'static Rules {
@@ -62,12 +71,31 @@ fn rules() -> &'static Rules {
             email: re(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
             win_home: re(r"(?i)\b([a-z]:[\\/]+users[\\/]+)([^\\/\s:*?<>|]+)"),
             unix_home: re(r"(/home/|/Users/)([^/\s]+)"),
+            data_uri: re(r"\bdata:[a-zA-Z0-9.+/-]*;base64,[A-Za-z0-9+/=]+"),
+            base64_blob: re(r"[A-Za-z0-9+/]{200,}={0,2}"),
+            coords: re(r"-?\b\d{1,3}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}\b"),
+            named_coord: re(
+                r"(?i)\b((?:lat|latitude|lon|lng|long|longitude)\s*[:=]\s*)-?\d{1,3}\.\d{3,}",
+            ),
+            mac: re(r"\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\b"),
         }
     })
 }
 
 /// Names under `Users` that are not a person.
 const SHARED_HOMES: &[&str] = &["public", "default", "all users", "[user]"];
+
+/// USB-506: what is never kept, not even in the local log files: file contents, places and
+/// nearby devices' addresses. Applied when TUMR writes a device's log, and by [`sanitize`].
+#[must_use]
+pub fn privacy_mask(text: &str) -> String {
+    let r = rules();
+    let t = r.data_uri.replace_all(text, "[file data]");
+    let t = r.base64_blob.replace_all(&t, "[file data]");
+    let t = r.coords.replace_all(&t, "[location]");
+    let t = r.named_coord.replace_all(&t, "${1}[location]");
+    r.mac.replace_all(&t, "[device address]").into_owned()
+}
 
 /// `text` with secrets and personal data masked (see the module table).
 #[must_use]
@@ -94,7 +122,7 @@ pub fn sanitize(text: &str) -> String {
         }
     });
     let t = r.unix_home.replace_all(&t, "${1}[user]");
-    t.into_owned()
+    privacy_mask(&t)
 }
 
 /// [`sanitize`] applied to every text field of a diagnostic.
@@ -205,6 +233,39 @@ mod tests {
             "Execution failed for task ':app:compileDebugKotlin'.",
             "Task :app:signingReport",
             "A RenderFlex overflowed by 42 pixels on the bottom.",
+        ] {
+            assert_eq!(sanitize(s), s);
+        }
+    }
+
+    /// USB-506: no file contents, places or nearby devices survive.
+    #[test]
+    fn privacy_is_masked() {
+        let png = format!("data:image/png;base64,{}", "iVBORw0KGgo".repeat(30));
+        assert_eq!(
+            sanitize(&format!("avatar {png} loaded")),
+            "avatar [file data] loaded"
+        );
+        let blob = "QUJD".repeat(80);
+        assert_eq!(sanitize(&format!("payload {blob}")), "payload [file data]");
+        assert_eq!(
+            sanitize("Location[fused 12.971599,77.594566 hAcc=13.0]"),
+            "Location[fused [location] hAcc=13.0]"
+        );
+        assert_eq!(
+            sanitize("lat=12.9716 lng: -77.5946"),
+            "lat=[location] lng: [location]"
+        );
+        assert_eq!(
+            sanitize("found AA:BB:cc:01:02:03 rssi -60"),
+            "found [device address] rssi -60"
+        );
+        // left alone: versions, short numbers, times, hashes, fingerprints
+        for s in [
+            "Gradle 8.13, AGP 9.0.1, accuracy 100.0 m",
+            "12:34:56.789 started in 0.2345 s",
+            "sha256 d090a50fbd6bdd3cd85e9c6cadbbdccec9b598332fc0c5148c52acc58b053e23",
+            "key fingerprint AB:CD:01:02",
         ] {
             assert_eq!(sanitize(s), s);
         }

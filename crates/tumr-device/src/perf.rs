@@ -176,3 +176,91 @@ mod tests {
         assert_eq!(parse_displayed(l, "com.other"), None);
     }
 }
+
+/// USB-502-Q1: how much of its log a device keeps (`logcat -g`) and how many seconds that is now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LogWindow {
+    pub buffer_kib: u64,
+    pub seconds: u64,
+}
+
+/// The main buffer's size from `logcat -g -b main` (`… ring buffer is 256 KiB (…`).
+#[must_use]
+pub fn parse_buffer_kib(text: &str) -> Option<u64> {
+    let rest = text.split("ring buffer is ").nth(1)?;
+    let mut it = rest.split_whitespace();
+    let n: u64 = it.next()?.parse().ok()?;
+    Some(match it.next()? {
+        "MiB" => n * 1024,
+        "KiB" => n,
+        "B" => n / 1024,
+        _ => return None,
+    })
+}
+
+/// Unix seconds of a `-v epoch` line (`1700000000.512  4242 …`).
+#[must_use]
+pub fn epoch_of(line: &str) -> Option<u64> {
+    line.split_whitespace()
+        .next()?
+        .split('.')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Measures the device's log window (read only).
+#[must_use]
+pub fn log_window(port: u16, serial: &str) -> Option<LogWindow> {
+    let kib = parse_buffer_kib(&adb::shell(port, serial, "logcat -g -b main").ok()?)?;
+    let first = adb::shell(port, serial, "logcat -d -b main -v epoch | head -n 5").ok()?;
+    let last = adb::shell(port, serial, "logcat -d -b main -v epoch -t 1").ok()?;
+    let a = first.lines().find_map(epoch_of)?;
+    let b = last.lines().rev().find_map(epoch_of)?;
+    Some(LogWindow {
+        buffer_kib: kib,
+        seconds: b.saturating_sub(a),
+    })
+}
+
+/// The note shown with a device's log when it keeps less than two minutes.
+#[must_use]
+pub fn log_window_note(w: LogWindow) -> Option<String> {
+    (w.seconds < 120).then(|| {
+        format!(
+            "This phone keeps only about {} s of log ({} KiB). TUMR reads it live while a session runs, so lines are kept from then on; older lines are gone. To keep more on the phone, raise Developer options → Logger buffer sizes (TUMR never changes it).",
+            w.seconds.max(1),
+            w.buffer_kib
+        )
+    })
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn log_window() {
+        let g = "main: ring buffer is 256 KiB (245 KiB consumed, 770 KiB readable), max entry is 5120 B";
+        assert_eq!(parse_buffer_kib(g), Some(256));
+        assert_eq!(
+            parse_buffer_kib("main: ring buffer is 16 MiB (1 MiB consumed)"),
+            Some(16384)
+        );
+        assert_eq!(
+            epoch_of("1700000000.512  4242  4242 I TumrHw: x"),
+            Some(1_700_000_000)
+        );
+        assert_eq!(epoch_of("--------- beginning of main"), None);
+        let w = LogWindow {
+            buffer_kib: 256,
+            seconds: 11,
+        };
+        assert!(log_window_note(w).unwrap().contains("about 11 s"));
+        assert!(log_window_note(LogWindow {
+            buffer_kib: 16384,
+            seconds: 900
+        })
+        .is_none());
+    }
+}

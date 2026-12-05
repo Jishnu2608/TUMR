@@ -47,6 +47,14 @@ const ALLOWED: &[&str] = &[
     methods::DIAGNOSTICS_LIST,
     methods::DIAGNOSTICS_GET,
     methods::DIAGNOSTICS_FLAG,
+    // Problems panel: device log (USB-401; delete asks in the window first), app numbers
+    // (USB-404) and permissions / hardware (USB-503/504)
+    methods::DEVICE_LOGS,
+    methods::DEVICE_LOGS_CLEAR,
+    methods::DEVICE_LOGS_EXPORT,
+    methods::DEVICE_LOGS_DELETE,
+    methods::APP_PERF,
+    methods::APP_PERMISSIONS,
     methods::HOME_SUMMARY,
     methods::LOGS_TAIL,
     methods::APPROVALS_LIST,
@@ -531,6 +539,57 @@ mod tests {
         // 4K at 150 %
         let (_, _, w4, h4) = dock_rect((0, 0, 3840, 2100), Dock::Right, 1.5);
         assert!(w4 <= 1280 && h4 <= 2100);
+    }
+
+    /// Every Core method the window's page calls is on the list (a missing one only shows up as
+    /// "not available to the desktop window" when someone clicks).
+    #[test]
+    fn every_method_the_page_calls_is_allowed() {
+        fn scan(dir: &std::path::Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    scan(&p, out);
+                } else if p.extension().is_some_and(|x| x == "ts" || x == "tsx") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    for part in text.split("call").skip(1) {
+                        // `call("x"` or `call<T>("x"`
+                        let rest = part
+                            .strip_prefix('<')
+                            .map_or(part, |r| r.split_once(">(").map_or("", |(_, t)| t));
+                        let rest = rest.strip_prefix('(').unwrap_or(rest);
+                        if let Some(name) = rest.strip_prefix('"').and_then(|r| r.split('"').next())
+                        {
+                            if !name.is_empty()
+                                && name
+                                    .chars()
+                                    .all(|c| c.is_ascii_lowercase() || c == '_' || c == '.')
+                                && name.contains('.')
+                            {
+                                out.push(name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut names = Vec::new();
+        scan(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("ui")
+                .join("src"),
+            &mut names,
+        );
+        assert!(
+            names.iter().any(|n| n == "app.permissions"),
+            "scan found {names:?}"
+        );
+        for n in names {
+            assert!(
+                ALLOWED.contains(&n.as_str()),
+                "the page calls {n}, which the desktop window does not allow"
+            );
+        }
     }
 
     #[test]

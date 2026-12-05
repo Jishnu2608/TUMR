@@ -676,6 +676,7 @@ mod tests {
         ] {
             assert!(c.contains(want), "{want}: {c}");
         }
+        // tumr-guard: allow — a test that the command is absent
         for never in ["settings put", "power_off_on_close=true"] {
             assert!(!c.contains(never));
         }

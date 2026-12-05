@@ -274,6 +274,9 @@ Sanitised export ({} run(s)): {}",
         if v["streaming"] == false && since == 0 && !a.json {
             println!("TUMR is not reading this device's log now (it does while a session uses the device).");
         }
+        if let (Some(n), 0, false) = (v["note"].as_str(), since, a.json) {
+            println!("Note: {n}");
+        }
         for l in v["lines"].as_array().into_iter().flatten() {
             if a.json {
                 println!("{l}");
@@ -413,6 +416,42 @@ pub async fn doctor(target: &CoreTarget, json_out: bool) -> ExitCode {
         );
         for (n, s) in f["steps"].as_array().into_iter().flatten().enumerate() {
             println!("  {}. {}", n + 1, s.as_str().unwrap_or(""));
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// `tumr device capabilities <id>` (USB-501).
+pub async fn capabilities(target: &CoreTarget, id: &str, json_out: bool) -> ExitCode {
+    let mut c = match target.connect_or_start().await {
+        Ok((c, _)) => c,
+        Err(e) => return fail(&e),
+    };
+    let v: Value = match c
+        .call(
+            methods::DEVICE_CAPABILITIES,
+            serde_json::json!({ "id": id }),
+        )
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => return fail(&e.to_string()),
+    };
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    println!("Hardware reported by {id} (read only; not yet used by your app):");
+    for cap in v["capabilities"].as_array().into_iter().flatten() {
+        let status = cap["status"].as_str().unwrap_or("?").replace('_', " ");
+        println!(
+            "  {:<24} {:<22} {}",
+            cap["name"].as_str().unwrap_or("?"),
+            status,
+            cap["evidence"].as_str().unwrap_or("")
+        );
+        if let Some(n) = cap["note"].as_str() {
+            println!("  {:<24} {:<22} {n}", "", "");
         }
     }
     ExitCode::SUCCESS

@@ -442,6 +442,14 @@ enum DeviceAction {
         #[arg(long)]
         json: bool,
     },
+    /// Show the hardware a device reports (camera, sensors, Bluetooth, NFC…) and whether it is on.
+    Capabilities {
+        /// Device ID from `tumr device list` (`d-…`).
+        id: String,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show details of one device (model, Android version, screen, battery, storage).
     Info {
         /// Device ID from `tumr device list` (`d-…`).
@@ -790,6 +798,14 @@ enum AppAction {
         #[arg(long)]
         target: Option<String>,
     },
+    /// Diagnose the app's permissions (denied, permanently denied, not declared, restricted,
+    /// hardware missing, granted but failing) and show which hardware it really used. Read only:
+    /// never grants or revokes. Without a package: the running project's app.
+    Permissions {
+        package: Option<String>,
+        #[arg(long)]
+        target: Option<String>,
+    },
     /// Show the app's version, Android levels, whether it is debuggable and who installed it.
     Info {
         package: String,
@@ -901,6 +917,9 @@ fn run() -> ExitCode {
             Command::Device { action } => match action {
                 DeviceAction::List { json } => device_cmd::list(&target, json).await,
                 DeviceAction::Info { id, json } => device_cmd::info(&target, &id, json).await,
+                DeviceAction::Capabilities { id, json } => {
+                    device_cmd::capabilities(&target, &id, json).await
+                }
                 DeviceAction::Doctor { json } => device_cmd::doctor(&target, json).await,
                 DeviceAction::Watch { seconds } => device_cmd::watch(&target, seconds).await,
                 DeviceAction::Logs { id, follow, package, pid, level, tag, grep, minutes, clear, export, delete, all, yes, json } => {
@@ -1088,6 +1107,10 @@ fn run() -> ExitCode {
                     ),
                     AppAction::Perf { package, target: t } => (
                         methods::APP_PERF,
+                        serde_json::json!({ "package": package.unwrap_or_default(), "target": t }),
+                    ),
+                    AppAction::Permissions { package, target: t } => (
+                        methods::APP_PERMISSIONS,
                         serde_json::json!({ "package": package.unwrap_or_default(), "target": t }),
                     ),
                     AppAction::Info { package, target: t } => (

@@ -296,6 +296,7 @@ mod tests {
             assert!(SCRIPT.contains(s), "{s}");
         }
         // read-only commands only (USB-D5: no `pm grant`, no settings changes)
+        // tumr-guard: allow — a test that the command is absent
         for bad in ["pm ", "settings put", "setprop", "input "] {
             assert!(!SCRIPT.contains(bad), "{bad}");
         }
