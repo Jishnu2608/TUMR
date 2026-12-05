@@ -31,6 +31,9 @@ pub struct Target {
     /// AUD-P1-42/43: the part of the screen shown (x, y, width, height), when a foldable is
     /// closed on its cover screen; touches are offset into it.
     pub view: Option<(u32, u32, u32, u32)>,
+    /// USB-302: a phone (scrcpy source) instead of an emulator; `serial` above is then the
+    /// phone's opaque ID shown to the window.
+    pub phone: Option<crate::scrcpy::PhoneSource>,
 }
 
 /// How long a handed-out token stays valid before it is used.
@@ -332,6 +335,32 @@ async fn handle(stream: TcpStream, inner: Arc<Inner>) {
             }
             continue;
         };
+        // USB-302: a phone streams H.264 from scrcpy-server (its own loop)
+        if let Some(src) = t.phone.clone() {
+            match phone_loop(
+                src,
+                t.serial.clone(),
+                interact,
+                &out,
+                &mut source,
+                &mut target_rx,
+                &inner,
+            )
+            .await
+            {
+                Next::Target => continue 'device,
+                Next::Closed => break 'device,
+                // USB-303: the stream ended or did not start (unplug, reboot, adb restart):
+                // start it again for the same phone, unless the target changes meanwhile
+                Next::Retry => {
+                    tokio::select! {
+                        () = tokio::time::sleep(Duration::from_secs(2)) => {}
+                        r = target_rx.changed() => if r.is_err() { break 'device; },
+                    }
+                    continue 'device;
+                }
+            }
+        }
         // AUD-P1-42/43: closed on its cover screen, the window sees only that screen
         let (vx, vy, vw, vh) = t.view.unwrap_or((0, 0, t.width, t.height));
         let device = (vw, vh);
@@ -350,6 +379,7 @@ async fn handle(stream: TcpStream, inner: Arc<Inner>) {
                 width: size.0,
                 height: size.1,
                 interact,
+                codec: "rgb",
             })
             .unwrap_or_default()
         };
@@ -414,6 +444,245 @@ async fn handle(stream: TcpStream, inner: Arc<Inner>) {
     }
     drop(out);
     let _ = writer.await;
+}
+
+/// What ended a phone loop.
+enum Next {
+    /// The target changed: show the new one.
+    Target,
+    /// The window went away.
+    Closed,
+    /// The phone stream ended or could not start: try again.
+    Retry,
+}
+
+type Source = futures_util::stream::SplitStream<tokio_tungstenite::WebSocketStream<TcpStream>>;
+
+async fn note(out: &mpsc::Sender<Message>, kind: &str, message: &str) {
+    let _ = out
+        .send(Message::Text(
+            serde_json::json!({ "type": kind, "message": message }).to_string(),
+        ))
+        .await;
+}
+
+/// USB-302 / USB-303: one window's phone preview: starts scrcpy-server, forwards H.264 (or PNG
+/// screenshots after `fallback`), sends input; the server ends with the loop (target change,
+/// window closed), nothing stays on the phone.
+#[allow(clippy::too_many_lines, clippy::many_single_char_names)] // one phone session's life; x, y, w, h, p as in the protocol
+async fn phone_loop(
+    src: crate::scrcpy::PhoneSource,
+    shown: String,
+    interact: bool,
+    out: &mpsc::Sender<Message>,
+    source: &mut Source,
+    target_rx: &mut watch::Receiver<Option<Target>>,
+    inner: &Arc<Inner>,
+) -> Next {
+    use crate::scrcpy;
+    note(out, "note", "Starting the phone preview…").await;
+    let started = tokio::select! {
+        r = tokio::time::timeout(Duration::from_secs(25), scrcpy::Session::start(src.clone(), scrcpy::MAX_SIZE)) => r,
+        r = target_rx.changed() => return if r.is_err() { Next::Closed } else { Next::Target },
+    };
+    let session = match started {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
+            note(
+                out,
+                "error",
+                &format!("The phone preview could not start: {e}"),
+            )
+            .await;
+            return wait_change(source, target_rx, Duration::from_secs(5)).await;
+        }
+        Err(_) => {
+            note(out, "error", "The phone preview did not start within 25 s (is the phone unlocked and connected?)").await;
+            return wait_change(source, target_rx, Duration::from_secs(5)).await;
+        }
+    };
+    let input_blocked = session.input_blocked();
+    let mut blocked_noted = false;
+    let (mut video, mut control, _guard) = session.split();
+    let size = Arc::new(Mutex::new((0u32, 0u32)));
+    let fallback = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // video → window
+    let mut reader = {
+        let out = out.clone();
+        let size = size.clone();
+        let fallback = fallback.clone();
+        let inner = inner.clone();
+        tokio::spawn(async move {
+            while let Ok(v) = video.next().await {
+                match v {
+                    scrcpy::Video::Size(w, h) => {
+                        *size.lock().unwrap_or_else(PoisonError::into_inner) = (w, h);
+                        let hello = serde_json::to_string(&Hello {
+                            kind: "hello",
+                            serial: shown.clone(),
+                            device_width: w,
+                            device_height: h,
+                            width: w,
+                            height: h,
+                            interact,
+                            codec: "h264",
+                        })
+                        .unwrap_or_default();
+                        if out.send(Message::Text(hello)).await.is_err() {
+                            return;
+                        }
+                    }
+                    scrcpy::Video::Packet {
+                        config,
+                        key,
+                        pts,
+                        data,
+                    } => {
+                        if fallback.load(Ordering::SeqCst) {
+                            continue;
+                        }
+                        let t0 = Instant::now();
+                        // every H.264 packet matters to the decoder: never skipped
+                        if out
+                            .send(Message::Binary(protocol::h264_frame(
+                                config,
+                                key,
+                                pts,
+                                now_us(),
+                                &data,
+                            )))
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                        inner
+                            .stats
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .frame(us(t0.elapsed()));
+                    }
+                }
+            }
+            note(
+                &out,
+                "note",
+                "The phone preview stopped (the phone was disconnected or locked its screen).",
+            )
+            .await;
+        })
+    };
+    // a window that joined late needs a key frame
+    let _ = control.send(&scrcpy::reset_video()).await;
+    let mut shots: Option<tokio::task::JoinHandle<()>> = None;
+    let mut pressed: std::collections::HashSet<i32> = std::collections::HashSet::new();
+    let end = loop {
+        tokio::select! {
+            r = target_rx.changed() => break if r.is_err() { Next::Closed } else { Next::Target },
+            // USB-303: the phone's stream ended (unplugged, rebooted, adb restarted)
+            _ = &mut reader => break Next::Retry,
+            m = source.next() => match m {
+                Some(Ok(Message::Text(txt))) => {
+                    let received = Instant::now();
+                    let Ok(msg) = serde_json::from_str::<ClientMsg>(&txt) else { continue };
+                    let (w, h) = *size.lock().unwrap_or_else(PoisonError::into_inner);
+                    let bytes: Vec<Vec<u8>> = match &msg {
+                        ClientMsg::Fallback => {
+                            if shots.is_none() {
+                                fallback.store(true, Ordering::SeqCst);
+                                let out = out.clone();
+                                let src = src.clone();
+                                shots = Some(tokio::spawn(async move {
+                                    while let Ok(png) = scrcpy::screencap(&src).await {
+                                        if matches!(out.try_send(Message::Binary(protocol::png_frame(now_us(), &png))), Err(mpsc::error::TrySendError::Closed(_))) {
+                                            return;
+                                        }
+                                    }
+                                }));
+                            }
+                            Vec::new()
+                        }
+                        ClientMsg::Stats(ui) => {
+                            inner.stats.lock().unwrap_or_else(PoisonError::into_inner).ui = *ui;
+                            Vec::new()
+                        }
+                        ClientMsg::Finger { .. } => {
+                            note(out, "note", "A phone's fingerprint sensor is used on the phone itself.").await;
+                            Vec::new()
+                        }
+                        ClientMsg::Black => {
+                            if let Some(why) = scrcpy::black_reason(&src).await {
+                                note(out, "note", &why).await;
+                            }
+                            Vec::new()
+                        }
+                        _ if !interact || w == 0 => Vec::new(),
+                        ClientMsg::Touch { x, y, p, id } => {
+                            let (x, y) = ((*x).clamp(0, i32::try_from(w).unwrap_or(1) - 1), (*y).clamp(0, i32::try_from(h).unwrap_or(1) - 1));
+                            let action = scrcpy::touch_action(&mut pressed, *id, *p);
+                            vec![scrcpy::touch(action, u64::try_from((*id).clamp(0, 9)).unwrap_or(0), x, y, (w, h))]
+                        }
+                        ClientMsg::Key { key, e } => {
+                            let (down, up) = match e.as_deref() {
+                                Some("down") => (true, false),
+                                Some("up") => (false, true),
+                                _ => (true, true),
+                            };
+                            match scrcpy::keycode(key) {
+                                Some(code) => [(down, true), (up, false)].iter().filter(|(on, _)| *on).map(|(_, d)| scrcpy::key(code, *d)).collect(),
+                                None if key.chars().count() == 1 => vec![scrcpy::text(key)],
+                                None => Vec::new(),
+                            }
+                        }
+                        ClientMsg::Text { text } => vec![scrcpy::text(text)],
+                        ClientMsg::Wheel { dy, .. } => {
+                            let (cx, cy) = (i32::try_from(w / 2).unwrap_or(0), i32::try_from(h / 2).unwrap_or(0));
+                            vec![scrcpy::scroll(cx, cy, (w, h), *dy)]
+                        }
+                        ClientMsg::Resize { .. } => Vec::new(),
+                    };
+                    for b in bytes {
+                        if control.send(&b).await.is_ok() {
+                            inner.stats.lock().unwrap_or_else(PoisonError::into_inner).input(us(received.elapsed()));
+                        }
+                    }
+                    // USB-304: the phone refuses input from the PC: say how to allow it, once
+                    if !blocked_noted && input_blocked.load(Ordering::SeqCst) {
+                        blocked_noted = true;
+                        note(out, "error", "This phone refuses touches and keys from the PC (Android INJECT_EVENTS). Xiaomi / Redmi / POCO: turn on Settings → Developer options → \"USB debugging (Security settings)\" (needs a SIM and a Mi account). Viewing still works.").await;
+                    }
+                }
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break Next::Closed,
+                _ => {}
+            },
+        }
+    };
+    reader.abort();
+    if let Some(s) = shots {
+        s.abort();
+    }
+    end
+}
+
+/// After a failed start: wait until the target changes, the window goes away, or `retry` passes
+/// (then the start is tried again: the phone may be back).
+async fn wait_change(
+    source: &mut Source,
+    target_rx: &mut watch::Receiver<Option<Target>>,
+    retry: Duration,
+) -> Next {
+    let deadline = tokio::time::sleep(retry);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            () = &mut deadline => return Next::Retry,
+            r = target_rx.changed() => return if r.is_err() { Next::Closed } else { Next::Target },
+            m = source.next() => match m {
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return Next::Closed,
+                _ => {}
+            },
+        }
+    }
 }
 
 #[cfg(test)]

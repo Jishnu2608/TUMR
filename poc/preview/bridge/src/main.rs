@@ -1,6 +1,11 @@
-//! POC-003 bridge (throwaway): adb + scrcpy-server v5.0.1 -> WebSocket.
+//! POC-003 / USB-301 bridge (throwaway): adb + scrcpy-server v5.0.1 -> WebSocket.
 //!
 //! Env: ADB (path to adb.exe), SCRCPY_SERVER (path to server jar), WEB_DIR (static files).
+//! USB-301 (phone): SERIAL (device), ADB_PORT (TUMR's private adb server, e.g. 5137),
+//! CLIENT_VERSION (override, only to test the version-mismatch refusal), EMULATOR=1 to turn on
+//! "show touches" (an emulator setting; never changed on a phone).
+//! Text "FALLBACK_ON" from the page starts the fallback stream: PNG frames from
+//! `adb exec-out screencap -p` as [0x04][png].
 //! HTTP  : 127.0.0.1:27200  (serves WEB_DIR/index.html)
 //! WS    : 127.0.0.1:27201  (binary video out, binary control in, text results in)
 //!
@@ -19,12 +24,21 @@ use tokio::sync::{broadcast, mpsc, Mutex};
 use tokio_tungstenite::tungstenite::Message;
 
 const SCRCPY_VERSION: &str = "5.0.1";
+/// USB-301: the exact server file this client speaks to (GitHub release v5.0.1).
+const SCRCPY_SHA256: &str = "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536";
 const FWD_PORT: u16 = 27183;
 
 type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+fn adb_prefix() -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(p) = std::env::var("ADB_PORT") { v.push("-P".into()); v.push(p); }
+    if let Ok(s) = std::env::var("SERIAL") { v.push("-s".into()); v.push(s); }
+    v
+}
+
 async fn adb(adb: &str, args: &[&str]) -> Res<String> {
-    let out = Command::new(adb).args(args).output().await?;
+    let out = Command::new(adb).args(adb_prefix()).args(args).output().await?;
     Ok(String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
 }
 
@@ -52,25 +66,58 @@ async fn main() -> Res<()> {
     let max_size = std::env::var("MAX_SIZE").unwrap_or_else(|_| "1920".into());
     let bitrate = std::env::var("BITRATE").unwrap_or_else(|_| "8000000".into());
 
+    // USB-301: only the pinned server file is pushed
+    {
+        use sha2::Digest;
+        let bytes = std::fs::read(&server)?;
+        let got = format!("{:x}", sha2::Sha256::digest(&bytes));
+        if got != SCRCPY_SHA256 {
+            println!("[bridge] REFUSED: {server} is not scrcpy-server {SCRCPY_VERSION} (SHA-256 {got}, expected {SCRCPY_SHA256})");
+            std::process::exit(2);
+        }
+        println!("[bridge] server file verified: scrcpy-server {SCRCPY_VERSION}, SHA-256 ok");
+    }
+    let client_version = std::env::var("CLIENT_VERSION").unwrap_or_else(|_| SCRCPY_VERSION.into());
     println!("[bridge] push: {}", adb(&adb_path, &["push", &server, "/data/local/tmp/scrcpy-server.jar"]).await?.trim());
     let scid = "0badc0de";
     let sock = format!("localabstract:scrcpy_{scid}");
     adb(&adb_path, &["forward", "--remove", &format!("tcp:{FWD_PORT}")]).await.ok();
     println!("[bridge] forward: {}", adb(&adb_path, &["forward", &format!("tcp:{FWD_PORT}"), &sock]).await?.trim());
     // show touches -> visible feedback used by the latency meter (emulator setting only)
-    adb(&adb_path, &["shell", "settings", "put", "system", "show_touches", "1"]).await.ok();
+    if std::env::var("EMULATOR").is_ok() {
+        adb(&adb_path, &["shell", "settings", "put", "system", "show_touches", "1"]).await.ok();
+    }
 
     let shell_cmd = format!(
-        "CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server {SCRCPY_VERSION} \
+        "CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server {client_version} \
          scid={scid} log_level=info tunnel_forward=true audio=false control=true cleanup=true \
          video_codec=h264 max_size={max_size} video_bit_rate={bitrate} max_fps=60"
     );
     let mut server_proc = Command::new(&adb_path)
+        .args(adb_prefix())
         .args(["shell", &shell_cmd])
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
+    // USB-301: the server's own output; a version mismatch is refused with a clear message
+    let mismatch = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for pipe in [server_proc.stdout.take().map(|p| Box::new(p) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
+                 server_proc.stderr.take().map(|p| Box::new(p) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)].into_iter().flatten() {
+        let mm = mismatch.clone();
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(pipe).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                println!("[server] {l}");
+                if l.contains("does not match") {
+                    mm.store(true, std::sync::atomic::Ordering::SeqCst);
+                    println!("[bridge] REFUSED: the phone's scrcpy-server and this client are different versions ({l}); TUMR only talks to scrcpy-server {SCRCPY_VERSION}");
+                    std::process::exit(3);
+                }
+            }
+        });
+    }
 
     let (mut video, control) = connect_retry().await?;
     let mut name = [0u8; 64];
@@ -164,6 +211,8 @@ async fn main() -> Res<()> {
                 let ls = last_session.clone();
                 let lc = last_config.clone();
                 let ctl_tx = ctl_tx.clone();
+                let fb_tx = tx.clone();
+                let adb_path2 = Arc::new(adb_path.clone());
                 tokio::spawn(async move {
                     let ws = match tokio_tungstenite::accept_async(s).await { Ok(w) => w, Err(_) => return };
                     let (mut wtx, mut wrx) = ws.split();
@@ -183,6 +232,22 @@ async fn main() -> Res<()> {
                     while let Some(Ok(msg)) = wrx.next().await {
                         match msg {
                             Message::Binary(b) => { let _ = ctl_tx.send(b).await; }
+                            Message::Text(t) if t.as_str() == "FALLBACK_ON" => {
+                                println!("[bridge] fallback stream on (adb screencap)");
+                                let tx = fb_tx.clone();
+                                let adb_path = adb_path2.clone();
+                                tokio::spawn(async move {
+                                    loop {
+                                        let out = Command::new(&*adb_path).args(adb_prefix()).args(["exec-out", "screencap", "-p"]).output().await;
+                                        let Ok(out) = out else { break };
+                                        if out.stdout.len() < 100 { break; }
+                                        let mut m = Vec::with_capacity(1 + out.stdout.len());
+                                        m.push(4u8);
+                                        m.extend_from_slice(&out.stdout);
+                                        if tx.send(Arc::new(m)).is_err() { break; }
+                                    }
+                                });
+                            }
                             Message::Text(t) => {
                                 println!("[result] {t}");
                                 if let Ok(mut f) = tokio::fs::OpenOptions::new().create(true).append(true).open("results.log").await {

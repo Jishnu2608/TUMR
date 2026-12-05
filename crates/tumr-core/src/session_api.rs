@@ -572,6 +572,8 @@ pub(crate) fn start_phone_watch(state: &ApiState) {
                             Some("the phone was disconnected; TUMR reattaches it when it is back"),
                         );
                         lost_at = Some(std::time::Instant::now());
+                        // USB-303: the preview shows "waiting" instead of a frozen picture
+                        crate::preview_api::refresh_target(&state);
                     }
                     continue;
                 }
@@ -625,6 +627,8 @@ pub(crate) fn start_phone_watch(state: &ApiState) {
                     let _ = apply(&state, &mut s, Event::DeviceOnline, Some(&format!("attached to phone {device}")));
                     let _ = apply(&state, &mut s, Event::NothingToLaunch, Some(note));
                     select_phone(&state, &device);
+                    // USB-303: open preview windows start the phone stream again
+                    crate::preview_api::refresh_target(&state);
                     tracing::info!(session = %s.id, device = %device, "phone reattached");
                     lost_at = None;
                 }

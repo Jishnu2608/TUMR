@@ -29,6 +29,8 @@ export interface Renderer {
   readonly kind: "webgl2" | "2d";
   contentRect(fw: number, fh: number): { x: number; y: number; w: number; h: number };
   draw(px: Uint8Array, fw: number, fh: number): number;
+  /** USB-302: draws a decoded picture (a phone's H.264 frame, or a screenshot); returns ms. */
+  drawSource(src: VideoFrame | ImageBitmap, fw: number, fh: number): number;
 }
 
 /** Letterboxed position of a `fw × fh` frame inside a `cw × ch` canvas. */
@@ -89,6 +91,16 @@ export class Canvas2DRenderer implements Renderer {
     this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     this.ctx.imageSmoothingEnabled = true;
     this.ctx.drawImage(this.frame, r.x, r.y, r.w, r.h);
+    return performance.now() - t0;
+  }
+
+  drawSource(src: VideoFrame | ImageBitmap, fw: number, fh: number): number {
+    const t0 = performance.now();
+    const r = this.contentRect(fw, fh);
+    this.ctx.fillStyle = "#0f1217";
+    this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.drawImage(src, r.x, r.y, r.w, r.h);
     return performance.now() - t0;
   }
 }
@@ -166,6 +178,23 @@ export class FrameRenderer implements Renderer {
     gl.clearColor(0.06, 0.07, 0.09, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     // WebGL's viewport origin is bottom-left
+    gl.viewport(r.x, this.canvas.height - r.y - r.h, r.w, r.h);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return performance.now() - t0;
+  }
+
+  drawSource(src: VideoFrame | ImageBitmap, fw: number, fh: number): number {
+    const t0 = performance.now();
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    // the next RGB frame re-creates the texture at its own size
+    this.w = 0;
+    this.h = 0;
+    const r = this.contentRect(fw, fh);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(0.06, 0.07, 0.09, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.viewport(r.x, this.canvas.height - r.y - r.h, r.w, r.h);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return performance.now() - t0;

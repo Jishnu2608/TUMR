@@ -248,6 +248,7 @@ name = "bridge"
 version = "0.0.0"
 dependencies = [
  "futures-util",
+ "sha2",
  "tokio",
  "tokio-tungstenite",
 ]

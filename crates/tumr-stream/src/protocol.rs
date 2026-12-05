@@ -6,6 +6,9 @@
 //! * binary frame: `[0x03][width u32][height u32][seq u32][sent_us u64][RGB bytes]` (RGB888;
 //!   3 bytes per pixel)
 //!   (little-endian; `sent_us` = Core send time, Unix µs, so the window can time the hop).
+//! * USB-302 phone (Hello `codec: "h264"`): `[0x05][flags u8: bit0 config, bit1 key][pts u64]
+//!   [sent_us u64][H.264 Annex B]` — the window decodes (`WebCodecs`); after the window sends
+//!   `{"t":"fallback"}` (no `WebCodecs`): `[0x06][sent_us u64][PNG]` screenshots instead.
 //!
 //! Window → Core (text JSON, coordinates in device pixels)
 //! * `{"t":"touch","x":..,"y":..,"p":1|0,"id":0}` — pressure 0 = finger up
@@ -34,6 +37,34 @@ pub struct Hello {
     pub width: u32,
     pub height: u32,
     pub interact: bool,
+    /// USB-302: `rgb` (emulator frames) or `h264` (a phone; the window decodes).
+    pub codec: &'static str,
+}
+
+/// USB-302: frame kinds of a phone stream.
+pub const H264_KIND: u8 = 5;
+pub const PNG_KIND: u8 = 6;
+
+/// USB-302: an H.264 packet for the window.
+#[must_use]
+pub fn h264_frame(config: bool, key: bool, pts: u64, sent_us: u64, data: &[u8]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(18 + data.len());
+    m.push(H264_KIND);
+    m.push(u8::from(config) | (u8::from(key) << 1));
+    m.extend_from_slice(&pts.to_le_bytes());
+    m.extend_from_slice(&sent_us.to_le_bytes());
+    m.extend_from_slice(data);
+    m
+}
+
+/// USB-302: a PNG screenshot for a window without `WebCodecs`.
+#[must_use]
+pub fn png_frame(sent_us: u64, png: &[u8]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(9 + png.len());
+    m.push(PNG_KIND);
+    m.extend_from_slice(&sent_us.to_le_bytes());
+    m.extend_from_slice(png);
+    m
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -72,6 +103,10 @@ pub enum ClientMsg {
         id: i32,
     },
     Stats(crate::stats::UiStats),
+    /// USB-302: the window cannot decode H.264 (no `WebCodecs`): send screenshots instead.
+    Fallback,
+    /// USB-306: the phone's picture has been black for a while: the Core says why.
+    Black,
 }
 
 fn first_finger() -> i32 {
@@ -133,7 +168,11 @@ pub fn to_input(m: &ClientMsg, device: (u32, u32)) -> Option<InputEvent> {
             (*dx).clamp(-1200, 1200),
             (*dy).clamp(-1200, 1200),
         )),
-        ClientMsg::Resize { .. } | ClientMsg::Stats(_) | ClientMsg::Finger { .. } => None,
+        ClientMsg::Resize { .. }
+        | ClientMsg::Stats(_)
+        | ClientMsg::Finger { .. }
+        | ClientMsg::Fallback
+        | ClientMsg::Black => None,
     }
 }
 

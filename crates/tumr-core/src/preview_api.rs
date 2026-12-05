@@ -32,11 +32,82 @@ fn server(state: &ApiState) -> Result<&PreviewServer, RpcError> {
         .ok_or_else(|| fail(codes::INTERNAL_ERROR, "preview server"))
 }
 
-/// The emulator of the current session, as a preview target.
+/// USB-302: the pinned scrcpy-server in TUMR's downloads folder. Missing or wrong, it is fetched
+/// once in the background from its official release (SHA-256 checked by the installer's
+/// downloader, official hosts only), and the preview is pointed at the phone when it is there.
+fn scrcpy_server(state: &ApiState) -> Option<std::path::PathBuf> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static FETCHING: AtomicBool = AtomicBool::new(false);
+    let dir = tumr_installer::layout::Layout::new(&state.toolchains).downloads();
+    let path = dir.join(tumr_stream::scrcpy::FILE_NAME);
+    if tumr_stream::scrcpy::file_ok(&path) {
+        return Some(path);
+    }
+    if FETCHING.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    let weak = state.self_ref.get().cloned();
+    let _ = std::thread::Builder::new()
+        .name("tumr-scrcpy-fetch".into())
+        .spawn(move || {
+            let r = (|| -> Result<(), String> {
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let http =
+                    tumr_installer::http::Http::new(tumr_installer::http::Policy::official())
+                        .map_err(|e| e.to_string())?;
+                let cancel = AtomicBool::new(false);
+                http.download(
+                    tumr_stream::scrcpy::URL,
+                    &path,
+                    &tumr_installer::verify::Checksum::Sha256(tumr_stream::scrcpy::SHA256.into()),
+                    None,
+                    &mut |_, _| {},
+                    &cancel,
+                )
+                .map_err(|e| e.to_string())
+            })();
+            match r {
+                Ok(()) => tracing::info!(
+                    "phone preview helper (scrcpy-server {}) downloaded",
+                    tumr_stream::scrcpy::VERSION
+                ),
+                Err(e) => tracing::warn!(error = %e, "downloading the phone preview helper failed"),
+            }
+            FETCHING.store(false, Ordering::SeqCst);
+            if let Some(st) = weak.and_then(|w| w.upgrade()) {
+                refresh_target(&st);
+            }
+        });
+    None
+}
+
+/// The device of the current session, as a preview target (USB-302: an emulator or a phone).
 fn current_target(state: &ApiState) -> Option<Target> {
     let s = crate::session_api::current(state)?;
     if !s.state.has_device() {
         return None;
+    }
+    if s.is_phone() {
+        let serial = s.adb_serial.clone()?;
+        let server_file = scrcpy_server(state)?;
+        return Some(Target {
+            serial: s.device_id.clone()?,
+            grpc_port: 0,
+            grpc_token: None,
+            width: 0,
+            height: 0,
+            view: None,
+            phone: Some(tumr_stream::scrcpy::PhoneSource {
+                adb_exe: state
+                    .toolchains
+                    .join("android-sdk")
+                    .join("platform-tools")
+                    .join("adb.exe"),
+                adb_port: state.adb_port,
+                serial,
+                server_file,
+            }),
+        });
     }
     let r = device_api::running(state)
         .into_iter()
@@ -48,6 +119,7 @@ fn current_target(state: &ApiState) -> Option<Target> {
         width: r.health.width,
         height: r.health.height,
         view: crate::fold_api::view(state, &r.serial, &r.avd),
+        phone: None,
     })
 }
 
@@ -119,6 +191,17 @@ pub fn selftest(state: &ApiState, id: Id, p: &SelfTestParams) -> Response {
             ),
         );
     };
+    // the self-test turns on the pointer-location overlay: never on a phone (USB-D5: TUMR
+    // changes no phone setting); phones were measured in USB-301
+    if target.phone.is_some() {
+        return Response::err(
+            Some(id),
+            fail(
+                codes::UNAVAILABLE,
+                "the latency self-test runs on emulators only; it would change a setting on the phone",
+            ),
+        );
+    }
     let taps = p.taps.unwrap_or(20).clamp(3, 100);
     let (port, serial) = (state.adb_port, target.serial.clone());
     let sh = |cmd: &str| tumr_device::adb::shell(port, &serial, cmd);
@@ -161,6 +244,16 @@ pub fn rotate(state: &ApiState, id: Id, p: &RotateParams) -> Response {
     let Some(s) = crate::session_api::current(state).filter(|s| s.state.has_device()) else {
         return Response::err(Some(id), fail(codes::UNAVAILABLE, "no device is running"));
     };
+    // USB-303: a phone turns by itself (TUMR changes no phone setting); the preview follows
+    if s.is_phone() {
+        return Response::err(
+            Some(id),
+            fail(
+                codes::UNAVAILABLE,
+                "turn the phone itself (with auto-rotate on): the preview follows it",
+            ),
+        );
+    }
     let Some(r) = device_api::running(state)
         .into_iter()
         .find(|r| r.avd == s.avd)

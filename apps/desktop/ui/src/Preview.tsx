@@ -4,7 +4,7 @@
 // PRV-016: the screen sits in a phone body (thin bezel, punch-hole camera) and shows an
 // in-display fingerprint sensor while the lock screen or an app's biometric prompt waits for one.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, RefreshCw, RotateCwSquare, ScrollText, Square, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, Power, RefreshCw, RotateCwSquare, ScrollText, Square, TriangleAlert, Volume1, Volume2 } from "lucide-react";
 import { call, inApp, inTauri, setWindowTitle, widenWindow } from "./api";
 import { createRenderer, FrameRenderer, percentiles, type Renderer } from "./gl";
 import { Approvals, DiagnosticsPanel, RunBanner, useProblems } from "./Problems";
@@ -18,6 +18,17 @@ interface Hello {
   width: number;
   height: number;
   interact: boolean;
+  /** USB-302: `rgb` (emulator frames) or `h264` (a phone: this window decodes). */
+  codec?: string;
+}
+
+/** USB-302: `avc1.PPCCLL` from the SPS in an H.264 config packet. */
+function codecFromConfig(b: Uint8Array): string {
+  const hex = (v: number) => v.toString(16).padStart(2, "0");
+  for (let i = 0; i + 6 < b.length; i++) {
+    if (b[i] === 0 && b[i + 1] === 0 && b[i + 2] === 1 && (b[i + 3] & 0x1f) === 7) return `avc1.${hex(b[i + 4])}${hex(b[i + 5])}${hex(b[i + 6])}`;
+  }
+  return "avc1.42e01f";
 }
 
 /** `device.auth_state` (PRV-016). */
@@ -54,6 +65,17 @@ export function Preview() {
   const frameTimes = useRef<number[]>([]);
   const framesTotal = useRef(0);
   const pending = useRef<{ data: Uint8Array; w: number; h: number } | null>(null);
+  // USB-302: a phone's decoded picture (H.264 via WebCodecs, or a PNG in the fallback)
+  const pendingPic = useRef<{ src: VideoFrame | ImageBitmap; w: number; h: number } | null>(null);
+  const decoderRef = useRef<VideoDecoder | null>(null);
+  const h264Config = useRef<Uint8Array | null>(null);
+  const h264Key = useRef(false);
+  const fallbackRef = useRef(false);
+  // USB-306: how long the phone's picture has been (nearly) black; reported once per stretch
+  const blackSince = useRef(0);
+  const blackSample = useRef(0);
+  const blackReported = useRef(false);
+  const probe = useRef<HTMLCanvasElement | null>(null);
   // AUD-P1-44: the moving half of a bent foldable is a copy of that half of the screen
   const lastFrame = useRef<{ data: Uint8Array; w: number; h: number } | null>(null);
   // the two halves of a bent foldable: left/right (book) or top/bottom (flip)
@@ -163,6 +185,18 @@ export function Preview() {
 
   // draw the newest frame once per display refresh (frames that arrive in between are skipped)
   const drawLoop = useCallback(() => {
+    const pic = pendingPic.current;
+    if (pic && rendererRef.current) {
+      pendingPic.current = null;
+      draws.current.push(rendererRef.current.drawSource(pic.src, pic.w, pic.h));
+      checkBlack(pic.src);
+      pic.src.close();
+      if (draws.current.length > 600) draws.current.shift();
+      const now = performance.now();
+      frameTimes.current.push(now);
+      while (frameTimes.current.length && now - frameTimes.current[0] > 3000) frameTimes.current.shift();
+      framesTotal.current++;
+    }
     const f = pending.current;
     const r = rendererRef.current;
     if (f && r) {
@@ -190,6 +224,99 @@ export function Preview() {
     send({ t: "resize", w: c.width, h: c.height });
   }, []);
 
+  /** USB-306: a phone picture that stays black (secure screen, biometric prompt, DRM, screen
+   * off): after 2 s ask the Core why; it answers with a note. Sampled once a second, tiny. */
+  const checkBlack = (src: VideoFrame | ImageBitmap) => {
+    const now = performance.now();
+    if (now - blackSample.current < 1000) return;
+    blackSample.current = now;
+    const c = probe.current ?? (probe.current = Object.assign(document.createElement("canvas"), { width: 16, height: 32 }));
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(src, 0, 0, 16, 32);
+    const px = ctx.getImageData(0, 0, 16, 32).data;
+    let sum = 0;
+    for (let i = 0; i < px.length; i += 4) sum += px[i] + px[i + 1] + px[i + 2];
+    const dark = sum / (px.length / 4) / 3 < 6;
+    if (!dark) {
+      blackSince.current = 0;
+      blackReported.current = false;
+      return;
+    }
+    if (!blackSince.current) blackSince.current = now;
+  };
+  /** USB-306: once a second: black for 2 s, with or without new frames (a protected screen
+   * often stops the stream) → ask the Core why. */
+  const askIfBlack = () => {
+    if (!blackSince.current || blackReported.current) return;
+    if (helloRef.current?.codec !== "h264") return;
+    if (performance.now() - blackSince.current >= 2000) {
+      blackReported.current = true;
+      send({ t: "black" });
+    }
+  };
+
+  /** USB-302 / USB-303: a phone's H.264 packet (kind 5) or fallback screenshot (kind 6). */
+  const showPic = (src: VideoFrame | ImageBitmap, w: number, h: number) => {
+    pendingPic.current?.src.close();
+    pendingPic.current = { src, w, h };
+    frameSize.current = { w, h };
+    setLandscape(w > h);
+  };
+  const phonePacket = (buf: ArrayBuffer, kind: number) => {
+    const dv = new DataView(buf);
+    if (kind === 6) {
+      const sentUs = Number(dv.getBigUint64(1, true));
+      hops.current.push(Math.max(0, Date.now() - sentUs / 1000));
+      createImageBitmap(new Blob([new Uint8Array(buf, 9)], { type: "image/png" }))
+        .then((bm) => showPic(bm, bm.width, bm.height))
+        .catch(() => undefined);
+      return;
+    }
+    if (fallbackRef.current || typeof VideoDecoder === "undefined") return;
+    const flags = dv.getUint8(1);
+    const pts = Number(dv.getBigUint64(2, true));
+    const sentUs = Number(dv.getBigUint64(10, true));
+    hops.current.push(Math.max(0, Date.now() - sentUs / 1000));
+    if (hops.current.length > 600) hops.current.shift();
+    const payload = new Uint8Array(buf, 18);
+    if (flags & 1) {
+      // a config packet (start, rotation): a new decoder for it
+      h264Config.current = payload.slice();
+      try {
+        decoderRef.current?.close();
+      } catch {
+        /* already closed */
+      }
+      const dec = new VideoDecoder({
+        output: (frame) => showPic(frame, frame.displayWidth, frame.displayHeight),
+        error: () => {
+          h264Key.current = false;
+        },
+      });
+      dec.configure({ codec: codecFromConfig(payload), optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
+      decoderRef.current = dec;
+      h264Key.current = false;
+      return;
+    }
+    const dec = decoderRef.current;
+    if (!dec || dec.state !== "configured") return;
+    const key = (flags & 2) !== 0;
+    let data = payload;
+    if (key && h264Config.current) {
+      data = new Uint8Array(h264Config.current.length + payload.length);
+      data.set(h264Config.current);
+      data.set(payload, h264Config.current.length);
+      h264Key.current = true;
+    }
+    if (!h264Key.current) return;
+    try {
+      dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: pts, data }));
+    } catch {
+      h264Key.current = false;
+    }
+  };
+
   const connect = useCallback(async () => {
     try {
       const r = await call<{ url: string; profile: string | null }>("preview.open", { interact: true });
@@ -209,6 +336,12 @@ export function Preview() {
             helloRef.current = m;
             setDevice(m);
             setStatus("");
+            // USB-302: a phone sends H.264; without WebCodecs this window asks for screenshots
+            if (m.codec === "h264" && typeof VideoDecoder === "undefined" && !fallbackRef.current) {
+              fallbackRef.current = true;
+              send({ t: "fallback" });
+              setNote("This PC's window cannot decode video: showing screenshots (slower).");
+            }
           } else if (m.type === "waiting") {
             setDevice(null);
             setStatus("No device is running. Start one with `tumr run` or pick a device above.");
@@ -220,6 +353,11 @@ export function Preview() {
           return;
         }
         const buf = ev.data as ArrayBuffer;
+        const kind = new Uint8Array(buf, 0, 1)[0];
+        if (kind === 5 || kind === 6) {
+          phonePacket(buf, kind);
+          return;
+        }
         if (buf.byteLength < FRAME_HEADER) return;
         const dv = new DataView(buf);
         const w = dv.getUint32(1, true);
@@ -303,8 +441,10 @@ export function Preview() {
       setFps(f > 0 ? Math.round(f) : null);
       send({ t: "stats", draw_p50: d.p50, draw_p95: d.p95, hop_p95: hop.p95, fps: f, frames: framesTotal.current });
     }, 3000);
+    const blackTimer = setInterval(askIfBlack, 1000);
     return () => {
       clearInterval(timer);
+      clearInterval(blackTimer);
       window.clearTimeout(noteTimer);
       c.removeEventListener("webglcontextlost", onLost);
       c.removeEventListener("webglcontextrestored", onRestored);
@@ -620,9 +760,17 @@ export function Preview() {
           <IconButton label="Back" onClick={() => send({ t: "key", key: "GoBack" })}><ArrowLeft /></IconButton>
           <IconButton label="Home" onClick={() => send({ t: "key", key: "GoHome" })}><House /></IconButton>
           <IconButton label="Recent apps" onClick={() => send({ t: "key", key: "AppSwitch" })}><Layers /></IconButton>
+          {/* USB-304: the phone's side keys */}
+          <IconButton label="Volume down" onClick={() => send({ t: "key", key: "AudioVolumeDown" })}><Volume1 /></IconButton>
+          <IconButton label="Volume up" onClick={() => send({ t: "key", key: "AudioVolumeUp" })}><Volume2 /></IconButton>
+          <IconButton label="Power (screen on / off)" onClick={() => send({ t: "key", key: "Power" })}><Power /></IconButton>
         </span>
         <span className="pv-group" role="group" aria-label="Device">
-          <IconButton label="Rotate the phone" disabled={busy} onClick={() => act("Rotate", () => call("device.rotate", {}))}><RotateCwSquare /></IconButton>
+          <IconButton
+            label={device?.codec === "h264" ? "Rotate: turn the phone itself (auto-rotate on)" : "Rotate the phone"}
+            disabled={busy || device?.codec === "h264"}
+            onClick={() => act("Rotate", () => call("device.rotate", {}))}
+          ><RotateCwSquare /></IconButton>
         {foldable && <HingeMenu fold={fold} disabled={busy} onAngle={setAngle} />}
           <IconButton label="Screenshot" disabled={busy} onClick={() => act("Screenshot", async () => {
             const r = await call<{ path: string }>("device.screenshot", {});
