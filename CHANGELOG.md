@@ -7,6 +7,48 @@ release it drafts, so add that section before you run it. Changes not released y
 
 ## Unreleased
 
+## 0.1.38
+
+**New: your app on a real Android phone over USB.** Includes VS Code extension 0.1.9 (phone in the Mobile Preview).
+
+### Your phone over USB (new)
+
+- **Run on a real Android phone** (Android 10 or newer) connected by USB: `tumr device list`, then
+  `tumr run --device <id>`. Kotlin, Java, Flutter, React Native and Expo development builds; saved
+  changes reach the phone (hot reload, Fast Refresh, quick rebuild). Phones are shown by an id
+  (`d-…`), never by serial number, and are only used when you choose them.
+- **Live preview of the phone** with touch, keyboard, back / home / recents, volume and power;
+  protected screens (banking apps, fingerprint prompt, incognito) are explained instead of black.
+- **Connection help:** `tumr device doctor` names why a phone is not seen (charge-only cable,
+  USB debugging off, another adb holding it); `tumr device authorize` guides "Allow USB
+  debugging?". Sessions reattach after unplugging, USB-mode changes and reboots.
+- **Device log:** `tumr device logs` (filters, follow, sanitised export, delete), kept for the
+  current and previous run (7 days, size limit), file contents / places / nearby device addresses
+  masked before writing. Problems now say which phone and run they happened on.
+- **App tools:** `tumr app stop|restart|clear|uninstall|info|perf|permissions`;
+  `tumr device capabilities` (the hardware a phone reports). `tumr app permissions` names denied,
+  permanently denied, not declared, restricted and "granted but failing" permissions with a fix.
+- **Coding agents:** new MCP tools `list_devices`, `device_info`, `device_capabilities`,
+  `build_status`, `device_logs`, `app_permissions`, `app_perf`, `select_device`, `start_app`,
+  `restart_app`, `clear_app_data`, `uninstall_app`. Deleting asks you every time; agents see a
+  phone's screen only while your app is in front.
+- TUMR never changes a phone setting, never grants permissions, never uses root, and uses its own
+  adb server (port 5137) so Android Studio and your adb keep theirs.
+- Guide: [Your phone over USB](docs/user/phones.md). Help test more phones:
+  [docs/user/phone-testing.md](docs/user/phone-testing.md).
+
+### Security
+
+- API methods without an explicit permission level now need admin (fail closed); every answer to
+  an agent is sanitised; agents read project files only in trusted or granted folders.
+- `tumr` commands that delete data, trust a folder, answer approvals, manage agent clients or run
+  administrator steps need a person at a terminal (agents' piped commands are refused).
+
+### Fixes
+
+- An emulated x64 TUMR on an Arm PC now recognises the Arm PC.
+- The website's MCP tool list is built from the newest `tumr.exe`.
+
 ## 0.1.37
 
 **If you are on 0.1.36 or older, update once with `tumr update` in PowerShell, or with the

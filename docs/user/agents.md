@@ -85,11 +85,17 @@ The claude.ai website and mobile app cannot use the runtime: their connectors ru
 | `runtime_status` | What runs and what changed since the last call (≤ 1 KB). Agents call it after every edit |
 | `get_diagnostics`, `get_diagnostic` | Problems by category with origin (your code / environment), file and line; one problem with its stack |
 | `get_logs` | Recent app log (logcat), tool output and progress |
-| `screenshot`, `ui_tree` | The screen (scaled image) and its elements with coordinates |
+| `screenshot`, `ui_tree` | The screen (scaled image) and its elements with coordinates; on a phone only while your app is in front |
 | `tap`, `swipe`, `type_text`, `press_key`, `rotate` | Input in device pixels |
 | `fingerprint` | Touch the fingerprint sensor (enrolled finger 1): unlocks the lock screen or passes the app's `BiometricPrompt`; says whether the phone is still locked |
 | `reload`, `run_project`, `stop_app` | Hot / restart / full reload; run a project folder; stop the app |
 | `switch_device`, `list_device_profiles` | Change the phone size |
+| `list_devices`, `device_info`, `device_capabilities` | Emulators and USB phones (opaque `d-` ids, never serial numbers), their details, and the hardware a phone reports and whether it is on |
+| `device_logs` | The whole device's log, read live while a session runs (`level` W = warnings and errors); says when a phone keeps only seconds of log |
+| `build_status` | The build / install / launch steps of the current and last runs, and where one failed |
+| `app_permissions`, `app_perf` | Permission problems with a fix each, and which hardware the app really used; memory / CPU / start-up time |
+| `select_device`, `start_app`, `restart_app` | Choose a device (asks you first); start or restart the app without rebuilding |
+| `clear_app_data`, `uninstall_app` | Delete the app's data / remove it — asks you **every time** |
 
 ## Permissions
 - Each agent has its own client and token (`tumr agent list`). Agents get **observe, interact and control**, never admin: they cannot install software, trust folders or manage other clients.

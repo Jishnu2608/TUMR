@@ -21,7 +21,7 @@
 | Cable | A USB data cable | Many cables only charge; `tumr device doctor` tells you when Windows sees no phone |
 | Windows driver | Usually installed by Windows | If Device Manager shows the phone with a warning sign, install the phone maker's USB driver |
 
-Phones are used from the command line (`tumr device list`, `tumr device use <id>`, `tumr run --device <id>`); the live preview window shows emulators only for now. Tested on a Xiaomi 12 Pro (Android 15) and a OnePlus 15 (Android 17).
+Phones are chosen by their id (`tumr device list`, then `tumr run --device <id>` or `tumr device use <id>`) and shown in the live preview window with touch and keyboard. See [Your phone over USB](phones.md). Tested on a OnePlus 15 (Android 17) and a Xiaomi 12 Pro (Android 15); [help test yours](phone-testing.md).
 
 ## What has been tested
 TUMR is tested on an Intel Core Ultra (Lunar Lake) PC with Intel Arc graphics, and its setup on
@@ -56,4 +56,4 @@ Every download comes from the official source over HTTPS and is checked against 
 Your system `PATH`, `JAVA_HOME`, `ANDROID_HOME`, existing JDKs or SDKs, or Android Studio. The runtime uses its own adb server port (5137), so Android Studio and your own `adb` (port 5037) keep working. It also does not modify your project's files.
 
 ## Not yet supported
-macOS and Linux hosts, iOS, the live preview window for phones, phones over Wi-Fi, more than one running session at a time.
+macOS and Linux hosts, iOS, phones over Wi-Fi, phones on Windows on Arm PCs, more than one running session at a time.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- The Mobile Preview can show a real Android phone connected by USB (with Toolchain Universal Mobile Runtime 0.1.38): the phone's screen live, with touch, keyboard, back / home / recents, volume and power; screens an app protects (banking apps, the fingerprint prompt) are explained instead of shown black, and the preview waits instead of freezing when the phone is unplugged.
+
 ## 0.1.8
 
 - The Mobile Preview keeps working on PCs without WebGL2 (basic display driver, remote desktop, blocked graphics drivers): it draws with a plain 2D canvas instead of showing an error, and it restores itself after a graphics driver reset instead of freezing.

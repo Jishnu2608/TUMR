@@ -259,6 +259,61 @@ Start with `tumr device doctor`: it reads what Windows sees on USB and what the 
 | How to check | Wiggle the cable while `tumr device list` runs; the phone flips between states. |
 | Fix | Use another cable and a port on the PC itself, then replug the phone. |
 
+### The phone stops answering after adb was restarted
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | After TUMR (or its adb server) was stopped or crashed, `tumr device list` shows the phone as `disconnected`, but `tumr device doctor` says the phone "offers USB debugging, but no adb lists it". |
+| Likely cause | Some phones (seen on a OnePlus 15) stop answering adb until they are replugged when the PC's adb server goes away abruptly. |
+| How to check | Device Manager still lists the phone's ADB interface. |
+| Fix | Unplug and replug the phone. A running session reattaches by itself. |
+
+### Clearing the app's data fails
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | `tumr app clear` (or an agent's `clear_app_data`) says "this phone does not let USB debugging clear an app's data". |
+| Likely cause | The phone refuses Android's `pm clear` over USB debugging (seen on OxygenOS). TUMR then clears the app's data through its debug access, but only for the app it built and installed in the current session. |
+| How to check | Run your project with `tumr run --device <id>` first, then clear again. |
+| Fix | Run the project in a session, or clear it on the phone: Settings → Apps → the app → Storage → Clear data. |
+
+### Taps from the PC do nothing on the phone
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | The preview shows the phone, but clicks, swipes and typing have no effect. |
+| Likely cause | The phone blocks input from USB debugging. On Xiaomi / Redmi / POCO phones this needs **USB debugging (Security settings)** in Developer options (Xiaomi asks for a SIM card and a Mi account to turn it on). |
+| How to check | The preview shows a message that input is blocked. |
+| Fix | Turn on the maker's extra USB debugging switch, or use the phone directly. TUMR never changes that setting. |
+
+### Part of the preview is black
+
+*Category: Device*
+
+| Field | Details |
+|---|---|
+| Symptoms | The preview is black or partly black while the phone shows the screen. |
+| Likely cause | The app or Android protects that screen from capture (banking apps, incognito tabs, the fingerprint prompt, DRM video), or the screen is off. |
+| How to check | The preview window says which of these it is. |
+| Fix | Nothing to fix: protected screens are not shown on purpose. Use the phone directly for them. |
+
+### An app feature fails although the permission is granted
+
+*Category: Runtime*
+
+| Field | Details |
+|---|---|
+| Symptoms | The camera gives black frames or the microphone records silence, without an error. |
+| Likely cause | Camera or microphone access is switched off in the phone's quick settings or privacy settings (Android does not refuse the app; it hands it nothing). |
+| How to check | `tumr app permissions` names it ("granted, but camera access is blocked on the phone"). |
+| Fix | Turn camera / microphone access back on on the phone. |
+
 ## Agent connection
 
 Start with `tumr agent doctor`: it checks every connected agent's config entry, the `tumr.exe` it starts, its token and a real MCP handshake, and names the fix for each problem.
