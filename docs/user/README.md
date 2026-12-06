@@ -13,5 +13,6 @@ Toolchain Universal Mobile Runtime shows your Android app running on an emulator
 | [Privacy and security](privacy-and-security.md) | What stays on your PC, what agents can do |
 | [Uninstall and your data](uninstall-and-data.md) | What is installed where, and how to remove it |
 | [Command reference](cli-reference.md) | Every `tumr` command (generated from the program) |
+| [Help test on your phone](phone-testing.md) | Phones tested so far, and the checks volunteers can run on theirs |
 
 Windows 11 (x64) and Android only for now.

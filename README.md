@@ -82,6 +82,8 @@ Found a vulnerability? Please report it privately as described in [SECURITY.md](
 
 Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build the project, run the checks and propose a change.
 
+**No coding needed:** if you have an Android phone, you can help by running a few checks on it — see [Help test TUMR on your phone](docs/user/phone-testing.md) for the phones tested so far and how to report yours.
+
 ## Licence
 
 Toolchain Universal Mobile Runtime is licensed under the [Apache License, Version 2.0](LICENSE); see also [NOTICE](NOTICE). If you use the project or build on it, a mention with a link back to this repository would be greatly appreciated. That is a request, not a condition of the licence. The name and logo follow the [trademark policy](TRADEMARKS.md).

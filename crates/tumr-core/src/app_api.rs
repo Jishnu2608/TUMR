@@ -825,8 +825,17 @@ pub fn clear_data(state: &ApiState, id: Id, p: &AppParams) -> Response {
         .and_then(|()| require_confirm(p, "clearing the data of"))
         .and_then(|()| target(state, p.target.as_deref()))
         .and_then(|t| {
-            let how = tumr_device::app::clear_data(state.adb_port, &t.serial, &p.package)
-                .map_err(failed)?;
+            // USB-702: the debug-access fallback only for the app TUMR built and installed in
+            // this session, on this device
+            let own_build = state
+                .run_info
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|r| r.package == p.package && r.serial == t.serial);
+            let how =
+                tumr_device::app::clear_data(state.adb_port, &t.serial, &p.package, own_build)
+                    .map_err(failed)?;
             crate::session_api::app_stopped(state, &t.serial, &p.package);
             tracing::info!(package = %p.package, device = %t.shown, "app data cleared (confirmed)");
             Ok(serde_json::json!({ "serial": t.shown, "package": p.package, "how": how }))

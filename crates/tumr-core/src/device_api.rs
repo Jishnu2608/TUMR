@@ -666,7 +666,19 @@ pub fn wait(state: &ApiState, id: Id, since: u64, timeout_ms: u64) -> Response {
 pub(crate) fn phone_serial(state: &ApiState, device: &str) -> Result<String, RpcError> {
     use tumr_device::device_model::{DeviceKind, DeviceStatus};
     ensure_tracker(state)?;
-    let Some(view) = current_view(state, device) else {
+    // USB-701: a freshly started adb server reports its first device list before it has found
+    // the USB phone (1–2 s); look again for a few seconds before calling the phone missing
+    let mut view = current_view(state, device);
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while view
+        .as_ref()
+        .is_none_or(|v| v.status == DeviceStatus::Disconnected)
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(250));
+        view = current_view(state, device);
+    }
+    let Some(view) = view else {
         return Err(RpcError::new(
             codes::UNAVAILABLE,
             format!("phone {device} is not connected; plug it in (USB debugging on) and try again"),

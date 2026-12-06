@@ -250,6 +250,17 @@ impl Registry {
         self.entries.get(id).map(|e| e.serial.as_str())
     }
 
+    /// USB-701 / USB-D10: `(serial, id)` of every USB phone, to mask serials in text that came from
+    /// adb (error messages quote the serial). Emulator names are not secret and stay.
+    #[must_use]
+    pub fn phone_serials(&self) -> Vec<(String, String)> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| e.view.kind != DeviceKind::Emulator && e.serial.len() >= 4)
+            .map(|(id, e)| (e.serial.clone(), id.clone()))
+            .collect()
+    }
+
     /// The ID of a serial (also for devices not seen yet).
     #[must_use]
     pub fn id_of(&self, serial: &str) -> String {

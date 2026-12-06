@@ -162,6 +162,17 @@ pub fn covered(grants: &[String], grant: &str) -> bool {
 /// What a non-admin client's call needs beyond its scope: `(action, detail, grant)`.
 fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String)> {
     match method {
+        // USB-702 known limit, closed: reading a folder's project files (framework, versions) is
+        // also limited to folders the user trusted or granted; any other folder asks first
+        methods::PROJECT_DETECT | methods::PROJECT_PLAN => {
+            let raw = params["path"].as_str().unwrap_or("");
+            let path = crate::run_api::normalise(raw);
+            Some((
+                "read project files of".into(),
+                path.clone(),
+                format!("project:{}", folder_key(&path)),
+            ))
+        }
         methods::PROJECT_RUN | methods::ADAPTER_CHECK => {
             let raw = params["path"].as_str().unwrap_or("");
             let path = crate::run_api::normalise(raw);
@@ -237,6 +248,15 @@ pub(crate) fn gate_with(
         return None;
     }
     let (action, detail, grant) = needs_consent(&req.method, &req.params)?;
+    // a folder the user trusted (workspace trust) may be read without asking again
+    if matches!(
+        req.method.as_str(),
+        methods::PROJECT_DETECT | methods::PROJECT_PLAN
+    ) && crate::project_api::require_trusted(state, req.params["path"].as_str().unwrap_or(""))
+        .is_ok()
+    {
+        return None;
+    }
     let grants = state
         .auth
         .lock()
@@ -823,6 +843,27 @@ mod tests {
         assert!(needs_consent(methods::DEVICE_SELECT, &json!({"id": "d-0123456789ab"})).is_some());
         assert!(needs_consent(methods::PROJECT_RELOAD, &json!({})).is_none());
         assert!(needs_consent(methods::DEVICE_INPUT, &json!({})).is_none());
+    }
+
+    /// USB-702: agents read a folder's project files only with trust or a grant.
+    #[test]
+    fn reading_project_files_needs_a_grant() {
+        let (action, detail, grant) = needs_consent(
+            methods::PROJECT_DETECT,
+            &json!({ "path": "C:/Users/x/Secret" }),
+        )
+        .unwrap();
+        assert!(action.contains("read project files"), "{action}");
+        assert!(
+            grant.starts_with("project:") && grant.ends_with("secret"),
+            "{grant} {detail}"
+        );
+        assert!(needs_consent(methods::PROJECT_PLAN, &json!({ "path": "D:/p" })).is_some());
+        // a grant for the folder (or a parent) covers it
+        assert!(covered(
+            &["project:d:/p".into()],
+            &grant.replace("c:/users/x/secret", "d:/p")
+        ));
     }
 
     /// USB-602: deleting asks every time, even after "always" or with an old grant.

@@ -20,6 +20,7 @@ mod install_cmd;
 mod manage_cmd;
 mod mcp_cmd;
 mod path_cmd;
+mod person;
 mod plan_print;
 mod preview_cmd;
 mod project_cmd;
@@ -884,6 +885,29 @@ fn run() -> ExitCode {
             matches!(cli.command, Command::Update { .. }),
             matches!(cli.command, Command::Mcp { .. } | Command::Rpc { .. } | Command::Agent { .. }),
         );
+        // USB-702: actions that delete, trust code, answer approvals or hand out access need a
+        // person at a terminal (`--yes` only skips the question)
+        let sensitive = match &cli.command {
+            Command::Trust { revoke: false, .. } => Some("Trusting a folder (TUMR then runs its build scripts)"),
+            Command::Approvals { action: Some(_) } => Some("Answering an approval"),
+            Command::Agent {
+                action: AgentAction::Add { .. } | AgentAction::Remove { .. } | AgentAction::Grant { .. },
+            } => Some("Creating, removing or granting an agent client"),
+            Command::App {
+                action: AppAction::Clear { .. } | AppAction::Uninstall { .. },
+            } => Some("Clearing or uninstalling an app"),
+            Command::Device {
+                action: DeviceAction::Logs { delete: true, .. },
+            } => Some("Deleting kept device logs"),
+            Command::Remove { .. } | Command::Clean => Some("Removing installed components"),
+            Command::Admin { .. } => Some("An administrator action"),
+            _ => None,
+        };
+        if let Some(what) = sensitive {
+            if let Err(e) = person::require(what) {
+                return fail(&e);
+            }
+        }
         let code = match cli.command {
             Command::Create { framework, name, package_id, path, parent, agent, no_trust, install, open, no_open, yes, json } => {
                 let open = if open { Some(true) } else if no_open { Some(false) } else { None };

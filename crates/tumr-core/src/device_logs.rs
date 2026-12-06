@@ -335,6 +335,30 @@ impl Drop for Stream {
 pub const GAP_MARKER: &str =
     "TUMR: the phone's log reader stopped (the phone dropped it, often under a log flood) and was restarted; lines in between may be missing";
 
+/// USB-701: whether `adb get-state` says the device is online (a few seconds at most).
+fn device_ready(adb: (&Path, u16), serial: &str) -> bool {
+    let mut cmd = std::process::Command::new(adb.0);
+    cmd.args(["-P", &adb.1.to_string(), "-s", serial, "get-state"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "device")
+}
+
+/// USB-701: Core's own helper processes (device log readers) live in one kill-on-close job, so
+/// Windows ends them when the Core ends — also when it is killed.
+pub fn core_children() -> Option<&'static tumr_platform::job::KillOnCloseJob> {
+    static JOB: std::sync::OnceLock<Option<tumr_platform::job::KillOnCloseJob>> =
+        std::sync::OnceLock::new();
+    JOB.get_or_init(|| tumr_platform::job::KillOnCloseJob::new().ok())
+        .as_ref()
+}
+
 /// `adb logcat` for one device: new lines only, or from `since` (`-v epoch` time) after a restart.
 fn spawn_logcat(
     adb: (&Path, u16),
@@ -361,8 +385,13 @@ fn spawn_logcat(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    cmd.spawn()
-        .map_err(|e| format!("cannot start adb logcat: {e}"))
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("cannot start adb logcat: {e}"))?;
+    if let Some(job) = core_children() {
+        let _ = job.assign(&child);
+    }
+    Ok(child)
 }
 
 /// All device streams of the Core.
@@ -522,6 +551,17 @@ pub fn start(
                 ));
                 if stopped.load(std::sync::atomic::Ordering::SeqCst) {
                     break;
+                }
+                // USB-701: only when the phone is back (a reader started for a missing phone hangs
+                // waiting for it, and the loop would pile them up: 79 were seen), and only after
+                // the previous reader has ended
+                if !device_ready((&adb_path, adb_port), &serial) {
+                    restarts += 1;
+                    continue;
+                }
+                if let Some(mut old) = child.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                    let _ = old.kill();
+                    let _ = old.wait();
                 }
                 let Ok(mut c) = spawn_logcat((&adb_path, adb_port), &serial, last_time.as_deref())
                 else {

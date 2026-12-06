@@ -1,0 +1,87 @@
+name: Phone test report
+description: Results of the volunteer checks on your Android phone (docs/user/phone-testing.md)
+title: "Phone test: <maker> <model>, Android <version>"
+labels: [phone-test]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing! The checks are in [docs/user/phone-testing.md](https://github.com/Jishnu2608/TUMR/blob/main/docs/user/phone-testing.md). Any subset is welcome.
+        **Please do not post** your phone's serial number, screenshots showing your own apps, messages, notifications or photos, or your user name / file paths. `tumr` output already hides serials and masks personal data — check anything else before pasting.
+  - type: input
+    id: version
+    attributes:
+      label: TUMR version
+      description: Output of `tumr --version`
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone
+      description: Maker, model, Android version, API level, CPU (ABI) — from `tumr device info <id>`
+      placeholder: "Samsung Galaxy A55 (SM-A556B), Android 15, API 35, arm64-v8a"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Maker's system version
+      placeholder: "One UI 7.0 / HyperOS 2 / OxygenOS 16 …"
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 1. Connection
+      options:
+        - Listed and authorised after "Allow USB debugging?"
+        - Listed but stayed unauthorized
+        - Not listed (see notes / `tumr device doctor`)
+    validations:
+      required: true
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: 2. `tumr device capabilities <id>` output
+      render: text
+  - type: textarea
+    id: apps
+    attributes:
+      label: 3. Apps
+      description: For each framework you tried — did the app open, first-run time, did a saved edit show on the phone (and how fast)
+      placeholder: |
+        kotlin: opened, 40 s first run, edit shown after 18 s
+        flutter: opened, hot reload 1 s
+  - type: textarea
+    id: preview
+    attributes:
+      label: 4. Live preview and input
+      description: Screen shown? Taps and typing reach the phone? Preview continues after locking / unlocking?
+  - type: textarea
+    id: logs
+    attributes:
+      label: 5. Device log and crash
+      description: Log lines shown? (Optional) crash listed by `tumr problems` with file and line?
+  - type: textarea
+    id: reconnect
+    attributes:
+      label: 6. Reconnect
+      description: After unplug/replug, USB-mode change and (optional) reboot — did `tumr session` show `running` again?
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Optional — hardware test app results
+      description: The result under each button, and `tumr app permissions` output
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything odd
+      description: Errors, prompts the phone showed, things that needed a replug, maker-specific settings
+  - type: checkboxes
+    id: cleanup
+    attributes:
+      label: Clean-up
+      options:
+        - label: I uninstalled the test apps (step 7)
+        - label: I removed serial numbers and personal data from everything above
+          required: true

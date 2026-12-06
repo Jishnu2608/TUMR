@@ -276,7 +276,14 @@ pub fn stop_app(port: u16, serial: &str, package: &str) -> Result<&'static str, 
 ///
 /// # Errors
 /// Invalid package, adb failure, or the device refused.
-pub fn clear_data(port: u16, serial: &str, package: &str) -> Result<&'static str, String> {
+/// `own_build`: the app is the one TUMR built and installed in this session. Only then may a
+/// phone that refuses `pm clear` be cleared through the app's debug access (USB-702).
+pub fn clear_data(
+    port: u16,
+    serial: &str,
+    package: &str,
+    own_build: bool,
+) -> Result<&'static str, String> {
     check_package(package)?;
     let out =
         adb::shell(port, serial, &format!("pm clear {package}")).map_err(|e| e.to_string())?;
@@ -286,7 +293,13 @@ pub fn clear_data(port: u16, serial: &str, package: &str) -> Result<&'static str
     // USB-602: some phones (seen on OxygenOS 17) refuse `pm clear` over USB debugging
     // (`CLEAR_APP_USER_DATA`). A debug build — every app TUMR builds — can still be cleared
     // through its own debug access: stop it, then empty its private folders.
-    if out.contains("CLEAR_APP_USER_DATA") || out.contains("SecurityException") {
+    let refused = out.contains("CLEAR_APP_USER_DATA") || out.contains("SecurityException");
+    if refused && !own_build {
+        return Err(format!(
+            "this phone does not let USB debugging clear an app's data (it refuses `pm clear`), and TUMR clears another way only for the app it built and installed in this session. Clear it on the phone: Settings → Apps → {package} → Storage → Clear data"
+        ));
+    }
+    if refused {
         let _ = force_stop(port, serial, package);
         let cmd = format!(
             "run-as {package} sh -c 'rm -rf files cache code_cache databases shared_prefs no_backup app_* && echo TUMR_CLEARED'"
@@ -295,7 +308,7 @@ pub fn clear_data(port: u16, serial: &str, package: &str) -> Result<&'static str
             return Ok("debug access (run-as); external storage not touched");
         }
         return Err(format!(
-            "this phone does not let USB debugging clear an app's data (it refuses `pm clear`), and {package} is not a debug build TUMR could clear itself. Clear it on the phone: Settings → Apps → {package} → Storage → Clear data"
+            "this phone does not let USB debugging clear an app's data (it refuses `pm clear`), and {package} could not be cleared through its debug access. Clear it on the phone: Settings → Apps → {package} → Storage → Clear data"
         ));
     }
     Err(format!(
@@ -602,5 +615,34 @@ mod tests {
         force_stop(f.port, s, "com.x").unwrap();
         uninstall(f.port, s, "com.x").unwrap();
         assert!(launch(f.port, s, "com.x;reboot", None).is_err());
+    }
+
+    /// USB-702: a phone that refuses `pm clear` is cleared through debug access only for the
+    /// app TUMR built in this session; anything else gets the manual steps.
+    #[test]
+    fn clear_fallback_only_for_tumrs_own_build() {
+        let f = FakeAdb::start(41, "");
+        let s = "emulator-5554";
+        f.set_shell(
+            "pm clear com.x",
+            b"Exception occurred while executing 'clear':
+java.lang.SecurityException: does not have permission android.permission.CLEAR_APP_USER_DATA
+",
+        );
+        f.set_shell("am force-stop com.x", b"");
+        f.set_shell(
+            "run-as com.x sh -c 'rm -rf files cache code_cache databases shared_prefs no_backup app_* && echo TUMR_CLEARED'",
+            b"TUMR_CLEARED
+",
+        );
+        let e = clear_data(f.port, s, "com.x", false).unwrap_err();
+        assert!(
+            e.contains("Settings") && e.contains("built and installed"),
+            "{e}"
+        );
+        assert_eq!(
+            clear_data(f.port, s, "com.x", true).unwrap(),
+            "debug access (run-as); external storage not touched"
+        );
     }
 }

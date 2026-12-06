@@ -94,8 +94,10 @@ The claude.ai website and mobile app cannot use the runtime: their connectors ru
 ## Permissions
 - Each agent has its own client and token (`tumr agent list`). Agents get **observe, interact and control**, never admin: they cannot install software, trust folders or manage other clients.
 - The first time an agent runs a project folder, or whenever it switches the device, the runtime **asks you**: a banner in the preview window (Allow / Always / Deny) or `tumr approvals`. "Always" remembers it for that agent (`tumr agent grant|ungrant`).
+- Deleting things — clearing an app's data, uninstalling it, deleting kept device logs — asks you **every time**; "Always" is not remembered for them. Reading a folder's project files, selecting a phone and running a new folder ask too, unless you trusted or granted the folder.
 - Every call an agent makes is recorded: `tumr agent audit [--client <name>]`.
 - Everything agents read is sanitised: tokens, keys, passwords, e-mail addresses and your user name are masked.
-- An agent that may run shell commands on your PC could also run `tumr` directly, outside these rules. The instructions tell agents not to; if that matters to you, do not allow your agent to run shell commands.
+- `tumr` commands that delete data, trust a folder, answer an approval, create or grant agent clients, remove components or run administrator steps need **you at a real terminal**: run through an agent's tools (which use pipes, not a terminal) they stop and tell the agent to ask you, even with `--yes`.
+- **What TUMR cannot stop:** an agent that may run shell commands runs them as *you*. It could call Google's `adb` directly, or type into a terminal window, and nothing inside your Windows account can tell that apart from you. If that matters, run your agent in its own sandbox or permission mode — for example Claude Code's permission prompts or sandbox, Codex's sandbox / approval modes, Cursor's command allow-list — so it asks before shell commands, and keep "run shell commands without asking" off.
 
 Closing or killing the agent never stops the device or the app.

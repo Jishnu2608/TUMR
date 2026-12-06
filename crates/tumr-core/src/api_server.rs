@@ -385,6 +385,22 @@ fn is_slow(method: &str) -> bool {
     )
 }
 
+/// USB-701: replaces phone serials with their opaque ids in every string of `v`.
+pub(crate) fn mask_serials(v: &mut serde_json::Value, serials: &[(String, String)]) {
+    match v {
+        serde_json::Value::String(s) => {
+            for (serial, id) in serials {
+                if s.contains(serial.as_str()) {
+                    *s = s.replace(serial.as_str(), id);
+                }
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(|x| mask_serials(x, serials)),
+        serde_json::Value::Object(o) => o.values_mut().for_each(|x| mask_serials(x, serials)),
+        _ => {}
+    }
+}
+
 /// USB-702: masks secrets and personal data in every string of `v`, except `path` values (files
 /// the Core wrote for the client to read, such as screenshots).
 pub(crate) fn sanitize_strings(v: &mut serde_json::Value) {
@@ -411,6 +427,27 @@ pub(crate) fn sanitize_strings(v: &mut serde_json::Value) {
 /// on a blocking thread).
 pub fn dispatch(state: &ApiState, conn: &mut Connection, req: &Request) -> Response {
     let mut resp = dispatch_checked(state, conn, req);
+    // USB-701 / USB-D10: a phone serial never leaves the Core, also not inside text adb wrote
+    // (`adb.exe: device '<serial>' not found`): every client gets the opaque id instead
+    let serials = state
+        .device_registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(tumr_device::device_model::Registry::phone_serials)
+        .unwrap_or_default();
+    if !serials.is_empty() {
+        if let Some(v) = resp.result.as_mut() {
+            mask_serials(v, &serials);
+        }
+        if let Some(e) = resp.error.as_mut() {
+            for (s, id) in &serials {
+                if e.message.contains(s.as_str()) {
+                    e.message = e.message.replace(s.as_str(), id);
+                }
+            }
+        }
+    }
     // USB-702: everything an agent (a non-admin client) reads is sanitised here, whatever the
     // method: tool output, log lines in evidence, error messages
     if conn
@@ -1166,6 +1203,16 @@ mod tests {
         assert_eq!(v["path"], "C:/Users/alex/shot.png");
     }
 
+    /// USB-701: a serial quoted by adb never reaches a client.
+    #[test]
+    fn phone_serials_are_replaced_by_ids() {
+        let serials = vec![("ZX1G22ABCD".to_string(), "d-0123456789ab".to_string())];
+        let mut v = serde_json::json!({ "error": "adb.exe: device 'ZX1G22ABCD' not found", "list": ["ZX1G22ABCD"] });
+        mask_serials(&mut v, &serials);
+        assert!(!v.to_string().contains("ZX1G22ABCD"), "{v}");
+        assert!(v.to_string().contains("d-0123456789ab"));
+    }
+
     /// USB-702: a method nobody gave a scope needs admin (fail closed).
     #[test]
     fn unknown_methods_need_admin() {
@@ -1318,6 +1365,7 @@ mod tests {
 
     #[test]
     #[allow(clippy::many_single_char_names)]
+    #[allow(clippy::too_many_lines)] // one agent session from login to audit
     fn agent_calls_are_gated_audited_and_digested() {
         let tmp = TempRoot::new("api-agent");
         let s = state(&tmp);
@@ -1379,6 +1427,32 @@ mod tests {
             let denied = h.join().unwrap().expect("denied");
             assert_eq!(denied.into_result().unwrap_err().code, codes::FORBIDDEN);
         });
+        // USB-702: reading an untrusted, ungranted folder's project files times out waiting for
+        // the user; a folder the user trusted is read without asking
+        let req = Request::new(
+            9,
+            methods::PROJECT_DETECT,
+            json!({"path": "C:/elsewhere/app"}),
+        );
+        assert!(crate::agent_api::gate_with(
+            &s,
+            agent.principal.as_ref(),
+            &req,
+            std::time::Duration::from_millis(50)
+        )
+        .is_some());
+        let trusted = tmp.path().join("trusted-app");
+        std::fs::create_dir_all(&trusted).unwrap();
+        let tp = trusted.to_string_lossy().to_string();
+        call(&s, &mut admin, methods::PROJECT_TRUST, json!({"path": tp})).unwrap();
+        let req = Request::new(10, methods::PROJECT_DETECT, json!({"path": tp}));
+        assert!(crate::agent_api::gate_with(
+            &s,
+            agent.principal.as_ref(),
+            &req,
+            std::time::Duration::from_millis(50)
+        )
+        .is_none());
         // a grant lets it through without asking
         call(
             &s,

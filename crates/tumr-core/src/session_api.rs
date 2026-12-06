@@ -541,6 +541,7 @@ pub const REATTACH_WINDOW: std::time::Duration = std::time::Duration::from_secs(
 /// reboot, adb restart) moves the session to `device_error`; the same phone back and authorised
 /// within [`REATTACH_WINDOW`] reattaches the same session (no duplicate session). After the window
 /// the session stays in `device_error` and says how to continue. One watcher per Core.
+#[allow(clippy::too_many_lines)] // one watcher loop: lost, waiting, back
 pub(crate) fn start_phone_watch(state: &ApiState) {
     if state.phone_watch.swap(true, Ordering::SeqCst) {
         return;
@@ -598,8 +599,23 @@ pub(crate) fn start_phone_watch(state: &ApiState) {
                     return;
                 }
                 // the phone is back and authorised: reattach (keeps TUMR's adb in use)
-                let Ok(serial) = device_api::phone_serial(&state, &device) else {
-                    continue;
+                let serial = match device_api::phone_serial(&state, &device) {
+                    Ok(serial) => serial,
+                    Err(e) => {
+                        // USB-701: say why it is not back yet (e.g. waiting for "Allow USB
+                        // debugging?"), not only "disconnected"
+                        let why = if e.message.contains("not connected") {
+                            "the phone was disconnected; TUMR reattaches it when it is back"
+                                .to_string()
+                        } else {
+                            format!("{}; TUMR reattaches it when it is ready", e.message)
+                        };
+                        if s.detail.as_deref() != Some(why.as_str()) {
+                            s.detail = Some(why);
+                            publish(&state, Some(s.clone()));
+                        }
+                        continue;
+                    }
                 };
                 if state
                     .session_busy
