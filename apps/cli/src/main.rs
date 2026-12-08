@@ -177,7 +177,7 @@ enum Command {
         action: DeviceAction,
     },
     /// Build, install and launch a project on the session's device (Kotlin/Java via Gradle,
-    /// Flutter, React Native / Expo) and open the preview. The folder must be trusted and its
+    /// Flutter, React Native / Expo, web apps in the device's Chrome) and open the preview. The folder must be trusted and its
     /// toolchain installed.
     Run {
         /// Project folder (default: current folder).

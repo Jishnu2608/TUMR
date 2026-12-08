@@ -1,0 +1,21 @@
+[package]
+name = "tumr-adapter-web"
+description = "Web app adapter (WEB-MOBILE-01): the project's dev server (or a static folder) on localhost, adb reverse, the page in the device's Chrome, JavaScript errors and failed requests from Chrome DevTools as problems."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+serde_json = "1"
+tumr-adapter = { path = "../sdk" }
+tumr-device = { path = "../../crates/tumr-device" }
+tumr-resolver = { path = "../../crates/tumr-resolver" }
+tumr-supervisor = { path = "../../crates/tumr-supervisor" }
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+
+[lints]
+workspace = true

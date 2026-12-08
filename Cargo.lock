@@ -6108,6 +6108,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tumr-adapter-web"
+version = "0.1.38"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "tumr-adapter",
+ "tumr-device",
+ "tumr-resolver",
+ "tumr-supervisor",
+ "tungstenite",
+]
+
+[[package]]
 name = "tumr-api"
 version = "0.1.38"
 dependencies = [
@@ -6152,6 +6165,7 @@ dependencies = [
  "tumr-adapter-flutter",
  "tumr-adapter-gradle",
  "tumr-adapter-react-native",
+ "tumr-adapter-web",
  "tumr-api",
  "tumr-create",
  "tumr-device",

@@ -313,7 +313,7 @@ pub fn build(
     if !env.host.long_paths_enabled
         && matches!(
             res.profile.as_str(),
-            "react-native-android" | "flutter-android" | "expo-go"
+            "react-native-android" | "flutter-android" | "expo-go" | "web-mobile"
         )
     {
         admin_actions.push(AdminAction {

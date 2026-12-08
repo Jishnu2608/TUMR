@@ -195,6 +195,7 @@ fn profile(framework: Framework) -> &'static str {
         Framework::Flutter => "flutter-android",
         Framework::ReactNative => "react-native-android",
         Framework::Expo => "expo-go",
+        Framework::Web => "web-mobile",
         Framework::AndroidNative | Framework::Unknown => "android-native",
     }
 }
@@ -222,10 +223,18 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
     match facts.framework {
         Framework::Flutter => resolve_flutter(&mut c, facts),
         Framework::ReactNative | Framework::Expo => resolve_node(&mut c, facts),
-        Framework::AndroidNative | Framework::Unknown => {}
+        // WEB-MOBILE-01: Node for the dev server; a plain HTML folder needs nothing
+        Framework::Web
+            if std::path::Path::new(&facts.root)
+                .join("package.json")
+                .is_file() =>
+        {
+            resolve_node(&mut c, facts);
+        }
+        Framework::Web | Framework::AndroidNative | Framework::Unknown => {}
     }
 
-    if facts.android.is_none() && facts.framework != Framework::Expo {
+    if facts.android.is_none() && !matches!(facts.framework, Framework::Expo | Framework::Web) {
         // No Gradle build to read: base toolchain with defaults.
         let jdk = pack.defaults.jdk_major;
         c.reqs.push(Requirement {
@@ -599,11 +608,21 @@ fn resolve_node(c: &mut Ctx<'_>, facts: &ProjectFacts) {
         }
         _ => default.major(),
     };
-    let (min_v, why, mut sources) = min.unwrap_or((
-        Version(vec![18]),
-        "React Native tooling (Metro) needs Node".into(),
-        c.url("rn-env-setup"),
-    ));
+    let (min_v, why, mut sources) = min.unwrap_or_else(|| {
+        if facts.framework == Framework::Web {
+            (
+                Version(vec![18]),
+                "the web app's dev server (`npm run dev`) runs on Node".into(),
+                Vec::new(),
+            )
+        } else {
+            (
+                Version(vec![18]),
+                "React Native tooling (Metro) needs Node".into(),
+                c.url("rn-env-setup"),
+            )
+        }
+    });
     let mut reason = why;
     if let Some(r) = &facts.node_constraint {
         let _ = write!(reason, "; project asks for Node {r}");
@@ -818,6 +837,35 @@ mod tests {
             req(&r, "android-ndk").package.as_deref(),
             Some("ndk/25.1.8937393")
         );
+    }
+
+    /// WEB-MOBILE-01: a web app needs Node (for its dev server) and a device, never a JDK; a
+    /// plain HTML folder does not even need Node.
+    #[test]
+    fn web_apps_need_node_but_no_jdk() {
+        let d = std::env::temp_dir().join(format!("tumr-resolve-web-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("package.json"), r#"{"scripts":{"dev":"vite"}}"#).unwrap();
+        let mut f = facts(Framework::Web, None);
+        f.root = d.display().to_string();
+        let r = resolve(&f, &pack());
+        assert_eq!(r.profile, "web-mobile");
+        assert!(
+            req(&r, "node").reason.contains("dev server"),
+            "{:?}",
+            req(&r, "node").reason
+        );
+        assert!(r.requirements.iter().all(|x| x.component != "jdk"));
+        assert!(r
+            .requirements
+            .iter()
+            .any(|x| x.component == "android-emulator"));
+        std::fs::remove_file(d.join("package.json")).unwrap();
+        let r = resolve(&f, &pack());
+        assert!(r
+            .requirements
+            .iter()
+            .all(|x| x.component != "node" && x.component != "jdk"));
     }
 
     #[test]

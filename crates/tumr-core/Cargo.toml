@@ -30,6 +30,7 @@ tumr-adapter = { path = "../../adapters/sdk" }
 tumr-adapter-gradle = { path = "../../adapters/gradle-android" }
 tumr-adapter-flutter = { path = "../../adapters/flutter" }
 tumr-adapter-react-native = { path = "../../adapters/react-native" }
+tumr-adapter-web = { path = "../../adapters/web" }
 notify = "8"
 tumr-stream = { path = "../tumr-stream" }
 tumr-diagnostics = { path = "../tumr-diagnostics" }

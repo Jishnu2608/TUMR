@@ -162,6 +162,38 @@ fn prune(dir: &Path, keep: usize) {
     }
 }
 
+/// USB-601 / WEB-MOBILE-01: the phone shows the run's app (and, for a web app in the user's
+/// Chrome, the run's own tab); otherwise the screen is not read for an agent.
+fn own_screen(state: &ApiState, serial: &str) -> Result<(), RpcError> {
+    let app = crate::session_api::current(state).and_then(|s| s.app);
+    let front = tumr_device::adb::shell(
+        state.adb_port,
+        serial,
+        "dumpsys window | grep mCurrentFocus",
+    )
+    .ok()
+    .and_then(|d| tumr_device::anr::focused_package(&d));
+    if app.is_none() || front != app {
+        return Err(RpcError::new(
+            codes::UNAVAILABLE,
+            "the phone is not showing your app right now (another app, the home screen or the lock screen is in front); for privacy TUMR only captures the app it runs — ask the user to open it",
+        ));
+    }
+    let shows_run = state
+        .run_app
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_mut()
+        .and_then(|a| a.shows_run_content());
+    if shows_run == Some(false) {
+        return Err(RpcError::new(
+            codes::UNAVAILABLE,
+            "Chrome on the phone is not showing the web app's tab right now (another tab or Chrome's own screens are in front); for privacy TUMR only captures the run's page — ask the user to switch back to it",
+        ));
+    }
+    Ok(())
+}
+
 pub fn screenshot(state: &ApiState, id: Id, p: &TargetParams) -> Response {
     let t = match target(state, p.target.as_deref()) {
         Ok(t) => t,
@@ -169,22 +201,8 @@ pub fn screenshot(state: &ApiState, id: Id, p: &TargetParams) -> Response {
     };
     // USB-601: an agent never captures a phone screen showing another app
     if p.own_app_only && !t.serial.starts_with("emulator-") {
-        let app = crate::session_api::current(state).and_then(|s| s.app);
-        let front = tumr_device::adb::shell(
-            state.adb_port,
-            &t.serial,
-            "dumpsys window | grep mCurrentFocus",
-        )
-        .ok()
-        .and_then(|d| tumr_device::anr::focused_package(&d));
-        if app.is_none() || front != app {
-            return Response::err(
-                Some(id),
-                RpcError::new(
-                    codes::UNAVAILABLE,
-                    "the phone is not showing your app right now (another app, the home screen or the lock screen is in front); for privacy TUMR only captures the app it runs — ask the user to open it",
-                ),
-            );
+        if let Err(e) = own_screen(state, &t.serial) {
+            return Response::err(Some(id), e);
         }
     }
     let start = std::time::Instant::now();
@@ -261,22 +279,8 @@ pub fn ui(state: &ApiState, id: Id, p: &TargetParams) -> Response {
     };
     // USB-601: an agent never captures a phone screen showing another app
     if p.own_app_only && !t.serial.starts_with("emulator-") {
-        let app = crate::session_api::current(state).and_then(|s| s.app);
-        let front = tumr_device::adb::shell(
-            state.adb_port,
-            &t.serial,
-            "dumpsys window | grep mCurrentFocus",
-        )
-        .ok()
-        .and_then(|d| tumr_device::anr::focused_package(&d));
-        if app.is_none() || front != app {
-            return Response::err(
-                Some(id),
-                RpcError::new(
-                    codes::UNAVAILABLE,
-                    "the phone is not showing your app right now (another app, the home screen or the lock screen is in front); for privacy TUMR only captures the app it runs — ask the user to open it",
-                ),
-            );
+        if let Err(e) = own_screen(state, &t.serial) {
+            return Response::err(Some(id), e);
         }
     }
     let start = std::time::Instant::now();

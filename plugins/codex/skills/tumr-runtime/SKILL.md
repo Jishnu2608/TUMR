@@ -1,6 +1,6 @@
 ---
 name: tumr-runtime
-description: Run and check the user's Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator or a USB phone through the Toolchain Universal Mobile Runtime `tumr` MCP tools — status after edits, problems with file:line, device logs, screenshots, taps, reloads, permissions. Use when changing mobile app code or when the user asks to run, test or fix the app.
+description: Run and check the user's Android app (Kotlin/Java, Flutter, React Native/Expo) or web app (in the device's Chrome) on an emulator or a USB phone through the Toolchain Universal Mobile Runtime `tumr` MCP tools — status after edits, problems with file:line, device logs, screenshots, taps, reloads, permissions. Use when changing mobile app code or when the user asks to run, test or fix the app.
 ---
 
 # Toolchain Universal Mobile Runtime (`tumr` MCP tools)
@@ -12,7 +12,8 @@ Runtime. Its MCP server (`tumr`) lets you see and drive it.
 1. `runtime_status` — what runs, and only what changed since your last call (problem counts,
    up to 3 new problems with `fp`, a hint). Small; call it after every edit.
 2. Edit code and save. Saved files are applied by themselves: Flutter hot reload, React Native
-   Fast Refresh, and for Kotlin/Java an incremental Gradle rebuild and reinstall (15–20 s, a
+   Fast Refresh, a web app's own hot reload (Vite, Next.js, ...) or a page reload in the
+   device's Chrome, and for Kotlin/Java an incremental Gradle rebuild and reinstall (15–20 s, a
    cold Gradle build several minutes). `wait_for_app` waits for that build and then lists the
    open problems; while it says `busy`, call it again. `reload` `restart` restarts the app's
    state, `full` forces a rebuild.

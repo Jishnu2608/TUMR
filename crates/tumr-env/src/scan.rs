@@ -70,7 +70,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("tumr-scan-{}", std::process::id()));
         let report = scan_system(root.clone());
         assert!(report.host.windows_build > 10_000);
-        assert_eq!(report.readiness.len(), 4);
+        assert_eq!(report.readiness.len(), 5);
         assert!(
             report.duration_ms < 60_000,
             "scan took {} ms",

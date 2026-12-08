@@ -238,6 +238,29 @@ fn score(root: &Path, framework: Framework) -> Score {
                 "Gradle wrapper",
             );
         }
+        Framework::Web => {
+            let pj = read(root, "package.json").unwrap_or_default();
+            s.add(!pj.is_empty(), 30, "package.json", "a Node project");
+            s.add(
+                pj.contains("\"dev\"") || pj.contains("\"start\""),
+                20,
+                "package.json",
+                "has a dev / start script",
+            );
+            s.add(
+                project::WEB_DEPS.iter().any(|d| has_dep(d)),
+                30,
+                "package.json",
+                "depends on a web framework (Vite, Next.js, ...)",
+            );
+            s.add(exists(root, "index.html"), 20, "index.html", "web page");
+            s.add(
+                pj.is_empty() && exists(root, "index.html"),
+                40,
+                "index.html",
+                "plain HTML / JavaScript site",
+            );
+        }
         Framework::Unknown => {}
     }
     s
@@ -317,6 +340,40 @@ mod tests {
         let p = root.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
+    }
+
+    /// WEB-MOBILE-01: web apps, and what is not one.
+    #[test]
+    fn web_apps_are_detected() {
+        let r = tmp("vite");
+        w(
+            &r,
+            "package.json",
+            r#"{"scripts":{"dev":"vite"},"devDependencies":{"vite":"^6"}}"#,
+        );
+        w(&r, "index.html", "<div id=app></div>");
+        let d = detect(&r);
+        assert_eq!((d.framework, d.confidence), (Framework::Web, 100));
+        let r = tmp("static");
+        w(&r, "index.html", "<p>hi</p>");
+        let d = detect(&r);
+        assert_eq!(d.framework, Framework::Web);
+        assert!(d.confidence >= 50, "{}", d.confidence);
+        let r = tmp("rn-not-web");
+        w(
+            &r,
+            "package.json",
+            r#"{"scripts":{"start":"react-native start"},"dependencies":{"react-native":"0.80"}}"#,
+        );
+        w(&r, "android/settings.gradle", "");
+        assert_eq!(detect(&r).framework, Framework::ReactNative);
+        let r = tmp("lib-not-web");
+        w(
+            &r,
+            "package.json",
+            r#"{"name":"a-library","scripts":{"test":"node t.js"}}"#,
+        );
+        assert_eq!(detect(&r).framework, Framework::Unknown);
     }
 
     #[test]

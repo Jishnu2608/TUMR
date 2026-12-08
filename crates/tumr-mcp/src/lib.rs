@@ -50,6 +50,11 @@ fn result(id: &Value, r: Value) -> Value {
 }
 
 impl<C: Core> Server<C> {
+    /// Structured results (`outputSchema` / `structuredContent`) need protocol 2025-06-18+.
+    fn structured(&self) -> bool {
+        self.version >= "2025-06-18"
+    }
+
     pub fn new(core: C) -> Self {
         Self {
             core,
@@ -84,7 +89,18 @@ impl<C: Core> Server<C> {
                 )
             }
             "ping" => result(&id, json!({})),
-            "tools/list" => result(&id, json!({ "tools": tools::catalogue() })),
+            "tools/list" => {
+                // CODEMODE-01: output schemas exist from protocol 2025-06-18 on
+                let mut list = tools::catalogue();
+                if !self.structured() {
+                    for t in &mut list {
+                        if let Some(o) = t.as_object_mut() {
+                            o.remove("outputSchema");
+                        }
+                    }
+                }
+                result(&id, json!({ "tools": list }))
+            }
             "tools/call" => {
                 let name = params["name"].as_str().unwrap_or("");
                 let args = params
@@ -94,14 +110,72 @@ impl<C: Core> Server<C> {
                 if !tools::exists(name) {
                     return Some(error(&id, -32602, &format!("unknown tool '{name}'")));
                 }
+                // CODEMODE-01: the result's JSON as `structuredContent` (matching the tool's
+                // `outputSchema`), and failures with a stable error code a script can branch on
                 let r = match tools::run(self, name, &args).await {
-                    Ok(content) => json!({ "content": content, "isError": false }),
-                    Err(text) => json!({ "content": [tools::text(&text)], "isError": true }),
+                    Ok(content) => {
+                        let structured = content
+                            .iter()
+                            .rev()
+                            .filter(|c| c["type"] == "text")
+                            .find_map(|c| serde_json::from_str::<Value>(c["text"].as_str()?).ok())
+                            .filter(Value::is_object);
+                        let mut r = json!({ "content": content, "isError": false });
+                        if let Some(v) = structured.filter(|_| self.structured()) {
+                            r["structuredContent"] = v;
+                        }
+                        r
+                    }
+                    Err(text) => {
+                        let (code, message) = error_code(&text);
+                        let mut r = json!({
+                            "content": [tools::text(&format!("[{code}] {message}"))],
+                            "isError": true,
+                        });
+                        if self.structured() {
+                            r["structuredContent"] =
+                                json!({ "error": { "code": code, "message": message } });
+                        }
+                        r
+                    }
                 };
                 result(&id, r)
             }
             other => error(&id, -32601, &format!("method not found: {other}")),
         })
+    }
+}
+
+/// CODEMODE-01: the stable error code of a failed tool call, from a `[code] message` prefix
+/// (set by `tumr mcp` from the Core's error code, or by the tool for bad input); `failed` otherwise.
+#[must_use]
+pub fn error_code(text: &str) -> (String, String) {
+    if let Some(rest) = text.strip_prefix('[') {
+        if let Some((code, message)) = rest.split_once("] ") {
+            if !code.is_empty() && code.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+                return (code.to_string(), message.to_string());
+            }
+        }
+    }
+    ("failed".to_string(), text.to_string())
+}
+
+/// CODEMODE-01: the stable word for a Core error (`tumr_api::rpc::codes`), so scripts can tell a
+/// refusal by the user from a missing device or a busy runtime.
+#[must_use]
+pub fn code_word(rpc_code: i64, message: &str) -> &'static str {
+    match rpc_code {
+        -32003 if message.contains("declined") => "declined",
+        -32003 if message.contains("no answer") => "approval_timeout",
+        -32003 => "forbidden",
+        -32002 => "unauthenticated",
+        -32602..=-32600 => "invalid_input",
+        -32011 => "busy",
+        -32012 => "disk_space",
+        -32013 => "unavailable",
+        -32014 => "untrusted",
+        -32010 => "licence_required",
+        _ => "failed",
     }
 }
 

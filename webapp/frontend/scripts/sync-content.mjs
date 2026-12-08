@@ -18,6 +18,7 @@ const files = [
   ["docs/user/create-project.md", "create-project.md"],
   ["docs/user/agents.md", "agents.md"],
   ["docs/user/phones.md", "phones.md"],
+  ["docs/user/web-apps.md", "web-apps.md"],
   ["docs/user/phone-testing.md", "phone-testing.md"],
   ["docs/user/vscode.md", "vscode.md"],
   ["docs/user/uninstall-and-data.md", "uninstall-and-data.md"],

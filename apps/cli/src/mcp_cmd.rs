@@ -100,7 +100,13 @@ impl Core for PipeCore {
             let c = self.client().await?;
             match c.call_raw(method, params.clone()).await {
                 Ok(v) => return Ok(v),
-                Err(tumr_api::client::ClientError::Rpc(e)) => return Err(e.message),
+                Err(tumr_api::client::ClientError::Rpc(e)) => {
+                    return Err(format!(
+                        "[{}] {}",
+                        tumr_mcp::code_word(e.code, &e.message),
+                        e.message
+                    ));
+                }
                 Err(e) if attempt == 0 => {
                     eprintln!("tumr mcp: connection lost ({e}); reconnecting");
                     self.client = None;

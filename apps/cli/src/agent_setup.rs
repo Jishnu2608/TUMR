@@ -125,7 +125,7 @@ fn hook_place(c: &Client, scope: Scope) -> Option<Place> {
     }
 }
 
-const SKILL_DESCRIPTION: &str = "Run and check the user's Android app (Kotlin/Java, Flutter, React Native/Expo) on the Toolchain Universal Mobile Runtime emulator through the `tumr` MCP tools: status after edits, problems with file:line, screenshots, taps, reloads.";
+const SKILL_DESCRIPTION: &str = "Run and check the user's Android app (Kotlin/Java, Flutter, React Native/Expo) or web app (in the device's Chrome) on the Toolchain Universal Mobile Runtime emulator through the `tumr` MCP tools: status after edits, problems with file:line, screenshots, taps, reloads.";
 
 /// The instructions file content for a client (CON-003).
 fn instructions_text(c: &Client) -> String {

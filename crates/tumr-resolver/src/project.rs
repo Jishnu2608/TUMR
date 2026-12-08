@@ -27,6 +27,8 @@ pub enum Framework {
     ReactNative,
     /// Expo project without native folders (runs in Expo Go or needs a dev build).
     Expo,
+    /// WEB-MOBILE-01: a web app (plain HTML/JS, Vite, Next.js, ...) shown in the device's Chrome.
+    Web,
     Unknown,
 }
 
@@ -92,7 +94,7 @@ pub fn new_project_facts(framework: Framework, root: &str) -> ProjectFacts {
         android: match framework {
             Framework::AndroidNative => Some(android(".")),
             Framework::Flutter | Framework::ReactNative => Some(android("android")),
-            Framework::Expo | Framework::Unknown => None,
+            Framework::Expo | Framework::Web | Framework::Unknown => None,
         },
         flutter_constraint: None,
         dart_constraint: None,
@@ -103,6 +105,39 @@ pub fn new_project_facts(framework: Framework, root: &str) -> ProjectFacts {
         package_manager: None,
         notes: vec!["a new project: versions come from the Knowledge Pack's defaults".into()],
     }
+}
+
+/// Web frameworks whose dev server the web adapter knows (WEB-MOBILE-01).
+pub const WEB_DEPS: &[&str] = &[
+    "vite",
+    "next",
+    "react-scripts",
+    "parcel",
+    "webpack-dev-server",
+    "@angular/cli",
+    "@sveltejs/kit",
+    "astro",
+    "nuxt",
+];
+
+/// WEB-MOBILE-01: a web app: a `package.json` with a `dev` / `start` script or a known web
+/// framework, or a plain folder with an `index.html` (no Gradle, Flutter or React Native).
+#[must_use]
+pub fn is_web(root: &Path, package_json: Option<&serde_json::Value>) -> bool {
+    if let Some(pj) = package_json {
+        let script = |k: &str| {
+            pj["scripts"]
+                .get(k)
+                .is_some_and(serde_json::Value::is_string)
+        };
+        let dep = |n: &str| {
+            ["dependencies", "devDependencies"]
+                .iter()
+                .any(|s| pj[*s].get(n).is_some())
+        };
+        return script("dev") || script("start") || WEB_DEPS.iter().any(|d| dep(d));
+    }
+    root.join("index.html").is_file()
 }
 
 /// Reads a project folder.
@@ -142,6 +177,8 @@ pub fn read(root: &Path) -> ProjectFacts {
         Framework::ReactNative
     } else if android_dir.is_some() {
         Framework::AndroidNative
+    } else if is_web(root, package_json.as_ref()) {
+        Framework::Web
     } else {
         Framework::Unknown
     };

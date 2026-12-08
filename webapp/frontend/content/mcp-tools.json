@@ -12,6 +12,50 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "device": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "app": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "alive": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "counts": {
+          "type": "object"
+        },
+        "new": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "last_event": {
+          "type": "object"
+        },
+        "hint": {
+          "type": "string"
+        }
+      }
+    },
     "annotations": {
       "title": "Runtime status",
       "readOnlyHint": true,
@@ -45,6 +89,49 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer"
+        },
+        "by_category": {
+          "type": "object"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fp": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "origin": {
+                "type": "string"
+              },
+              "at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "msg": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "stack_frames": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
     "annotations": {
       "title": "Problems",
       "readOnlyHint": true,
@@ -66,6 +153,64 @@
       "required": [
         "fingerprint"
       ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "fp": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "stack": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "more_frames": {
+          "type": "integer"
+        },
+        "context": {
+          "type": "object"
+        },
+        "code": {
+          "type": "object",
+          "properties": {
+            "first": {
+              "type": "integer"
+            },
+            "line": {
+              "type": "integer"
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     },
     "annotations": {
       "title": "Problem details",
@@ -113,6 +258,34 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "level": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "tag": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
     "annotations": {
       "title": "Logs",
       "readOnlyHint": true,
@@ -134,6 +307,29 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "device_width": {
+          "type": "integer"
+        },
+        "device_height": {
+          "type": "integer"
+        },
+        "scale": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
     "annotations": {
       "title": "Screenshot",
       "readOnlyHint": true,
@@ -149,6 +345,49 @@
       "type": "object",
       "properties": {},
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "note": {
+          "type": "string"
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "center": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "class": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "desc": {
+                "type": "string"
+              },
+              "clickable": {
+                "type": "boolean"
+              },
+              "scrollable": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
     },
     "annotations": {
       "title": "UI tree",
@@ -166,6 +405,28 @@
       "properties": {},
       "additionalProperties": false
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "profile": {
+                "type": "string"
+              },
+              "class": {
+                "type": "string"
+              },
+              "exists": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
     "annotations": {
       "title": "Device profiles",
       "readOnlyHint": true,
@@ -181,6 +442,49 @@
       "type": "object",
       "properties": {},
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "device": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "serial": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "active": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "annotations": {
       "title": "Devices",
@@ -205,6 +509,20 @@
         "device"
       ]
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "info": {
+          "type": "object"
+        }
+      }
+    },
     "annotations": {
       "title": "Device details",
       "readOnlyHint": true,
@@ -228,6 +546,31 @@
         "device"
       ]
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
     "annotations": {
       "title": "Device hardware",
       "readOnlyHint": true,
@@ -243,6 +586,107 @@
       "type": "object",
       "properties": {},
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "running": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "device": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "type": "string"
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "step": {
+                        "type": "string"
+                      },
+                      "ok": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "error": {
+                  "type": "object"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "device": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": "string"
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "step": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              },
+              "error": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "app_alive": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
     },
     "annotations": {
       "title": "Build / deploy status",
@@ -293,6 +737,40 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "streaming": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "level": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "tag": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
     "annotations": {
       "title": "Device log",
       "readOnlyHint": true,
@@ -313,6 +791,54 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "case": {
+                "type": "string"
+              },
+              "permission": {
+                "type": "string"
+              },
+              "msg": {
+                "type": "string"
+              },
+              "fix": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "hardware": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "hw": {
+                "type": "string"
+              },
+              "phone": {
+                "type": "string"
+              },
+              "permission": {
+                "type": "string"
+              },
+              "used": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
     "annotations": {
       "title": "Permissions and hardware use",
       "readOnlyHint": true,
@@ -330,6 +856,23 @@
         "package": {
           "type": "string",
           "description": "default: the running app"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "perf": {
+          "type": "object"
+        },
+        "startup_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "limits": {
+          "type": "string"
         }
       }
     },
@@ -358,6 +901,26 @@
         "x",
         "y"
       ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "done": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "chars": {
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        }
+      }
     },
     "annotations": {
       "title": "Tap",
@@ -399,6 +962,26 @@
         "y2"
       ]
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "done": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "chars": {
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        }
+      }
+    },
     "annotations": {
       "title": "Swipe",
       "readOnlyHint": false,
@@ -420,6 +1003,26 @@
       "required": [
         "text"
       ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "done": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "chars": {
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        }
+      }
     },
     "annotations": {
       "title": "Type text",
@@ -457,6 +1060,26 @@
         "key"
       ]
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "done": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "chars": {
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        }
+      }
+    },
     "annotations": {
       "title": "Press key",
       "readOnlyHint": false,
@@ -472,6 +1095,9 @@
       "type": "object",
       "properties": {},
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object"
     },
     "annotations": {
       "title": "Rotate",
@@ -502,6 +1128,35 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "touched": {
+          "type": "string"
+        },
+        "finger": {
+          "type": "integer"
+        },
+        "locked": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sensor_waiting": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "enrolled": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
     "annotations": {
       "title": "Fingerprint",
       "readOnlyHint": false,
@@ -523,6 +1178,29 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "angle": {
+          "type": "number"
+        },
+        "posture": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "cover_screen": {
+          "type": "object"
+        },
+        "android_state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "annotations": {
       "title": "Fold (hinge angle)",
       "readOnlyHint": false,
@@ -533,7 +1211,7 @@
   {
     "name": "reload",
     "title": "Reload",
-    "description": "Apply code changes: hot (keep state; Flutter / React Native), restart (restart the app's state) or full (rebuild, reinstall, relaunch — needed for Kotlin/Java and native changes).",
+    "description": "Apply code changes: hot (keep state; Flutter / React Native / web hot reload; a plain web page reloads), restart (restart the app's state) or full (rebuild, reinstall, relaunch — needed for Kotlin/Java and native changes).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -544,6 +1222,49 @@
             "restart",
             "full"
           ]
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "error": {
+          "type": "string"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fp": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "msg": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },
@@ -566,6 +1287,57 @@
           "minimum": 1,
           "maximum": 55,
           "description": "Longest wait for this call; default 50."
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "busy",
+            "not_running"
+          ]
+        },
+        "waited_s": {
+          "type": "number"
+        },
+        "app_alive": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "running": {
+          "type": "object"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fp": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "msg": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },
@@ -600,6 +1372,70 @@
         "path"
       ]
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "adapter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "package": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seconds": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "watching": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "error": {
+          "type": "string"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fp": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "msg": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
     "annotations": {
       "title": "Run project",
       "readOnlyHint": false,
@@ -619,6 +1455,23 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previous": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "annotations": {
       "title": "Select device",
       "readOnlyHint": false,
@@ -634,6 +1487,32 @@
       "type": "object",
       "properties": {
         "package": {
+          "type": "string"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        },
+        "device": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "ms": {
+          "type": "integer"
+        },
+        "how": {
           "type": "string"
         }
       }
@@ -657,6 +1536,32 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        },
+        "device": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "ms": {
+          "type": "integer"
+        },
+        "how": {
+          "type": "string"
+        }
+      }
+    },
     "annotations": {
       "title": "Restart app",
       "readOnlyHint": false,
@@ -672,6 +1577,32 @@
       "type": "object",
       "properties": {
         "package": {
+          "type": "string"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        },
+        "device": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "ms": {
+          "type": "integer"
+        },
+        "how": {
           "type": "string"
         }
       }
@@ -695,6 +1626,32 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        },
+        "device": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "ms": {
+          "type": "integer"
+        },
+        "how": {
+          "type": "string"
+        }
+      }
+    },
     "annotations": {
       "title": "Uninstall app",
       "readOnlyHint": false,
@@ -710,6 +1667,14 @@
       "type": "object",
       "properties": {},
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "stopped": {
+          "type": "boolean"
+        }
+      }
     },
     "annotations": {
       "title": "Stop app",
@@ -732,6 +1697,32 @@
       "required": [
         "profile"
       ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "device": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "app": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "annotations": {
       "title": "Switch device",

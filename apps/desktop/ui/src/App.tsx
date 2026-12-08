@@ -26,8 +26,10 @@ const FRAMEWORK: Record<string, string> = {
   flutter: "Flutter",
   "react-native": "React Native",
   expo: "Expo",
+  web: "Web app (Chrome on the device)",
   unknown: "Not recognised",
   "expo-go": "Expo Go",
+  "web-mobile": "Web app in Chrome",
 };
 
 function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {

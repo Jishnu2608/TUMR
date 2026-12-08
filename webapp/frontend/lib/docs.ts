@@ -84,6 +84,13 @@ export const docs: DocPage[] = [
     source: { kind: "generated", file: "phones.md", format: "md" },
   },
   {
+    slug: ["guides", "web-apps"],
+    title: "Web apps",
+    description: "A web app (Vite, Next.js, plain HTML) in Chrome on the emulator or your phone, with its errors as problems.",
+    group: "Guides",
+    source: { kind: "generated", file: "web-apps.md", format: "md" },
+  },
+  {
     slug: ["guides", "phone-testing"],
     title: "Help test on your phone",
     description: "Phones tested so far, and the checks volunteers can run on theirs.",
@@ -188,6 +195,7 @@ const linkMap: Record<string, string> = {
   "privacy-and-security.md": "/privacy/",
   "uninstall-and-data.md": "/docs/uninstall/",
   "phones.md": "/docs/guides/phones/",
+  "web-apps.md": "/docs/guides/web-apps/",
   "phone-testing.md": "/docs/guides/phone-testing/",
   "cli-reference.md": "/docs/reference/cli/",
   "SECURITY.md": "/security/",

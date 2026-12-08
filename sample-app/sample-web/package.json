@@ -1,0 +1,9 @@
+{
+  "name": "tumr-sample-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Calculator web app for the Toolchain Universal Mobile Runtime: shown in the device's Chrome.",
+  "scripts": {
+    "dev": "node dev-server.mjs"
+  }
+}

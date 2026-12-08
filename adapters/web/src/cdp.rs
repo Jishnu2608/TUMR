@@ -1,0 +1,798 @@
+//! Chrome DevTools protocol over adb's own transport (`localabstract:chrome_devtools_remote`;
+//! no local port): JavaScript errors, `console.error` calls and failed requests of the run's page
+//! become problems with file and line (through source maps when the dev server serves them);
+//! console output becomes log lines. Also reloads the page.
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tumr_adapter::{Event, Problem, Severity, Sink};
+
+use crate::sourcemap::{map_ref, source_path, MapRef, SourceMap};
+
+/// A plain HTTP GET to the dev server on 127.0.0.1:`port` (scripts, source maps); the body.
+#[must_use]
+pub fn http_get(port: u16, path: &str) -> Option<String> {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    http_over(s, &format!("127.0.0.1:{port}"), path)
+}
+
+/// An HTTP GET on an open connection; the body of a 200 answer.
+fn http_over(mut s: TcpStream, host: &str, path: &str) -> Option<String> {
+    s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    write!(
+        s,
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept-Encoding: identity\r\n\r\n"
+    )
+    .ok()?;
+    // Chrome's DevTools server keeps the connection open: read up to Content-Length (or until
+    // the server closes, or the read times out with what arrived)
+    let mut raw = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+        }
+        if raw.len() > 32 * 1024 * 1024 || complete(&raw) {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&raw);
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+        return None;
+    }
+    let chunked = head
+        .lines()
+        .any(|l| l.to_ascii_lowercase().starts_with("transfer-encoding:") && l.contains("chunked"));
+    Some(if chunked {
+        dechunk(body)
+    } else {
+        body.to_string()
+    })
+}
+
+/// Chrome's DevTools socket on one device, reached through adb's own transport (TUMR's adb
+/// server): no local port is opened, so nothing else on the PC can attach to the user's Chrome
+/// through TUMR.
+#[derive(Debug, Clone)]
+pub struct DevTools {
+    pub adb_port: u16,
+    pub serial: String,
+}
+
+fn adb_request(s: &mut TcpStream, msg: &str) -> Option<()> {
+    write!(s, "{:04x}{msg}", msg.len()).ok()?;
+    let mut ok = [0u8; 4];
+    s.read_exact(&mut ok).ok()?;
+    (&ok == b"OKAY").then_some(())
+}
+
+impl DevTools {
+    /// A stream to `localabstract:chrome_devtools_remote` on the device.
+    fn socket(&self) -> Option<TcpStream> {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], self.adb_port));
+        let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+        s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+        adb_request(&mut s, &format!("host:transport:{}", self.serial))?;
+        adb_request(&mut s, "localabstract:chrome_devtools_remote")?;
+        Some(s)
+    }
+
+    /// GET on Chrome's DevTools HTTP endpoint (`/json/list`, `/json/close/<id>`).
+    fn get(&self, path: &str) -> Option<String> {
+        http_over(self.socket()?, "localhost", path)
+    }
+}
+
+/// Whether a response with a `Content-Length` (or a finished chunked body) has fully arrived.
+fn complete(raw: &[u8]) -> bool {
+    const END: &[u8] = b"\r\n\r\n";
+    let Some(end) = raw.windows(4).position(|w| w == END) else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
+    let body = raw.len() - end - 4;
+    if let Some(n) = head
+        .lines()
+        .find_map(|l| l.strip_prefix("content-length:"))
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        return body >= n;
+    }
+    head.contains("chunked") && raw.ends_with(b"0\r\n\r\n")
+}
+
+fn dechunk(mut body: &str) -> String {
+    let mut out = String::new();
+    while let Some((size, rest)) = body.split_once("\r\n") {
+        let Ok(n) = usize::from_str_radix(size.split(';').next().unwrap_or("").trim(), 16) else {
+            break;
+        };
+        if n == 0 || rest.len() < n {
+            out.push_str(&rest[..n.min(rest.len())]);
+            break;
+        }
+        out.push_str(&rest[..n]);
+        body = rest[n..].trim_start_matches("\r\n");
+    }
+    out
+}
+
+/// One stack frame as DevTools reports it (0-based line and column).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub url: String,
+    pub line: u32,
+    pub col: u32,
+}
+
+/// Frames of a DevTools `stackTrace`.
+#[must_use]
+pub fn frames(stack: &Value) -> Vec<Frame> {
+    stack["callFrames"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            Some(Frame {
+                url: f["url"].as_str()?.to_string(),
+                line: u32::try_from(f["lineNumber"].as_u64()?).ok()?,
+                col: u32::try_from(f["columnNumber"].as_u64().unwrap_or(0)).ok()?,
+            })
+        })
+        .filter(|f| !f.url.is_empty())
+        .collect()
+}
+
+/// Maps frames to the project's files.
+#[derive(Debug)]
+pub struct Locator {
+    project: PathBuf,
+    dev_port: u16,
+    maps: HashMap<String, Option<SourceMap>>,
+}
+
+/// The path part of a URL on the dev server (`http://localhost:5173/src/a.js?t=1` → `/src/a.js?t=1`).
+fn dev_path(url: &str, port: u16) -> Option<&str> {
+    for host in [
+        format!("http://localhost:{port}"),
+        format!("http://127.0.0.1:{port}"),
+    ] {
+        if let Some(rest) = url.strip_prefix(&host) {
+            return Some(if rest.is_empty() { "/" } else { rest });
+        }
+    }
+    None
+}
+
+impl Locator {
+    #[must_use]
+    pub fn new(project: &Path, dev_port: u16) -> Self {
+        Self {
+            project: project.to_path_buf(),
+            dev_port,
+            maps: HashMap::new(),
+        }
+    }
+
+    fn project_file(&self, rel: &str) -> Option<String> {
+        let rel = rel.trim_start_matches('/');
+        (!rel.is_empty()
+            && !rel.split('/').any(|s| s == ".." || s == "node_modules")
+            && self.project.join(rel).is_file())
+        .then(|| rel.to_string())
+    }
+
+    fn source_map(&mut self, path_and_query: &str) -> Option<&SourceMap> {
+        let port = self.dev_port;
+        self.maps
+            .entry(path_and_query.to_string())
+            .or_insert_with(|| {
+                let script = http_get(port, path_and_query)?;
+                let path = path_and_query.split('?').next().unwrap_or(path_and_query);
+                let text = match map_ref(&script, path)? {
+                    MapRef::Inline(t) => t,
+                    MapRef::Url(u) => http_get(port, &u)?,
+                };
+                SourceMap::parse(&serde_json::from_str(&text).ok()?)
+            })
+            .as_ref()
+    }
+
+    /// The project file, line and column (1-based) of a frame, when it is the project's code.
+    pub fn locate(&mut self, f: &Frame) -> Option<(String, u32, u32)> {
+        if let Some(rest) = f.url.strip_prefix("webpack-internal:///") {
+            let file = self.project_file(
+                rest.trim_start_matches("(app-pages-browser)/")
+                    .trim_start_matches("./"),
+            )?;
+            return Some((file, f.line + 1, f.col + 1));
+        }
+        let pq = dev_path(&f.url, self.dev_port)?.to_string();
+        if self.maps.len() < 200 || self.maps.contains_key(&pq) {
+            let project = self.project.clone();
+            if let Some((src, line, col)) = self
+                .source_map(&pq)
+                .and_then(|m| m.lookup(f.line, f.col))
+                .and_then(|(s, l, c)| Some((source_path(s)?, l, c)))
+            {
+                let rel = src
+                    .strip_prefix(&project.display().to_string().replace('\\', "/"))
+                    .map_or(src.clone(), |r| r.trim_start_matches('/').to_string());
+                if let Some(file) = self.project_file(&rel) {
+                    return Some((file, line + 1, col + 1));
+                }
+            }
+        }
+        let path = pq.split(['?', '#']).next().unwrap_or("");
+        let file = self.project_file(path)?;
+        Some((file, f.line + 1, f.col + 1))
+    }
+
+    /// The first frame in the project's code; otherwise the top frame's URL.
+    pub fn place(&mut self, frames: &[Frame]) -> (Option<String>, Option<u32>, Option<u32>) {
+        for f in frames.iter().take(12) {
+            if let Some((file, l, c)) = self.locate(f) {
+                return (Some(file), Some(l), Some(c));
+            }
+        }
+        frames.first().map_or((None, None, None), |f| {
+            (Some(f.url.clone()), Some(f.line + 1), Some(f.col + 1))
+        })
+    }
+}
+
+fn first_line(s: &str, max: usize) -> String {
+    let l = s.lines().next().unwrap_or("").trim();
+    if l.chars().count() > max {
+        let cut: String = l.chars().take(max).collect();
+        format!("{cut}…")
+    } else {
+        l.to_string()
+    }
+}
+
+/// The message of a `Runtime.exceptionThrown`.
+#[must_use]
+pub fn exception_message(d: &Value) -> String {
+    let text = d["text"].as_str().unwrap_or("Uncaught");
+    match d["exception"]["description"]
+        .as_str()
+        .or_else(|| d["exception"]["value"].as_str())
+    {
+        Some(desc) if text.starts_with("Uncaught") && !desc.is_empty() => {
+            format!("Uncaught {}", first_line(desc, 300))
+        }
+        _ => first_line(text, 300),
+    }
+}
+
+/// The text of a `console.*` call.
+#[must_use]
+pub fn console_text(p: &Value) -> String {
+    let parts: Vec<String> = p["args"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| match &a["value"] {
+            Value::String(s) => s.clone(),
+            Value::Null => a["description"].as_str().unwrap_or("").to_string(),
+            v => v.to_string(),
+        })
+        .collect();
+    first_line(&parts.join(" "), 400)
+}
+
+/// Request URLs and initiator frames by request id.
+pub type Requests = HashMap<String, (String, Vec<Frame>)>;
+
+/// Turns one DevTools event into problems and log lines. `requests` keeps request URLs and
+/// initiator frames by id.
+#[allow(clippy::too_many_lines)] // one match over the event kinds
+pub fn handle(msg: &Value, loc: &mut Locator, requests: &mut Requests, sink: &Sink) {
+    let p = &msg["params"];
+    let problem = |severity,
+                   message: String,
+                   place: (Option<String>, Option<u32>, Option<u32>),
+                   source: &str| {
+        Event::Problem(Problem {
+            severity,
+            message,
+            file: place.0,
+            line: place.1,
+            column: place.2,
+            source: source.into(),
+        })
+    };
+    match msg["method"].as_str().unwrap_or("") {
+        "Runtime.exceptionThrown" => {
+            let d = &p["exceptionDetails"];
+            let mut fr = frames(&d["stackTrace"]);
+            if fr.is_empty() {
+                if let (Some(url), Some(line)) = (d["url"].as_str(), d["lineNumber"].as_u64()) {
+                    fr.push(Frame {
+                        url: url.into(),
+                        line: u32::try_from(line).unwrap_or(0),
+                        col: u32::try_from(d["columnNumber"].as_u64().unwrap_or(0)).unwrap_or(0),
+                    });
+                }
+            }
+            let message = exception_message(d);
+            sink(Event::Log {
+                line: format!("page error: {message}"),
+            });
+            sink(problem(Severity::Error, message, loc.place(&fr), "web"));
+        }
+        "Runtime.consoleAPICalled" => {
+            let kind = p["type"].as_str().unwrap_or("log");
+            let text = console_text(p);
+            sink(Event::Log {
+                line: format!("console.{kind}: {text}"),
+            });
+            if kind == "error" && !text.is_empty() {
+                let fr = frames(&p["stackTrace"]);
+                sink(problem(
+                    Severity::Error,
+                    text,
+                    loc.place(&fr),
+                    "web-console",
+                ));
+            }
+        }
+        "Network.requestWillBeSent" => {
+            if requests.len() > 500 {
+                requests.clear();
+            }
+            if let (Some(id), Some(url)) = (p["requestId"].as_str(), p["request"]["url"].as_str()) {
+                requests.insert(id.into(), (url.into(), frames(&p["initiator"]["stack"])));
+            }
+        }
+        "Network.responseReceived" => {
+            let status = p["response"]["status"].as_u64().unwrap_or(0);
+            let url = p["response"]["url"].as_str().unwrap_or("");
+            if status >= 400 && !url.ends_with("/favicon.ico") && !url.starts_with("data:") {
+                let fr = p["requestId"]
+                    .as_str()
+                    .and_then(|i| requests.get(i))
+                    .map(|(_, f)| f.clone())
+                    .unwrap_or_default();
+                let sev = if status >= 500 {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                };
+                sink(problem(
+                    sev,
+                    format!("HTTP {status} for {}", first_line(url, 200)),
+                    loc.place(&fr),
+                    "web-network",
+                ));
+            }
+        }
+        "Network.loadingFailed" => {
+            let err = p["errorText"].as_str().unwrap_or("");
+            if p["canceled"] == true || err == "net::ERR_ABORTED" {
+                return;
+            }
+            let (url, fr) = p["requestId"]
+                .as_str()
+                .and_then(|i| requests.get(i))
+                .cloned()
+                .unwrap_or_default();
+            if url.ends_with("/favicon.ico") {
+                return;
+            }
+            sink(problem(
+                Severity::Error,
+                format!("request failed ({err}): {}", first_line(&url, 200)),
+                loc.place(&fr),
+                "web-network",
+            ));
+        }
+        _ => {}
+    }
+}
+
+/// Commands for the DevTools thread.
+#[derive(Debug)]
+pub enum Cmd {
+    Reload,
+    /// Asks whether the run's page is the visible tab.
+    Visible(Sender<bool>),
+}
+
+/// The DevTools connection for one run (a thread that reconnects when the page or Chrome
+/// restarts).
+#[derive(Debug)]
+pub struct Cdp {
+    stop: Arc<AtomicBool>,
+    connected: Arc<AtomicBool>,
+    tx: Sender<Cmd>,
+    handle: Option<JoinHandle<()>>,
+    devtools: DevTools,
+    page: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+/// The run's page among DevTools targets: its id and its `WebSocket` path.
+#[must_use]
+pub fn find_page(targets: &Value, prefix: &str) -> Option<(String, String)> {
+    targets.as_array()?.iter().find_map(|t| {
+        if t["type"] != "page" || !t["url"].as_str()?.starts_with(prefix) {
+            return None;
+        }
+        let ws = t["webSocketDebuggerUrl"].as_str()?;
+        let path = ws.split_once("/devtools/")?.1;
+        Some((t["id"].as_str()?.to_string(), format!("/devtools/{path}")))
+    })
+}
+
+type Socket = tungstenite::WebSocket<TcpStream>;
+
+fn connect(devtools: &DevTools, ws_path: &str) -> Option<Socket> {
+    let s = devtools.socket()?;
+    let (mut ws, _) = tungstenite::client::client(format!("ws://localhost{ws_path}"), s).ok()?;
+    ws.get_mut()
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .ok()?;
+    for (id, m) in ["Runtime.enable", "Network.enable", "Page.enable"]
+        .iter()
+        .enumerate()
+    {
+        ws.send(tungstenite::Message::text(
+            json!({ "id": id + 1, "method": m }).to_string(),
+        ))
+        .ok()?;
+    }
+    Some(ws)
+}
+
+/// Id of the visibility question (answers are matched by it).
+const VISIBLE_ID: u64 = 98;
+
+impl Cdp {
+    /// Starts watching the page whose URL starts with `prefix`.
+    #[must_use]
+    pub fn start(
+        project: &Path,
+        dev_port: u16,
+        devtools: DevTools,
+        prefix: String,
+        sink: Sink,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let connected = Arc::new(AtomicBool::new(false));
+        let page = Arc::new(std::sync::Mutex::new(None));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (st, cn, pg, dt) = (
+            stop.clone(),
+            connected.clone(),
+            page.clone(),
+            devtools.clone(),
+        );
+        let mut loc = Locator::new(project, dev_port);
+        let handle = std::thread::spawn(move || {
+            let mut w = Watch {
+                stop: &st,
+                connected: &cn,
+                page: &pg,
+                rx: &rx,
+                devtools: &dt,
+                sink: &sink,
+            };
+            w.run(&mut loc, &prefix);
+        });
+        Self {
+            stop,
+            connected,
+            tx,
+            handle: Some(handle),
+            devtools,
+            page,
+        }
+    }
+
+    /// Whether the page is connected (a reload can go through DevTools).
+    #[must_use]
+    pub fn connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
+    }
+
+    /// Reloads the page (when connected).
+    pub fn reload(&self) {
+        let _ = self.tx.send(Cmd::Reload);
+    }
+
+    /// Whether the run's page is the tab Chrome shows (`document.visibilityState`); `false`
+    /// when that cannot be told within two seconds.
+    #[must_use]
+    pub fn page_visible(&self) -> bool {
+        if !self.connected() {
+            return false;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        if self.tx.send(Cmd::Visible(tx)).is_err() {
+            return false;
+        }
+        rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+    }
+
+    /// Stops watching and closes the run's tab.
+    pub fn stop(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        let id = self
+            .page
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(id) = id {
+            let _ = self.devtools.get(&format!("/json/close/{id}"));
+        }
+    }
+}
+
+/// The DevTools thread's shared state.
+struct Watch<'a> {
+    stop: &'a AtomicBool,
+    connected: &'a AtomicBool,
+    page: &'a std::sync::Mutex<Option<String>>,
+    rx: &'a Receiver<Cmd>,
+    devtools: &'a DevTools,
+    sink: &'a Sink,
+}
+
+impl Watch<'_> {
+    fn run(&mut self, loc: &mut Locator, prefix: &str) {
+        let mut requests = HashMap::new();
+        let mut next_id = 100u64;
+        let mut first = true;
+        let mut asking: Vec<Sender<bool>> = Vec::new();
+        while !self.stop.load(Ordering::Relaxed) {
+            let found = self
+                .devtools
+                .get("/json/list")
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|t| find_page(&t, prefix));
+            let Some((id, path)) = found else {
+                while let Ok(c) = self.rx.try_recv() {
+                    if let Cmd::Visible(tx) = c {
+                        let _ = tx.send(false);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(700));
+                continue;
+            };
+            let Some(mut ws) = connect(self.devtools, &path) else {
+                std::thread::sleep(Duration::from_millis(700));
+                continue;
+            };
+            *self
+                .page
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id);
+            self.connected.store(true, Ordering::Relaxed);
+            if std::mem::take(&mut first) {
+                // the page loaded before DevTools listened: load it again so errors and failed
+                // requests of the first load are seen too
+                let m =
+                    json!({ "id": 99, "method": "Page.reload", "params": { "ignoreCache": true } });
+                let _ = ws.send(tungstenite::Message::text(m.to_string()));
+            }
+            while !self.stop.load(Ordering::Relaxed) {
+                let m = match self.rx.try_recv() {
+                    Ok(Cmd::Reload) => {
+                        next_id += 1;
+                        Some(
+                            json!({ "id": next_id, "method": "Page.reload", "params": { "ignoreCache": true } }),
+                        )
+                    }
+                    Ok(Cmd::Visible(tx)) => {
+                        asking.push(tx);
+                        Some(json!({ "id": VISIBLE_ID, "method": "Runtime.evaluate",
+                            "params": { "expression": "document.visibilityState", "returnByValue": true } }))
+                    }
+                    Err(_) => None,
+                };
+                if let Some(m) = m {
+                    if ws.send(tungstenite::Message::text(m.to_string())).is_err() {
+                        break;
+                    }
+                }
+                match ws.read() {
+                    Ok(tungstenite::Message::Text(t)) => {
+                        if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                            if v["id"] == VISIBLE_ID {
+                                let visible = v["result"]["result"]["value"] == "visible";
+                                for tx in asking.drain(..) {
+                                    let _ = tx.send(visible);
+                                }
+                            } else {
+                                handle(&v, loc, &mut requests, self.sink);
+                            }
+                        }
+                    }
+                    Ok(tungstenite::Message::Close(_)) => break,
+                    Ok(_) => {}
+                    Err(tungstenite::Error::Io(e))
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) => {}
+                    Err(_) => break,
+                }
+            }
+            for tx in asking.drain(..) {
+                let _ = tx.send(false);
+            }
+            self.connected.store(false, Ordering::Relaxed);
+            let _ = ws.close(None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn collect() -> (Sink, Arc<Mutex<Vec<Event>>>) {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        (Arc::new(move |e| g.lock().unwrap().push(e)), got)
+    }
+
+    fn project() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tumr-cdp-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::write(d.join("app.js"), "x").unwrap();
+        std::fs::write(d.join("src/page.js"), "x").unwrap();
+        d
+    }
+
+    #[test]
+    fn an_exception_becomes_a_problem_at_the_project_file() {
+        let (sink, got) = collect();
+        let mut loc = Locator::new(&project(), 1); // port 1: nothing serves source maps
+        let msg = json!({ "method": "Runtime.exceptionThrown", "params": { "exceptionDetails": {
+            "text": "Uncaught", "exception": { "description": "Error: boom\n    at HTMLButtonElement.<anonymous>" },
+            "stackTrace": { "callFrames": [
+                { "url": "http://localhost:1/app.js?v=3", "lineNumber": 4, "columnNumber": 10 }
+            ] } } } });
+        handle(&msg, &mut loc, &mut HashMap::new(), &sink);
+        let got = got.lock().unwrap();
+        let Event::Problem(p) = &got[1] else {
+            panic!("{got:?}")
+        };
+        assert_eq!(p.message, "Uncaught Error: boom");
+        assert_eq!(
+            (p.file.as_deref(), p.line, p.column),
+            (Some("app.js"), Some(5), Some(11))
+        );
+        assert_eq!(p.source, "web");
+    }
+
+    #[test]
+    fn webpack_frames_and_foreign_urls() {
+        let mut loc = Locator::new(&project(), 1);
+        let f = Frame {
+            url: "webpack-internal:///(app-pages-browser)/./src/page.js".into(),
+            line: 9,
+            col: 0,
+        };
+        assert_eq!(loc.locate(&f), Some(("src/page.js".into(), 10, 1)));
+        let other = Frame {
+            url: "https://cdn.example/lib.js".into(),
+            line: 0,
+            col: 0,
+        };
+        assert_eq!(loc.locate(&other), None);
+        assert_eq!(
+            loc.place(&[other]).0.as_deref(),
+            Some("https://cdn.example/lib.js")
+        );
+    }
+
+    #[test]
+    fn failed_requests_and_console_errors() {
+        let (sink, got) = collect();
+        let mut loc = Locator::new(&project(), 1);
+        let mut req = HashMap::new();
+        let ev = |m: &str, p: Value| json!({ "method": m, "params": p });
+        handle(
+            &ev(
+                "Network.requestWillBeSent",
+                json!({ "requestId": "7", "request": { "url": "http://localhost:1/api/items" },
+            "initiator": { "stack": { "callFrames": [{ "url": "http://localhost:1/app.js", "lineNumber": 1, "columnNumber": 2 }] } } }),
+            ),
+            &mut loc,
+            &mut req,
+            &sink,
+        );
+        handle(
+            &ev(
+                "Network.responseReceived",
+                json!({ "requestId": "7", "response": { "status": 404, "url": "http://localhost:1/api/items" } }),
+            ),
+            &mut loc,
+            &mut req,
+            &sink,
+        );
+        handle(
+            &ev(
+                "Network.responseReceived",
+                json!({ "requestId": "8", "response": { "status": 404, "url": "http://localhost:1/favicon.ico" } }),
+            ),
+            &mut loc,
+            &mut req,
+            &sink,
+        );
+        handle(
+            &ev(
+                "Network.loadingFailed",
+                json!({ "requestId": "9", "errorText": "net::ERR_ABORTED" }),
+            ),
+            &mut loc,
+            &mut req,
+            &sink,
+        );
+        handle(
+            &ev(
+                "Runtime.consoleAPICalled",
+                json!({ "type": "error", "args": [{ "type": "string", "value": "bad" }, { "type": "number", "value": 2 }] }),
+            ),
+            &mut loc,
+            &mut req,
+            &sink,
+        );
+        let got = got.lock().unwrap();
+        let problems: Vec<&Problem> = got
+            .iter()
+            .filter_map(|e| match e {
+                Event::Problem(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(problems.len(), 2, "{got:?}");
+        assert_eq!(
+            problems[0].message,
+            "HTTP 404 for http://localhost:1/api/items"
+        );
+        assert_eq!(
+            (problems[0].file.as_deref(), problems[0].line),
+            (Some("app.js"), Some(2))
+        );
+        assert_eq!(problems[0].severity, Severity::Warning);
+        assert_eq!(problems[1].message, "bad 2");
+    }
+
+    #[test]
+    fn page_targets_and_chunks() {
+        let t = json!([
+            { "id": "A", "type": "page", "url": "https://example.com", "webSocketDebuggerUrl": "ws://localhost/devtools/page/A" },
+            { "id": "B", "type": "page", "url": "http://localhost:8200/", "webSocketDebuggerUrl": "ws://localhost/devtools/page/B" }
+        ]);
+        assert_eq!(
+            find_page(&t, "http://localhost:8200"),
+            Some(("B".into(), "/devtools/page/B".into()))
+        );
+        assert_eq!(dechunk("4\r\nabcd\r\n2\r\nef\r\n0\r\n\r\n"), "abcdef");
+        assert!(complete(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"));
+        assert!(!complete(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok"));
+        assert!(complete(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n"
+        ));
+    }
+}

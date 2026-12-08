@@ -21,6 +21,7 @@ fn framework(f: Framework) -> &'static str {
         Framework::Flutter => "Flutter",
         Framework::ReactNative => "React Native",
         Framework::Expo => "Expo (no native folders)",
+        Framework::Web => "Web app (shown in the device's Chrome)",
         Framework::Unknown => "not recognised",
     }
 }

@@ -147,7 +147,9 @@ pub fn rule_category(message: &str) -> Option<Category> {
 fn source_default(source: &str, message: &str) -> Category {
     let m = message.to_ascii_lowercase();
     match source {
-        "react-native" => Category::Runtime,
+        "react-native" | "web" | "web-console" => Category::Runtime,
+        // WEB-MOBILE-01: failed requests of a web page
+        "web-network" => Category::Network,
         "flutter" if m.contains("exception caught by") || m.contains("unhandled exception") => {
             Category::Runtime
         }

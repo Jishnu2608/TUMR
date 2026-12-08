@@ -272,6 +272,12 @@ pub trait RunningApp: Send + std::fmt::Debug {
     fn device_back(&mut self, _sink: &Sink) -> Result<(), AdapterError> {
         Ok(())
     }
+    /// WEB-MOBILE-01: for an app that also shows the user's own content (a web app in the
+    /// user's Chrome), whether the run's own content is what the screen shows. Screens are read
+    /// for agents only when it is. `None`: the app shows nothing but the run's content.
+    fn shows_run_content(&mut self) -> Option<bool> {
+        None
+    }
     /// Stops the app and the adapter's own tool (Flutter tool, Metro). Background helpers in
     /// the run's Supervisor group (Gradle daemon) stay warm until the Core ends the run, so a
     /// device switch or a restart does not pay their start-up again.

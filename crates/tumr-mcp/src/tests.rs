@@ -1,6 +1,7 @@
 #![allow(clippy::unused_async_trait_impl, clippy::needless_pass_by_value)]
 
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 
 use serde_json::{json, Value};
 
@@ -210,9 +211,11 @@ async fn errors_and_missing_arguments_are_tool_errors() {
         .await
         .unwrap();
     assert_eq!(r["result"]["isError"], true);
+    // CODEMODE-01: an error without a known code is `failed`, with the code in the text too
+    assert_eq!(r["result"]["structuredContent"]["error"]["code"], "failed");
     assert_eq!(
         r["result"]["content"][0]["text"],
-        "needs the user's approval"
+        "[failed] needs the user's approval"
     );
     let r = s.handle(&call("tap", json!({"x": 1}))).await.unwrap();
     assert_eq!(r["result"]["isError"], true);
@@ -264,7 +267,10 @@ async fn diagnostics_and_logs_are_compact() {
         "{t}"
     );
     let r = s.handle(&call("get_logs", json!({}))).await.unwrap();
-    assert_eq!(r["result"]["content"][0]["text"], "E logcat flutter: boom");
+    assert_eq!(
+        r["result"]["structuredContent"]["lines"][0],
+        json!({ "level": "E", "source": "logcat", "tag": "flutter", "text": "boom" })
+    );
 }
 
 #[tokio::test]
@@ -279,9 +285,10 @@ async fn one_diagnostic_shows_the_code_around_it() {
         .handle(&call("get_diagnostic", json!({"fingerprint": "f1"})))
         .await
         .unwrap();
-    let t = r["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(t.contains("at App.tsx:80"), "{t}");
-    assert!(t.contains("\ncode:\n     79 | export default function App() {\n>    80 |   throw new Error('boom');\n     81 | }"), "{t}");
+    let v = &r["result"]["structuredContent"];
+    assert_eq!(v["at"], "App.tsx:80");
+    assert_eq!(v["code"]["line"], 80);
+    assert_eq!(v["code"]["lines"][1], "  throw new Error('boom');");
 }
 
 #[test]
@@ -325,8 +332,10 @@ async fn device_tools_are_read_only_and_compact() {
         .await
         .unwrap();
     let t = r["result"]["content"][0]["text"].as_str().unwrap();
+    let v = &r["result"]["structuredContent"];
+    assert_eq!(v["lines"][0]["text"], "busy");
     assert!(
-        t.contains("W Cam: busy") && t.contains("note: This phone keeps"),
+        v["note"].as_str().unwrap().starts_with("This phone keeps"),
         "{t}"
     );
     for name in [
@@ -379,4 +388,152 @@ async fn mutating_tools_and_no_shell() {
             "{n}"
         );
     }
+}
+
+/// CODEMODE-01: every tool declares an output schema, and a successful call returns
+/// `structuredContent` whose top-level keys the schema names (what a generated type expects).
+#[tokio::test]
+async fn every_tool_has_an_output_schema_and_structured_results() {
+    for t in crate::tools::catalogue() {
+        let name = t["name"].as_str().unwrap();
+        assert_eq!(t["outputSchema"]["type"], "object", "{name}");
+    }
+    let mut s = server(vec![
+        Ok(
+            json!({ "registry": [{ "id": "d-0123456789ab", "kind": "usb", "status": "authorised", "model": "Pixel", "serial": "••••1" }], "active": null, "notes": [] }),
+        ),
+        Ok(json!({})),
+    ]);
+    let r = s.handle(&call("list_devices", json!({}))).await.unwrap();
+    let v = &r["result"]["structuredContent"];
+    let schema = crate::tools::output_schema("list_devices");
+    for k in v.as_object().unwrap().keys() {
+        assert!(
+            schema["properties"].get(k).is_some(),
+            "list_devices: '{k}' not in the schema"
+        );
+    }
+    assert_eq!(v["devices"][0]["device"], "d-0123456789ab");
+    let r = s
+        .handle(&call("tap", json!({ "x": 1, "y": 2 })))
+        .await
+        .unwrap();
+    assert_eq!(
+        r["result"]["structuredContent"],
+        json!({ "done": "tap", "x": 1, "y": 2 })
+    );
+}
+
+/// CODEMODE-01: a script can tell a refusal by the user from a missing device or a busy runtime.
+#[test]
+fn errors_have_stable_codes() {
+    assert_eq!(
+        crate::code_word(-32003, "the user declined: clear app data"),
+        "declined"
+    );
+    assert_eq!(
+        crate::code_word(-32003, "no answer from the user within 120 s"),
+        "approval_timeout"
+    );
+    assert_eq!(
+        crate::code_word(-32013, "phone d-x is not connected"),
+        "unavailable"
+    );
+    assert_eq!(crate::code_word(-32011, "busy"), "busy");
+    assert_eq!(crate::code_word(-32602, "x"), "invalid_input");
+    assert_eq!(
+        crate::error_code("[declined] the user declined"),
+        ("declined".to_string(), "the user declined".to_string())
+    );
+    assert_eq!(crate::error_code("plain").0, "failed");
+}
+
+/// CODEMODE-01: the catalogue turns into TypeScript declarations as a Code Mode client would
+/// make them: every tool has an input and an output type, and nothing is left untyped.
+#[test]
+fn catalogue_generates_typescript_types() {
+    fn ts(v: &Value) -> String {
+        if let Some(any) = v["anyOf"].as_array() {
+            return any.iter().map(ts).collect::<Vec<_>>().join(" | ");
+        }
+        let one = |t: &str| match t {
+            "string" => v["enum"].as_array().map_or_else(
+                || "string".to_string(),
+                |e| {
+                    e.iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                },
+            ),
+            "integer" | "number" => "number".to_string(),
+            "boolean" => "boolean".to_string(),
+            "null" => "null".to_string(),
+            "array" => format!("Array<{}>", ts(&v["items"])),
+            "object" => v["properties"].as_object().map_or_else(
+                || "Record<string, unknown>".to_string(),
+                |p| {
+                    format!(
+                        "{{ {} }}",
+                        p.iter()
+                            .map(|(k, x)| format!("{k}?: {}", ts(x)))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    )
+                },
+            ),
+            other => panic!("untyped schema part: {other}"),
+        };
+        match &v["type"] {
+            Value::String(t) => one(t),
+            Value::Array(types) => types
+                .iter()
+                .map(|t| one(t.as_str().unwrap()))
+                .collect::<Vec<_>>()
+                .join(" | "),
+            _ => panic!("schema without a type: {v}"),
+        }
+    }
+    let mut out = String::new();
+    for t in crate::tools::catalogue() {
+        let name = t["name"].as_str().unwrap();
+        assert!(
+            t["description"].as_str().unwrap().len() < 700,
+            "{name}: description too long for a type comment"
+        );
+        let _ = writeln!(
+            out,
+            "/** {} */\ndeclare function {name}(input: {}): Promise<{}>;\n",
+            t["title"].as_str().unwrap(),
+            ts(&t["inputSchema"]),
+            ts(&t["outputSchema"])
+        );
+    }
+    assert!(
+        out.contains("declare function list_devices(input: {  }): Promise<{ "),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"status?: "ready" | "busy" | "not_running""#),
+        "{out}"
+    );
+}
+
+/// CODEMODE-01: clients on an older protocol get no output schemas or structured results.
+#[tokio::test]
+async fn older_protocols_get_plain_results() {
+    let mut s = server(vec![Ok(json!({}))]);
+    s.handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }))
+        .await
+        .unwrap();
+    let r = s
+        .handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await
+        .unwrap();
+    assert!(r["result"]["tools"][0].get("outputSchema").is_none());
+    let r = s
+        .handle(&call("tap", json!({ "x": 1, "y": 2 })))
+        .await
+        .unwrap();
+    assert!(r["result"].get("structuredContent").is_none());
 }

@@ -99,7 +99,7 @@ fn doctor_starts_the_core_when_needed() {
     let s = h.tumr(&["doctor", "--json"]);
     let v: serde_json::Value = serde_json::from_slice(&s.stdout).expect("doctor --json output");
     assert!(v["checks"].as_array().unwrap().len() >= 4);
-    assert_eq!(v["environment"]["readiness"].as_array().unwrap().len(), 4);
+    assert_eq!(v["environment"]["readiness"].as_array().unwrap().len(), 5);
     assert!(v["environment"]["host"]["windows_build"].as_u64().unwrap() > 10_000);
     assert!(
         h.tumr(&["status"]).status.success(),

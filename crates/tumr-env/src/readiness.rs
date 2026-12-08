@@ -120,6 +120,7 @@ pub fn evaluate(r: &EnvReport) -> Vec<ProfileReadiness> {
         ),
         profile("react-native-android", &[(f.node, "Node.js")], true),
         profile("expo-go", &[(f.node, "Node.js")], false),
+        profile("web-mobile", &[(f.node, "Node.js")], false),
     ]
 }
 

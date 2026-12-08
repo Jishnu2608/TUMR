@@ -142,7 +142,7 @@ pub struct Conflict {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileReadiness {
-    /// `android-native` | `flutter-android` | `react-native-android` | `expo-go`
+    /// `android-native` | `flutter-android` | `react-native-android` | `expo-go` | `web-mobile`
     pub profile: String,
     pub ready: bool,
     /// Human-readable list of what is missing.

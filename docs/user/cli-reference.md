@@ -21,7 +21,7 @@ Commands:
   project     Show what kind of project a folder is, with the evidence, and whether it is trusted
   trust       Trust a project folder so its build scripts may run (or `--revoke` the trust)
   device      Devices seen by the product's adb server
-  run         Build, install and launch a project on the session's device (Kotlin/Java via Gradle, Flutter, React Native / Expo) and open the preview. The folder must be trusted and its toolchain installed
+  run         Build, install and launch a project on the session's device (Kotlin/Java via Gradle, Flutter, React Native / Expo, web apps in the device's Chrome) and open the preview. The folder must be trusted and its toolchain installed
   preview     The live preview window (docked beside your terminal), its status and the latency self-test
   problems    Problems of the current run, classified (build, runtime, crash, environment, device, network) and deduplicated; `tumr problems show <fingerprint>` for one with its stack
   logs        Log lines of the current run: tool output, progress and the app's device log
@@ -516,7 +516,7 @@ Options:
 ## tumr run
 
 ```text
-Build, install and launch a project on the session's device (Kotlin/Java via Gradle, Flutter, React Native / Expo) and open the preview. The folder must be trusted and its toolchain installed
+Build, install and launch a project on the session's device (Kotlin/Java via Gradle, Flutter, React Native / Expo, web apps in the device's Chrome) and open the preview. The folder must be trusted and its toolchain installed
 
 Usage: tumr run [OPTIONS] [PATH]
 

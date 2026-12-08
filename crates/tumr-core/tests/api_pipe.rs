@@ -227,7 +227,7 @@ async fn env_scan_returns_report_and_is_stored() {
     let mut c = f.client().await;
     let report: tumr_env::EnvReport = c.call(methods::ENV_SCAN, Value::Null).await.unwrap();
     assert!(report.host.windows_build > 10_000);
-    assert_eq!(report.readiness.len(), 4);
+    assert_eq!(report.readiness.len(), 5);
     let db = tumr_storage::Db::open_in(&f.root).unwrap();
     assert_eq!(db.env_scan_count().unwrap(), 1, "scan must be stored");
     // observe scope is enough; no login is not

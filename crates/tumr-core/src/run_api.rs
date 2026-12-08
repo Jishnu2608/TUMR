@@ -31,6 +31,7 @@ pub fn adapters() -> Vec<Box<dyn Adapter>> {
         Box::new(tumr_adapter_gradle::GradleAndroid),
         Box::new(tumr_adapter_flutter::Flutter),
         Box::new(tumr_adapter_react_native::ReactNative),
+        Box::new(tumr_adapter_web::Web),
     ]
 }
 
@@ -646,7 +647,7 @@ fn prepare(
         return Err(fail(
             codes::INVALID_PARAMS,
             format!(
-                "no adapter runs this folder yet (detected {:?}, confidence {}); supported: Android (Kotlin/Java, Gradle), Flutter, React Native / Expo",
+                "no adapter runs this folder yet (detected {:?}, confidence {}); supported: Android (Kotlin/Java, Gradle), Flutter, React Native / Expo, web apps (Chrome on the device)",
                 d.framework, d.confidence
             ),
         ));
@@ -1393,7 +1394,7 @@ mod tests {
         let all = adapters();
         assert_eq!(
             all.iter().map(|a| a.id()).collect::<Vec<_>>(),
-            ["gradle-android", "flutter", "react-native"]
+            ["gradle-android", "flutter", "react-native", "web"]
         );
         for a in &all {
             assert_eq!(

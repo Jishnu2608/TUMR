@@ -7,6 +7,16 @@ release it drafts, so add that section before you run it. Changes not released y
 
 ## Unreleased
 
+### Web apps in the mobile preview (new)
+
+- `tumr run` (and the agents' `run_project`) runs web apps: Vite, Next.js, Create React App and other Node dev servers, or a plain HTML folder. The page opens in Chrome on the emulator or on a USB phone, in TUMR's phone preview, never in a desktop browser. Guide: `docs/user/web-apps.md`; sample: `sample-app/sample-web`.
+- JavaScript errors, `console.error` and failed requests of the page are problems with file and line (source maps from the dev server). Saved files reload the page, or the framework's own hot reload applies them.
+- On a phone, agents read the screen only while the run's own Chrome tab is in front; DevTools goes through TUMR's adb, with no port opened on the PC.
+
+### Agents and Code Mode
+
+- Every MCP tool declares an output schema and returns structured results; failures carry a stable error code (`declined`, `approval_timeout`, `unavailable`, `busy`, `invalid_input`, ...).
+
 ## 0.1.38
 
 **New: your app on a real Android phone over USB.** Includes VS Code extension 0.1.9 (phone in the Mobile Preview).

@@ -21,8 +21,6 @@
 //! Results are compact text (and a PNG for `screenshot`); errors come back as tool errors
 //! (`isError`) with the Core's message, so the agent can read and react.
 
-use std::fmt::Write as _;
-
 use serde_json::{json, Value};
 
 use crate::{Core, Server};
@@ -212,7 +210,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "reload",
         title: "Reload",
-        description: "Apply code changes: hot (keep state; Flutter / React Native), restart (restart the app's state) or full (rebuild, reinstall, relaunch — needed for Kotlin/Java and native changes).",
+        description: "Apply code changes: hot (keep state; Flutter / React Native / web hot reload; a plain web page reloads), restart (restart the app's state) or full (rebuild, reinstall, relaunch — needed for Kotlin/Java and native changes).",
         schema: || json!({ "type": "object", "properties": { "kind": { "type": "string", "enum": ["hot", "restart", "full"] } } }),
         read_only: false,
     },
@@ -286,6 +284,117 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
+/// CODEMODE-01: the JSON shape of each tool's `structuredContent` (MCP `outputSchema`), so a
+/// Code Mode client can generate exact types. Kept loose where the Core may add fields
+/// (`additionalProperties` stays allowed).
+#[must_use]
+#[allow(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    clippy::match_same_arms
+)] // one schema per tool, kept together
+pub fn output_schema(name: &str) -> Value {
+    let o = |props: Value| json!({ "type": "object", "properties": props });
+    let s = json!({ "type": "string" });
+    let i = json!({ "type": "integer" });
+    let n = json!({ "type": "number" });
+    let b = json!({ "type": "boolean" });
+    let any_obj = json!({ "type": "object" });
+    let arr = |items: Value| json!({ "type": "array", "items": items });
+    let nul = |t: &str| json!({ "type": [t, "null"] });
+    let problem =
+        o(json!({ "fp": s.clone(), "category": s.clone(), "at": nul("string"), "msg": s.clone() }));
+    let op = o(json!({
+        "id": s.clone(), "kind": s.clone(), "device": nul("string"), "state": s.clone(),
+        "steps": arr(o(json!({ "step": s.clone(), "ok": nul("boolean") }))), "error": any_obj.clone(),
+    }));
+    let line = o(
+        json!({ "level": s.clone(), "source": s.clone(), "tag": nul("string"), "text": s.clone() }),
+    );
+    match name {
+        "runtime_status" => o(json!({
+            "cursor": s.clone(), "state": s.clone(), "device": nul("string"), "app": nul("string"), "alive": nul("boolean"),
+            "counts": any_obj.clone(), "new": arr(any_obj.clone()), "last_event": any_obj.clone(), "hint": s.clone(),
+        })),
+        "get_diagnostics" => o(json!({
+            "total": i.clone(), "by_category": any_obj.clone(),
+            "problems": arr(o(json!({ "fp": s.clone(), "category": s.clone(), "origin": s.clone(), "at": nul("string"), "msg": s.clone(), "count": i.clone(), "stack_frames": i.clone() }))),
+        })),
+        "get_diagnostic" => o(json!({
+            "fp": s.clone(), "category": s.clone(), "origin": s.clone(), "source": s.clone(), "count": i.clone(), "at": nul("string"),
+            "message": s.clone(), "stack": arr(s.clone()), "more_frames": i.clone(), "context": any_obj.clone(),
+            "code": o(json!({ "first": i.clone(), "line": i.clone(), "lines": arr(s.clone()) })),
+        })),
+        "get_logs" => o(json!({ "lines": arr(line.clone()) })),
+        "device_logs" => {
+            o(json!({ "streaming": b.clone(), "note": s.clone(), "lines": arr(line.clone()) }))
+        }
+        "screenshot" => o(
+            json!({ "width": i.clone(), "height": i.clone(), "device_width": i.clone(), "device_height": i.clone(), "scale": n.clone(), "note": s.clone() }),
+        ),
+        "ui_tree" => o(json!({
+            "count": i.clone(), "note": s.clone(),
+            "elements": arr(o(json!({ "center": arr(i.clone()), "class": s.clone(), "text": s.clone(), "id": s.clone(), "desc": s.clone(), "clickable": b.clone(), "scrollable": b.clone() }))),
+        })),
+        "list_device_profiles" => o(
+            json!({ "profiles": arr(o(json!({ "profile": s.clone(), "class": s.clone(), "exists": b.clone() }))) }),
+        ),
+        "tap" | "swipe" | "type_text" | "press_key" => o(
+            json!({ "done": s.clone(), "x": i.clone(), "y": i.clone(), "chars": i.clone(), "key": s.clone() }),
+        ),
+        "rotate" => any_obj,
+        "fingerprint" => o(
+            json!({ "touched": s.clone(), "finger": i.clone(), "locked": nul("boolean"), "sensor_waiting": nul("boolean"), "enrolled": nul("integer") }),
+        ),
+        "fold" => o(
+            json!({ "angle": n.clone(), "posture": s.clone(), "label": s.clone(), "cover_screen": any_obj.clone(), "android_state": nul("string") }),
+        ),
+        "reload" => o(
+            json!({ "status": s.clone(), "kind": s.clone(), "ms": nul("integer"), "error": s.clone(), "problems": arr(problem.clone()) }),
+        ),
+        "wait_for_app" => o(json!({
+            "status": json!({ "type": "string", "enum": ["ready", "busy", "not_running"] }),
+            "waited_s": n.clone(), "app_alive": nul("boolean"), "running": any_obj.clone(), "hint": s.clone(),
+            "problems": arr(problem.clone()),
+        })),
+        "run_project" => o(json!({
+            "status": s.clone(), "adapter": nul("string"), "package": nul("string"), "device": nul("string"),
+            "seconds": nul("number"), "watching": nul("boolean"), "error": s.clone(), "problems": arr(problem.clone()),
+        })),
+        "stop_app" => o(json!({ "stopped": b.clone() })),
+        "switch_device" => o(
+            json!({ "profile": nul("string"), "state": s.clone(), "device": nul("string"), "app": nul("string") }),
+        ),
+        "select_device" => o(json!({ "active": nul("string"), "previous": nul("string") })),
+        "start_app" | "restart_app" | "clear_app_data" | "uninstall_app" => o(json!({
+            "package": s.clone(), "result": s.clone(), "device": nul("string"), "pid": i.clone(), "ms": i.clone(), "how": s.clone(),
+        })),
+        "list_devices" => o(json!({
+            "devices": arr(o(json!({ "device": s.clone(), "kind": s.clone(), "status": s.clone(), "model": nul("string"), "serial": s.clone() }))),
+            "active": nul("string"), "notes": arr(s.clone()),
+        })),
+        "device_info" => {
+            o(json!({ "device": s.clone(), "status": s.clone(), "info": any_obj.clone() }))
+        }
+        "device_capabilities" => o(json!({
+            "device": s.clone(),
+            "capabilities": arr(o(json!({ "id": s.clone(), "status": s.clone(), "note": s.clone() }))),
+        })),
+        "build_status" => o(
+            json!({ "running": json!({ "anyOf": [op.clone(), { "type": "null" }] }), "recent": arr(op.clone()), "app_alive": nul("boolean") }),
+        ),
+        "app_permissions" => o(json!({
+            "package": s.clone(),
+            "findings": arr(o(json!({ "case": s.clone(), "permission": s.clone(), "msg": s.clone(), "fix": s.clone() }))),
+            "hardware": arr(o(json!({ "hw": s.clone(), "phone": s.clone(), "permission": s.clone(), "used": s.clone() }))),
+        })),
+        "app_perf" => {
+            o(json!({ "perf": any_obj.clone(), "startup_ms": nul("integer"), "limits": s.clone() }))
+        }
+        _ => any_obj,
+    }
+}
+
 /// `tools/list` entries.
 #[must_use]
 pub fn catalogue() -> Vec<Value> {
@@ -297,6 +406,7 @@ pub fn catalogue() -> Vec<Value> {
                 "title": t.title,
                 "description": t.description,
                 "inputSchema": (t.schema)(),
+                "outputSchema": output_schema(t.name),
                 "annotations": { "title": t.title, "readOnlyHint": t.read_only,
                     // USB-603: deleting tools say so, so agents' UIs can warn
                     "destructiveHint": matches!(t.name, "clear_app_data" | "uninstall_app"),
@@ -323,7 +433,7 @@ fn compact(v: &Value) -> String {
 fn int(args: &Value, k: &str) -> Result<i64, String> {
     args[k]
         .as_i64()
-        .ok_or_else(|| format!("'{k}' (integer) is required"))
+        .ok_or_else(|| format!("[invalid_input] '{k}' (integer) is required"))
 }
 
 fn first_line(s: &str, n: usize) -> String {
@@ -399,45 +509,31 @@ pub async fn run<C: Core>(
         "get_diagnostic" => {
             let fp = args["fingerprint"]
                 .as_str()
-                .ok_or("'fingerprint' is required")?;
+                .ok_or("[invalid_input] 'fingerprint' is required")?;
             let e = s
                 .core
                 .call("diagnostics.get", json!({ "fingerprint": fp }))
                 .await?;
-            let mut out = format!(
-                "{} · origin {} · {} · seen {}×\n",
-                e["category"].as_str().unwrap_or("?"),
-                e["origin"].as_str().unwrap_or("?"),
-                e["source"].as_str().unwrap_or("?"),
-                e["count"]
-            );
-            if let Some(at) = location(&e) {
-                let _ = writeln!(out, "at {at}");
-            }
-            out.push_str(e["message"].as_str().unwrap_or(""));
             let frames: Vec<&str> = e["stack"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
-            for f in frames.iter().take(40) {
-                let _ = write!(out, "\n    {f}");
-            }
-            if frames.len() > 40 {
-                let _ = write!(out, "\n    … {} more frames", frames.len() - 40);
+            let mut r = json!({
+                "fp": fp, "category": e["category"], "origin": e["origin"], "source": e["source"],
+                "count": e["count"], "at": location(&e), "message": e["message"],
+                "stack": frames.iter().take(40).collect::<Vec<_>>(),
+                "more_frames": frames.len().saturating_sub(40),
+            });
+            if !e["context"].is_null() {
+                r["context"] = e["context"].clone();
             }
             // AUD-P1-11: the source lines around the location, when the Core could read them
             if let Some(lines) = e["code"]["lines"].as_array() {
-                let first = e["code"]["first"].as_u64().unwrap_or(1);
-                let at = e["code"]["line"].as_u64().unwrap_or(0);
-                out.push_str("\ncode:");
-                for (n, l) in (first..).zip(lines) {
-                    let mark = if n == at { ">" } else { " " };
-                    let _ = write!(out, "\n{mark} {n:>5} | {}", l.as_str().unwrap_or(""));
-                }
+                r["code"] = json!({ "first": e["code"]["first"], "line": e["code"]["line"], "lines": lines });
             }
-            Ok(vec![text(&out)])
+            Ok(vec![text(&compact(&r))])
         }
         "get_logs" => {
             let limit = args["limit"].as_u64().unwrap_or(50).clamp(1, 200);
@@ -447,27 +543,16 @@ pub async fn run<C: Core>(
                     json!({ "limit": limit, "source": args["source"].as_str(), "level": args["level"].as_str(), "grep": args["grep"].as_str() }),
                 )
                 .await?;
-            let lines: Vec<String> = v["lines"]
+            let lines: Vec<Value> = v["lines"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|l| {
-                    format!(
-                        "{} {} {}{}",
-                        l["level"].as_str().unwrap_or("I"),
-                        l["source"].as_str().unwrap_or(""),
-                        l["tag"]
-                            .as_str()
-                            .map_or_else(String::new, |t| format!("{t}: ")),
-                        first_line(l["text"].as_str().unwrap_or(""), 400)
-                    )
+                    json!({ "level": l["level"].as_str().unwrap_or("I"), "source": l["source"], "tag": l["tag"],
+                        "text": first_line(l["text"].as_str().unwrap_or(""), 400) })
                 })
                 .collect();
-            Ok(vec![text(&if lines.is_empty() {
-                "no log lines".to_string()
-            } else {
-                lines.join("\n")
-            })])
+            Ok(vec![text(&compact(&json!({ "lines": lines })))])
         }
         "screenshot" => {
             let max = args["max_width"].as_u64().unwrap_or(540).clamp(200, 1440);
@@ -486,17 +571,21 @@ pub async fn run<C: Core>(
                 v["width"].as_u64().unwrap_or(0),
                 v["height"].as_u64().unwrap_or(0),
             );
-            let note = match (v["device_width"].as_u64(), v["device_height"].as_u64()) {
-                (Some(dw), Some(dh)) if w > 0 => {
+            let mut info = json!({ "width": w, "height": h });
+            if let (Some(dw), Some(dh)) = (v["device_width"].as_u64(), v["device_height"].as_u64())
+            {
+                info["device_width"] = json!(dw);
+                info["device_height"] = json!(dh);
+                if w > 0 {
                     #[allow(clippy::cast_precision_loss)]
                     let f = dw as f64 / w as f64;
-                    format!("Screenshot {w}×{h} of a {dw}×{dh} screen. tap/swipe take device pixels: multiply image coordinates by {f:.2} (or use ui_tree centres).")
+                    info["scale"] = json!((f * 100.0).round() / 100.0);
+                    info["note"] = json!(format!("tap/swipe take device pixels: multiply image coordinates by {f:.2} (or use ui_tree centres)"));
                 }
-                _ => format!("Screenshot {w}×{h} (device pixels)."),
-            };
+            }
             Ok(vec![
                 json!({ "type": "image", "data": crate::base64(&png), "mimeType": "image/png" }),
-                text(&note),
+                text(&compact(&info)),
             ])
         }
         "ui_tree" => {
@@ -504,37 +593,24 @@ pub async fn run<C: Core>(
                 .core
                 .call("device.ui", json!({ "own_app_only": true }))
                 .await?;
-            let nodes: Vec<String> = v["nodes"]
+            let elements: Vec<Value> = v["nodes"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .take(150)
                 .map(|n| {
-                    let mut l = format!(
-                        "[{},{}] {}",
-                        n["center"][0],
-                        n["center"][1],
-                        n["class"].as_str().unwrap_or("?")
-                    );
-                    for (k, f) in [("text", "\"{}\""), ("id", "#{}"), ("desc", "({})")] {
+                    let mut e = json!({ "center": n["center"], "class": n["class"],
+                        "clickable": n["clickable"] == true, "scrollable": n["scrollable"] == true });
+                    for k in ["text", "id", "desc"] {
                         if let Some(x) = n[k].as_str().filter(|x| !x.is_empty()) {
-                            l.push(' ');
-                            l.push_str(&f.replace("{}", &first_line(x, 80)));
+                            e[k] = json!(first_line(x, 80));
                         }
                     }
-                    if n["clickable"] == true {
-                        l.push_str(" clickable");
-                    }
-                    if n["scrollable"] == true {
-                        l.push_str(" scrollable");
-                    }
-                    l
+                    e
                 })
                 .collect();
-            Ok(vec![text(&format!(
-                "{} elements (centre in device pixels):\n{}",
-                v["count"],
-                nodes.join("\n")
+            Ok(vec![text(&compact(
+                &json!({ "count": v["count"], "elements": elements, "note": "centre in device pixels" }),
             ))])
         }
         "list_device_profiles" => {
@@ -552,27 +628,37 @@ pub async fn run<C: Core>(
             s.core
                 .call("device.input", json!({ "action": "tap", "x": x, "y": y }))
                 .await?;
-            Ok(vec![text(&format!("tapped {x},{y}"))])
+            Ok(vec![text(&compact(
+                &json!({ "done": "tap", "x": x, "y": y }),
+            ))])
         }
         "swipe" => {
             let p = json!({ "action": "swipe", "x": int(args, "x")?, "y": int(args, "y")?,
                 "x2": int(args, "x2")?, "y2": int(args, "y2")?, "ms": args["ms"].as_u64() });
             s.core.call("device.input", p).await?;
-            Ok(vec![text("swiped")])
+            Ok(vec![text(&compact(&json!({ "done": "swipe" })))])
         }
         "type_text" => {
-            let t = args["text"].as_str().ok_or("'text' is required")?;
+            let t = args["text"]
+                .as_str()
+                .ok_or("[invalid_input] 'text' is required")?;
             s.core
                 .call("device.input", json!({ "action": "text", "text": t }))
                 .await?;
-            Ok(vec![text("typed")])
+            Ok(vec![text(&compact(
+                &json!({ "done": "type_text", "chars": t.chars().count() }),
+            ))])
         }
         "press_key" => {
-            let k = args["key"].as_str().ok_or("'key' is required")?;
+            let k = args["key"]
+                .as_str()
+                .ok_or("[invalid_input] 'key' is required")?;
             s.core
                 .call("device.input", json!({ "action": "key", "key": k }))
                 .await?;
-            Ok(vec![text(&format!("pressed {k}"))])
+            Ok(vec![text(&compact(
+                &json!({ "done": "press_key", "key": k }),
+            ))])
         }
         "rotate" => {
             let v = s.core.call("device.rotate", json!({})).await?;
@@ -643,7 +729,9 @@ pub async fn run<C: Core>(
             Ok(vec![text(&compact(&r))])
         }
         "run_project" => {
-            let path = args["path"].as_str().ok_or("'path' is required")?;
+            let path = args["path"]
+                .as_str()
+                .ok_or("[invalid_input] 'path' is required")?;
             let v = s
                 .core
                 .call(
@@ -661,14 +749,14 @@ pub async fn run<C: Core>(
         }
         "stop_app" => {
             let v = s.core.call("project.stop", json!({})).await?;
-            Ok(vec![text(if v["stopped"].is_null() {
-                "nothing was running"
-            } else {
-                "stopped"
-            })])
+            Ok(vec![text(&compact(
+                &json!({ "stopped": !v["stopped"].is_null() }),
+            ))])
         }
         "switch_device" => {
-            let p = args["profile"].as_str().ok_or("'profile' is required")?;
+            let p = args["profile"]
+                .as_str()
+                .ok_or("[invalid_input] 'profile' is required")?;
             let v = s
                 .core
                 .call("session.start", json!({ "profile": p }))
@@ -746,14 +834,18 @@ pub async fn run<C: Core>(
             ))])
         }
         "device_info" => {
-            let d = args["device"].as_str().ok_or("'device' is required")?;
+            let d = args["device"]
+                .as_str()
+                .ok_or("[invalid_input] 'device' is required")?;
             let v = s.core.call("device.info", json!({ "id": d })).await?;
             Ok(vec![text(&compact(
                 &json!({ "device": d, "status": v["status"], "info": v["info"] }),
             ))])
         }
         "device_capabilities" => {
-            let d = args["device"].as_str().ok_or("'device' is required")?;
+            let d = args["device"]
+                .as_str()
+                .ok_or("[invalid_input] 'device' is required")?;
             let v = s
                 .core
                 .call("device.capabilities", json!({ "id": d }))
@@ -811,30 +903,20 @@ pub async fn run<C: Core>(
             }
             let v = s.core.call("device.logs", p).await?;
             let all: Vec<&Value> = v["lines"].as_array().into_iter().flatten().collect();
-            let lines: Vec<String> = all[all
+            let lines: Vec<Value> = all[all
                 .len()
                 .saturating_sub(usize::try_from(limit).unwrap_or(50))..]
                 .iter()
                 .map(|l| {
-                    format!(
-                        "{} {}: {}",
-                        l["level"].as_str().unwrap_or("I"),
-                        l["tag"].as_str().unwrap_or(""),
-                        first_line(l["text"].as_str().unwrap_or(""), 400)
-                    )
+                    json!({ "level": l["level"].as_str().unwrap_or("I"), "tag": l["tag"],
+                        "text": first_line(l["text"].as_str().unwrap_or(""), 400) })
                 })
                 .collect();
-            let mut out = if v["streaming"] == false {
-                "TUMR is not reading this device's log now (it does while a session uses the device).".to_string()
-            } else if lines.is_empty() {
-                "no matching lines".to_string()
-            } else {
-                lines.join("\n")
-            };
+            let mut r = json!({ "streaming": v["streaming"] != false, "lines": lines });
             if let Some(n) = v["note"].as_str() {
-                let _ = write!(out, "\nnote: {n}");
+                r["note"] = json!(n);
             }
-            Ok(vec![text(&out)])
+            Ok(vec![text(&compact(&r))])
         }
         "app_permissions" => {
             let v = s
