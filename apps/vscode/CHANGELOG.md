@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10
+
+- **Run on Phone…**: a new command (also in the Mobile status-bar menu) lists the Android phones connected by USB — by model and id, never by serial number — and runs your app on the one you pick, with the phone in the Mobile Preview. A phone waiting for "Allow USB debugging?" gets the steps; when no phone is found it offers a connection check. Needs Toolchain Universal Mobile Runtime 0.1.38 or newer.
+
 ## 0.1.9
 
 - The Mobile Preview can show a real Android phone connected by USB (with Toolchain Universal Mobile Runtime 0.1.38): the phone's screen live, with touch, keyboard, back / home / recents, volume and power; screens an app protects (banking apps, the fingerprint prompt) are explained instead of shown black, and the preview waits instead of freezing when the phone is unplugged.

@@ -29,6 +29,8 @@ pub const ALLOWED: &[&str] = &[
     methods::DEVICE_POSTURE,
     methods::DEVICE_SCREENSHOT,
     methods::DEVICE_PROFILES,
+    // VSC-PHONE-01: the "Run on Phone…" pick lists connected phones (read only)
+    methods::DEVICE_LIST,
     methods::SESSION_STATUS,
     methods::SESSION_START,
     methods::PROJECT_STATUS,

@@ -12,6 +12,7 @@ import { CoreClient } from "./core";
 import { findTumr } from "./locate";
 import { PreviewPanel } from "./preview";
 import { place, RuntimeProblem } from "./problems";
+import { NO_PHONE, phoneItems } from "./phones";
 
 let core: CoreClient | undefined;
 let coreExe = "";
@@ -144,6 +145,51 @@ export function activate(context: vscode.ExtensionContext): void {
       PreviewPanel.show(context, getCore);
     }
   });
+  // VSC-PHONE-01: pick a connected phone and run the app on it
+  cmd("tumr.runOnPhone", async () => {
+    const folder = await pickFolder();
+    if (!folder) return;
+    const c = getCore();
+    if (!c) {
+      await requireTumr();
+      return;
+    }
+    let list: any;
+    try {
+      list = await c.call("device.list", {}, 60_000);
+    } catch (e) {
+      const m = (e as Error).message;
+      vscode.window.showErrorMessage(
+        m.includes("not available")
+          ? "Running on a phone needs Toolchain Universal Mobile Runtime 0.1.38 or newer. Update it (tumr update) and try again."
+          : `Toolchain Universal Mobile Runtime: cannot list phones: ${m}`,
+      );
+      return;
+    }
+    const phones = phoneItems(list);
+    if (!phones.length) {
+      const check = "Check the connection";
+      if ((await vscode.window.showWarningMessage(NO_PHONE, check)) === check) {
+        await tumrTask("Check phone connection", ["device", "doctor"], folder);
+      }
+      return;
+    }
+    const pick = await vscode.window.showQuickPick(phones, { placeHolder: "Run on which phone?" });
+    if (!pick) return;
+    if (pick.status === "unauthorized") {
+      await tumrTask("Allow USB debugging", ["device", "authorize", pick.id], folder);
+      return;
+    }
+    if (pick.status !== "authorised") {
+      vscode.window.showWarningMessage(`The phone is ${pick.status}. Unplug and replug it, then try again.`);
+      await tumrTask("Check phone connection", ["device", "doctor"], folder);
+      return;
+    }
+    await tumrTask("Run on Phone", ["run", "--no-preview", "--device", pick.id, folder], folder);
+    if (vscode.workspace.getConfiguration("tumr").get<boolean>("openPreviewOnRun", true)) {
+      PreviewPanel.show(context, getCore);
+    }
+  });
   cmd("tumr.reload", () => reload("hot", "Reload"));
   cmd("tumr.restart", () => reload("restart", "Restart"));
   cmd("tumr.rebuild", () => reload("full", "Rebuild"));
@@ -161,6 +207,7 @@ export function activate(context: vscode.ExtensionContext): void {
   cmd("tumr.menu", async () => {
     const items: (vscode.QuickPickItem & { id: string })[] = [
       { id: "tumr.run", label: "$(play) Run on Emulator" },
+      { id: "tumr.runOnPhone", label: "$(device-mobile) Run on Phone…" },
       { id: "tumr.openPreview", label: "$(device-mobile) Open Mobile Preview" },
       { id: "tumr.reload", label: "$(refresh) Reload (hot)" },
       { id: "tumr.restart", label: "$(debug-restart) Restart the App" },

@@ -1,6 +1,6 @@
 # VS Code
 
-The **Toolchain Universal Mobile Runtime** extension runs your Android app on the emulator from VS Code: the live phone in a panel beside your code, build errors and crashes in the Problems panel, and the runtime's tools for Copilot's agent mode. It works the same for Kotlin, Java, Flutter (Dart) and React Native / Expo.
+The **Toolchain Universal Mobile Runtime** extension runs your Android app on the emulator or on a phone connected by USB from VS Code: the live phone in a panel beside your code, build errors and crashes in the Problems panel, and the runtime's tools for Copilot's agent mode. It works the same for Kotlin, Java, Flutter (Dart) and React Native / Expo.
 
 ## Install
 1. Install the Toolchain Universal Mobile Runtime itself (see [Getting started](getting-started.md)).
@@ -15,6 +15,7 @@ The extension does not run in a workspace VS Code does not trust: running a proj
 | Command (Command Palette › *Toolchain Universal Mobile Runtime*) | What it does |
 |---|---|
 | **Run on Emulator** | `tumr run` for the open folder in VS Code's terminal: checks the toolchain, boots the emulator, builds, installs, launches. The first time it asks to trust the folder. Opens the Mobile Preview |
+| **Run on Phone…** | Lists the Android phones connected by USB (model and `d-` id) and runs the app on the one you pick, with the phone in the Mobile Preview. A phone waiting for "Allow USB debugging?" gets the steps; no phone → a connection check (`tumr device doctor`). See [Your phone over USB](phones.md) |
 | **Open Mobile Preview** | The live phone beside the editor: click and type like on a phone, rotate, screenshot, reload, problems and logs (☰ / ⚠), the device menu, and the in-display fingerprint sensor on the lock screen |
 | **Reload (hot)** · **Restart the App** · **Rebuild and Reinstall** · **Stop the App** | The same as `tumr reload hot / restart / full` and `tumr run --stop` |
 | **Connect Copilot (agent mode)** | `tumr agent setup vscode`: writes `.vscode/mcp.json` and the agent instructions (shows the changes first), so Copilot's agent mode can read the status and problems, take screenshots, tap, reload and use the fingerprint sensor |
