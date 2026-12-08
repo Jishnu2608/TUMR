@@ -1,7 +1,8 @@
 # Toolchain Universal Mobile Runtime for Claude Code
 
-Install: `/plugin install tumr --marketplace Jishnu2608/TUMR` in Claude Code, or
-`claude plugin marketplace add Jishnu2608/TUMR` then `claude plugin install tumr@tumr`.
+Install in Claude Code: `/plugin marketplace add Jishnu2608/TUMR`, then `/plugin install tumr@tumr`
+(from a terminal: `claude plugin marketplace add Jishnu2608/TUMR`, then
+`claude plugin install tumr@tumr`).
 
 Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator next to Claude Code:
 

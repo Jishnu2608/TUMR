@@ -7,12 +7,13 @@ Each agent has a plugin that brings the `tumr` MCP server, the runtime's instruc
 
 | Agent | Install |
 |---|---|
-| Claude Code | `/plugin install tumr --marketplace Jishnu2608/TUMR` (or `claude plugin marketplace add Jishnu2608/TUMR`, then `claude plugin install tumr@tumr`) |
-| Codex | `codex plugin marketplace add Jishnu2608/TUMR`, then install **tumr** in the Codex app's Plugins directory |
-| Cursor | From the Cursor Marketplace once listed; until then copy `plugins\cursor` from the repository to `%USERPROFILE%\.cursor\plugins\local\tumr` and run **Developer: Reload Window** |
-| Antigravity | `agy plugin install <path to plugins\antigravity>` |
+| Claude Code | `/plugin marketplace add Jishnu2608/TUMR`, then `/plugin install tumr@tumr` (in a terminal: `claude plugin marketplace add Jishnu2608/TUMR`, then `claude plugin install tumr@tumr`) |
+| Codex | `codex plugin marketplace add Jishnu2608/TUMR` (in the app: Plugins → Add marketplace, source `https://github.com/Jishnu2608/TUMR.git`, ref `main`, sparse paths empty), then install **tumr**. The Codex app does not offer the hooks of a plugin from a marketplace, so for the error loop also run `tumr agent setup codex` (it adds the same `tumr` server and the Stop hook) |
+| Cursor | `cursor-agent plugin marketplace add https://github.com/Jishnu2608/TUMR` (or **Import from Repo** for a team marketplace), then install **tumr** on the Customize page. Or copy `plugins\cursor` to `%USERPROFILE%\.cursor\plugins\local\tumr` and run **Developer: Reload Window** |
+| Antigravity | `agy plugin install https://github.com/Jishnu2608/tumr-antigravity`, or copy `plugins\antigravity` to `%USERPROFILE%\.gemini\config\plugins\tumr` and restart Antigravity |
 | VS Code (Copilot) | The VS Code extension `tumr.tumr-vscode`, then **Connect Copilot (agent mode)** |
 | Claude Desktop | Open the `tumr-mcp_<version>_win32-x64.mcpb` file from the release page |
+| Any other MCP client | `tumr agent setup <agent>` (see below), or the MCP Registry entry `io.github.Jishnu2608/tumr` |
 
 When an agent starts the app (`run_project`), the phone opens in its own window on the right of the screen. If you move it, it stays where you put it. In VS Code the Mobile Preview opens to the right of the code.
 

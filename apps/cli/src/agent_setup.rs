@@ -1813,6 +1813,55 @@ mod tests {
                 "{rel} is out of date: run TUMR_BLESS=1 cargo test -p tumr-cli plugin_files"
             );
         }
+        // PLUG-011: the marketplaces at the repository root list the plugin folders and carry
+        // the runtime's version
+        let repo = root.join("..");
+        for (market, source) in [
+            (".claude-plugin/marketplace.json", "./plugins/claude"),
+            (".cursor-plugin/marketplace.json", "./plugins/cursor"),
+        ] {
+            let v: Value =
+                serde_json::from_str(&std::fs::read_to_string(repo.join(market)).unwrap()).unwrap();
+            assert_eq!(
+                v["metadata"]["version"],
+                env!("CARGO_PKG_VERSION"),
+                "{market}"
+            );
+            assert_eq!(v["plugins"][0]["source"], source, "{market}");
+        }
+        let codex: Value = serde_json::from_str(
+            &std::fs::read_to_string(repo.join(".agents/plugins/marketplace.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(codex["plugins"][0]["source"]["path"], "./plugins/codex");
+        // PLUG-011: Antigravity's layout (the folder is published as the root of
+        // Jishnu2608/tumr-antigravity): plugin.json, mcp_config.json and hooks.json at the root,
+        // rules in rules/; files Antigravity ignores with a warning must not be there
+        let agy = root.join("antigravity");
+        for f in [
+            "plugin.json",
+            "mcp_config.json",
+            "hooks.json",
+            "rules/tumr-runtime.md",
+            "bin/tumr.cmd",
+            "README.md",
+        ] {
+            assert!(agy.join(f).is_file(), "antigravity: {f} missing");
+        }
+        for f in [".mcp.json", "mcp.json", "AGENTS.md", "hooks/hooks.json"] {
+            assert!(
+                !agy.join(f).exists(),
+                "antigravity: {f} is ignored by Antigravity"
+            );
+        }
+        let mcp: Value =
+            serde_json::from_str(&std::fs::read_to_string(agy.join("mcp_config.json")).unwrap())
+                .unwrap();
+        assert!(mcp["mcpServers"]["tumr"]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a.as_str().is_some_and(|a| a.starts_with("${PLUGIN_ROOT}/"))));
         for manifest in [
             "claude/.claude-plugin/plugin.json",
             "codex/plugin.json",

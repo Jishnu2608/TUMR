@@ -1,6 +1,8 @@
 # Toolchain Universal Mobile Runtime for Cursor
 
-Install: from the Cursor Marketplace once listed; until then copy this folder to
+Install: add this repository as a plugin marketplace (`cursor-agent plugin marketplace add
+https://github.com/Jishnu2608/TUMR`, or **Import from Repo** for a team marketplace), then install
+**tumr** on Cursor's Customize page. Or copy this folder to
 `%USERPROFILE%\.cursor\plugins\local\tumr` and run **Developer: Reload Window**.
 
 Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator next to Cursor:

@@ -21,6 +21,23 @@ AI coding agents write mobile code quickly, but they cannot see the app they are
 
 Open a project and run it. The runtime installs exactly what the project needs, boots an Android emulator, builds and launches your app, and shows it live in a phone frame beside your editor. Your coding agent gets the same view you have: the screen, the errors with file and line, and the controls to tap, reload and check its own work.
 
+
+## Use TUMR with your coding agent
+
+Install the runtime first and open it once. Then:
+
+| Agent | Install |
+|---|---|
+| Claude Code | `/plugin marketplace add Jishnu2608/TUMR`, then `/plugin install tumr@tumr` |
+| Codex | `codex plugin marketplace add Jishnu2608/TUMR`, then install **tumr** in the app's Plugins directory |
+| Cursor | `cursor-agent plugin marketplace add https://github.com/Jishnu2608/TUMR`, then install **tumr** on the Customize page |
+| Antigravity | `agy plugin install https://github.com/Jishnu2608/tumr-antigravity` |
+| VS Code (Copilot) | Extension `tumr.tumr-vscode` (VS Code Marketplace or Open VSX), then **Connect Copilot (agent mode)** |
+| Claude Desktop | The `.mcpb` file from the release page |
+| Any MCP client | `tumr agent setup <agent>`, or `io.github.Jishnu2608/tumr` in the MCP Registry |
+
+Details: [docs/user/agents.md](docs/user/agents.md).
+
 ## Highlights
 
 - **Setup from your project.** It reads the project and installs only what is missing — JDK, Android SDK, emulator image, Flutter, Node.js, Git — from the official publishers, each download verified. Your existing tools and settings are never changed.

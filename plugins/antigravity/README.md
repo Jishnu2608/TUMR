@@ -1,7 +1,8 @@
 # Toolchain Universal Mobile Runtime for Antigravity
 
-Install: `agy plugin install https://github.com/Jishnu2608/TUMR` is for repositories whose root is
-the plugin; for this folder use `agy plugin install <path to plugins/antigravity>`.
+Install: `agy plugin install https://github.com/Jishnu2608/tumr-antigravity` (a copy of this folder
+at a repository root, which Antigravity needs; published from `plugins/antigravity` by a workflow),
+or copy this folder to `%USERPROFILE%\.gemini\config\plugins\tumr` and restart Antigravity.
 
 Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator next to Antigravity:
 

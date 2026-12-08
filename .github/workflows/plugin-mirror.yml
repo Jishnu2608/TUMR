@@ -1,0 +1,68 @@
+name: Antigravity plugin mirror
+
+# PLUG-011: Antigravity installs a plugin from a GitHub URL only when the repository's root is
+# the plugin (`agy plugin install https://github.com/<owner>/<repo>`; no branch or subfolder
+# option). The plugin's only source stays `plugins/antigravity` in this repository; this workflow
+# copies it to the root of the mirror repository Jishnu2608/tumr-antigravity on every change.
+#
+# Needs, once, from the owner: the mirror repository (public, empty) and the secret
+# ANTIGRAVITY_MIRROR_TOKEN (a fine-grained token with "Contents: read and write" on the mirror
+# repository only). Without the secret the job stops with a notice and changes nothing.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "plugins/antigravity/**"
+      - ".github/workflows/plugin-mirror.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-mirror
+  cancel-in-progress: false
+
+env:
+  MIRROR: Jishnu2608/tumr-antigravity
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the token
+        id: token
+        env:
+          TOKEN: ${{ secrets.ANTIGRAVITY_MIRROR_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::notice::ANTIGRAVITY_MIRROR_TOKEN is not set: the mirror is not updated"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.ok == 'true'
+
+      - name: Copy plugins/antigravity to the mirror's root
+        if: steps.token.outputs.ok == 'true'
+        env:
+          TOKEN: ${{ secrets.ANTIGRAVITY_MIRROR_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${MIRROR}.git" mirror
+          # the mirror holds exactly the plugin folder (its history keeps older versions)
+          find mirror -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a plugins/antigravity/. mirror/
+          cp LICENSE mirror/LICENSE
+          cd mirror
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "the mirror is up to date"
+            exit 0
+          fi
+          git commit -m "Plugin from Jishnu2608/TUMR@${GITHUB_SHA::12} (plugins/antigravity)"
+          git push origin HEAD
