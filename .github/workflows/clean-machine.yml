@@ -105,7 +105,7 @@ jobs:
         # added to TUMR's SDK, and the Gradle cache. Uses only the JDK, SDK, Flutter and Node
         # that TUMR installed (the runner's own are hidden, like on a fresh PC).
         # after the leak check above: the check is for TUMR's own install; Gradle's analytics
-        # file (.androidnalytics.settings) from this build would otherwise fail it
+        # file (analytics.settings in .android) from this build would otherwise fail it
         if: success()
         shell: pwsh
         run: |
