@@ -38,10 +38,15 @@ pub fn run(target: &CoreTarget, action: &str, keep_choice: bool, json_out: bool)
                     if changed { " now" } else { "" }
                 );
             } else {
+                // UX-AUDIT-01 C-02: `tumr` cannot be typed while it is off PATH, so show the
+                // command with this exe's own full path (PowerShell form)
+                let exe = std::env::current_exe().unwrap_or_else(|_| dir.join("tumr.exe"));
                 println!(
-                    "{} is not on your PATH{}. Turn it on with `tumr path add`.",
+                    "{} is not on your PATH{}. Turn it on with:
+  & \"{}\" path add",
                     dir.display(),
-                    if changed { " any more" } else { "" }
+                    if changed { " any more" } else { "" },
+                    exe.display()
                 );
             }
             ExitCode::SUCCESS
@@ -101,5 +106,39 @@ fn act(
         other => Err(format!(
             "unknown action '{other}': status, add, remove or restore"
         )),
+    }
+}
+
+/// UX-AUDIT-01 C-04: how the user can start this `tumr` from their own terminal: `tumr` when its
+/// folder is on PATH, else this exe's full path in PowerShell form (`& "C:\…\tumr.exe"`).
+pub fn runnable_tumr() -> String {
+    let Ok(exe) = std::env::current_exe() else {
+        return "tumr".into();
+    };
+    let Some(dir) = exe.parent() else {
+        return "tumr".into();
+    };
+    let norm = |p: &std::path::Path| {
+        p.to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_lowercase()
+    };
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|v| std::env::split_paths(&v).any(|p| norm(&p) == norm(dir)));
+    if on_path {
+        "tumr".into()
+    } else {
+        format!("& \"{}\"", exe.display())
+    }
+}
+
+/// Rewrites every "`tumr …`" hint in a message to the command the user can run (see
+/// [`runnable_tumr`]); unchanged when `tumr` is on PATH.
+pub fn runnable_hints(msg: &str) -> String {
+    let t = runnable_tumr();
+    if t == "tumr" {
+        msg.to_string()
+    } else {
+        msg.replace("`tumr ", &format!("`{t} "))
     }
 }

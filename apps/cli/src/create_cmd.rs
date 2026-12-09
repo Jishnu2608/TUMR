@@ -448,13 +448,22 @@ async fn environment(
             println!("  [missing] {t}");
         }
         if !later.is_empty() {
-            println!("  To build and run it later TUMR also needs: {} (`tumr run` offers to install them).", later.join(", "));
+            println!(
+                "  To build and run it later TUMR also needs: {} (`tumr install` installs them).",
+                later.join(", ")
+            );
         }
     }
     if missing.is_empty() {
         return Ok(());
     }
     let what = missing.join(", ");
+    // UX-AUDIT-01 C-06: one tool or several
+    let (it, was) = if missing.len() == 1 {
+        ("it", "was")
+    } else {
+        ("them", "were")
+    };
     let go = a.install
         || (interactive(a)
             && confirm(
@@ -464,7 +473,7 @@ async fn environment(
     if !go {
         return Err(stop(
             EXIT_TOOLS,
-            format!("{} needs {what} first; nothing was created. Install it with `tumr create … --install`, in a terminal", f.name()),
+            format!("{} needs {what} first; nothing was created. Install {it} with `tumr create … --install`, in a terminal", f.name()),
         ));
     }
     let params = json!({ "path": dir.display().to_string(), "framework": f.id() });
@@ -473,7 +482,9 @@ async fn environment(
     {
         return Err(stop(
             EXIT_TOOLS,
-            format!("{what} was not installed; nothing was created"),
+            // UX-AUDIT-01 C-05: the same create command, run by the user, installs what *this*
+            // framework needs (a bare `tumr install` would not)
+            format!("{what} {was} not installed; nothing was created. Run `tumr create --framework {} --install` yourself in a terminal to read the licences and install {it}", f.id()),
         ));
     }
     let (_, still, _) = tools_from_plan(f, &plan_for(client, f, dir).await?);
@@ -897,7 +908,7 @@ fn final_summary(c: &Choices, out: &Value) {
         );
     }
     println!(
-        "\nNext: cd \"{}\" then `tumr run` (it offers to install what building and running need).",
+        "\nNext: cd \"{}\" then `tumr install` (what building and running need), then `tumr run`.",
         st["result"]["path"].as_str().unwrap_or(".")
     );
 }
@@ -926,7 +937,7 @@ pub async fn create(target: &CoreTarget, a: CreateArgs) -> ExitCode {
                 out["error"] = json!(s.message);
                 println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
             } else {
-                eprintln!("tumr: {}", s.message);
+                eprintln!("tumr: {}", crate::path_cmd::runnable_hints(&s.message));
             }
             ExitCode::from(s.code)
         }

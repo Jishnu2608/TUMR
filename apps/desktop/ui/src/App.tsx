@@ -73,7 +73,11 @@ export function App() {
   // AUD-P3-38: Pocket can be switched off, and the choice is remembered on this PC
   const [pocket, setPocket] = useState(() => {
     try {
-      return localStorage.getItem("tumr.pocket") !== "off";
+      // UX-AUDIT-01 A-04: Pocket takes a third of a narrow window, so it starts hidden below
+      // 1600 px; a choice the user made (Show / Hide Pocket) always wins.
+      const saved = localStorage.getItem("tumr.pocket");
+      if (saved) return saved !== "off";
+      return window.innerWidth >= 1600;
     } catch {
       return true;
     }
@@ -282,7 +286,7 @@ function ToolsFound({ r }: { r: any }) {
               <span className={`tag ${x.ok ? "reuse" : "install"}`}>{x.ok ? "OK" : "Check"}</span>
             </td>
             <td>
-              {x.name} <span className="muted">{x.version}</span>
+              {x.name} <span className="muted">{x.version}</span>{" "}
               {x.role && <span className={`tag ${x.role.startsWith("builds") ? "reuse" : ""} tool-role`}>{x.role}</span>}
               <div className="muted small" title={x.where}>
                 {x.where && <code>{x.where}</code>}
@@ -347,16 +351,35 @@ function ProjectStep({ path, onBack, onNext, onCreate }: { path: string; onBack:
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // UX-AUDIT-01 A-01: a detection belongs to the path it checked. Editing the path clears it,
+  // and an answer for a path that is no longer the latest request is dropped.
+  const latest = useRef("");
   const detect = (p: string) => {
+    const target = p.trim();
+    latest.current = target;
     setBusy(true);
     setError(null);
-    call("project.detect", { path: p.trim() })
-      .then(setResult)
+    call("project.detect", { path: target })
+      .then((r) => {
+        if (latest.current === target) setResult(r);
+      })
       .catch((e) => {
+        if (latest.current !== target) return;
         setResult(null);
         setError(String(e));
       })
-      .finally(() => setBusy(false));
+      .finally(() => {
+        if (latest.current === target) setBusy(false);
+      });
+  };
+  const edit = (v: string) => {
+    setInput(v);
+    if (v.trim() !== latest.current) {
+      latest.current = "";
+      setResult(null);
+      setError(null);
+      setBusy(false);
+    }
   };
   useEffect(() => {
     if (path) detect(path);
@@ -403,7 +426,7 @@ function ProjectStep({ path, onBack, onNext, onCreate }: { path: string; onBack:
       </p>
       {typing ? (
         <div className="row">
-          <input id="path" aria-label="Project folder (full path)" value={input} placeholder="D:\Work\my-app" onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && detect(input)} autoFocus />
+          <input id="path" aria-label="Project folder (full path)" value={input} placeholder="D:\Work\my-app" onChange={(e) => edit(e.target.value)} onKeyDown={(e) => e.key === "Enter" && detect(input)} autoFocus />
           <button className="secondary" onClick={() => detect(input)} disabled={!input.trim() || busy}>
             {busy ? "Checking…" : "Check"}
           </button>
@@ -469,7 +492,7 @@ function ProjectStep({ path, onBack, onNext, onCreate }: { path: string; onBack:
           {asking && <TrustPrompt onTrust={trust} onCancel={() => setAsking(false)} />}
         </div>
       )}
-      <Nav onBack={onBack} onNext={() => onNext(input.trim())} nextDisabled={!d || d.framework === "unknown"} nextLabel="See what is needed" />
+      <Nav onBack={onBack} onNext={() => onNext(input.trim())} nextDisabled={busy || !d || d.framework === "unknown" || latest.current !== input.trim()} nextLabel="See what is needed" />
     </section>
   );
 }
@@ -571,19 +594,33 @@ export function LicenceStep({ path, framework, onBack, onNext }: { path: string;
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   const [done, setDone] = useState<Record<string, boolean>>({});
   const [failure, setFailure] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   if (loading) return <Busy text="Loading licence texts…" />;
   if (error) return <Problem text={error} retry={reload} />;
   const licences = (data as any).prepared.licences.filter((l: any) => !l.accepted);
-  const accept = (l: any) =>
-    call("install.licence.accept", { id: l.id, sha256: l.sha256 })
-      .then(() => setDone((d) => ({ ...d, [l.id]: true })))
-      .catch((e) => setFailure(String(e)));
-  const all = licences.every((l: any) => done[l.id]);
+  // UX-AUDIT-01 A-02: one decision, one action. Ticking a licence is the acceptance;
+  // "Accept and install" records every ticked licence, then installs.
+  const all = licences.every((l: any) => done[l.id] || checked[l.id]);
+  const acceptAndInstall = async () => {
+    setSaving(true);
+    setFailure(null);
+    try {
+      for (const l of licences.filter((l: any) => !done[l.id])) {
+        await call("install.licence.accept", { id: l.id, sha256: l.sha256 });
+        setDone((d) => ({ ...d, [l.id]: true }));
+      }
+      onNext();
+    } catch (e) {
+      setFailure(String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
     <section>
       <h2>Licences</h2>
       <Why step="licences" />
-      <p>Read each licence. Nothing is installed until you accept them.</p>
+      <p>Read each licence and tick it to accept. Nothing is installed until you do.</p>
       {failure && <Problem text={failure} />}
       {licences.map((l: any) => (
         <div key={l.id} className="card">
@@ -595,18 +632,13 @@ export function LicenceStep({ path, framework, onBack, onNext }: { path: string;
           {done[l.id] ? (
             <p className="ok">Accepted.</p>
           ) : (
-            <div className="row">
-              <label className="check">
-                <input type="checkbox" checked={!!checked[l.id]} onChange={(e) => setChecked((c) => ({ ...c, [l.id]: e.target.checked }))} /> I have read and accept the {l.title}
-              </label>
-              <button onClick={() => accept(l)} disabled={!checked[l.id]}>
-                Accept
-              </button>
-            </div>
+            <label className="check">
+              <input type="checkbox" checked={!!checked[l.id]} disabled={saving} onChange={(e) => setChecked((c) => ({ ...c, [l.id]: e.target.checked }))} /> I have read and accept the {l.title}
+            </label>
           )}
         </div>
       ))}
-      <Nav onBack={onBack} onNext={onNext} nextDisabled={!all} nextLabel="Install" />
+      <Nav onBack={onBack} onNext={acceptAndInstall} nextDisabled={!all || saving} nextLabel={saving ? "Accepting…" : "Accept and install"} />
     </section>
   );
 }

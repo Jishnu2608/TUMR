@@ -281,8 +281,10 @@ pub fn evaluate(host: &HostInfo, probed: &Probed) -> Capabilities {
     ));
     items.push(cap(
         "physical_device",
-        Status::NotImplemented,
-        "physical Android phones are not supported yet",
+        // UX-AUDIT-01 C-01: USB phones work since 0.1.37; which phones are plugged in is checked
+        // when used (`tumr device list`, and `tumr doctor` lists them)
+        Status::Supported,
+        "Android 10 or later on USB, with USB debugging on (`tumr device list`)",
     ));
     Capabilities {
         native_arch: host.arch.clone(),
@@ -342,7 +344,7 @@ mod tests {
             Status::Unknown,
             "known only in the window"
         );
-        assert_eq!(c.status("physical_device"), Status::NotImplemented);
+        assert_eq!(c.status("physical_device"), Status::Supported);
         assert_eq!(c.emulator_abi.as_deref(), Some("x86_64"));
         assert!(!c.emulated);
     }

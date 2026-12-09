@@ -177,6 +177,12 @@ fn events_sink(state: &ApiState) -> Sink {
 /// EXPO-004: a few seconds after the app (re)starts, checks that the emulator draws it; if not,
 /// a Device problem says so (with the fix). Runs on its own thread: the run does not wait.
 fn check_drawn_later(state: &ApiState, serial: String) {
+    // UX-AUDIT-01 C-19: only emulators have a graphics session TUMR can restart. On a USB phone
+    // a black screen (screen off, locked, app rebuilding) started an emulator "recovery" that
+    // failed ("unknown profile 'phone'"), ended the running Gradle build and hid its problems.
+    if !serial.starts_with("emulator-") {
+        return;
+    }
     let Some(weak) = state.self_ref.get().cloned() else {
         return;
     };

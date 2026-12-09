@@ -1209,7 +1209,7 @@ fn project_dir(path: Option<std::path::PathBuf>) -> Result<String, String> {
 }
 
 pub(crate) fn fail(msg: &str) -> ExitCode {
-    eprintln!("tumr: {msg}");
+    eprintln!("tumr: {}", path_cmd::runnable_hints(msg));
     ExitCode::FAILURE
 }
 
@@ -1308,6 +1308,42 @@ pub(crate) async fn stop_quiet(target: &CoreTarget) {
     }
 }
 
+/// UX-AUDIT-01 C-01: the phones TUMR's adb server sees, so a phone user knows the phone was found.
+/// Read-only; a failure here is shown, not fatal.
+async fn print_phones(client: &mut tumr_api::client::Client) {
+    let v: Value = match client.call(methods::DEVICE_LIST, Value::Null).await {
+        Ok(v) => v,
+        Err(e) => {
+            println!(
+                "
+Phones
+  could not list them: {e}"
+            );
+            return;
+        }
+    };
+    let phones: Vec<&Value> = v["registry"]
+        .as_array()
+        .map(|r| r.iter().filter(|d| d["kind"] != "emulator").collect())
+        .unwrap_or_default();
+    println!(
+        "
+Phones"
+    );
+    if phones.is_empty() {
+        println!("  none on USB. Plug one in with USB debugging on; `tumr device doctor` finds out why one does not show.");
+    }
+    for d in phones {
+        println!(
+            "  {:<16} {:<9} {:<14} {}",
+            d["id"].as_str().unwrap_or("?"),
+            d["kind"].as_str().unwrap_or("?"),
+            d["status"].as_str().unwrap_or("?"),
+            d["model"].as_str().unwrap_or("")
+        );
+    }
+}
+
 async fn doctor(target: &CoreTarget, json: bool) -> ExitCode {
     let (mut client, started) = match target.connect_or_start().await {
         Ok(v) => v,
@@ -1343,6 +1379,7 @@ async fn doctor(target: &CoreTarget, json: bool) -> ExitCode {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
         env_print::print(&env);
+        print_phones(&mut client).await;
         println!();
         println!(
             "{}",

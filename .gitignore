@@ -59,3 +59,6 @@ skills-lock.json
 /.playwright-mcp/
 .checkpoints/
 desktop_emulator.md
+
+# UX-AUDIT-01 findings (internal)
+UX_AUDIT_01.md

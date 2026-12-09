@@ -161,12 +161,13 @@ function AgentCard({ row, project, onChanged }: { row: ClientRow; project: strin
         </div>
         <div className="agent-actions">
           {scopes.length > 1 && (
-            <select aria-label={`Where to connect ${row.name}`} value={scope} onChange={(e) => { setScope(e.target.value as "project" | "user"); setPlan(null); }}>
+            <select aria-label={`Where to connect ${row.name}`} title="This project: only when the agent works in this folder. All projects: in every folder on this PC." value={scope} onChange={(e) => { setScope(e.target.value as "project" | "user"); setPlan(null); }}>
               <option value="project">This project</option>
               <option value="user">All projects</option>
             </select>
           )}
-          <button onClick={() => preview(false)} disabled={!!busy || needsProject}>
+          {/* UX-AUDIT-01 A-06: an agent that is not on this PC cannot be connected yet */}
+          <button onClick={() => preview(false)} disabled={!!busy || needsProject || (!row.installed && !connected)} title={!row.installed && !connected ? `Install ${row.name} first, then come back to connect it` : undefined}>
             {connected ? "Update" : "Connect"}
           </button>
           {connected && (

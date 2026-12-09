@@ -106,7 +106,7 @@ function errorText(e: unknown): string {
 
 export function CreateWizard({ onClose, onRun, onCheck }: { onClose: () => void; onRun: (path: string) => void; onCheck: (path: string) => void }) {
   const [step, setStep] = useState<CStep>("framework");
-  const [c, setC] = useState<Choice>({ framework: null, name: "", packageId: "", packageEdited: false, mode: "new", parent: "", folder: "", agent: "", trust: true });
+  const [c, setC] = useState<Choice>({ framework: null, name: "", packageId: "", packageEdited: false, mode: "new", parent: lastParent(), folder: "", agent: "", trust: true });
   const [result, setResult] = useState<any>(null);
   const set = (p: Partial<Choice>) => setC((o) => ({ ...o, ...p }));
   const index = STEPS.findIndex((s) => s.id === step);
@@ -195,6 +195,24 @@ function FrameworkStep({ value, onPick, onBack, onNext }: { value: Framework | n
       <Nav onBack={onBack} backLabel="Cancel" onNext={onNext} nextDisabled={!value} nextLabel="Next" />
     </section>
   );
+}
+
+// UX-AUDIT-01 A-03: "A new folder" starts in the parent folder used last time on this PC,
+// so Next is ready at once; the user can still pick another folder.
+const PARENT_KEY = "tumr.create.parent";
+function lastParent(): string {
+  try {
+    return localStorage.getItem(PARENT_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+function rememberParent(p: string) {
+  try {
+    localStorage.setItem(PARENT_KEY, p);
+  } catch {
+    /* private storage off: nothing to remember */
+  }
 }
 
 /** Asks the Core whether the request would be accepted (no writing); debounced. */
@@ -483,6 +501,7 @@ function CreateStep({ c, onBack, onDone }: { c: Choice; onBack: () => void; onDo
   const start = async () => {
     setError(null);
     try {
+      if (c.mode === "new" && c.parent) rememberParent(c.parent);
       const r = await call("project.create.start", request(c));
       for (;;) {
         const st = await call("project.create.status", { job_id: r.job_id });

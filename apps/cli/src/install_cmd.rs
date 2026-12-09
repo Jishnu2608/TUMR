@@ -131,7 +131,7 @@ async fn accept_licences(client: &mut Client, prepared: &Prepared) -> bool {
     for l in prepared.unaccepted() {
         if !std::io::stdin().is_terminal() {
             eprintln!(
-                "tumr: the {} must be accepted by you before anything is installed.\n     Run `tumr install` in a terminal to read and accept it.",
+                "tumr: the {} must be accepted by you before anything is installed.\n     Run the same command yourself in a terminal (not from a script or an agent) to read and accept it.",
                 l.title
             );
             return false;

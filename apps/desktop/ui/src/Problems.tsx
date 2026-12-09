@@ -700,6 +700,10 @@ interface Approval {
 
 /** MCP-003: agent requests waiting for the user (polls `approvals.list`). Shown in the preview
  * window and (#54) in the main window, so a request is seen wherever the user looks. */
+// UX-AUDIT-01 A-05: people read the agent's name, not its client id
+const AGENT_NAME: Record<string, string> = { "claude-code": "Claude Code", "claude-desktop": "Claude Desktop", codex: "Codex", cursor: "Cursor", vscode: "VS Code", antigravity: "Antigravity" };
+const agentName = (id: string) => AGENT_NAME[id] ?? id;
+
 export function Approvals({ className = "" }: { className?: string }) {
   const [pending, setPending] = useState<Approval[]>([]);
   const [busy, setBusy] = useState(false);
@@ -738,7 +742,7 @@ export function Approvals({ className = "" }: { className?: string }) {
   return (
     <div className={`ap ${className}`.trim()} role="alertdialog" aria-label="Agent request">
       <div className="ap-text">
-        <b>{a.client}</b> wants to {a.action}: <span className="ap-detail">{a.detail}</span>
+        <b>{agentName(a.client)}</b> wants to {a.action}: <span className="ap-detail">{a.detail}</span>
         {pending.length > 1 && <span className="ap-more"> (+{pending.length - 1} more)</span>}
       </div>
       <div className="ap-actions">

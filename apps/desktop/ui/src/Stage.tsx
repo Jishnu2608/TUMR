@@ -411,11 +411,16 @@ export function Stage({ step }: { step: string }) {
     }
 
     let hide: gsap.core.Tween | null = null;
+    // UX-AUDIT-01 A-04: only the newest line may show; a line still waiting is dropped,
+    // so the bubble never lags the wizard step.
+    let pending: gsap.core.Tween | null = null;
     function say(text: string, delay = 0) {
       if (!text) return;
       activity();
+      pending?.kill();
       add(() => {
-        gsap.delayedCall(delay, () => {
+        pending = gsap.delayedCall(delay, () => {
+          pending = null;
           const b = bubble.current;
           if (!b) return;
           b.textContent = text;

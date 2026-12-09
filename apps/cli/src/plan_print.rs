@@ -75,6 +75,14 @@ pub fn print(f: &ProjectFacts, p: &Plan) {
     }
     println!("Knowledge Pack {}", p.pack_version);
 
+    // UX-AUDIT-01 C-08: a folder that is not a project has no plan; say only why
+    if p.items.is_empty() && f.framework == Framework::Unknown {
+        for n in &p.notes {
+            println!("\n{n}");
+        }
+        return;
+    }
+
     println!("\nComponents");
     for i in &p.items {
         let what = i

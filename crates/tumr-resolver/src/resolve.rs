@@ -202,6 +202,7 @@ fn profile(framework: Framework) -> &'static str {
 
 /// Resolves what a project needs.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
     let mut c = Ctx {
         pack,
@@ -214,10 +215,20 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
     if let Some(a) = &facts.android {
         preview_api = resolve_android(&mut c, facts, a);
     } else if facts.framework == Framework::Unknown {
+        // UX-AUDIT-01 C-08: no install plan for a folder that is not a project (it proposed
+        // ~5.6 GB of Android downloads that nothing would use)
         c.notes.push(
-            "no Android, Flutter or React Native project found; showing the base Android toolchain"
+            "not a supported project: no Android (Gradle), Flutter, React Native, Expo or web app found here, so nothing needs installing. Point TUMR at the app's own folder, or create one with `tumr create`"
                 .into(),
         );
+        return Resolution {
+            framework: facts.framework,
+            profile: profile(facts.framework).into(),
+            pack_version: pack.pack_version.clone(),
+            requirements: c.reqs,
+            conflicts: c.conflicts,
+            notes: c.notes,
+        };
     }
 
     match facts.framework {
@@ -251,9 +262,20 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
     }
 
     // Preview: platform-tools, emulator, system image (RES-005: image for the target API).
-    let api = preview_api
-        .or_else(|| newest_api(pack))
-        .unwrap_or_else(|| "36".into());
+    // UX-AUDIT-01 C-09: one image for every framework on this PC (the pack's newest stable API),
+    // so trying a second framework does not download a second 4 GB image; a project that needs
+    // a newer API than the pack knows still gets its own.
+    let project_api = preview_api.clone();
+    let api = match (preview_api, newest_api(pack)) {
+        (Some(p), Some(n)) => {
+            if Version::parse(&p) > Version::parse(&n) {
+                p
+            } else {
+                n
+            }
+        }
+        (p, n) => p.or(n).unwrap_or_else(|| "36".into()),
+    };
     let src = c.url(&pack.defaults.source);
     // Always: Android CLI (inside cmdline-tools) installs every other SDK package, Expo Go too.
     c.need(
@@ -287,6 +309,24 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
         ),
         src,
     );
+    // C-09: an installed image at or above the project's own API is good enough (plan.rs)
+    if let Some(r) = c
+        .reqs
+        .iter_mut()
+        .find(|r| r.component == "android-system-image")
+    {
+        r.min = project_api;
+    }
+    // UX-AUDIT-01 C-10: Flutter and Expo native builds are not read for compileSdk / NDK here,
+    // so Gradle fetches those Android packages itself at the first build, outside this plan
+    if matches!(facts.framework, Framework::Flutter | Framework::Expo)
+        && !c.reqs.iter().any(|r| r.component == "android-platform")
+    {
+        c.notes.push(
+            "the first build may download more Android packages (SDK platform, build tools, NDK) through Gradle; they are not in this plan or its size, and their licences are the Android SDK licence accepted here"
+                .into(),
+        );
+    }
 
     Resolution {
         framework: facts.framework,
@@ -736,10 +776,13 @@ mod tests {
             req(&r, "android-build-tools").package.as_deref(),
             Some("build-tools/36.0.0")
         );
+        // C-09: the pack's newest image for every framework; the project's own API is the floor
+        let image = req(&r, "android-system-image");
         assert_eq!(
-            req(&r, "android-system-image").package.as_deref(),
-            Some("system-images/android-36/google_apis/x86_64")
+            image.package.as_deref(),
+            Some("system-images/android-37.0/google_apis/x86_64")
         );
+        assert_eq!(image.min.as_deref(), Some("36"));
         assert!(r.requirements.iter().all(|x| x.component != "android-ndk"));
     }
 

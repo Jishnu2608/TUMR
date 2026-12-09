@@ -100,14 +100,29 @@ fn sdk_has(s: &AndroidSdk, r: &Requirement) -> Option<Action> {
         });
     }
     let pkg = r.package.as_ref()?;
-    let p = s.packages.iter().find(|p| &p.path == pkg)?;
+    let p = s.packages.iter().find(|p| &p.path == pkg).or_else(|| {
+        // UX-AUDIT-01 C-09: any installed image of the same kind (tag, ABI) whose API is at
+        // least the project's own fits, so a second framework does not add a second image
+        if r.component != "android-system-image" {
+            return None;
+        }
+        let min = r.min.as_deref().and_then(Version::parse)?;
+        let kind = pkg.split_once('/')?.1.split_once('/')?.1;
+        s.packages
+            .iter()
+            .filter(|p| p.path.starts_with("system-images/") && p.path.ends_with(kind))
+            .filter_map(|p| Some((api_of(&p.path).and_then(|a| Version::parse(&a))?, p)))
+            .filter(|(a, _)| *a >= min)
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, p)| p)
+    })?;
     let healthy = match pkg.as_str() {
         "platform-tools" => s.adb.is_ok(),
         "emulator" => s.emulator.is_ok(),
         _ => true,
     };
     healthy.then(|| Action::Reuse {
-        path: format!("{}\\{}", s.root, pkg.replace('/', "\\")),
+        path: format!("{}\\{}", s.root, p.path.replace('/', "\\")),
         version: p.version.clone(),
     })
 }
@@ -226,13 +241,24 @@ pub fn build(
             find_reusable(r, env)
         };
         let install = matches!(action, Action::Install);
+        // C-09: a reused image may be another API than the one asked for; show the one used
+        let package = match (&action, r.package.as_deref(), sdk.as_ref()) {
+            (Action::Reuse { path, .. }, Some(p), Some((root, _)))
+                if p.starts_with("system-images/") =>
+            {
+                path.strip_prefix(root.as_str())
+                    .map(|rel| rel.trim_start_matches('\\').replace('\\', "/"))
+                    .or_else(|| r.package.clone())
+            }
+            _ => r.package.clone(),
+        };
         items.push(PlanItem {
             component: r.component.clone(),
             title: comp.map_or_else(|| r.component.clone(), |c| c.title.clone()),
-            package: r.package.clone(),
+            package: package.clone(),
             min: r.min.clone(),
             version: api_version(
-                r.package.as_deref(),
+                package.as_deref(),
                 match &action {
                     Action::Reuse {
                         version: Some(v), ..
@@ -327,6 +353,25 @@ pub fn build(
 
     let mut notes = res.notes.clone();
     notes.extend(old_image_note(&items));
+    // UX-AUDIT-01 C-11: say why a user SDK (Android Studio's) is not used when TUMR installs its own
+    if let Some((root, _)) = &sdk {
+        if same_dir(root, managed_sdk)
+            && items
+                .iter()
+                .any(|i| is_sdk_component(&i.component) && matches!(i.action, Action::Install))
+        {
+            if let Some(user) = env
+                .android_sdks
+                .iter()
+                .find(|s| !same_dir(&s.root, managed_sdk))
+            {
+                notes.push(format!(
+                    "Your Android SDK at {} (Android Studio's, for example) is left as it is: it lacks some packages this project needs, and TUMR never installs into it. TUMR builds and runs with its own SDK in its managed folder instead.",
+                    user.root
+                ));
+            }
+        }
+    }
     let total_download_bytes = items.iter().map(|i| i.approx_download_bytes).sum();
     let total_disk_bytes: u64 = items.iter().map(|i| i.approx_disk_bytes).sum();
     let disk_free_bytes = env.host.disk_free_bytes;
@@ -508,6 +553,12 @@ mod tests {
         );
         // The user SDK lacks the emulator (broken), image and cmdline-tools: managed SDK for all.
         assert_eq!(p.android_sdk.as_deref(), Some(MANAGED));
+        // C-11: the plan says why the user's SDK is not used
+        assert!(
+            p.notes.iter().any(|n| n.contains("is left as it is")),
+            "{:?}",
+            p.notes
+        );
         for c in [
             "android-platform-tools",
             "android-platform",
