@@ -317,13 +317,31 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
     {
         r.min = project_api;
     }
-    // UX-AUDIT-01 C-10: Flutter and Expo native builds are not read for compileSdk / NDK here,
-    // so Gradle fetches those Android packages itself at the first build, outside this plan
-    if matches!(facts.framework, Framework::Flutter | Framework::Expo)
+    // UX-AUDIT-01 C-10, measured on clean Windows VMs (Clean Machine, 2026-12-10): the first
+    // Gradle build downloads the project's libraries (Gradle cache 3.5 GB for the Flutter sample,
+    // 3.7 GB for the Expo one), and a React Native / Expo app whose node_modules are not
+    // installed yet hides its Android versions from this plan (Gradle added 2.7 GB of SDK
+    // packages for the Expo sample)
+    if facts.android.is_some() || facts.framework == Framework::Flutter {
+        c.notes.push(
+            "the first build also downloads the project's own libraries through Gradle (about 3.5 GB on a PC that has none yet); they are not in this plan's size"
+                .into(),
+        );
+    }
+    let no_node_modules = !std::path::Path::new(&facts.root).join("node_modules").is_dir();
+    if matches!(facts.framework, Framework::ReactNative | Framework::Expo)
+        && facts.android.is_some()
+        && no_node_modules
+    {
+        c.notes.push(
+            "until its npm packages are installed, this app's Android versions cannot be read: the first build may add Android packages through Gradle (SDK platform, build tools, CMake, NDK; about 2.7 GB on disk for an Expo app), under the Android SDK licence accepted here"
+                .into(),
+        );
+    } else if facts.framework == Framework::Flutter
         && !c.reqs.iter().any(|r| r.component == "android-platform")
     {
         c.notes.push(
-            "the first build may download more Android packages (SDK platform, build tools, NDK) through Gradle; they are not in this plan or its size, and their licences are the Android SDK licence accepted here"
+            "Flutter's own Android versions are read once Flutter is installed: the install adds them in the same run"
                 .into(),
         );
     }

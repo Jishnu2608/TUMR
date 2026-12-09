@@ -57,9 +57,9 @@ and `tumr plan <folder>` shows the exact numbers for your project and PC):
 | Framework | TUMR installs | Download | The project's own tools download at the first build | Not needed |
 |---|---|---|---|---|
 | Kotlin / Java | JDK, Android tools, platform, build-tools, emulator, system image | ~3.0 GB | Gradle and the project's libraries (~0.3–1 GB) | Node, Flutter, NDK |
-| Flutter | the same, plus the Flutter SDK, the NDK and Git | ~4.7 GB | Gradle, the project's libraries, pub packages | Node |
+| Flutter | the same, plus the Flutter SDK, the NDK and Git | ~4.7 GB | Gradle and the project's libraries (about 3.5 GB, measured), pub packages | Node |
 | React Native | the same as Kotlin / Java, plus the NDK and Node | ~3.8 GB | npm packages (~0.5 GB), Gradle and libraries | Flutter |
-| Expo dev build (an `android` folder) | JDK, Node, Android tools, platform, build-tools, NDK, emulator, system image | ~4.1 GB | npm packages, Gradle and libraries | Flutter |
+| Expo dev build (an `android` folder) | JDK, Node, Android tools, platform, build-tools, NDK, emulator, system image | ~4.1 GB | npm packages, Gradle and libraries (about 3.7 GB, measured); on a PC without `node_modules` yet, also about 2.7 GB of Android packages Gradle adds itself | Flutter |
 | Expo Go (no `android` folder) | Node, Android tools (adb), emulator, system image | ~2.9 GB | npm packages; Expo CLI installs the Expo Go app on the device | JDK, Gradle, NDK, Flutter |
 | Web app | Node (if the project has a `package.json`), Android tools (adb), emulator, system image | ~2.9 GB | npm packages | JDK, Gradle, NDK, Flutter |
 
