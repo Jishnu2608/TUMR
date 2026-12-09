@@ -289,6 +289,8 @@ pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var
 .home-grow p { margin: 0; }
 .home-grow .small { overflow: hidden; text-overflow: ellipsis; }
 .home-row button { display: inline-flex; align-items: center; gap: 5px; }
+.home-next { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-left: 3px solid var(--signal-mark); }
+.home-next p { margin: 0; min-width: 0; }
 .home-row button svg, .home button svg { width: 15px; height: 15px; }
 .home-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .home-list .card { margin: 0; padding: 12px 14px; }
@@ -436,6 +438,7 @@ pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var
 .layout.no-stage { grid-template-columns: minmax(0, 1fr); }
 header { position: relative; }
 .pocket-toggle { position: absolute; top: 4px; right: 0; font-size: 12px; }
+.settings-toggle { position: absolute; top: 4px; right: 92px; font-size: 12px; }
 @media (max-width: 900px) { .pocket-toggle { display: none; } }
 .run-fail-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 /* AUD-P3-37: project switcher in the phone window */
@@ -562,3 +565,13 @@ table.summary td:first-child { width: 120px; color: var(--muted); }
 .spin { width: 14px; height: 14px; vertical-align: -2px; animation: crt-spin 1s linear infinite; }
 @keyframes crt-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .choice { transition: none; } .choice:hover:not(:disabled) { transform: none; } }
+
+/* OPT-9: a small dialog over the wizard (pros and cons of a choice) */
+.modal-backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 0.45); display: grid; place-items: center; z-index: 50; padding: 16px; }
+.modal { max-width: 460px; width: 100%; margin: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.35); }
+.modal h3 { margin-top: 0; }
+.modal ul { margin: 4px 0 12px; padding-left: 20px; }
+.modal .row { justify-content: flex-end; gap: 8px; }
+/* AG-01: fix-loop settings under each agent */
+.loop-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
+.loop-controls input[type="number"] { width: 7.5em; }

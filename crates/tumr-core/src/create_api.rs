@@ -315,6 +315,7 @@ fn check_tools(state: &ApiState, req: &CreateRequest) -> Result<Toolset, String>
                 path: target.display().to_string(),
                 rescan: false,
                 framework: Some(req.framework.id().into()),
+                target: None,
             },
         )
         .map_err(|e| format!("cannot check the tools: {}", e.message))?;

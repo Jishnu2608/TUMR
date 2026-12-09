@@ -34,6 +34,10 @@ export default function DownloadPage() {
         </p>
         <p className="mt-6 text-sm font-medium text-ink">Requires Windows 11 x64, build 22000 or later.</p>
         <OsNotice />
+        <p className="t-desc mt-4">
+          Not sure which file you need (VS Code, Claude Code, Codex, a terminal)? See{" "}
+          <Link className="link" href="/docs/which-path/">which path is for you</Link>.
+        </p>
       </header>
 
       {latest ? <Latest release={latest} /> : <NoRelease />}
@@ -107,10 +111,15 @@ function Latest({ release }: { release: Release }) {
   const others = release.files.filter((f) => f !== installer);
   return (
     <>
-      <section aria-labelledby="latest-title" className="dl-gate mt-14 rounded-lg border border-line bg-surface p-6 shadow-1 sm:p-8">
+      <section aria-labelledby="latest-title" className="mt-14 rounded-lg border border-line bg-surface p-6 shadow-1 sm:p-8">
         <div className="flex flex-wrap items-center gap-3">
           <Status kind="ok">Recommended</Status>
           <Status kind={release.signed ? "ok" : "warn"}>{release.signed ? "Code-signed" : "Not code-signed"}</Status>
+          {!release.signed && (
+            <span className="t-desc">
+              Windows may say &ldquo;Windows protected your PC&rdquo;: choose <strong>More info</strong>, then <strong>Run anyway</strong>, once the checksum below matches.
+            </span>
+          )}
         </div>
         <h2 id="latest-title" className="t-section mt-5">
           {fileLabel.installer.title} <span className="font-mono text-ink-2">{release.version}</span>
@@ -126,22 +135,13 @@ function Latest({ release }: { release: Release }) {
             which the setup wizard shows you one by one before anything downloads. The ones shipped inside the app are on the{" "}
             <Link className="link" href="/licences/">licences page</Link>.
           </p>
-          <label className="mt-4 flex min-h-11 cursor-pointer items-start gap-3 text-[0.95rem] text-ink">
-            <input type="checkbox" className="mt-1 size-4 accent-[var(--ink)]" />
-            <span>I have read the licence notes above.</span>
-          </label>
         </div>
 
         <div className="mt-6 flex flex-wrap items-center gap-4">
-          <span className="dl-locked btn btn-wrap btn-primary min-h-12 px-5 text-base" aria-disabled="true">
-            <Download aria-hidden className="size-4" />
-            Download {installer.name}
-          </span>
-          <a className="dl-open btn btn-wrap btn-primary min-h-12 px-5 text-base" href={installer.url} download>
+          <a className="btn btn-wrap btn-primary min-h-12 px-5 text-base" href={installer.url} download>
             <Download aria-hidden className="size-4" />
             Download {installer.name}
           </a>
-          <span className="dl-hint t-desc">Tick the licence box to enable the download.</span>
         </div>
       </section>
 

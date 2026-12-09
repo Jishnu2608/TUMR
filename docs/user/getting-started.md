@@ -9,7 +9,13 @@ From nothing to your app in the preview with an agent fixing a bug — about 15 
 
 > Until releases are code-signed, Windows SmartScreen shows "Windows protected your PC". Choose **More info → Run anyway** only if the checksum matched.
 
-The installer contains three programs: the desktop app, `tumr` (the command line tool) and `tumr-core` (the Runtime Core, which runs in the background and owns devices and sessions). The installer does not change your `PATH`. To use `tumr` from any terminal, tick **Use `tumr` in any terminal** on the app's Home screen, or run `tumr path add` once (by its full path); `tumr path remove` takes it out again. Only your user `PATH` changes, and new terminals see it.
+The installer contains the desktop app and the `tumr` command line tool, with the Runtime Core that runs in the background and owns devices and sessions. The installer does not change your `PATH`. To use `tumr` from any terminal, tick **Use `tumr` in any terminal** on the app's Home screen, or run this once in PowerShell:
+
+```powershell
+& "$env:LOCALAPPDATA\Toolchain Universal Mobile Runtime\tumr.exe" path add
+```
+
+`tumr path remove` takes it out again. Only your user `PATH` changes, and only terminals opened afterwards see it. Until then, `tumr` prints commands with its full path, so you can copy them as they are.
 
 ## 2. First setup (the wizard)
 Start **Toolchain Universal Mobile Runtime** from the Start menu. The wizard:
@@ -17,19 +23,20 @@ Start **Toolchain Universal Mobile Runtime** from the Start menu. The wizard:
 
    ![The wizard's first step: the scan of your PC](images/wizard-scan.png)
 
-2. Asks for a **project folder** and detects the framework (Kotlin/Java, Flutter, React Native, Expo).
-3. Shows the **plan**: only what that project still needs (JDK, Android SDK packages, emulator image, Flutter, Git for Flutter, Node …), with sizes and where it goes. Existing installs are reused, read-only.
+2. Asks for a **project folder** and detects the framework (Kotlin/Java, Flutter, React Native, Expo, or a web app shown in the device's Chrome: see [Web apps](web-apps.md)).
+3. Asks **where you will run your app**: your Android phone over USB, the emulator, or both. Each choice shows its pros and cons first. A phone-only setup leaves out the emulator and its system image, about 2.7 GB less to download (a Kotlin project then needs about 0.5 GB). Change it any time in **Settings** (top right): when the emulator is needed again, Settings offers to install what is missing. On the command line: `tumr plan --target phone|emulator|both` and `tumr install --target …`.
+4. Shows the **plan**: only what that project still needs (JDK, Android SDK packages, emulator image, Flutter, Git for Flutter, Node …), with sizes and where it goes. Existing installs are reused, read-only.
 
    ![The plan: what will be installed, reused, and how big it is](images/wizard-plan.png)
 
-4. Shows each third-party **licence** (Android SDK, JDK …) for you to accept.
-5. **Installs**, resumable, verifying every download (and the publisher's signature on the JDK, Node.js, Git and Android tools). If Windows Hypervisor Platform is off, it asks once for administrator approval and a restart, then continues where it stopped.
-6. **Ready** checks every installed tool and tells you if one needs repair (run the setup again to fix it).
-7. **Runs your app**: the **Run** step starts the emulator, builds and installs the project, and opens the live preview. The first build of a project can take several minutes.
+5. Shows each third-party **licence** (Android SDK, JDK …) for you to accept.
+6. **Installs**, resumable, verifying every download (and the publisher's signature on the JDK, Node.js, Git and Android tools). If Windows Hypervisor Platform is off, it asks once for administrator approval and a restart, then continues where it stopped.
+7. **Ready** checks every installed tool and tells you if one needs repair (run the setup again to fix it).
+8. **Runs your app**: the **Run** step starts the emulator (or uses your phone, if you chose it), builds and installs the project, and opens the live preview. The first build of a project can take several minutes.
 
    ![The Run step after a successful first run](images/wizard-run.png)
 
-8. **Connects your coding agent**: the **Agent** step lists the coding agents on your PC (Claude Code, Codex, Cursor, Claude Desktop, VS Code, Antigravity) and connects the one you choose, showing every file it changes first (see step 4 below).
+9. **Connects your coding agent**: the **Agent** step lists the coding agents on your PC (Claude Code, Codex, Cursor, Claude Desktop, VS Code, Antigravity) and connects the one you choose, showing every file it changes first (see step 4 below).
 
 Every step has a link to the part of this guide that explains it.
 
@@ -49,15 +56,7 @@ The preview docks on the right of your screen, inside a phone body with thin bez
 
 Working in VS Code? The [VS Code extension](vscode.md) does the same from the Command Palette and shows the phone in a panel beside your code.
 
-### Fingerprint login
-When the phone shows its lock screen, or your app asks for a fingerprint (`BiometricPrompt`), an in-display fingerprint sensor appears near the bottom of the screen. Hold it with the mouse to put a finger on the sensor; it lights up while touched and disappears again once the phone is unlocked. To test fingerprint login in your app:
-
-1. Set a screen lock on the emulator (Settings › Security & privacy › Device unlock › Screen lock, a PIN is enough).
-2. Settings › Device unlock › Fingerprint: each time it says *Touch the sensor*, hold the sensor in the preview (or run `tumr device fingerprint`). Three touches enrol finger 1.
-3. Lock the phone (power key) or open your app's fingerprint prompt, then touch the sensor: it unlocks or passes authentication.
-
-`tumr device auth` shows whether the phone is locked, whether something waits for a finger, and how many are enrolled; `tumr device fingerprint down` / `up` hold the finger. Agents use the `fingerprint` tool. The emulator's own image keeps its sensor "on the back of the phone" in Settings texts; the preview draws it on the screen, as on current phones.
-Saved files reload by themselves: Flutter hot reload, Metro Fast Refresh, and for Kotlin/Java an incremental Gradle rebuild and reinstall (about 15–20 s). `tumr reload full` forces a rebuild.
+Saved files reload by themselves: Flutter hot reload, Metro Fast Refresh, and for Kotlin/Java an incremental Gradle rebuild and reinstall (about 15–40 s, depending on the PC). `tumr reload full` forces a rebuild.
 
 ![The Problems panel of the preview window, with a "How to fix" link for each category](images/preview-problems.png)
 
@@ -67,14 +66,14 @@ Other phone sizes: `tumr run --profile large` (or `compact`, `standard`, `fold`,
 
 ## 4. Connect your agent
 ```powershell
-tumr agent setup claude-code     # or: codex, cursor, claude-desktop, vscode
+tumr agent setup claude-code     # or: codex, cursor, claude-desktop, vscode, antigravity
 ```
 It shows exactly what it will write (the MCP server entry and short instructions for the agent) and asks first. The wizard's **Agent** step does the same with buttons:
 
 ![The Agent step: Connect shows the files it will change before anything is written](images/wizard-agent.png)
  Start your agent in the project folder; for Claude Code, approve the `tumr` MCP server when asked (`/mcp` lists it).
 
-Claude Code, Codex, Cursor and Antigravity also get a **stop hook**: when the agent says it is done, the runtime waits for the rebuild its last saves started and, if the app does not build or crashed, hands the error (file, line, message) back to the agent so it fixes it before stopping. See [Agents](agents.md#problems-go-back-to-the-agent).
+Claude Code, Codex, Cursor, Antigravity and VS Code (GitHub Copilot) also get a **stop hook**: when the agent says it is done, the runtime waits for the rebuild its last saves started and, if the app does not build or crashed, hands the error (file, line, message) back to the agent so it fixes it before stopping. See [Agents](agents.md#problems-go-back-to-the-agent).
 
 Then ask your agent something like: *"The app is running in the Toolchain Universal Mobile Runtime preview. Tapping the + button does nothing — find the problem with the tumr tools, fix it and check the screen."* The agent will read the runtime status, open the problem, edit the code, reload and look at a screenshot. See [Agents](agents.md).
 
@@ -83,3 +82,12 @@ Then ask your agent something like: *"The app is running in the Toolchain Univer
 
 ## Updates
 `tumr update --check` tells you whether a newer version exists; `tumr update` downloads it, checks its checksum and installs it. The app checks when it starts and every 8 hours while it is open. A toast in the app and in the phone window offers three ways to update: **Update now** (installs and reopens the app), **Update from the terminal** (copies `tumr update` for PowerShell) or **Download the installer** (opens the release page). **Later** hides it until the next version. When the app is minimised or behind other windows, a Windows notification says so once per version. The `tumr` command line checks at most once a day and, in a terminal, prints one line such as "Update available: 0.1.36 → 0.1.37. Run `tumr update` to install it." (never for scripts, agents or piped output). Nothing is installed without your click. Copies older than 0.1.34 cannot check: update them once with the installer. The check reads the release list of the project's GitHub Releases; set `manifest_url = "off"` under `[update]` in `%USERPROFILE%\.tumr\config.toml` to turn it off, or another URL for your own channel.
+
+## Fingerprint login on the emulator
+When the phone shows its lock screen, or your app asks for a fingerprint (`BiometricPrompt`), an in-display fingerprint sensor appears near the bottom of the screen. Hold it with the mouse to put a finger on the sensor; it lights up while touched and disappears again once the phone is unlocked. To test fingerprint login in your app:
+
+1. Set a screen lock on the emulator (Settings › Security & privacy › Device unlock › Screen lock, a PIN is enough).
+2. Settings › Device unlock › Fingerprint: each time it says *Touch the sensor*, hold the sensor in the preview (or run `tumr device fingerprint`). Three touches enrol finger 1.
+3. Lock the phone (power key) or open your app's fingerprint prompt, then touch the sensor: it unlocks or passes authentication.
+
+`tumr device auth` shows whether the phone is locked, whether something waits for a finger, and how many are enrolled; `tumr device fingerprint down` / `up` hold the finger. Agents use the `fingerprint` tool. The emulator's own image keeps its sensor "on the back of the phone" in Settings texts; the preview draws it on the screen, as on current phones.

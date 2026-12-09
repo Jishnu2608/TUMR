@@ -636,7 +636,7 @@ impl RunningApp for GradleApp {
         let start = Instant::now();
         sink(Event::Phase {
             phase: Phase::Reloading,
-            message: "incremental build".into(),
+            message: "full reload: incremental build, reinstall and restart".into(),
         });
         let apk = build(&self.ctx, &self.module, sink)?;
         let pkg = install(&self.ctx, &apk, sink)?;

@@ -26,6 +26,8 @@ pub mod codes {
     pub const UNAVAILABLE: i64 = -32013;
     /// The project folder is not trusted yet (workspace trust, PROJ-001).
     pub const UNTRUSTED: i64 = -32014;
+    /// The project's toolchain is not installed yet (OPT-1: apps offer "Set up this project").
+    pub const TOOLS_MISSING: i64 = -32015;
 }
 
 /// A request id: number or string (JSON-RPC allows both).

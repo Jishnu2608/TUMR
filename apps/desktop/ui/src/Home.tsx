@@ -3,7 +3,7 @@
 // one-click Run, the current problems, and what the coding agent was told and fixed.
 import { useEffect, useState } from "react";
 import { Bot, CircleAlert, FolderOpen, Play, Plus, Smartphone, Sparkles, Wrench } from "lucide-react";
-import { agentCli, call, openPreview } from "./api";
+import { agentCli, call, openPreview, openProblems } from "./api";
 
 interface Recent {
   path: string;
@@ -100,8 +100,32 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
     }
   };
 
+  // OPT-8: one "Your next step" line, first match wins, with its one button
+  const firstRecent = recent.find((r) => r.exists);
+  const needsSetup = recent.find((r) => /still missing for this project/.test(result[r.path] ?? ""));
+  const next: { text: string; label?: string; act?: () => void } =
+    live && problems.total > 0
+      ? { text: `Fix ${problems.total === 1 ? "the problem" : `the ${problems.total} problems`} in ${name(run!.project)}.`, label: "Open the problems", act: () => openProblems().catch(() => undefined) }
+      : live
+        ? { text: `${name(run!.project)} is running. Save a file and it reloads by itself.` }
+        : needsSetup
+          ? { text: `Install what ${name(needsSetup.path)} needs, then run it.`, label: "Set up this project", act: () => onSetup(needsSetup.path) }
+          : firstRecent
+            ? { text: `Run ${name(firstRecent.path)} again.`, label: "Run", act: () => runProject(firstRecent.path) }
+            : { text: "Set up your first project: an app you have, or a new one.", label: "Set up an existing project", act: onNewProject };
+
   return (
     <section className="home">
+      <div className="card home-next" role="status">
+        <p>
+          <strong>Your next step:</strong> {next.text}
+        </p>
+        {next.label && (
+          <button className="primary" onClick={next.act} disabled={!!running}>
+            {next.label}
+          </button>
+        )}
+      </div>
       <div className="card home-now">
         <div className="home-row">
           <Smartphone aria-hidden />
@@ -149,6 +173,12 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
                 {!r.exists && " · folder not found"}
               </p>
               {result[r.path] && <p className="small">{result[r.path]}</p>}
+              {/* OPT-1: a run refused for missing tools opens the setup at the Plan step for this folder */}
+              {/still missing for this project/.test(result[r.path] ?? "") && (
+                <button className="primary" onClick={() => onSetup(r.path)}>
+                  Set up this project
+                </button>
+              )}
             </div>
             <button className="secondary" onClick={() => onSetup(r.path)} title="Check what this project needs (Plan)">
               <Wrench aria-hidden /> Check

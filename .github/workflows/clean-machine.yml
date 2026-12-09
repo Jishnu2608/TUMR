@@ -10,6 +10,11 @@ on:
         description: "Kill the Runtime Core once during a download"
         type: boolean
         default: true
+      project:
+        description: "Project to install for (flutter and expo also measure what Gradle downloads at the first build: UX-AUDIT-01 C-10)"
+        type: choice
+        options: [android-native, flutter, expo]
+        default: android-native
 
 permissions:
   contents: read
@@ -67,13 +72,71 @@ jobs:
           }
           Get-ChildItem Env: | Where-Object { $_.Name -like 'JAVA_HOME_*' } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
           $env:TUMR_CORE_BIN = "$env:GITHUB_WORKSPACE\target\release\tumr-core.exe"
-          $project = "$env:GITHUB_WORKSPACE\tests\env-matrix\samples\android-native"
+          $project = switch ('${{ inputs.project }}') {
+            'flutter' { "$env:GITHUB_WORKSPACE\sample-app\sample-dart" }
+            'expo'    { "$env:GITHUB_WORKSPACE\sample-app\sample-expo" }
+            default   { "$env:GITHUB_WORKSPACE\tests\env-matrix\samples\android-native" }
+          }
+          "TUMR_PROJECT=$project" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           $args = @($project, '--out', 'summary.json')
           if ('${{ inputs.interrupt }}' -eq 'false') { $args += '--no-interrupt' }
           ./target/release/examples/clean_machine.exe @args
           $code = $LASTEXITCODE
           ./target/release/tumr.exe components
           ./target/release/tumr.exe stop
+          exit $code
+
+      - name: First Gradle build with TUMR's toolchains only (C-10)
+        # What Gradle downloads by itself at the first build, outside TUMR's plan: SDK packages
+        # added to TUMR's SDK, and the Gradle cache. Uses only the JDK, SDK, Flutter and Node
+        # that TUMR installed (the runner's own are hidden, like on a fresh PC).
+        shell: pwsh
+        run: |
+          foreach ($v in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_NDK', 'ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT', 'ANDROID_NDK_LATEST_HOME') {
+            Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+          }
+          $tc = $env:TUMR_TOOLCHAINS
+          $sdk = "$tc\android-sdk"
+          $env:ANDROID_HOME = $sdk
+          $env:JAVA_HOME = (Get-ChildItem "$tc\jdks" -Directory | Select-Object -First 1).FullName
+          $env:GRADLE_USER_HOME = "$env:RUNNER_TEMP\gradle-home"
+          $flutter = Get-ChildItem "$tc\flutter" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+          $node = Get-ChildItem "$tc\node" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+          $extra = @("$env:JAVA_HOME\bin")
+          if ($flutter) { $extra += "$($flutter.FullName)\bin" }
+          if ($node) { $extra += $node.FullName }
+          $env:PATH = (($extra + $env:PATH) -join ';')
+          function Get-Packages {
+            Get-ChildItem $sdk -Directory | ForEach-Object {
+              $top = $_
+              if ($top.Name -in 'platforms', 'build-tools', 'ndk', 'cmake', 'system-images') {
+                Get-ChildItem $top.FullName -Directory | ForEach-Object { "$($top.Name)/$($_.Name)" }
+              } else { $top.Name }
+            } | Sort-Object
+          }
+          function Get-SizeMB($p) {
+            if (-not (Test-Path $p)) { return 0 }
+            [math]::Round(((Get-ChildItem $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1MB, 1)
+          }
+          $before = Get-Packages
+          $sdkBefore = Get-SizeMB $sdk
+          $start = Get-Date
+          Push-Location $env:TUMR_PROJECT
+          switch ('${{ inputs.project }}') {
+            'flutter' { flutter --version; flutter pub get; flutter build apk --debug }
+            'expo'    { npm ci --no-audit --no-fund; Push-Location android; ./gradlew.bat assembleDebug --no-daemon; Pop-Location }
+            default   { ./gradlew.bat assembleDebug --no-daemon }
+          }
+          $code = $LASTEXITCODE
+          Pop-Location
+          $after = Get-Packages
+          $added = Compare-Object $before $after | Where-Object SideIndicator -eq '=>' | ForEach-Object InputObject
+          @(
+            "project: ${{ inputs.project }}  build exit: $code  took: $([int]((Get-Date) - $start).TotalSeconds) s"
+            "SDK packages Gradle added outside TUMR's plan: $(if ($added) { $added -join ', ' } else { 'none' })"
+            "SDK size: $sdkBefore MB before, $(Get-SizeMB $sdk) MB after"
+            "Gradle cache (dependencies, wrapper): $(Get-SizeMB $env:GRADLE_USER_HOME) MB"
+          ) | Tee-Object gradle-first-build.txt
           exit $code
 
       - name: Snapshot after and compare
@@ -95,7 +158,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          Copy-Item before.json, after.json, summary.json artifacts/ -ErrorAction SilentlyContinue
+          Copy-Item before.json, after.json, summary.json, gradle-first-build.txt artifacts/ -ErrorAction SilentlyContinue
           Copy-Item "$env:USERPROFILE\.tumr\logs" artifacts/home-logs -Recurse -ErrorAction SilentlyContinue
           if ($env:TUMR_TOOLCHAINS) { Copy-Item "$env:TUMR_TOOLCHAINS\logs" artifacts/install-logs -Recurse -ErrorAction SilentlyContinue }
       - uses: actions/upload-artifact@v4

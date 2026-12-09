@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Stage } from "./Stage";
 import { Home, useHome } from "./Home";
 import { call, DocsPage, inTauri, loadWizard, openDocs, openInEditor, openPreview, openProblems, pickFolder, saveWizard, size, Step, WizardState } from "./api";
@@ -13,6 +14,7 @@ import logo from "../../../../brand/logo-mark.svg";
 const STEPS: { id: Step; label: string }[] = [
   { id: "scan", label: "Scan" },
   { id: "project", label: "Project" },
+  { id: "target", label: "Run on" },
   { id: "plan", label: "Plan" },
   { id: "licences", label: "Licences" },
   { id: "install", label: "Install" },
@@ -69,7 +71,7 @@ export function App() {
   const [state, setState] = useState<WizardState | null>(null);
   // AUD-P3-24: returning users open on the home screen; the wizard is one click away
   const home = useHome();
-  const [view, setView] = useState<"home" | "wizard" | "create" | null>(null);
+  const [view, setView] = useState<"home" | "wizard" | "create" | "settings" | null>(null);
   // AUD-P3-38: Pocket can be switched off, and the choice is remembered on this PC
   const [pocket, setPocket] = useState(() => {
     try {
@@ -140,6 +142,9 @@ export function App() {
             </button>
           )}
         </p>
+        <button className="link settings-toggle" onClick={() => setView(view === "settings" ? ((home?.recent.length ?? 0) > 0 ? "home" : "wizard") : "settings")}>
+          {view === "settings" ? "Close settings" : "Settings"}
+        </button>
         <button className="link pocket-toggle" onClick={togglePocket} title={pocket ? "Hide the Pocket panel and its animation (remembered)" : "Show the Pocket panel again"}>
           {pocket ? "Hide Pocket" : "Show Pocket"}
         </button>
@@ -148,7 +153,15 @@ export function App() {
         {/* #54: agents waiting for an answer (run a folder, switch the device), also here */}
         <Approvals className="ap-main" />
       </header>
-      {view === "create" ? (
+      {view === "settings" ? (
+        <main>
+          <SettingsView
+            lastProject={home?.recent.find((r) => r.exists)?.path ?? (state.projectPath || null)}
+            onInstall={(path) => wizard({ step: "plan", projectPath: path, jobId: undefined })}
+            onClose={() => setView((home?.recent.length ?? 0) > 0 ? "home" : "wizard")}
+          />
+        </main>
+      ) : view === "create" ? (
         <main>
           <CreateWizard
             onClose={() => setView((home?.recent.length ?? 0) > 0 ? "home" : "wizard")}
@@ -188,9 +201,10 @@ export function App() {
       </ol>
       <main>
         {state.step === "scan" && <ScanStep onNext={() => go({ step: "project" })} />}
-        {state.step === "project" && <ProjectStep path={state.projectPath} onBack={() => go({ step: "scan" })} onNext={(p) => go({ step: "plan", projectPath: p })} onCreate={() => setView("create")} />}
+        {state.step === "project" && <ProjectStep path={state.projectPath} onBack={() => go({ step: "scan" })} onNext={(p) => go({ step: "target", projectPath: p })} onCreate={() => setView("create")} />}
+        {state.step === "target" && <TargetStep onBack={() => go({ step: "project" })} onNext={() => go({ step: "plan" })} />}
         {state.step === "plan" && (
-          <PlanStep path={state.projectPath} onBack={() => go({ step: "project" })} onNext={(needsLicences, nothing) => go({ step: nothing ? "ready" : needsLicences ? "licences" : "install" })} />
+          <PlanStep path={state.projectPath} onBack={() => go({ step: "target" })} onNext={(needsLicences, nothing) => go({ step: nothing ? "ready" : needsLicences ? "licences" : "install" })} />
         )}
         {state.step === "licences" && <LicenceStep path={state.projectPath} onBack={() => go({ step: "plan" })} onNext={() => go({ step: "install" })} />}
         {state.step === "install" && <InstallStep path={state.projectPath} jobId={state.jobId} onJob={(jobId) => go({ jobId })} onBack={() => go({ step: "plan", jobId: undefined })} onDone={() => go({ step: "ready", jobId: undefined })} />}
@@ -211,6 +225,7 @@ export function App() {
 const STEP_DOCS: Record<Step, [DocsPage, string, string]> = {
   scan: ["getting-started", "2-first-setup-the-wizard", "What the scan checks"],
   project: ["getting-started", "2-first-setup-the-wizard", "Choosing a project"],
+  target: ["getting-started", "2-first-setup-the-wizard", "Phone, emulator or both"],
   plan: ["getting-started", "2-first-setup-the-wizard", "What gets installed"],
   licences: ["getting-started", "2-first-setup-the-wizard", "About the licences"],
   install: ["troubleshooting", "environment", "If an install fails"],
@@ -381,6 +396,14 @@ function ProjectStep({ path, onBack, onNext, onCreate }: { path: string; onBack:
       setBusy(false);
     }
   };
+  // OPT-2: check a typed path once typing pauses (no Check click needed). Only a full path
+  // (a drive or a share): a half-typed "D:\Wo" is not looked up.
+  useEffect(() => {
+    const p = input.trim();
+    if (!/^([a-zA-Z]:[\\/]|\\\\)./.test(p) || p === latest.current) return;
+    const t = window.setTimeout(() => p !== latest.current && detect(p), 600);
+    return () => window.clearTimeout(t);
+  }, [input]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (path) detect(path);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -453,7 +476,7 @@ function ProjectStep({ path, onBack, onNext, onCreate }: { path: string; onBack:
           )}
           {unknown && d.candidates.length === 0 && (
             <p>
-              Pick the folder that holds <code>pubspec.yaml</code> (Flutter), <code>package.json</code> (React Native, Expo) or{" "}
+              Pick the folder that holds <code>pubspec.yaml</code> (Flutter), <code>package.json</code> (React Native, Expo, a web app), <code>index.html</code> (a plain web page) or{" "}
               <code>settings.gradle</code> (Android).
             </p>
           )}
@@ -968,15 +991,168 @@ export function TrustPrompt({ onTrust, onCancel }: { onTrust: () => void; onCanc
   );
 }
 
+// OPT-9: "Where will you run your app?" — phone, emulator or both, with the trade-offs in a
+// dialog; OK saves the choice (the plan then installs only what it needs)
+const TARGETS: { id: "phone" | "emulator" | "both"; title: string; line: string; pros: string[]; cons: string[] }[] = [
+  {
+    id: "phone",
+    title: "My Android phone",
+    line: "Over USB. The smallest setup.",
+    pros: ["About 2.7 GB less to download (no emulator, no system image)", "Your app runs on real hardware: camera, sensors, real speed", "Works on PCs without hardware virtualisation"],
+    cons: ["Needs a phone with Android 10 or later, a data cable and USB debugging", "The phone stays plugged in and unlocked while you work", "No other screen sizes or foldables to try"],
+  },
+  {
+    id: "emulator",
+    title: "The emulator",
+    line: "A virtual phone on this PC.",
+    pros: ["No phone needed", "Every screen size, foldables and tablets", "Your coding agent can test without touching your phone"],
+    cons: ["About 2.7 GB more to download and about 5 GB more disk space", "Needs hardware virtualisation; uses more memory and CPU", "No real camera or sensors"],
+  },
+  {
+    id: "both",
+    title: "Both",
+    line: "Real hardware and every screen size.",
+    pros: ["Try on your phone and on other screen sizes"],
+    cons: ["The biggest download (as for the emulator)"],
+  },
+];
+
+/** OPT-9: the three choices and the pros-and-cons dialog; OK saves the choice. */
+function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | null) => void }) {
+  const [current, setCurrent] = useState<string | null>(null);
+  const [asking, setAsking] = useState<(typeof TARGETS)[number] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    call<any>("settings.run_on")
+      .then((v) => setCurrent(v?.chosen ? v.run_on : null))
+      .catch(() => setCurrent(null));
+  }, []);
+  const confirm = (t: (typeof TARGETS)[number]) => {
+    const before = current;
+    call("settings.set_run_on", { run_on: t.id })
+      .then(() => {
+        setAsking(null);
+        setCurrent(t.id);
+        onSaved(t.id, before);
+      })
+      .catch((e) => setError(String(e)));
+  };
+  return (
+    <>
+      {error && <Problem text={error} />}
+      <div className="choices" role="radiogroup" aria-label="Run on">
+        {TARGETS.map((t) => (
+          <button key={t.id} type="button" role="radio" aria-checked={current === t.id} className={current === t.id ? "choice picked" : "choice"} onClick={() => setAsking(t)}>
+            <span className="choice-title">{t.title}</span>
+            <span className="small muted">{t.line}</span>
+          </button>
+        ))}
+      </div>
+      {asking &&
+        createPortal(
+          <div className="modal-backdrop" role="presentation" onClick={() => setAsking(null)}>
+            <div className="modal card" role="dialog" aria-modal="true" aria-labelledby="target-title" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === "Escape" && setAsking(null)}>
+              <h3 id="target-title">{asking.title}</h3>
+              <p className="small">Good:</p>
+              <ul className="small">{asking.pros.map((x) => <li key={x}>{x}</li>)}</ul>
+              <p className="small">Keep in mind:</p>
+              <ul className="small">{asking.cons.map((x) => <li key={x}>{x}</li>)}</ul>
+              <div className="row">
+                <button className="secondary" onClick={() => setAsking(null)}>Back</button>
+                <button className="primary" autoFocus onClick={() => confirm(asking)}>OK</button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+function TargetStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
+  const [chosen, setChosen] = useState(false);
+  useEffect(() => {
+    call<any>("settings.run_on").then((v) => setChosen(!!v?.chosen)).catch(() => undefined);
+  }, []);
+  return (
+    <section>
+      <h2>Where will you run your app?</h2>
+      <Why step="target" />
+      <TargetChooser onSaved={() => onNext()} />
+      <p className="small muted">You can change this later in Settings. The plan then adds what is missing.</p>
+      <Nav onBack={onBack} onNext={onNext} nextDisabled={!chosen} nextLabel="Next" />
+    </section>
+  );
+}
+
+/** OPT-9: settings for this PC; changing where apps run can add tools to install. */
+export function SettingsView({ lastProject, onInstall, onClose }: { lastProject: string | null; onInstall: (path: string) => void; onClose: () => void }) {
+  const [note, setNote] = useState<{ needs: boolean; runOn: string } | null>(null);
+  const label: Record<string, string> = { phone: "your phone", emulator: "the emulator", both: "your phone and the emulator" };
+  return (
+    <section>
+      <h2>Settings</h2>
+      <h3>Where you run your apps</h3>
+      <p className="small muted">Decides what setup installs. A phone needs no emulator or system image.</p>
+      <TargetChooser
+        onSaved={(runOn, before) =>
+          // the emulator and its image are new only when it was phone only before
+          setNote({ runOn, needs: runOn !== "phone" && before === "phone" })
+        }
+      />
+      {note && (
+        <div className="card" role="status">
+          <p>
+            Saved: apps run on {label[note.runOn] ?? note.runOn}.{" "}
+            {note.needs
+              ? "The emulator and its system image are not installed yet."
+              : note.runOn === "phone"
+                ? (
+                  <>
+                    Nothing new to install. An emulator you already have stays: <code>tumr components</code> lists it, and <code>tumr remove &lt;id&gt;</code> frees its space.
+                  </>
+                )
+                : "Nothing new to install."}
+          </p>
+          {note.needs && lastProject && (
+            <button className="primary" onClick={() => onInstall(lastProject)}>
+              Install what's missing
+            </button>
+          )}
+          {note.needs && !lastProject && <p className="small muted">Run the setup for a project to install them.</p>}
+        </div>
+      )}
+      <div className="row">
+        <button className="secondary" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function RunStep({ path, onBack, onNext }: { path: string; onBack: () => void; onNext: () => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
-  const run = () => {
+  // OPT-9: with "phone" chosen, run on the first phone that allowed USB debugging
+  const run = async () => {
     setBusy(true);
     setError(null);
     setResult(null);
-    call("project.run", { path, watch: true })
+    let device: string | undefined;
+    const choice = await call<any>("settings.run_on").catch(() => null);
+    if (choice?.run_on === "phone") {
+      const list = await call<any>("device.list").catch(() => null);
+      const phone = (list?.registry ?? []).find((d: any) => d.kind !== "emulator" && /authori[sz]ed/.test(d.status ?? ""));
+      if (!phone) {
+        setError("No phone is ready. Plug in your Android phone with a data cable, unlock it and accept \"Allow USB debugging?\", then run again. (Your setup is for a phone only; choose Emulator or Both in the Run on step to use the emulator.)");
+        setBusy(false);
+        return;
+      }
+      device = phone.id;
+    }
+    call("project.run", device ? { path, watch: true, device } : { path, watch: true })
       .then((v) => {
         setResult(v);
         if (v?.status === "running") openPreview().catch(() => undefined);

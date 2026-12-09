@@ -209,8 +209,9 @@ pub async fn run(
             kinds.insert(kinds.len() - 1, "restart");
         }
         if v["watching"] == true {
+            // PH-03: this command ends here, the watching does not
             println!(
-                "Watching for saved files (reloads by itself); `tumr reload [{}]` also works.",
+                "The Runtime Core keeps watching for saved files and reloads the app by itself, after this command ends. `tumr reload [{}]` reloads by hand; `tumr run --stop` stops the app and the watching.",
                 kinds.join("|")
             );
         } else {

@@ -120,6 +120,10 @@ enum Command {
         /// Scan the environment again instead of using the last scan.
         #[arg(long)]
         rescan: bool,
+        /// Where you run your apps: `emulator`, `phone` (USB phone only: no emulator or system
+        /// image) or `both`. Default: the choice saved by setup, else `emulator`
+        #[arg(long, value_parser = ["emulator", "phone", "both"])]
+        target: Option<String>,
         /// Print machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -131,6 +135,10 @@ enum Command {
         /// Skip the final confirmation (licences are still shown and must be accepted).
         #[arg(long)]
         yes: bool,
+        /// Where you run your apps: `emulator`, `phone` (no emulator or system image) or `both`.
+        /// Saved as this PC's choice. Default: the saved choice, else `emulator`
+        #[arg(long, value_parser = ["emulator", "phone", "both"])]
+        target: Option<String>,
     },
     /// List installed components, check that they work, and show disk usage.
     Components {
@@ -692,6 +700,24 @@ enum AgentAction {
     Grant { name: String, what: String },
     /// Take a grant back.
     Ungrant { name: String, what: String },
+    /// How the stop hook may send an agent back to fix the app (AG-01). Without options it shows
+    /// the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask`
+    /// asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget:
+    /// tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you
+    /// are asked whether to continue.
+    Loop {
+        /// claude-code, codex, cursor, antigravity or vscode
+        agent: String,
+        #[arg(long, value_parser = ["auto", "ask", "off"])]
+        mode: Option<String>,
+        #[arg(long)]
+        cap: Option<u32>,
+        /// `200k` / `150000` (tokens), `10x` (send-backs), `none`
+        #[arg(long)]
+        budget: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// What agents called (newest last).
     Audit {
         /// Only this agent.
@@ -918,9 +944,18 @@ fn run() -> ExitCode {
             Command::Start => start(&target).await,
             Command::Stop => stop(&target).await,
             Command::Doctor { json } => doctor(&target, json).await,
-            Command::Plan { path, rescan, json } => plan(&target, path, rescan, json).await,
-            Command::Install { path, yes } => match project_dir(path) {
-                Ok(dir) => install_cmd::install(&target, dir, yes).await,
+            Command::Plan {
+                path,
+                rescan,
+                target: run_on,
+                json,
+            } => plan(&target, path, rescan, run_on, json).await,
+            Command::Install {
+                path,
+                yes,
+                target: run_on,
+            } => match project_dir(path) {
+                Ok(dir) => install_cmd::install(&target, dir, yes, run_on).await,
                 Err(e) => fail(&e),
             },
             Command::Components { json } => manage_cmd::components(&target, json).await,
@@ -1087,6 +1122,9 @@ fn run() -> ExitCode {
                 AgentAction::Grant { name, what } => agent_cmd::grant(&target, &name, &what, true).await,
                 AgentAction::Ungrant { name, what } => agent_cmd::grant(&target, &name, &what, false).await,
                 AgentAction::Audit { client, lines, json } => agent_cmd::audit(&target, client, lines, json).await,
+                AgentAction::Loop { agent, mode, cap, budget, json } => {
+                    agent_cmd::loop_settings(&target, &agent, mode, cap, budget, json).await
+                }
                 AgentAction::Instructions { format } => {
                     match format.as_str() {
                         "skill" => print!("{}", tumr_mcp::instructions::skill_markdown(true)),
@@ -1403,6 +1441,7 @@ async fn plan(
     target: &CoreTarget,
     path: Option<std::path::PathBuf>,
     rescan: bool,
+    run_on: Option<String>,
     json: bool,
 ) -> ExitCode {
     let dir = match path
@@ -1428,6 +1467,7 @@ async fn plan(
         path: dir,
         rescan,
         framework: None,
+        target: run_on,
     })
     .unwrap_or_default();
     let out: Value = match client.call(methods::PROJECT_PLAN, params).await {

@@ -264,6 +264,7 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::ENV_SCAN
         | methods::PROJECT_PLAN
         | methods::PROJECT_DETECT
+        | methods::SETTINGS_RUN_ON
         | methods::DEVICE_LIST
         | methods::DEVICE_INFO
         | methods::DEVICE_CAPABILITIES
@@ -289,6 +290,8 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::COMPONENTS_LIST
         | methods::RUNTIME_DIGEST
         | methods::AGENT_CHECK
+        | methods::AGENT_LOOP
+        | methods::AGENT_LOOP_ASK
         | methods::AGENT_NOTE => Some(Scope::Observe),
         _ => Some(Scope::Admin),
     }
@@ -372,6 +375,7 @@ fn is_slow(method: &str) -> bool {
             | methods::SESSION_STATUS
             | methods::SESSION_WAIT
             | methods::AGENT_CHECK
+            | methods::AGENT_LOOP_ASK
             | methods::SESSION_STOP
             | methods::PROJECT_RUN
             | methods::PROJECT_RELOAD
@@ -501,6 +505,44 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
         methods::PROJECT_PLAN => with_params(id, &req.params, |id, p: ProjectPlanParams| {
             project_plan(state, id, &p)
         }),
+        methods::SETTINGS_RUN_ON => {
+            let saved = saved_run_on(state);
+            Response::ok(
+                id,
+                serde_json::json!({
+                    "run_on": saved.unwrap_or_default().as_str(),
+                    "chosen": saved.is_some(),
+                }),
+            )
+        }
+        methods::SETTINGS_SET_RUN_ON => {
+            let v = req
+                .params
+                .get("run_on")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            match tumr_resolver::resolve::RunOn::parse(v) {
+                None => Response::err(
+                    Some(id),
+                    RpcError::new(
+                        codes::INVALID_PARAMS,
+                        "run_on must be emulator, phone or both",
+                    ),
+                ),
+                Some(r) => match state
+                    .db
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .meta_set("run_on", r.as_str())
+                {
+                    Ok(()) => Response::ok(id, serde_json::json!({ "run_on": r.as_str() })),
+                    Err(e) => Response::err(
+                        Some(id),
+                        RpcError::new(codes::INTERNAL_ERROR, e.to_string()),
+                    ),
+                },
+            }
+        }
         methods::PROJECT_DETECT => with_params(id, &req.params, |id, p: ProjectPathParams| {
             crate::project_api::detect(state, id, &p)
         }),
@@ -668,6 +710,10 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             &req.params,
             |id, p: tumr_api::methods::AgentNoteParams| crate::agent_api::note(state, id, &p),
         ),
+        methods::AGENT_LOOP => crate::agent_api::loop_get(state, id, &req.params),
+        methods::AGENT_LOOP_SET => crate::agent_api::loop_set(state, id, &req.params),
+        // the permission gate above asked the user already (needs_consent)
+        methods::AGENT_LOOP_ASK => Response::ok(id, serde_json::json!({ "allowed": true })),
         methods::APPROVALS_LIST => crate::agent_api::approvals_list(state, id),
         methods::APPROVALS_DECIDE => with_params(id, &req.params, |id, p: DecideParams| {
             crate::agent_api::approvals_decide(state, id, &p)
@@ -946,7 +992,8 @@ pub(crate) fn build_plan(
             tumr_resolver::project::apply_flutter_defaults(&mut facts, root, froot);
         }
     }
-    let resolution = tumr_resolver::resolve::resolve(&facts, &pack);
+    let mut resolution = tumr_resolver::resolve::resolve(&facts, &pack);
+    tumr_resolver::resolve::for_target(&mut resolution, run_on(state, p.target.as_deref()));
     let managed_sdk = state.toolchains.join("android-sdk").display().to_string();
     let plan = tumr_resolver::plan::build(&p.path, &resolution, &env, &pack, &managed_sdk);
     tracing::info!(
@@ -956,6 +1003,27 @@ pub(crate) fn build_plan(
         "project plan built"
     );
     Ok((facts, plan))
+}
+
+/// OPT-9: the user's saved "run on" choice, if they made one.
+fn saved_run_on(state: &ApiState) -> Option<tumr_resolver::resolve::RunOn> {
+    state
+        .db
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .meta_get("run_on")
+        .ok()
+        .flatten()
+        .and_then(|v| tumr_resolver::resolve::RunOn::parse(&v))
+}
+
+/// OPT-9: the target a plan is built for: the request's `target`, else the saved choice, else
+/// the emulator.
+fn run_on(state: &ApiState, requested: Option<&str>) -> tumr_resolver::resolve::RunOn {
+    requested
+        .and_then(tumr_resolver::resolve::RunOn::parse)
+        .or_else(|| saved_run_on(state))
+        .unwrap_or_default()
 }
 
 fn project_plan(state: &ApiState, id: Id, p: &ProjectPlanParams) -> Response {

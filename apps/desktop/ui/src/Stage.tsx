@@ -22,6 +22,7 @@ import { Braces, Bug, Coffee, Cog, GitBranch, Play, Smartphone, Terminal, type L
 const STEP_LINE: Record<string, string> = {
   scan: "Let me peek at your toolbox…",
   project: "Which app are we running today?",
+  target: "Real phone, virtual phone, or both?",
   plan: "Here's what we still need.",
   licences: "The fine print, then the fun part.",
   install: "Fetching the good stuff. Coffee?",

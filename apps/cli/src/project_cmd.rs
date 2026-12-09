@@ -32,8 +32,9 @@ pub async fn show(target: &CoreTarget, dir: String, json_out: bool) -> ExitCode 
     };
     println!("Project    {}", d.root);
     println!(
-        "Framework  {:?}  (confidence {} %)",
-        d.framework, d.confidence
+        "Framework  {}  (confidence {} %)",
+        crate::plan_print::framework(d.framework),
+        d.confidence
     );
     for e in &d.evidence {
         println!("  evidence: {} — {}", e.file, e.says);

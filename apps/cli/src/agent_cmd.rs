@@ -322,6 +322,111 @@ pub async fn approvals(target: &CoreTarget, decide: Option<(String, bool, bool)>
     ExitCode::SUCCESS
 }
 
+/// `tumr agent loop`: shows or changes how the stop hook may send an agent back (AG-01).
+pub async fn loop_settings(
+    target: &CoreTarget,
+    agent: &str,
+    mode: Option<String>,
+    cap: Option<u32>,
+    budget: Option<String>,
+    json_out: bool,
+) -> ExitCode {
+    if !crate::agent_hook::HOOK_CLIENTS.contains(&agent) {
+        return fail(&format!(
+            "'{agent}' has no stop hook; choose one of {}",
+            crate::agent_hook::HOOK_CLIENTS.join(", ")
+        ));
+    }
+    let (mut c, _) = match target.connect_or_start().await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    let mut s: tumr_api::methods::LoopSettings = match c
+        .call(
+            tumr_api::methods::AGENT_LOOP,
+            serde_json::json!({ "client": agent }),
+        )
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => return fail(&e.to_string()),
+    };
+    let change = mode.is_some() || cap.is_some() || budget.is_some();
+    if let Some(m) = mode {
+        s.mode = m;
+    }
+    if let Some(n) = cap {
+        s.cap = n;
+    }
+    if let Some(b) = budget {
+        match parse_budget(&b) {
+            Ok((tokens, sends)) => {
+                s.budget_tokens = tokens;
+                s.budget_sends = sends;
+            }
+            Err(e) => return fail(&e),
+        }
+    }
+    if change {
+        let mut params = serde_json::to_value(&s).unwrap_or_default();
+        params["client"] = serde_json::json!(agent);
+        s = match c.call(tumr_api::methods::AGENT_LOOP_SET, params).await {
+            Ok(v) => v,
+            Err(e) => return fail(&e.to_string()),
+        };
+    }
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&s).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    let name = crate::agent_clients::find(agent).map_or(agent, |c| c.name);
+    let budget = match (s.budget_tokens, s.budget_sends) {
+        (0, 0) => "none".to_string(),
+        (t, 0) => format!("{t} tokens"),
+        (0, n) => format!("{n} send-backs"),
+        (t, n) => format!("{t} tokens, or {n} send-backs where tokens are not reported"),
+    };
+    println!(
+        "{name}: mode {}, at most {} send-backs in a row, fix budget {budget}",
+        s.mode, s.cap
+    );
+    ExitCode::SUCCESS
+}
+
+/// `200k`, `150000` → tokens; `10x` → send-backs; `none`/`0` → no budget.
+fn parse_budget(b: &str) -> Result<(u64, u32), String> {
+    let t = b.trim().to_ascii_lowercase();
+    if t == "none" || t == "0" {
+        return Ok((0, 0));
+    }
+    if let Some(n) = t.strip_suffix('x') {
+        return n
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n > 0)
+            .map(|n| (0, n))
+            .ok_or_else(|| format!("'{b}' is not a number of send-backs (for example 10x)"));
+    }
+    let (num, mult) = t.strip_suffix('k').map_or((t.as_str(), 1), |n| (n, 1000));
+    num.parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .map(|n| (n * mult, 0))
+        .ok_or_else(|| format!("'{b}' is not a token budget (for example 200k)"))
+}
+
+#[cfg(test)]
+mod budget_tests {
+    #[test]
+    fn budgets_parse() {
+        assert_eq!(super::parse_budget("200k"), Ok((200_000, 0)));
+        assert_eq!(super::parse_budget("150000"), Ok((150_000, 0)));
+        assert_eq!(super::parse_budget("10x"), Ok((0, 10)));
+        assert_eq!(super::parse_budget("none"), Ok((0, 0)));
+        assert!(super::parse_budget("lots").is_err());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

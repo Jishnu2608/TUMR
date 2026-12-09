@@ -162,7 +162,11 @@ fn events_sink(state: &ApiState) -> Sink {
                         'I',
                         None,
                         None,
-                        &format!("reloaded ({kind:?}) in {ms} ms"),
+                        // PH-02: the same word as `tumr reload hot|restart|full`
+                        &format!(
+                            "reloaded ({}) in {ms} ms",
+                            format!("{kind:?}").to_ascii_lowercase()
+                        ),
                     );
                 }
                 Event::AppStopped { reason } => {
@@ -378,6 +382,7 @@ fn toolchain(state: &ApiState, path: &str) -> Result<Tools, RpcError> {
             path: path.to_string(),
             rescan: false,
             framework: None,
+            target: None,
         },
     )?;
     let missing: Vec<String> = plan
@@ -395,7 +400,7 @@ fn toolchain(state: &ApiState, path: &str) -> Result<Tools, RpcError> {
         .collect();
     if !missing.is_empty() {
         return Err(fail(
-            codes::UNAVAILABLE,
+            codes::TOOLS_MISSING,
             format!(
                 "still missing for this project: {}; run `tumr install {path}` first",
                 missing.join(", ")

@@ -14,6 +14,13 @@ export type DocPage = {
 
 export const docs: DocPage[] = [
   {
+    slug: ["which-path"],
+    title: "Which path is for you",
+    description: "Desktop app, VS Code, your coding agent or a terminal: what to install, and what only a person can do.",
+    group: "Start",
+    source: { kind: "generated", file: "which-path.md", format: "md" },
+  },
+  {
     slug: ["getting-started"],
     title: "Getting started",
     description: "Install, run the setup wizard, run your first app and connect your coding agent.",
@@ -188,6 +195,7 @@ export function toc(markdown: string): TocItem[] {
 const linkMap: Record<string, string> = {
   "README.md": "/docs/",
   "getting-started.md": "/docs/getting-started/",
+  "which-path.md": "/docs/which-path/",
   "requirements.md": "/docs/requirements/",
   "agents.md": "/docs/guides/agents/",
   "clients.md": "/docs/reference/agent-clients/",

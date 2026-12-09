@@ -37,3 +37,20 @@ debug = "line-tables-only"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+# OPT-11: optimise for size (~30 % smaller exes, measured 2026-12-09) ...
+opt-level = "s"
+
+# ... except the live preview's path (frames from the device to the window), which keeps full
+# speed optimisation
+[profile.release.package.tumr-stream]
+opt-level = 3
+[profile.release.package.tokio]
+opt-level = 3
+[profile.release.package.tokio-tungstenite]
+opt-level = 3
+[profile.release.package.tungstenite]
+opt-level = 3
+[profile.release.package.futures-util]
+opt-level = 3
+[profile.release.package.bytes]
+opt-level = 3

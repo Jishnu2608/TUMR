@@ -174,6 +174,7 @@ pub fn code_word(rpc_code: i64, message: &str) -> &'static str {
         -32012 => "disk_space",
         -32013 => "unavailable",
         -32014 => "untrusted",
+        -32015 => "tools_missing",
         -32010 => "licence_required",
         _ => "failed",
     }

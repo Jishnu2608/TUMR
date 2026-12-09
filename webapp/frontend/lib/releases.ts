@@ -62,7 +62,8 @@ export function formatSize(bytes: number) {
 
 export const fileLabel: Record<string, { title: string; detail: string }> = {
   installer: { title: "Installer", detail: "Per-user install, no administrator rights. Adds a Start menu entry and an uninstaller." },
-  portable: { title: "Portable ZIP", detail: "The same four programs; unpack and run. Settings still go to %USERPROFILE%\\.tumr." },
+  portable: { title: "Portable ZIP", detail: "The desktop app, the tumr command line tool and the Runtime Core, without an installer: unpack and run. Settings still go to %USERPROFILE%\\.tumr." },
   cli: { title: "Command line only", detail: "tumr and the Runtime Core without the desktop app, for CI and headless machines." },
+  mcpb: { title: "Claude Desktop extension (.mcpb)", detail: "Open it with Claude Desktop to give Claude the runtime's tools. Needs the runtime installed." },
   vscode: { title: "VS Code extension", detail: "The extension as a .vsix file: Extensions › … › Install from VSIX. Needs the runtime installed." },
 };

@@ -3,7 +3,7 @@
 // CLI would do: the files it changes, as a diff, before anything is written.
 import { useEffect, useState } from "react";
 import { Why } from "./why";
-import { agentCli } from "./api";
+import { agentCli, call } from "./api";
 
 type ClientRow = {
   id: string;
@@ -31,7 +31,7 @@ function loopLine(row: ClientRow, connected: boolean): { ok: boolean; text: stri
   // AUD-P1-32: Claude Code also hears after each file edit; the others only when they finish
   const during = row.id === "claude-code" ? " It also hears about problems the app already shows after each file edit, while it works." : "";
   return connected
-    ? { ok: true, text: `Automatic error loop on: when ${row.name} finishes a task, it is told about build errors, crashes and runtime errors in the running app and keeps fixing them.${during}` }
+    ? { ok: true, text: `Automatic error loop set up: when ${row.name} finishes a task, it is told about build errors, crashes and runtime errors in the running app and keeps fixing them, as the fix loop setting above allows (Auto, Ask or Off).${during}` }
     : { ok: false, text: `Automatic error loop off: ${row.name} is not told about errors in the running app until you connect it.` };
 }
 
@@ -77,7 +77,7 @@ export function AgentsStep({ project, onBack }: { project: string; onBack: () =>
         again.
       </p>
       <p>
-        <strong>The automatic error loop</strong> (Claude Code, Codex, Cursor, Antigravity): when your agent finishes a task, the runtime checks the
+        <strong>The automatic error loop</strong> (Claude Code, Codex, Cursor, Antigravity, VS Code Copilot): when your agent finishes a task, the runtime checks the
         app it changed. If the build failed, the app crashed or showed an error, the agent gets the problem with its file and line and
         keeps working, without you copying anything. It works when the agent is opened in the project folder, a folder above it (a
         repository root) or a folder inside it.
@@ -178,6 +178,7 @@ function AgentCard({ row, project, onChanged }: { row: ClientRow; project: strin
           {connected && <button className="secondary" onClick={() => preview(true)} disabled={!!busy}>Disconnect</button>}
         </div>
       </div>
+      {LOOP[row.id] && <LoopControls id={row.id} name={row.name} />}
       {row.installed && row.project_config && !row.project_connected && (
         // AUD-P2-29: the status is for this folder; another project may well be connected
         <p className="muted small">
@@ -269,6 +270,68 @@ function AgentCard({ row, project, onChanged }: { row: ClientRow; project: strin
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** AG-01: how the stop hook may send this agent back: Auto / Ask / Off, a cap and a fix budget. */
+const TOKEN_AGENTS: Record<string, true> = { "claude-code": true, codex: true };
+function LoopControls({ id, name }: { id: string; name: string }) {
+  const [s, setS] = useState<{ mode: string; cap: number; budget_tokens: number; budget_sends: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const tokens = !!TOKEN_AGENTS[id];
+  useEffect(() => {
+    call<any>("agent.loop", { client: id })
+      .then(setS)
+      .catch((e) => setError(String(e)));
+  }, [id]);
+  const save = (next: NonNullable<typeof s>) => {
+    setS(next);
+    setSaved(false);
+    call<any>("agent.loop.set", { client: id, ...next })
+      .then((v) => {
+        setS(v);
+        setError(null);
+        setSaved(true);
+      })
+      .catch((e) => setError(String(e)));
+  };
+  if (!s) return error ? <p className="small field-error">{error}</p> : null;
+  const budget = tokens ? s.budget_tokens : s.budget_sends;
+  return (
+    <div className="loop-controls small" role="group" aria-label={`How ${name} is sent back to fix the app`}>
+      <label>
+        Fix loop{" "}
+        <select value={s.mode} onChange={(e) => save({ ...s, mode: e.target.value })} title="Auto: sends the agent back by itself. Ask: asks you in this window before each send-back. Off: never; problems are only listed.">
+          <option value="auto">Auto</option>
+          <option value="ask">Ask me each time</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
+      <label>
+        at most{" "}
+        <input type="number" min={1} max={100} value={s.cap} onChange={(e) => save({ ...s, cap: Math.max(1, Math.min(100, Number(e.target.value) || 1)) })} disabled={s.mode === "off"} aria-label="Most send-backs in a row" />{" "}
+        in a row
+      </label>
+      <label title={tokens ? `${name} reports its token use, so the budget is in tokens. At 90 % you are asked whether to continue.` : `${name} does not report token use, so the budget counts send-backs. At 90 % you are asked whether to continue.`}>
+        fix budget{" "}
+        <input
+          type="number"
+          min={0}
+          step={tokens ? 10000 : 1}
+          value={budget}
+          onChange={(e) => {
+            const n = Math.max(0, Number(e.target.value) || 0);
+            save(tokens ? { ...s, budget_tokens: n } : { ...s, budget_sends: n });
+          }}
+          disabled={s.mode === "off"}
+          aria-label={tokens ? "Fix budget in tokens (0 = none)" : "Fix budget in send-backs (0 = none)"}
+        />{" "}
+        {tokens ? "tokens" : "send-backs"} (0 = none)
+      </label>
+      {saved && <span className="muted"> Saved.</span>}
+      {error && <span className="field-error"> {error}</span>}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 {
   "name": "tumr-vscode",
   "displayName": "Toolchain Universal Mobile Runtime",
-  "description": "Run your Android app on an emulator right inside VS Code: a live phone preview beside your code, build errors and crashes in the Problems panel, and Copilot agent tools. Kotlin, Java, Flutter and React Native.",
+  "description": "Run your Android app on an emulator right inside VS Code: a live phone preview beside your code, build errors and crashes in the Problems panel, and Copilot agent tools. Kotlin, Java, Flutter, React Native, Expo and web apps.",
   "version": "0.1.10",
   "publisher": "tumr",
   "preview": true,
@@ -57,7 +57,9 @@
     "workspaceContains:pubspec.yaml",
     "workspaceContains:app.json",
     "workspaceContains:settings.gradle.kts",
-    "workspaceContains:settings.gradle"
+    "workspaceContains:settings.gradle",
+    "workspaceContains:package.json",
+    "workspaceContains:index.html"
   ],
   "capabilities": {
     "untrustedWorkspaces": {

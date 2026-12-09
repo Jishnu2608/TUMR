@@ -12,7 +12,7 @@ Tools the runtime downloads at the user's request (JDK, Android SDK and emulator
 | aead | 0.5.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | aes | 0.8.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/block-ciphers |
 | aes-gcm | 0.10.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/AEADs |
-| aes-kw | 0.2.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/key-wraps/tree/aes-kw |
+| aes-kw | 0.2.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/key-wraps |
 | aho-corasick | 1.1.5 | Unlicense OR MIT | https://github.com/BurntSushi/aho-corasick |
 | alloc-no-stdlib | 3.0.0 | BSD-3-Clause | https://github.com/dropbox/rust-alloc-no-stdlib |
 | alloc-stdlib | 0.3.0 | BSD-3-Clause | https://github.com/dropbox/rust-alloc-no-stdlib |

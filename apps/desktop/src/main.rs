@@ -66,6 +66,13 @@ const ALLOWED: &[&str] = &[
     methods::PROJECT_DETECT,
     methods::PROJECT_TRUST,
     methods::PROJECT_PLAN,
+    // OPT-9: the "Run on" step and the Run step read and save the choice
+    methods::SETTINGS_RUN_ON,
+    methods::SETTINGS_SET_RUN_ON,
+    methods::DEVICE_LIST,
+    // AG-01: fix-loop settings in the Agents screen
+    methods::AGENT_LOOP,
+    methods::AGENT_LOOP_SET,
     methods::INSTALL_PREPARE,
     methods::INSTALL_ACCEPT_LICENCE,
     methods::INSTALL_START,

@@ -48,7 +48,7 @@ export function SearchButton() {
           <SearchIcon aria-hidden className="size-[18px] shrink-0" />
           <span className="sr-only text-sm md:not-sr-only">Search</span>
           <span className="sr-only"> the docs</span>
-          <span aria-hidden className="kbd ml-2 hidden whitespace-nowrap xl:inline">Ctrl K</span>
+          <span aria-hidden className="kbd ml-2 hidden whitespace-nowrap 2xl:inline">Ctrl K</span>
         </button>
       ) : (
         <Link href="/docs/" className="inline-flex size-11 items-center justify-center rounded-sm text-ink-2 hover:bg-sunken" aria-label="Browse the docs">

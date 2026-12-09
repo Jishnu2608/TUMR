@@ -212,6 +212,15 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
             params["package"].as_str().unwrap_or("").to_string(),
             format!("app-data:{}", params["package"].as_str().unwrap_or("")),
         )),
+        // AG-01: the stop hook asks before sending the agent back (Ask mode, fix budget)
+        methods::AGENT_LOOP_ASK => Some((
+            params["action"]
+                .as_str()
+                .unwrap_or("send the agent back to fix the app")
+                .to_string(),
+            params["detail"].as_str().unwrap_or("").to_string(),
+            "loop:ask".into(),
+        )),
         // USB-105: an agent selecting a device (a phone above all) asks the user first
         methods::DEVICE_SELECT => Some((
             "switch device".into(),
@@ -229,7 +238,7 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
 /// remembered and an old grant does not cover them.
 #[must_use]
 pub fn always_asks(grant: &str) -> bool {
-    grant.starts_with("app-data:") || grant == "device-logs:delete"
+    grant.starts_with("app-data:") || grant == "device-logs:delete" || grant.starts_with("loop:")
 }
 
 /// MCP-003: lets the call through, or asks the user first. `None` = go ahead.
@@ -692,6 +701,62 @@ pub(crate) fn digest_value(state: &ApiState, since: Option<&str>) -> Value {
         "cursor": cursor,
         "hint": hint,
     })
+}
+
+// ---- AG-01: the fix loop's settings -----------------------------------------------------------
+
+fn loop_key(client: &str) -> String {
+    format!("loop.{client}")
+}
+
+/// `agent.loop`: an agent's fix-loop settings (defaults when none are saved).
+pub fn loop_get(state: &ApiState, id: tumr_api::rpc::Id, params: &Value) -> Response {
+    let client = params["client"].as_str().unwrap_or("");
+    let saved = state
+        .db
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .meta_get(&loop_key(client))
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_str::<tumr_api::methods::LoopSettings>(&v).ok())
+        .unwrap_or_default();
+    Response::ok(id, serde_json::to_value(saved).unwrap_or_default())
+}
+
+/// `agent.loop.set`: saves an agent's fix-loop settings.
+pub fn loop_set(state: &ApiState, id: tumr_api::rpc::Id, params: &Value) -> Response {
+    let client = params["client"].as_str().unwrap_or("").to_string();
+    if client.is_empty()
+        || !client
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Response::err(
+            Some(id),
+            RpcError::new(codes::INVALID_PARAMS, "client is missing"),
+        );
+    }
+    let settings = match serde_json::from_value::<tumr_api::methods::LoopSettings>(params.clone())
+        .map_err(|e| e.to_string())
+        .and_then(tumr_api::methods::LoopSettings::validate)
+    {
+        Ok(s) => s,
+        Err(e) => return Response::err(Some(id), RpcError::new(codes::INVALID_PARAMS, e)),
+    };
+    let text = serde_json::to_string(&settings).unwrap_or_default();
+    match state
+        .db
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .meta_set(&loop_key(&client), &text)
+    {
+        Ok(()) => Response::ok(id, serde_json::to_value(settings).unwrap_or_default()),
+        Err(e) => Response::err(
+            Some(id),
+            RpcError::new(codes::INTERNAL_ERROR, e.to_string()),
+        ),
+    }
 }
 
 #[cfg(test)]

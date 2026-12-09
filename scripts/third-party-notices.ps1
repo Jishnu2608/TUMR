@@ -55,6 +55,9 @@ $lines.Add("|---|---|---|---|")
 foreach ($p in $rust) {
   $lic = if ($p.license) { $p.license } elseif ($p.license_file) { "see $($p.license_file)" } else { "unknown" }
   $src = if ($p.repository) { $p.repository } else { "https://crates.io/crates/$($p.name)" }
+  # W-08: some crates name a sub-path of a monorepo that no longer exists (aes-kw:
+  # .../key-wraps/tree/aes-kw); the repository itself always does
+  $src = $src -replace '/tree/[^ ]*$', ''
   $lines.Add("| $($p.name) | $($p.version) | $lic | $src |")
 }
 $lines.Add("")

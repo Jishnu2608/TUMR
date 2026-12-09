@@ -3,6 +3,51 @@
   "product": "Toolchain Universal Mobile Runtime",
   "releases": [
     {
+      "version": "0.1.38",
+      "channel": "stable",
+      "date": "2026-12-06",
+      "min_windows_build": 22000,
+      "signed": false,
+      "notes_url": "https://github.com/Jishnu2608/TUMR/releases/tag/v0.1.38",
+      "files": [
+        {
+          "kind": "installer",
+          "name": "Toolchain-Universal-Mobile-Runtime_0.1.38_x64-setup.exe",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.38/Toolchain-Universal-Mobile-Runtime_0.1.38_x64-setup.exe",
+          "size": 9111042,
+          "sha256": "ee8867cb524379acdd48e8433d5f7b8837e76fb740d334dd6730a6d05ac5688f"
+        },
+        {
+          "kind": "portable",
+          "name": "Toolchain-Universal-Mobile-Runtime_0.1.38_x64-portable.zip",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.38/Toolchain-Universal-Mobile-Runtime_0.1.38_x64-portable.zip",
+          "size": 12827482,
+          "sha256": "5a5eca2f9f22dbde440b0fc1686b7b6a1ce8037cfd1a0f5d96f14ccd75ee03ce"
+        },
+        {
+          "kind": "cli",
+          "name": "tumr-cli_0.1.38_x64.zip",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.38/tumr-cli_0.1.38_x64.zip",
+          "size": 9787896,
+          "sha256": "99dc7641082f8c8eb5c741de620352c9015bb3e4af5d35eeaba519f85ea4fddc"
+        },
+        {
+          "kind": "mcpb",
+          "name": "tumr-mcp_0.1.38_win32-x64.mcpb",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.38/tumr-mcp_0.1.38_win32-x64.mcpb",
+          "size": 64261,
+          "sha256": "b414cb4874967af0c6b8cef7a658371ed41ce88f2765cfa072c09b7a2214c3be"
+        },
+        {
+          "kind": "vscode",
+          "name": "tumr-vscode-0.1.9-win32-x64.vsix",
+          "url": "https://github.com/Jishnu2608/TUMR/releases/download/v0.1.38/tumr-vscode-0.1.9-win32-x64.vsix",
+          "size": 178348,
+          "sha256": "c86323d82172acd49fc831e4ad3f743a24cd58315ce1dea6fc7b064ccb7461ab"
+        }
+      ]
+    },
+    {
       "version": "0.1.37",
       "channel": "stable",
       "date": "2026-12-02",

@@ -6,6 +6,8 @@ let accepted = false;
 let approvalAnswered = false;
 let polls = 0;
 let mockAngle = 180;
+let mockRunOn: string | null = null; // OPT-9
+const mockLoop: Record<string, any> = {}; // AG-01
 /** `?fold=book|flip` makes the mock device a foldable. */
 function mockFold(): string | null {
   const f = new URLSearchParams(window.location.search).get("fold");
@@ -281,6 +283,18 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
     case "project.create.cancel":
       if (createJob) createJob.cancelled = true;
       return { cancelled: true };
+    case "agent.loop":
+      return mockLoop[(_params as any).client] ?? { mode: "auto", cap: 10, budget_tokens: 0, budget_sends: 0 };
+    case "agent.loop.set": {
+      const { client, ...rest } = _params as any;
+      mockLoop[client] = rest;
+      return rest;
+    }
+    case "settings.run_on":
+      return { run_on: mockRunOn ?? "emulator", chosen: mockRunOn !== null };
+    case "settings.set_run_on":
+      mockRunOn = (_params as { run_on: string }).run_on;
+      return { run_on: mockRunOn };
     case "project.plan": {
       const p = _params as { framework?: string };
       if (!p.framework) return { plan };

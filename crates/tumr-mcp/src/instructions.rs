@@ -34,7 +34,7 @@ Runtime. Its MCP server (`tumr`) lets you see and drive it.
    up to 3 new problems with `fp`, a hint). Small; call it after every edit.
 2. Edit code and save. Saved files are applied by themselves: Flutter hot reload, React Native
    Fast Refresh, a web app's own hot reload (Vite, Next.js, ...) or a page reload in the
-   device's Chrome, and for Kotlin/Java an incremental Gradle rebuild and reinstall (15–20 s, a
+   device's Chrome, and for Kotlin/Java an incremental Gradle rebuild and reinstall (15–40 s, a
    cold Gradle build several minutes). `wait_for_app` waits for that build and then lists the
    open problems; while it says `busy`, call it again. `reload` `restart` restarts the app's
    state, `full` forces a rebuild.

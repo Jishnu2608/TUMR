@@ -289,7 +289,7 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
         "android-platform-tools",
         Some("platform-tools".into()),
         None,
-        "adb installs and starts the app on the emulator".into(),
+        "adb installs and starts the app on the emulator or your phone".into(),
         src.clone(),
     );
     c.need(
@@ -977,5 +977,104 @@ mod tests {
             req(&r, "android-system-image").version.as_deref(),
             Some("37.0")
         );
+    }
+}
+
+/// OPT-9: where the user runs their apps ("Where will you run your app?" in setup).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RunOn {
+    /// The Android Emulator only (today's default).
+    #[default]
+    Emulator,
+    /// A USB phone only: no emulator and no system image (~2.7 GB less to download).
+    Phone,
+    /// Both.
+    Both,
+}
+
+impl RunOn {
+    /// `emulator`, `phone` or `both`; anything else is `None`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "emulator" => Some(Self::Emulator),
+            "phone" => Some(Self::Phone),
+            "both" => Some(Self::Both),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Emulator => "emulator",
+            Self::Phone => "phone",
+            Self::Both => "both",
+        }
+    }
+}
+
+/// OPT-9: keeps only what the chosen target needs. A phone-only setup has no emulator and no
+/// system image; everything else (adb, the build tools) stays.
+pub fn for_target(res: &mut Resolution, run_on: RunOn) {
+    if run_on != RunOn::Phone {
+        return;
+    }
+    let before = res.requirements.len();
+    res.requirements
+        .retain(|r| r.component != "android-emulator" && r.component != "android-system-image");
+    if res.requirements.len() != before {
+        res.notes.push(
+            "set up to run on your USB phone: the Android Emulator and its system image are not installed (choose \"emulator\" or \"both\" to add them)"
+                .into(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod run_on_tests {
+    use super::*;
+
+    #[test]
+    fn phone_only_drops_the_emulator_and_its_image() {
+        let mk = |c: &str| Requirement {
+            component: c.into(),
+            package: None,
+            version: None,
+            min: None,
+            max: None,
+            reason: String::new(),
+            sources: Vec::new(),
+        };
+        let base = Resolution {
+            framework: Framework::AndroidNative,
+            profile: "android-native".into(),
+            pack_version: "t".into(),
+            requirements: [
+                "jdk",
+                "android-platform-tools",
+                "android-emulator",
+                "android-system-image",
+            ]
+            .into_iter()
+            .map(mk)
+            .collect(),
+            conflicts: Vec::new(),
+            notes: Vec::new(),
+        };
+        for (run_on, n) in [(RunOn::Emulator, 4), (RunOn::Both, 4), (RunOn::Phone, 2)] {
+            let mut r = base.clone();
+            for_target(&mut r, run_on);
+            assert_eq!(r.requirements.len(), n, "{run_on:?}");
+        }
+        let mut r = base;
+        for_target(&mut r, RunOn::Phone);
+        assert!(r
+            .requirements
+            .iter()
+            .any(|x| x.component == "android-platform-tools"));
+        assert_eq!(r.notes.len(), 1);
+        assert_eq!(RunOn::parse(" Phone "), Some(RunOn::Phone));
+        assert_eq!(RunOn::parse("tablet"), None);
     }
 }

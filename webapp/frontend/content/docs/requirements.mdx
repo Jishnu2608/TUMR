@@ -10,7 +10,7 @@ The runtime needs a Windows 11 PC that can run an accelerated Android emulator. 
     { item: "CPU virtualization", need: "VT-x or AMD-V enabled in the firmware", level: "required", notes: "Task Manager → Performance → CPU shows `Virtualization: Enabled`. Software cannot turn this on." },
     { item: "Windows Hypervisor Platform", need: "On", level: "required", notes: "`tumr admin enable-whpx` turns it on (administrator prompt, then a restart)." },
     { item: "Memory", need: "16 GB", level: "recommended", notes: "8 GB is the minimum: use the `compact` profile and close other heavy apps." },
-    { item: "Disk", need: "8–15 GB for toolchains and one emulator image", level: "required", notes: "About 25 MB for the app itself. Each extra emulator image takes 2–4 GB. You choose the folder." },
+    { item: "Disk", need: "6–10 GB for toolchains and one emulator image (3–5 GB to download)", level: "required", notes: "About 30 MB for the app itself. Each extra emulator image is about 2 GB to download and 4.5 GB on disk. You choose the folder." },
     { item: "Long paths", need: "Enabled", level: "recommended", notes: "`tumr admin enable-long-paths` (administrator prompt). Deep `node_modules` trees need it." },
     { item: "Network", need: "Internet for the first setup", level: "required", notes: "Windows proxy settings are used; company TLS inspection works when its root certificate is in the Windows store." },
     { item: "Graphics", need: "A graphics card with its current driver", level: "recommended", notes: "Built-in graphics is fine. Without a driver the emulator uses software graphics: it works, but slower. `tumr doctor` lists your graphics adapters." },
@@ -41,11 +41,27 @@ The emulator is only fast when every layer below it is in place. Check them from
   rows={[
     { item: "Eclipse Temurin JDK", need: "From adoptium.net", level: "project", notes: "The version your Gradle and Android Gradle Plugin need." },
     { item: "Android SDK packages", need: "From Google, through Android CLI", level: "project", notes: "Command-line tools, platform-tools, build-tools, platform, emulator, one system image." },
+    { item: "Android NDK and CMake", need: "From Google", level: "project", notes: "Projects with native code: React Native, Flutter, and any project that sets ndkVersion or builds C/C++." },
     { item: "Flutter SDK", need: "From Google", level: "project", notes: "Flutter projects only." },
-    { item: "Node.js", need: "From nodejs.org", level: "project", notes: "React Native and Expo projects only." },
+    { item: "Node.js", need: "From nodejs.org", level: "project", notes: "React Native, Expo and web app projects, if Node is not installed already." },
     { item: "Git", need: "Git for Windows", level: "optional", notes: "Flutter needs it; if it is missing, the plan installs MinGit (the portable Git from the Git for Windows project) into the toolchains folder." },
   ]}
 />
+
+Per framework, on a PC that has nothing yet (downloads; disk use is about twice as much, and `tumr plan <folder>` shows the exact numbers for your project and PC):
+
+| Framework | Download | Not needed |
+|---|---|---|
+| Kotlin / Java | ~3.0 GB | Node, Flutter, NDK |
+| Flutter | ~4.7 GB | Node |
+| React Native | ~3.8 GB | Flutter |
+| Expo dev build | ~4.1 GB | Flutter |
+| Expo Go | ~2.9 GB | JDK, Gradle, NDK, Flutter |
+| Web app | ~2.9 GB | JDK, Gradle, NDK, Flutter |
+
+**Phone only** (chosen in setup): no emulator and no system image, about 2.7 GB less to download. Kotlin / Java then needs about 0.5 GB, React Native and Expo dev builds about 1.2 GB, Flutter about 2.2 GB.
+
+The project's own tools download more at the first build (Gradle and libraries, npm or pub packages). Tools you already have are reused when their version fits, and the emulator image is shared by all your projects.
 
 Every download comes from the official publisher over HTTPS and is checked against the publisher's checksum before it is used. Each licence is shown for you to accept first.
 

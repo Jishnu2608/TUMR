@@ -48,7 +48,7 @@ export async function agentCli<T = any>(request: { action: string; client?: stri
   return invoke<T>("agent_cli", { request: req });
 }
 
-export type Step = "scan" | "project" | "plan" | "licences" | "install" | "ready" | "run" | "agents";
+export type Step = "scan" | "project" | "target" | "plan" | "licences" | "install" | "ready" | "run" | "agents";
 
 export type DocsPage = "getting-started" | "create-project" | "agents" | "troubleshooting" | "uninstall-and-data" | "privacy-and-security" | "cli-reference";
 

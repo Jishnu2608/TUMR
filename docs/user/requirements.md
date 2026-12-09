@@ -8,7 +8,7 @@
 | CPU virtualization | VT-x / AMD-V **enabled in the firmware (BIOS/UEFI)** | Task Manager → Performance → CPU shows "Virtualization: Enabled". If disabled, turn it on in the firmware settings — software cannot |
 | Windows Hypervisor Platform | On | The app can turn it on for you (administrator prompt + restart): `tumr admin enable-whpx` |
 | RAM | 16 GB recommended, 8 GB minimum | With 8 GB use the `compact` profile and close other heavy apps |
-| Disk | ~25 MB for the app; 8–15 GB for toolchains and one emulator image | You choose the folder (`[storage] toolchains_dir`); each extra emulator image is 2–4 GB |
+| Disk | About 30 MB for the app; 6–10 GB for the toolchains and one emulator image (3–5 GB to download, see below) | You choose the folder (`[storage] toolchains_dir`); each extra emulator image is about 2 GB to download and 4.5 GB on disk |
 | Network | Internet for the first setup and for dependency downloads (Gradle, pub, npm) | Proxies set in Windows are used; corporate TLS inspection works when its root certificate is in the Windows store |
 | Long paths | Recommended | `tumr admin enable-long-paths` (administrator prompt) |
 | Graphics | A graphics card with its current driver (built-in graphics is fine) | The emulator draws with the graphics card. Without a driver ("Microsoft Basic Display Adapter"), it uses software graphics, which works but is slower. `tumr doctor` lists your graphics adapters |
@@ -46,9 +46,27 @@ section when you report it.
 | Component | From | Used for |
 |---|---|---|
 | Eclipse Temurin JDK | adoptium.net | Gradle, Android tools |
-| Android command-line tools, platform-tools, build-tools, platform, emulator, system image | Google (dl.google.com), via Android CLI | building and running Android apps |
-| Flutter SDK | Google (storage.googleapis.com) | Flutter projects |
-| Node.js | nodejs.org | React Native / Expo projects |
+| Android command-line tools, platform-tools (adb), build-tools, platform, emulator, system image | Google (dl.google.com), via Android CLI | building and running Android apps |
+| Android NDK and CMake | Google (dl.google.com) | projects with native code: React Native, and any project that sets `ndkVersion` or builds C/C++ |
+| Flutter SDK, and Git if it is missing | Google (storage.googleapis.com), Git for Windows | Flutter projects |
+| Node.js, if it is missing | nodejs.org | React Native, Expo and web app projects |
+
+Per framework, on a PC that has nothing yet (sizes are downloads; disk use is about twice as much,
+and `tumr plan <folder>` shows the exact numbers for your project and PC):
+
+| Framework | TUMR installs | Download | The project's own tools download at the first build | Not needed |
+|---|---|---|---|---|
+| Kotlin / Java | JDK, Android tools, platform, build-tools, emulator, system image | ~3.0 GB | Gradle and the project's libraries (~0.3–1 GB) | Node, Flutter, NDK |
+| Flutter | the same, plus the Flutter SDK, the NDK and Git | ~4.7 GB | Gradle, the project's libraries, pub packages | Node |
+| React Native | the same as Kotlin / Java, plus the NDK and Node | ~3.8 GB | npm packages (~0.5 GB), Gradle and libraries | Flutter |
+| Expo dev build (an `android` folder) | JDK, Node, Android tools, platform, build-tools, NDK, emulator, system image | ~4.1 GB | npm packages, Gradle and libraries | Flutter |
+| Expo Go (no `android` folder) | Node, Android tools (adb), emulator, system image | ~2.9 GB | npm packages; Expo CLI installs the Expo Go app on the device | JDK, Gradle, NDK, Flutter |
+| Web app | Node (if the project has a `package.json`), Android tools (adb), emulator, system image | ~2.9 GB | npm packages | JDK, Gradle, NDK, Flutter |
+
+**Phone only** (chosen in setup, or `--target phone`): no emulator and no system image, about 2.7 GB less to download and about 5 GB less on disk. Kotlin / Java then needs about 0.5 GB, React Native and Expo dev builds about 1.2 GB, Flutter about 2.2 GB.
+
+Tools you already have (a JDK, Node, Git, an Android SDK) are reused when their version fits, and
+nothing is downloaded twice for a second project or framework: the emulator and its image are shared.
 
 Every download comes from the official source over HTTPS and is checked against the publisher's checksum before it is used. Each licence is shown for you to accept first.
 

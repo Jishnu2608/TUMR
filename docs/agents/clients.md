@@ -54,7 +54,7 @@ The config entry holds no secret. The client's token stays in `%USERPROFILE%\.tu
 - **Quit Claude Desktop before connecting** (also from the tray). A running Claude Desktop writes its settings back to this file and drops the `tumr` entry (seen live on 2026-11-19: the entry was gone minutes after Connect). `tumr agent doctor claude-desktop` shows whether it is still there.
 - User-wide: every project the agent opens still needs your approval the first time.
 - No instructions file: the agent gets the MCP `instructions` sent at start-up.
-- Sources: [Claude Code issue on the MSIX path](https://github.com/anthropics/claude-code/issues/26073), [Claude help: custom connectors](https://support.anthropic.com/en/articles/11503834-building-custom-connectors-via-remote-mcp-servers).
+- Sources: [Claude Code issue on the MSIX path](https://github.com/anthropics/claude-code/issues/26073), Claude help centre: custom connectors.
 
 ### VS Code (agent mode)
 - `.vscode/mcp.json` in the workspace or `mcp.json` in the user profile; top-level `servers`; `type` is required (`"stdio"`), with `command`, optional `args`, `cwd` (defaults to the workspace folder), `env`.

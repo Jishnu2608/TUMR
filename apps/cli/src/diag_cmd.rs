@@ -190,7 +190,12 @@ pub async fn logs(
         Err(e) => return fail(&e),
     };
     let mut since = 0u64;
-    let mut limit = lines;
+    // PH-04: with no source or level asked for, the app's own log lines below warning (a phone's
+    // framework writes many into the app's process) are left out, so TUMR's and the build's
+    // progress stay readable; `--source logcat` or `--level` shows them
+    let quiet = source.is_none() && level.is_none();
+    let mut limit = if quiet { (lines * 10).min(5000) } else { lines };
+    let mut hidden = 0usize;
     loop {
         let v: Value = match c
             .call(
@@ -202,7 +207,26 @@ pub async fn logs(
             Ok(v) => v,
             Err(e) => return fail(&e.to_string()),
         };
-        for l in v["lines"].as_array().into_iter().flatten() {
+        let all: Vec<&Value> = v["lines"].as_array().into_iter().flatten().collect();
+        let shown: Vec<&Value> = if quiet {
+            let keep: Vec<&Value> = all
+                .iter()
+                .copied()
+                .filter(|l| {
+                    l["source"] != "logcat" || matches!(l["level"].as_str(), Some("W" | "E" | "F"))
+                })
+                .collect();
+            hidden += all.len() - keep.len();
+            let skip = if follow && since > 0 {
+                0
+            } else {
+                keep.len().saturating_sub(lines)
+            };
+            keep.into_iter().skip(skip).collect()
+        } else {
+            all
+        };
+        for l in shown {
             if json {
                 println!("{l}");
             } else {
@@ -211,6 +235,9 @@ pub async fn logs(
         }
         since = v["cursor"].as_u64().unwrap_or(since);
         if !follow {
+            if quiet && hidden > 0 && !json {
+                println!("({hidden} app log lines below warning left out; `tumr logs --source logcat` shows them)");
+            }
             return ExitCode::SUCCESS;
         }
         limit = 5000;

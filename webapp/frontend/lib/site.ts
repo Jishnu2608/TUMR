@@ -5,7 +5,7 @@
 export const site = {
   /** W1 / DEC-037 (owner, 2026-11-20). */
   name: "Toolchain Universal Mobile Runtime",
-  shortName: "T-UMR",
+  shortName: "TUMR",
   /** The command line tool. */
   command: "tumr",
   /** No domain yet: no absolute URLs, sitemap or canonical links. */

@@ -50,8 +50,24 @@ fn state_word(s: ItemState) -> &'static str {
     }
 }
 
-pub async fn install(target: &CoreTarget, dir: String, yes: bool) -> ExitCode {
-    install_params(target, json!({ "path": dir }), yes).await
+pub async fn install(
+    target: &CoreTarget,
+    dir: String,
+    yes: bool,
+    run_on: Option<String>,
+) -> ExitCode {
+    // OPT-9: `--target` is saved as this PC's choice, so later plans and runs agree with it
+    if let Some(r) = &run_on {
+        if let Ok((mut c, _)) = target.connect_or_start().await {
+            if let Err(e) = c
+                .call::<serde_json::Value>(methods::SETTINGS_SET_RUN_ON, json!({ "run_on": r }))
+                .await
+            {
+                return fail(&e.to_string());
+            }
+        }
+    }
+    install_params(target, json!({ "path": dir, "target": run_on }), yes).await
 }
 
 /// [`install`] for any plan parameters (CRT-C: a new project's plan carries `framework`).

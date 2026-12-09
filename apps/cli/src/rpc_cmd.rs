@@ -37,6 +37,8 @@ pub const ALLOWED: &[&str] = &[
     methods::PROJECT_RELOAD,
     methods::PROJECT_STOP,
     methods::PROJECT_DETECT,
+    // V-03: the extension checks what a project still needs before Run on Emulator
+    methods::PROJECT_PLAN,
     methods::DIAGNOSTICS_LIST,
     methods::DIAGNOSTICS_GET,
     methods::LOGS_TAIL,

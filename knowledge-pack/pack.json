@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "pack_version": "2026.11.27-1",
+  "pack_version": "2026.12.09-1",
   "sources": {
     "gradle-compat": { "url": "https://docs.gradle.org/current/userguide/compatibility.html", "checked": "2026-11-12" },
     "about-agp": { "url": "https://developer.android.com/build/releases/about-agp", "checked": "2026-11-12" },
@@ -73,12 +73,12 @@
     "jdk": { "title": "Eclipse Temurin JDK", "approx_download_bytes": 190840832, "approx_disk_bytes": 317718528, "licence": "temurin", "source": "poc-001" },
     "android-cmdline-tools": { "title": "Android SDK Command-line Tools (incl. Android CLI)", "approx_download_bytes": 154957218, "approx_disk_bytes": 179306496, "licence": "android-sdk", "source": "poc-001" },
     "android-platform-tools": { "title": "Android SDK Platform-Tools (adb)", "approx_download_bytes": 8074035, "approx_disk_bytes": 17825792, "licence": "android-sdk", "source": "poc-001" },
-    "android-emulator": { "title": "Android Emulator", "approx_download_bytes": 1121976320, "approx_disk_bytes": 1121976320, "licence": "android-sdk", "source": "poc-001" },
-    "android-platform": { "title": "Android SDK Platform", "approx_download_bytes": 124780544, "approx_disk_bytes": 124780544, "licence": "android-sdk", "source": "poc-006" },
-    "android-build-tools": { "title": "Android SDK Build-Tools", "approx_download_bytes": 143654912, "approx_disk_bytes": 143654912, "licence": "android-sdk", "source": "poc-001" },
-    "android-system-image": { "title": "Android system image (Google APIs, x86_64)", "approx_download_bytes": 4585422848, "approx_disk_bytes": 4585422848, "licence": "android-sdk", "source": "poc-001" },
-    "android-ndk": { "title": "Android NDK", "approx_download_bytes": 2278555648, "approx_disk_bytes": 2278555648, "licence": "android-sdk", "source": "poc-006" },
-    "android-cmake": { "title": "CMake (Android SDK package)", "approx_download_bytes": 39845888, "approx_disk_bytes": 39845888, "licence": "android-sdk", "source": "poc-006" },
+    "android-emulator": { "title": "Android Emulator", "approx_download_bytes": 480000000, "approx_disk_bytes": 1121976320, "licence": "android-sdk", "source": "poc-001" },
+    "android-platform": { "title": "Android SDK Platform", "approx_download_bytes": 70000000, "approx_disk_bytes": 124780544, "licence": "android-sdk", "source": "poc-006" },
+    "android-build-tools": { "title": "Android SDK Build-Tools", "approx_download_bytes": 65000000, "approx_disk_bytes": 143654912, "licence": "android-sdk", "source": "poc-001" },
+    "android-system-image": { "title": "Android system image (Google APIs, x86_64)", "approx_download_bytes": 2250000000, "approx_disk_bytes": 4585422848, "licence": "android-sdk", "source": "poc-001" },
+    "android-ndk": { "title": "Android NDK", "approx_download_bytes": 820000000, "approx_disk_bytes": 2278555648, "licence": "android-sdk", "source": "poc-006" },
+    "android-cmake": { "title": "CMake (Android SDK package)", "approx_download_bytes": 17000000, "approx_disk_bytes": 39845888, "licence": "android-sdk", "source": "poc-006" },
     "flutter": { "title": "Flutter SDK", "approx_download_bytes": 1939865600, "approx_disk_bytes": 3500146688, "source": "poc-006" },
     "node": { "title": "Node.js", "approx_download_bytes": 40894464, "approx_disk_bytes": 113246208, "source": "poc-006" }
   },

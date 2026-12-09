@@ -1,0 +1,75 @@
+name: Website release data
+
+# W-01 (UX-AUDIT-01): keeps the website's downloads on the newest release. When a release is
+# published (the owner publishes the draft the Release workflow made), its releases.json is merged
+# into webapp/frontend/content/releases.json and committed to main; the CI workflow then builds
+# the site with it. Weekly, the same check runs as a safety net. When the website has hosting, its
+# deploy step goes after the commit.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to take (empty = the latest published release)"
+        required: false
+        default: ""
+  schedule:
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: website-release
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Merge the release into the website's download data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Which release
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${EVENT_TAG:-$INPUT_TAG}"
+          if [ -z "$tag" ]; then
+            tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          fi
+          # drafts and pre-releases never reach the website
+          info=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')
+          echo "release $tag (draft prerelease: $info)"
+          if [ "$info" != "false false" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Download its releases.json
+        if: steps.rel.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${{ steps.rel.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --pattern releases.json --dir "$RUNNER_TEMP/rel"
+      - name: Merge and commit
+        if: steps.rel.outputs.skip != 'true'
+        working-directory: webapp/frontend
+        run: |
+          result=$(node scripts/update-release.mjs "$RUNNER_TEMP/rel/releases.json")
+          echo "$result"
+          case "$result" in
+            changed*)
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add content/releases.json
+              git commit -m "Website: downloads for ${{ steps.rel.outputs.tag }}"
+              git push origin HEAD:main
+              ;;
+          esac

@@ -144,7 +144,7 @@ pub async fn repair(target: &CoreTarget, project: Option<String>, yes: bool) -> 
     match project {
         Some(dir) => {
             println!();
-            crate::install_cmd::install(target, dir, yes).await
+            crate::install_cmd::install(target, dir, yes, None).await
         }
         None if !removed.is_empty() => {
             println!("Run `tumr install <project>` to install them again.");

@@ -5,7 +5,7 @@
 // Create step; the framework's tool runs in a staging folder and rolls back on failure or cancel.
 import { useEffect, useRef, useState } from "react";
 import { CircleCheck, CircleHelp, CircleX, FolderOpen, FolderPlus, Hand, LoaderCircle } from "lucide-react";
-import { agentCli, call, openDocs, pickFolder } from "./api";
+import { agentCli, call, openDocs, pickFolder, size } from "./api";
 import { Busy, InstallStep, LicenceStep, Nav, Problem } from "./App";
 
 type CStep = "framework" | "details" | "place" | "agent" | "check" | "create" | "done";
@@ -159,11 +159,28 @@ export function CreateWizard({ onClose, onRun, onCheck }: { onClose: () => void;
 function FrameworkStep({ value, onPick, onBack, onNext }: { value: Framework | null; onPick: (f: Framework) => void; onBack: () => void; onNext: () => void }) {
   const [list, setList] = useState<Framework[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // OPT-4: what each framework still needs on this PC, before the user picks (the same plan
+  // `tumr create` checks; a folder that does not exist yet stands in for the new project)
+  const [sizes, setSizes] = useState<Record<string, number>>({});
   useEffect(() => {
     call<{ frameworks: Framework[] }>("project.create.frameworks")
-      .then((v) => setList(v.frameworks))
+      .then((v) => {
+        setList(v.frameworks);
+        for (const f of v.frameworks) {
+          call<any>("project.plan", { path: "C:\\tumr-new-project", framework: f.id })
+            .then((r) => {
+              const b = r?.plan?.total_download_bytes;
+              if (typeof b === "number") setSizes((s) => ({ ...s, [f.id]: b }));
+            })
+            .catch(() => undefined);
+        }
+      })
       .catch((e) => setError(errorText(e)));
   }, []);
+  const known = Object.values(sizes);
+  const min = known.length ? Math.min(...known) : null;
+  // only one framework can be the smallest start (equal sizes: none is)
+  const smallest = min !== null && known.filter((b) => b === min).length === 1 ? min : null;
   if (error) return <section><Problem text={error} /></section>;
   if (!list) return <Busy text="Loading the frameworks…" />;
   return (
@@ -189,6 +206,12 @@ function FrameworkStep({ value, onPick, onBack, onNext }: { value: Framework | n
           >
             <span className="choice-title">{f.name}</span>
             <span className="small muted">{f.description}</span>
+            {f.id in sizes && (
+              <span className="small">
+                {sizes[f.id] > 0 ? `About ${size(sizes[f.id])} still to download on this PC` : "Everything it needs is already on this PC"}
+                {sizes[f.id] === smallest && sizes[f.id] > 0 ? ". Smallest start." : ""}
+              </span>
+            )}
           </button>
         ))}
       </div>

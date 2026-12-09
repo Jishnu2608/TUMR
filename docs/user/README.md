@@ -4,6 +4,7 @@ Toolchain Universal Mobile Runtime shows your Android app running on an emulator
 
 | Guide | For |
 |---|---|
+| [Which path is for you](which-path.md) | Desktop app, VS Code, your coding agent or a terminal: what to install, and what only a person can do |
 | [Getting started](getting-started.md) | Install, first setup, first app, connect your agent |
 | [Create a new project](create-project.md) | A new Expo, React Native, Flutter, Kotlin or Java project, connected to your agent (`tumr create` or the app) |
 | [Requirements](requirements.md) | What your PC needs, and what the runtime installs for you |

@@ -103,6 +103,10 @@ pub struct Loop {
     pub last: String,
     /// "Still building" answers in a row.
     pub busy: u32,
+    /// AG-01: send-backs in a row since the agent last stopped with no problems.
+    pub sends: u32,
+    /// AG-01: the agent's token total when this run of send-backs began (0 = not known).
+    pub tokens_start: u64,
 }
 
 /// The verdict for these problems after `prev`; also whether the loop gives up now (once).
@@ -118,6 +122,7 @@ pub fn decide(problems: &[Value], prev: &Loop) -> (Verdict, Loop, bool) {
         stuck,
         last,
         busy: 0,
+        ..prev.clone()
     };
     if stuck > STUCK_LIMIT {
         // given up on this set; quiet until the problems change
@@ -244,6 +249,8 @@ fn load_states(path: &Path) -> BTreeMap<String, HookState> {
                                 stuck: small("stuck"),
                                 last: s["last"].as_str().unwrap_or("").to_string(),
                                 busy: small("busy"),
+                                sends: small("sends"),
+                                tokens_start: n("tokens_start"),
                             },
                         },
                     )
@@ -265,7 +272,8 @@ fn save_state(path: &Path, key: &str, s: HookState) {
             (
                 k.clone(),
                 json!({ "cursor": s.cursor, "epoch": s.epoch, "stuck": s.looping.stuck,
-                        "last": s.looping.last, "busy": s.looping.busy }),
+                        "last": s.looping.last, "busy": s.looping.busy,
+                        "sends": s.looping.sends, "tokens_start": s.looping.tokens_start }),
             )
         })
         .collect();
@@ -344,11 +352,23 @@ async fn check(target: &CoreTarget, client: &str, input: &Value) -> Result<Verdi
             stuck: 1,
             last: signature(&problems),
             busy: 0,
+            ..state.looping.clone()
         };
         (Verdict::Continue(report(&problems)), l, false)
     } else {
         decide(&problems, &state.looping)
     };
+    // AG-01: the user's mode, cap and fix budget (a problem the user sent always goes through)
+    let (verdict, looping) = govern_send(
+        &mut core,
+        client,
+        input,
+        verdict,
+        looping,
+        sent_by_user,
+        &problems,
+    )
+    .await;
     if gave_up {
         let name = crate::agent_clients::find(client).map_or(client, |c| c.name);
         let first = problems[0]["msg"].as_str().unwrap_or("a problem");
@@ -370,6 +390,190 @@ async fn check(target: &CoreTarget, client: &str, input: &Value) -> Result<Verdi
         },
     );
     Ok(verdict)
+}
+
+// ---- AG-01: the user's limits on the loop ------------------------------------------------------
+
+/// Applies the user's loop settings to a send-back; counts send-backs and tokens.
+async fn govern_send(
+    core: &mut tumr_api::client::Client,
+    client: &str,
+    input: &Value,
+    verdict: Verdict,
+    mut looping: Loop,
+    sent_by_user: bool,
+    problems: &[Value],
+) -> (Verdict, Loop) {
+    if !matches!(verdict, Verdict::Continue(_)) {
+        if problems.is_empty() {
+            looping.sends = 0;
+            looping.tokens_start = 0;
+        }
+        return (verdict, looping);
+    }
+    let tokens = input["transcript_path"]
+        .as_str()
+        .and_then(|p| transcript_tokens(Path::new(p)));
+    if looping.sends == 0 {
+        looping.tokens_start = tokens.unwrap_or(0);
+    }
+    if sent_by_user {
+        looping.sends += 1;
+        return (verdict, looping);
+    }
+    let settings: tumr_api::methods::LoopSettings = core
+        .call_raw(methods::AGENT_LOOP, json!({ "client": client }))
+        .await
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let used = tokens
+        .filter(|_| looping.tokens_start > 0)
+        .map(|t| t.saturating_sub(looping.tokens_start));
+    let name = crate::agent_clients::find(client).map_or(client, |c| c.name);
+    let first = problems
+        .first()
+        .map(|p| {
+            let f = p["at"].as_str().unwrap_or("");
+            let m = p["msg"].as_str().unwrap_or("a problem");
+            if f.is_empty() {
+                m.to_string()
+            } else {
+                format!("{f}: {m}")
+            }
+        })
+        .unwrap_or_default();
+    match govern(&settings, name, looping.sends, used, &first) {
+        Govern::Send => {
+            looping.sends += 1;
+            (verdict, looping)
+        }
+        Govern::Stop(note) => {
+            if let Some(message) = note {
+                let _ = core
+                    .call_raw(
+                        methods::AGENT_NOTE,
+                        json!({ "kind": "gave_up", "message": message }),
+                    )
+                    .await;
+            }
+            (Verdict::Allow, looping)
+        }
+        Govern::Ask(action, detail) => {
+            let allowed = core
+                .call_raw(
+                    methods::AGENT_LOOP_ASK,
+                    json!({ "action": action, "detail": detail }),
+                )
+                .await
+                .is_ok();
+            if allowed {
+                looping.sends += 1;
+                (verdict, looping)
+            } else {
+                (Verdict::Allow, looping)
+            }
+        }
+    }
+}
+
+/// What the user's loop settings make of a send-back the loop wants to make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Govern {
+    /// Send the agent back.
+    Send,
+    /// Let the agent stop; the text (if any) goes to the home screen's feed.
+    Stop(Option<String>),
+    /// Ask the user first: (action, detail) for the approval card.
+    Ask(String, String),
+}
+
+/// Rounds `n` thousand tokens for people ("180k").
+fn k(n: u64) -> String {
+    if n >= 10_000 {
+        format!("{}k", n / 1000)
+    } else {
+        n.to_string()
+    }
+}
+
+/// The decision for one send-back. `sends` = send-backs already made in this run, `used` =
+/// tokens the agent used since the run began (when its conversation file says so).
+#[must_use]
+pub fn govern(
+    s: &tumr_api::methods::LoopSettings,
+    name: &str,
+    sends: u32,
+    used: Option<u64>,
+    first_problem: &str,
+) -> Govern {
+    if s.mode == "off" {
+        return Govern::Stop(None);
+    }
+    if sends >= s.cap {
+        return Govern::Stop(Some(format!(
+            "Stopped sending {name} back after {sends} send-backs in a row (your limit is {}); the problems are still in Problems",
+            s.cap
+        )));
+    }
+    let budget_ask = |text: String| {
+        Govern::Ask(
+            format!("let {name} keep fixing ({text})"),
+            first_problem.to_string(),
+        )
+    };
+    match used {
+        Some(used) if s.budget_tokens > 0 && used * 10 >= s.budget_tokens * 9 => {
+            return budget_ask(format!(
+                "it has used about {} of your {} token fix budget on this error",
+                k(used),
+                k(s.budget_tokens)
+            ));
+        }
+        _ => {}
+    }
+    if s.budget_sends > 0 && (s.budget_tokens == 0 || used.is_none()) {
+        let next = sends + 1;
+        if u64::from(next) * 10 >= u64::from(s.budget_sends) * 9 {
+            return budget_ask(format!(
+                "this is send-back {next} of your fix budget of {}",
+                s.budget_sends
+            ));
+        }
+    }
+    if s.mode == "ask" {
+        return Govern::Ask(
+            format!("send {name} back to fix the app"),
+            first_problem.to_string(),
+        );
+    }
+    Govern::Send
+}
+
+/// AG-01: the tokens an agent has used so far in this conversation, from the conversation file
+/// its hook names (`transcript_path`): Claude Code records `usage` on each reply (input, output
+/// and cache-creation tokens are counted; cache reads are cheap and left out), Codex logs a
+/// running `total_token_usage`. `None` when the file is missing or says nothing about tokens.
+#[must_use]
+pub fn transcript_tokens(path: &Path) -> Option<u64> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut claude = 0u64;
+    let mut codex = 0u64;
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let u = &v["message"]["usage"];
+        if u.is_object() {
+            let n = |f: &str| u[f].as_u64().unwrap_or(0);
+            claude += n("input_tokens") + n("output_tokens") + n("cache_creation_input_tokens");
+        }
+        if let Some(t) = v["payload"]["info"]["total_token_usage"]["total_tokens"].as_u64() {
+            codex = codex.max(t);
+        }
+    }
+    let total = claude.max(codex);
+    (total > 0).then_some(total)
 }
 
 // ---- during the turn (AUD-P1-32) ------------------------------------------------------------
@@ -919,5 +1123,102 @@ mod tests {
             project_from_input(&json!({ "workspacePaths": ["file:///d%3A/work/my%20app"] })),
             Some(PathBuf::from(r"d:\work\my app"))
         );
+    }
+}
+
+#[cfg(test)]
+mod loop_limit_tests {
+    use super::*;
+    use tumr_api::methods::LoopSettings;
+
+    fn s(mode: &str, cap: u32, tokens: u64, sends: u32) -> LoopSettings {
+        LoopSettings {
+            mode: mode.into(),
+            cap,
+            budget_tokens: tokens,
+            budget_sends: sends,
+        }
+    }
+
+    #[test]
+    fn modes_cap_and_budget() {
+        // Auto sends; Off never; Ask asks
+        assert_eq!(
+            govern(&s("auto", 10, 0, 0), "Codex", 0, None, "x"),
+            Govern::Send
+        );
+        assert_eq!(
+            govern(&s("off", 10, 0, 0), "Codex", 0, None, "x"),
+            Govern::Stop(None)
+        );
+        assert!(matches!(
+            govern(&s("ask", 10, 0, 0), "Codex", 0, None, "x"),
+            Govern::Ask(..)
+        ));
+        // the cap stops even an Auto loop whose problems keep changing
+        assert!(matches!(
+            govern(&s("auto", 3, 0, 0), "Codex", 3, None, "x"),
+            Govern::Stop(Some(_))
+        ));
+        assert_eq!(
+            govern(&s("auto", 3, 0, 0), "Codex", 2, None, "x"),
+            Govern::Send
+        );
+        // token budget: ask from 90 %
+        assert_eq!(
+            govern(
+                &s("auto", 10, 200_000, 0),
+                "Claude Code",
+                1,
+                Some(179_000),
+                "x"
+            ),
+            Govern::Send
+        );
+        match govern(
+            &s("auto", 10, 200_000, 0),
+            "Claude Code",
+            1,
+            Some(181_000),
+            "x",
+        ) {
+            Govern::Ask(a, _) => assert!(a.contains("181k of your 200k"), "{a}"),
+            g => panic!("{g:?}"),
+        }
+        // send-back budget for agents without token counts: the 9th of 10 asks
+        assert_eq!(
+            govern(&s("auto", 20, 0, 10), "Cursor", 7, None, "x"),
+            Govern::Send
+        );
+        assert!(matches!(
+            govern(&s("auto", 20, 0, 10), "Cursor", 8, None, "x"),
+            Govern::Ask(..)
+        ));
+        // a token budget with no token count falls back to the send-back budget
+        assert!(matches!(
+            govern(&s("auto", 20, 200_000, 10), "Cursor", 8, None, "x"),
+            Govern::Ask(..)
+        ));
+    }
+
+    #[test]
+    fn tokens_from_claude_code_and_codex_transcripts() {
+        let dir = std::env::temp_dir().join(format!("tumr-tokens-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let claude = dir.join("c.jsonl");
+        std::fs::write(&claude, concat!(
+            r#"{"type":"user","message":{"content":"hi"}}"#, "\n",
+            r#"{"type":"assistant","message":{"usage":{"input_tokens":100,"output_tokens":50,"cache_creation_input_tokens":10,"cache_read_input_tokens":9999}}}"#, "\n",
+            r#"{"type":"assistant","message":{"usage":{"input_tokens":20,"output_tokens":5}}}"#, "\n",
+        )).unwrap();
+        assert_eq!(transcript_tokens(&claude), Some(185));
+        let codex = dir.join("x.jsonl");
+        std::fs::write(&codex, concat!(
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":1200}}}}"#, "\n",
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":3400}}}}"#, "\n",
+        )).unwrap();
+        assert_eq!(transcript_tokens(&codex), Some(3400));
+        assert_eq!(transcript_tokens(&dir.join("none.jsonl")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

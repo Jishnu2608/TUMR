@@ -27,6 +27,16 @@
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  ; UX-AUDIT-01 D-12: Windows 11 (build 22000) or newer, checked before anything is copied
+  ; (the same minimum as `min_windows_build` in releases.json). A silent install (/S, updates)
+  ; stops without the box; updates are not offered below that build anyway.
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
+  StrCmp $0 "" tumr_build_ok
+  IntCmp $0 22000 tumr_build_ok 0 tumr_build_ok
+    IfSilent +2
+      MessageBox MB_ICONSTOP|MB_OK "Toolchain Universal Mobile Runtime needs Windows 11 (build 22000 or newer). This PC runs Windows build $0, so nothing was installed."
+    Abort
+  tumr_build_ok:
   !insertmacro TUMR_STOP_ALL
 !macroend
 

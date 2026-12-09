@@ -375,6 +375,15 @@ pub fn build(
     let total_download_bytes = items.iter().map(|i| i.approx_download_bytes).sum();
     let total_disk_bytes: u64 = items.iter().map(|i| i.approx_disk_bytes).sum();
     let disk_free_bytes = env.host.disk_free_bytes;
+    // OPT-10: download sizes are now the real (smaller) archive sizes; the check stays on the
+    // installed size, plus the largest archive (it sits next to its unpacked files until the
+    // unpack ends), plus 10 %
+    let largest_download = items
+        .iter()
+        .map(|i| i.approx_download_bytes)
+        .max()
+        .unwrap_or(0);
+    let disk_needed = total_disk_bytes + largest_download + total_disk_bytes / 10;
     Plan {
         project: project.into(),
         profile: res.profile.clone(),
@@ -387,7 +396,7 @@ pub fn build(
         total_download_bytes,
         total_disk_bytes,
         disk_free_bytes,
-        disk_ok: disk_free_bytes >= total_disk_bytes + total_disk_bytes / 10,
+        disk_ok: disk_free_bytes >= disk_needed,
         android_sdk: sdk.map(|(root, _)| root),
     }
 }
@@ -571,10 +580,14 @@ mod tests {
             );
         }
         assert_eq!(item(&p, "jdk").approx_download_bytes, 0);
+        // OPT-10: the download is the archive size (image ~2.2 GB), the disk size the installed
+        // one (image ~4.6 GB); the disk check uses the larger
         assert!(
-            p.total_download_bytes > 4_000_000_000,
-            "system image dominates"
+            p.total_download_bytes > 2_000_000_000 && p.total_download_bytes < 4_000_000_000,
+            "system image dominates the download: {}",
+            p.total_download_bytes
         );
+        assert!(p.total_disk_bytes > p.total_download_bytes);
         assert_eq!(
             p.licences.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(),
             vec!["android-sdk"]

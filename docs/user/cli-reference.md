@@ -126,9 +126,10 @@ Arguments:
   [PATH]  Project folder (default: current folder)
 
 Options:
-      --rescan  Scan the environment again instead of using the last scan
-      --json    Print machine-readable JSON
-  -h, --help    Print help
+      --rescan           Scan the environment again instead of using the last scan
+      --target <TARGET>  Where you run your apps: `emulator`, `phone` (USB phone only: no emulator or system image) or `both`. Default: the choice saved by setup, else `emulator` [possible values: emulator, phone, both]
+      --json             Print machine-readable JSON
+  -h, --help             Print help
 ```
 
 ## tumr install
@@ -142,8 +143,9 @@ Arguments:
   [PATH]  Project folder (default: current folder)
 
 Options:
-      --yes   Skip the final confirmation (licences are still shown and must be accepted)
-  -h, --help  Print help
+      --yes              Skip the final confirmation (licences are still shown and must be accepted)
+      --target <TARGET>  Where you run your apps: `emulator`, `phone` (no emulator or system image) or `both`. Saved as this PC's choice. Default: the saved choice, else `emulator` [possible values: emulator, phone, both]
+  -h, --help             Print help
 ```
 
 ## tumr components
@@ -660,6 +662,7 @@ Commands:
   remove        Remove an agent client (its token stops working)
   grant         Let an agent run a project folder (or `device:switch`) without asking each time
   ungrant       Take a grant back
+  loop          How the stop hook may send an agent back to fix the app (AG-01). Without options it shows the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask` asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget: tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you are asked whether to continue
   audit         What agents called (newest last)
   instructions  Print the agent instructions (`skill` = Claude Code SKILL.md, `agents` = AGENTS.md section, `short` = MCP instructions)
   help          Print this message or the help of the given subcommand(s)
@@ -863,6 +866,24 @@ Arguments:
 
 Options:
   -h, --help  Print help
+```
+
+### tumr agent loop
+
+```text
+How the stop hook may send an agent back to fix the app (AG-01). Without options it shows the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask` asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget: tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you are asked whether to continue
+
+Usage: tumr agent loop [OPTIONS] <AGENT>
+
+Arguments:
+  <AGENT>  claude-code, codex, cursor, antigravity or vscode
+
+Options:
+      --mode <MODE>      [possible values: auto, ask, off]
+      --cap <CAP>        
+      --budget <BUDGET>  `200k` / `150000` (tokens), `10x` (send-backs), `none`
+      --json             
+  -h, --help             Print help
 ```
 
 ### tumr agent audit

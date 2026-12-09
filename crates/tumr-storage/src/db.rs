@@ -141,6 +141,24 @@ impl Db {
         Ok((audit, scans))
     }
 
+    /// A value from the `meta` key/value table (`None` when the key is not set).
+    pub fn meta_get(&self, key: &str) -> Result<Option<String>, StorageError> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// Sets a value in the `meta` key/value table (OPT-9: the user's "run on" choice).
+    pub fn meta_set(&self, key: &str, value: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
     /// Current schema version (`PRAGMA user_version`).
     pub fn schema_version(&self) -> Result<u32, StorageError> {
         Ok(self
@@ -284,6 +302,18 @@ pub(crate) mod tests {
             })
             .unwrap();
         assert!(created.parse::<u64>().unwrap() > 1_700_000_000);
+        drop(db);
+        cleanup(&p);
+    }
+
+    #[test]
+    fn meta_values_are_set_and_replaced() {
+        let p = temp_db_path("meta");
+        let db = Db::open(&p).unwrap();
+        assert_eq!(db.meta_get("run_on").unwrap(), None);
+        db.meta_set("run_on", "phone").unwrap();
+        db.meta_set("run_on", "both").unwrap();
+        assert_eq!(db.meta_get("run_on").unwrap().as_deref(), Some("both"));
         drop(db);
         cleanup(&p);
     }

@@ -22,6 +22,10 @@ pub const ENV_SCAN: &str = "env.scan";
 /// Scope: observe. Reads the project (never changes it) and uses the latest stored environment
 /// scan, scanning first if there is none or `rescan` is set. Installs nothing.
 pub const PROJECT_PLAN: &str = "project.plan";
+/// OPT-9: the saved "run on" choice: `{ "run_on": "emulator" | "phone" | "both", "chosen": bool }`.
+pub const SETTINGS_RUN_ON: &str = "settings.run_on";
+/// OPT-9: saves the "run on" choice (`{ "run_on": "phone" }`); admin only.
+pub const SETTINGS_SET_RUN_ON: &str = "settings.set_run_on";
 /// `project.detect` [`ProjectPathParams`] → `{ "detection": tumr_resolver::detect::Detection,
 /// "trusted": bool }`. Reads files only. Scope: observe.
 pub const PROJECT_DETECT: &str = "project.detect";
@@ -314,6 +318,16 @@ pub const RUNTIME_DIGEST: &str = "runtime.digest";
 /// problems seen after `since`. Called by the agents' stop hooks (`tumr agent hook`), so an agent
 /// cannot finish its turn while the app it changed does not build or crashes. Scope: observe.
 pub const AGENT_CHECK: &str = "agent.check";
+/// AG-01: an agent's fix-loop settings (`{ "client": "claude-code" }` → [`LoopSettings`]).
+/// Scope: observe (the stop hook reads its own).
+pub const AGENT_LOOP: &str = "agent.loop";
+/// AG-01: saves an agent's fix-loop settings ([`LoopSettings`] plus `client`). Admin only.
+pub const AGENT_LOOP_SET: &str = "agent.loop.set";
+/// AG-01: asks the user in the TUMR window whether to send the agent back
+/// (`{ "action": …, "detail": … }`); waits for the answer like other approvals and is asked
+/// every time. Answer: `{ "allowed": true }`, or a `forbidden` error when declined or unanswered.
+/// Scope: observe.
+pub const AGENT_LOOP_ASK: &str = "agent.loop.ask";
 /// `agent.note` [`AgentNoteParams`] → `{}`: a line in the home screen's agent feed, written by
 /// `tumr mcp` (an agent connected through its plugin) and the stop hook (the loop gave up on a
 /// problem). Scope: observe.
@@ -373,6 +387,10 @@ pub struct ProjectPlanParams {
     /// (`expo`, `react-native`, `flutter`, `kotlin`, `java`); `path` is where it will go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framework: Option<String>,
+    /// OPT-9: `emulator`, `phone` or `both`; missing = the saved choice (`settings.run_on`),
+    /// else `emulator`. `phone` leaves out the emulator and its system image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -960,5 +978,45 @@ impl DoctorReport {
         } else {
             CheckStatus::Ok
         }
+    }
+}
+
+/// AG-01: how an agent's stop hook may send it back to fix the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoopSettings {
+    /// `auto` (send back by itself), `ask` (the user allows each send-back) or `off` (never;
+    /// problems are only listed).
+    pub mode: String,
+    /// Auto and Ask: at most this many send-backs in a row, even when the problems change.
+    pub cap: u32,
+    /// Fix budget in tokens, for agents whose hook passes a conversation file that records
+    /// token use (Claude Code, Codex). 0 = no budget.
+    pub budget_tokens: u64,
+    /// Fix budget in send-backs, for the other agents. 0 = no budget.
+    pub budget_sends: u32,
+}
+
+impl Default for LoopSettings {
+    fn default() -> Self {
+        Self {
+            mode: "auto".into(),
+            cap: 10,
+            budget_tokens: 0,
+            budget_sends: 0,
+        }
+    }
+}
+
+impl LoopSettings {
+    /// The settings when they are valid: a known mode and a cap of 1–100.
+    pub fn validate(self) -> Result<Self, String> {
+        if !matches!(self.mode.as_str(), "auto" | "ask" | "off") {
+            return Err("mode must be auto, ask or off".into());
+        }
+        if !(1..=100).contains(&self.cap) {
+            return Err("cap must be between 1 and 100 send-backs".into());
+        }
+        Ok(self)
     }
 }

@@ -579,11 +579,6 @@
 
 /* Download licence gate (works without script): the link appears only once the box is ticked. */
 @layer components {
-  .dl-gate .dl-open { display: none; }
-  .dl-gate .dl-locked { opacity: 0.55; cursor: not-allowed; }
-  .dl-gate:has(input[type="checkbox"]:checked) .dl-open { display: inline-flex; }
-  .dl-gate:has(input[type="checkbox"]:checked) .dl-locked,
-  .dl-gate:has(input[type="checkbox"]:checked) .dl-hint { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

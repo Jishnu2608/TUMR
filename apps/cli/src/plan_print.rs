@@ -15,7 +15,8 @@ fn size(bytes: u64) -> String {
     }
 }
 
-fn framework(f: Framework) -> &'static str {
+/// UX-AUDIT-01 C-07: the one display name of a framework, for every command.
+pub(crate) fn framework(f: Framework) -> &'static str {
     match f {
         Framework::AndroidNative => "Android (Kotlin/Java, Gradle)",
         Framework::Flutter => "Flutter",

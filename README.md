@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  Windows 11 · Kotlin · Java · Flutter · React Native · Expo · Claude Code · Codex · Cursor · Antigravity · VS Code
+  Windows 11 · Kotlin · Java · Flutter · React Native · Expo · Web apps · Claude Code · Codex · Cursor · Antigravity · VS Code
 </p>
 
 ---
@@ -42,7 +42,7 @@ Details: [docs/user/agents.md](docs/user/agents.md).
 
 - **Setup from your project.** It reads the project and installs only what is missing — JDK, Android SDK, emulator image, Flutter, Node.js, Git — from the official publishers, each download verified. Your existing tools and settings are never changed.
 - **A real phone beside your code.** A live, interactive emulator in a phone frame with a punch-hole camera and an in-display fingerprint sensor. Click and type in it like on a phone, rotate it, switch between phone, foldable and tablet sizes.
-- **Every framework, one workflow.** Kotlin, Java, Flutter and React Native / Expo, each built with its own tools. Saved files apply themselves: hot reload for Flutter, Fast Refresh for React Native, a quick rebuild for Kotlin and Java.
+- **Every framework, one workflow.** Kotlin, Java, Flutter, React Native / Expo, and web apps in the device's Chrome, each built with its own tools. Saved files apply themselves: hot reload for Flutter, Fast Refresh for React Native, a quick rebuild for Kotlin and Java.
 - **Web apps too, as a phone shows them.** Vite, Next.js, any Node dev server or a plain HTML folder, opened in Chrome on the emulator or your phone, with JavaScript errors and failed requests as problems ([guide](docs/user/web-apps.md)).
 - **Problems your agent can act on.** Build errors, runtime errors and crashes are classified, de-duplicated and located at file and line — and marked as your code or the environment.
 - **Agents that check their own work.** Claude Code, Codex, Cursor, Antigravity, Claude Desktop and VS Code connect in one command. When an agent finishes, the runtime hands back any error it left, so it fixes it before stopping.
@@ -82,6 +82,7 @@ The app tells you if anything is missing and turns on Windows Hypervisor Platfor
 
 | Guide | |
 |---|---|
+| [Which path is for you](docs/user/which-path.md) | Desktop app, VS Code, your agent or a terminal: what to install |
 | [Getting started](docs/user/getting-started.md) | Install, set up, run your first app and connect an agent |
 | [Coding agents](docs/user/agents.md) | Connecting Claude Code, Codex, Cursor, Antigravity and other MCP clients; tools and permissions |
 | [VS Code](docs/user/vscode.md) | The extension: run on the emulator, phone preview panel, Problems panel, Copilot |

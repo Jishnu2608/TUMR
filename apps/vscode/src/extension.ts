@@ -13,6 +13,7 @@ import { findTumr } from "./locate";
 import { PreviewPanel } from "./preview";
 import { place, RuntimeProblem } from "./problems";
 import { NO_PHONE, phoneItems } from "./phones";
+import { isAppFolder, refusalText } from "./apps";
 
 let core: CoreClient | undefined;
 let coreExe = "";
@@ -103,8 +104,25 @@ async function coreCall(label: string, method: string, params: unknown): Promise
       () => c.call(method, params),
     );
   } catch (e) {
-    vscode.window.showErrorMessage(`Toolchain Universal Mobile Runtime: ${label} failed: ${(e as Error).message}`);
+    vscode.window.showErrorMessage(`Toolchain Universal Mobile Runtime: ${label} failed: ${refusalText((e as Error).message)}`);
     return undefined;
+  }
+}
+
+/** V-03: what the project still needs before it can run (empty when nothing, or when this TUMR
+ * cannot say: an older one refuses project.plan, and the run then explains in the terminal). */
+async function stillMissing(folder: string): Promise<{ titles: string[]; bytes: number }> {
+  const c = getCore();
+  if (!c) return { titles: [], bytes: 0 };
+  try {
+    const r: any = await c.call("project.plan", { path: folder }, 120_000);
+    const items = (r?.plan?.items ?? []).filter((i: any) => i?.action?.kind === "install");
+    return {
+      titles: items.map((i: any) => String(i.title ?? i.component)),
+      bytes: Number(r?.plan?.total_download_bytes ?? 0),
+    };
+  } catch {
+    return { titles: [], bytes: 0 };
   }
 }
 
@@ -132,7 +150,9 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
   );
   status.tooltip = "Toolchain Universal Mobile Runtime";
-  status.show();
+  // V-04: a package.json alone may be any JavaScript project: the status-bar item shows only for
+  // an app this runtime runs (the commands stay in the Command Palette either way)
+  if (vscode.workspace.workspaceFolders?.some((f) => isAppFolder(f.uri.fsPath))) status.show();
   context.subscriptions.push(diagnostics, status, { dispose: () => core?.dispose() });
 
   const cmd = (id: string, f: () => unknown) => context.subscriptions.push(vscode.commands.registerCommand(id, f));
@@ -140,6 +160,20 @@ export function activate(context: vscode.ExtensionContext): void {
   cmd("tumr.run", async () => {
     const folder = await pickFolder();
     if (!folder) return;
+    // V-03: missing Android tools get a button here, not an error at the end of the terminal
+    const missing = await stillMissing(folder);
+    if (missing.titles.length) {
+      const setUp = "Set up the Android tools";
+      const gb = missing.bytes > 0 ? ` (about ${(missing.bytes / 1e9).toFixed(1)} GB to download)` : "";
+      const pick = await vscode.window.showWarningMessage(
+        `This project still needs: ${missing.titles.join(", ")}${gb}. Install them first? You read and accept each licence in the terminal.`,
+        setUp,
+        "Cancel",
+      );
+      if (pick !== setUp) return;
+      await tumrTask("Set up the Android tools", ["install", folder], folder);
+      return;
+    }
     await tumrTask("Run on Emulator", ["run", "--no-preview", folder], folder);
     if (vscode.workspace.getConfiguration("tumr").get<boolean>("openPreviewOnRun", true)) {
       PreviewPanel.show(context, getCore);
@@ -161,7 +195,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const m = (e as Error).message;
       vscode.window.showErrorMessage(
         m.includes("not available")
-          ? "Running on a phone needs Toolchain Universal Mobile Runtime 0.1.38 or newer. Update it (tumr update) and try again."
+          ? "Running on a phone needs Toolchain Universal Mobile Runtime 0.1.39 or newer. Update it (tumr update) and try again."
           : `Toolchain Universal Mobile Runtime: cannot list phones: ${m}`,
       );
       return;

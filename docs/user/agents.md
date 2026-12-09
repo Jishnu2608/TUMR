@@ -46,6 +46,28 @@ For Claude Code, Codex, Cursor, Antigravity and GitHub Copilot in VS Code, setup
 
 This repeats after every task until the app has no problems. It also works when the app has never built: if the first build fails, the runtime keeps watching the folder and builds again on the next save. It stops by itself only when the **same** problem comes back five times in a row: then the agent stops and the home screen says "Stopped sending <agent> back", so you can look at it yourself or send it again with **Send to agent**. A build that is still running after ten minutes sends the agent back to wait for it with the `wait_for_app` tool (at most three times in a row).
 
+#### How many times your agent is sent back
+Each send-back is another turn for your agent, and uses your agent's plan. You decide how far it
+goes, per agent, in the desktop app's **Agents** screen or with `tumr agent loop`:
+
+| Setting | What it does |
+|---|---|
+| **Auto** (default) | Sends the agent back by itself, at most **10 times in a row** (change it with `--cap`), even when the problems keep changing. Then the agent stops and the home screen says why |
+| **Ask me each time** | Before each send-back, the TUMR window asks **Allow** or **Deny**. No answer within two minutes: the agent stops, and the problem stays in Problems |
+| **Off** | Never sends the agent back. Problems are only listed; **Send to agent** in the Problems list still works |
+| **Fix budget** | Claude Code and Codex: tokens used since the first send-back for this error (read from the agent's conversation file). Cursor, Antigravity and Copilot do not report tokens, so their budget counts send-backs. At **90 %** the TUMR window asks whether to continue; no answer stops the agent |
+
+```powershell
+tumr agent loop claude-code                              # show the settings
+tumr agent loop claude-code --mode ask                   # ask before each send-back
+tumr agent loop claude-code --budget 200k --cap 8        # token budget, and a cap of 8
+tumr agent loop cursor --budget 10x                      # budget of 10 send-backs
+tumr agent loop codex --mode off                         # never send Codex back
+```
+
+TUMR cannot see your plan's own limits (none of the agents passes them on), so the fix budget is
+a number you choose. A problem you send with **Send to agent** always goes through.
+
 The hook never stands in the way: when nothing of that folder runs or the Runtime Core is not started, the agent simply stops. Problems of the toolchain or the device are not sent to the agent; they are shown to you. The hook uses the agent's own token (read-only scope) and never the administrator token. GitHub Copilot's hook goes to `%USERPROFILE%\.copilot\hooks\tumr.json` (all projects) or `<project>\.github\hooks\tumr.json`.
 
 **During the turn (Claude Code only).** The stop hook speaks when the agent ends its turn. Claude Code also gets an **after-edit hook** (`tumr agent hook claude-code --after-edit`, on its `PostToolUse` event for the edit tools): after each file edit it passes on problems the running app already shows from earlier saves, as extra context, without waiting for a build and without stopping the agent. Each set of problems is said once. For Codex and Cursor the runtime uses only the end-of-turn hook (a mid-turn report there is not built or checked yet), so for them the report comes when they finish; ask them to call `runtime_status` after larger changes if you want it sooner. Older setups get a doctor warning and pick the hook up with `tumr agent setup claude-code`.
