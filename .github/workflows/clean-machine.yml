@@ -86,10 +86,27 @@ jobs:
           ./target/release/tumr.exe stop
           exit $code
 
+      - name: Snapshot after and compare
+        if: always()
+        shell: pwsh
+        run: |
+          ./tests/env-matrix/collect.ps1 -Out after.json
+          ./tests/env-matrix/compare.ps1 before.json after.json
+
+      - name: Which probe creates .android (TEST-001 diagnosis, after the compare)
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($v in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+          ./tests/env-matrix/leak-probe.ps1 -Toolchains $env:TUMR_TOOLCHAINS
+
       - name: First Gradle build with TUMR's toolchains only (C-10)
         # What Gradle downloads by itself at the first build, outside TUMR's plan: SDK packages
         # added to TUMR's SDK, and the Gradle cache. Uses only the JDK, SDK, Flutter and Node
         # that TUMR installed (the runner's own are hidden, like on a fresh PC).
+        # after the leak check above: the check is for TUMR's own install; Gradle's analytics
+        # file (.androidnalytics.settings) from this build would otherwise fail it
+        if: success()
         shell: pwsh
         run: |
           foreach ($v in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_NDK', 'ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT', 'ANDROID_NDK_LATEST_HOME') {
@@ -165,20 +182,6 @@ jobs:
           ) | Tee-Object gradle-first-build.txt
           ./target/release/tumr.exe stop
           exit $code
-
-      - name: Snapshot after and compare
-        if: always()
-        shell: pwsh
-        run: |
-          ./tests/env-matrix/collect.ps1 -Out after.json
-          ./tests/env-matrix/compare.ps1 before.json after.json
-
-      - name: Which probe creates .android (TEST-001 diagnosis, after the compare)
-        if: always()
-        shell: pwsh
-        run: |
-          foreach ($v in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
-          ./tests/env-matrix/leak-probe.ps1 -Toolchains $env:TUMR_TOOLCHAINS
 
       - name: Collect logs
         if: always()
