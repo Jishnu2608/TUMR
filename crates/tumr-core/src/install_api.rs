@@ -116,6 +116,7 @@ pub fn accept_licence(
     ok(id, &AcceptLicenceResult { accepted: true })
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn start(state: &ApiState, id: Id, p: &ProjectPlanParams) -> Response {
     if state
         .install_job
@@ -198,6 +199,15 @@ pub fn start(state: &ApiState, id: Id, p: &ProjectPlanParams) -> Response {
         );
     }
     let (db, scan_stale) = (state.db.clone(), state.scan_stale.clone());
+    // C-10: tools installed now can show what else the project needs (Flutter's own Android
+    // platform and NDK versions are only known once Flutter is installed)
+    let again = (
+        state.self_ref.get().cloned(),
+        ProjectPlanParams {
+            rescan: true,
+            ..p.clone()
+        },
+    );
     std::thread::Builder::new()
         .name(format!("install-{job_id}"))
         .spawn(move || {
@@ -209,8 +219,26 @@ pub fn start(state: &ApiState, id: Id, p: &ProjectPlanParams) -> Response {
                 }
             };
             let run_ctx = RunContext { http: &http, layout: &layout, db: &db, android_env, sdk_timeout: SDK_PACKAGE_TIMEOUT };
-            engine::run(&job, &prepared, &run_ctx);
+            engine::run_part(&job, &prepared, &run_ctx, false);
             scan_stale.store(true, Ordering::Relaxed);
+            if job.is_running() && !job.cancelled() {
+                let more = again
+                    .0
+                    .and_then(|w| w.upgrade())
+                    .and_then(|st| plan_and_prepare(&st, &again.1).ok())
+                    .filter(|(plan, prep)| {
+                        !prep.steps.is_empty() && prep.unaccepted().is_empty() && plan.disk_ok
+                    });
+                match more {
+                    Some((_, prep)) => {
+                        tracing::info!(steps = prep.steps.len(), "install job: more for this project after the first part");
+                        job.append(&prep);
+                        engine::run_part(&job, &prep, &run_ctx, true);
+                        scan_stale.store(true, Ordering::Relaxed);
+                    }
+                    None => job.finish(),
+                }
+            }
             let st = job.status();
             tracing::info!(job = %st.id, state = ?st.state, message = ?st.message, "install job finished");
         })

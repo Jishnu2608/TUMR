@@ -488,6 +488,37 @@ impl Job {
         self.status().state == JobState::Running
     }
 
+    /// C-10: adds `prepared`'s steps as more items of this job (before [`run_part`] runs them).
+    pub fn append(&self, prepared: &Prepared) {
+        self.update(|s| {
+            s.items.extend(prepared.steps.iter().map(|st| ItemStatus {
+                component: st.component.clone(),
+                title: st.title.clone(),
+                package: st.package.clone(),
+                version: st.version.clone(),
+                state: ItemState::Pending,
+                bytes_done: 0,
+                bytes_total: None,
+                message: None,
+            }));
+        });
+    }
+
+    /// C-10: marks a job whose parts all succeeded as done.
+    pub fn finish(&self) {
+        self.update(|s| {
+            if s.state == JobState::Running {
+                s.state = JobState::Done;
+                s.finished_unix = Some(now_unix());
+            }
+        });
+    }
+
+    #[must_use]
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
     fn update(&self, f: impl FnOnce(&mut JobStatus)) {
         f(&mut self
             .status
@@ -519,6 +550,15 @@ pub struct RunContext<'a> {
 /// gate has passed.
 #[allow(clippy::too_many_lines)]
 pub fn run(job: &Job, prepared: &Prepared, ctx: &RunContext<'_>) {
+    run_part(job, prepared, ctx, true);
+}
+
+/// C-10: runs `prepared`'s steps as the job's next items (added with [`Job::append`] first).
+/// `last = false` leaves a successful job "running", so a watcher does not stop before the
+/// next part; the caller then appends more steps or calls [`Job::finish`].
+#[allow(clippy::too_many_lines)]
+pub fn run_part(job: &Job, prepared: &Prepared, ctx: &RunContext<'_>, last: bool) {
+    let offset = job.status().items.len() - prepared.steps.len();
     if let Err(e) = licence::require_accepted(ctx.db, &prepared.licences) {
         job.update(|s| {
             s.state = JobState::Failed;
@@ -533,6 +573,7 @@ pub fn run(job: &Job, prepared: &Prepared, ctx: &RunContext<'_>) {
     let log = PathBuf::from(job.status().log);
     let mut failed: Option<InstallError> = None;
     for (i, step) in prepared.steps.iter().enumerate() {
+        let i = i + offset;
         if let Some(e) = &failed {
             let msg = if matches!(e, InstallError::Cancelled) {
                 "cancelled"
@@ -638,6 +679,9 @@ pub fn run(job: &Job, prepared: &Prepared, ctx: &RunContext<'_>) {
                 failed = Some(e);
             }
         }
+    }
+    if failed.is_none() && !last {
+        return;
     }
     job.update(|s| {
         s.finished_unix = Some(now_unix());
