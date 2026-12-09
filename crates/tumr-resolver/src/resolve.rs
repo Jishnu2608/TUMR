@@ -328,7 +328,9 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
                 .into(),
         );
     }
-    let no_node_modules = !std::path::Path::new(&facts.root).join("node_modules").is_dir();
+    let no_node_modules = !std::path::Path::new(&facts.root)
+        .join("node_modules")
+        .is_dir();
     if matches!(facts.framework, Framework::ReactNative | Framework::Expo)
         && facts.android.is_some()
         && no_node_modules
