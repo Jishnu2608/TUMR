@@ -106,6 +106,25 @@ jobs:
           $env:JAVA_HOME = & $at 'jdk'
           if (-not $env:JAVA_HOME) { throw "the plan names no JDK" }
           $env:GRADLE_USER_HOME = "$env:RUNNER_TEMP\gradle-home"
+          # the same isolation TUMR uses for its own builds (tumr-env recipe.rs), so this
+          # measurement leaves nothing in the user profile either (the leak check runs after it)
+          $iso = [ordered]@{
+            ANDROID_USER_HOME = "$tc\android-user-home"
+            ANDROID_EMULATOR_HOME = "$tc\android-user-home"
+            ANDROID_AVD_HOME = "$tc\android-user-home\avd"
+            TEMP = "$tc\tmp"
+            TMP = "$tc\tmp"
+            PUB_CACHE = "$tc\cache\pub"
+            npm_config_cache = "$tc\cache\npm"
+            __UNSAFE_EXPO_HOME_DIRECTORY = "$tc\expo-home"
+            APPDATA = "$tc\appdata"
+            LOCALAPPDATA = "$tc\localappdata"
+          }
+          foreach ($k in $iso.Keys) {
+            New-Item -ItemType Directory -Force $iso[$k] | Out-Null
+            Set-Item "Env:$k" $iso[$k]
+          }
+          $env:ANDROID_SDK_ROOT = $sdk
           $flutter = & $at 'flutter'
           $node = & $at 'node'
           $extra = @("$env:JAVA_HOME\bin")
