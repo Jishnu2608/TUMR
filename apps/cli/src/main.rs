@@ -1379,7 +1379,10 @@ async fn doctor(target: &CoreTarget, json: bool) -> ExitCode {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
         env_print::print(&env);
-        print_phones(&mut client).await;
+        // not on Arm PCs, where phones are not supported yet (the capability says so)
+        if env.capabilities.status("physical_device") == tumr_env::capabilities::Status::Supported {
+            print_phones(&mut client).await;
+        }
         println!();
         println!(
             "{}",

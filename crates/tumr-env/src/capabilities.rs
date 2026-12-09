@@ -279,13 +279,21 @@ pub fn evaluate(host: &HostInfo, probed: &Probed) -> Capabilities {
             "needs a running emulator"
         },
     ));
-    items.push(cap(
-        "physical_device",
-        // UX-AUDIT-01 C-01: USB phones work since 0.1.37; which phones are plugged in is checked
-        // when used (`tumr device list`, and `tumr doctor` lists them)
-        Status::Supported,
-        "Android 10 or later on USB, with USB debugging on (`tumr device list`)",
-    ));
+    // UX-AUDIT-01 C-01: USB phones work on x64 PCs since 0.1.37 (`tumr doctor` lists them)
+    items.push(if arch_ok {
+        cap(
+            "physical_device",
+            Status::Supported,
+            "Android 10 or later on USB, with USB debugging on (`tumr device list`)",
+        )
+    } else {
+        // the build tools TUMR installs need an x64 PC; phones on Arm PCs are not supported yet
+        cap(
+            "physical_device",
+            Status::NotImplemented,
+            "physical Android phones on Arm PCs are not supported yet",
+        )
+    });
     Capabilities {
         native_arch: host.arch.clone(),
         process_arch: probed.process_arch.clone(),
@@ -395,6 +403,8 @@ mod tests {
         assert_eq!(c.status("android_emulator"), Status::Unsupported);
         assert!(c.items[0].reason.contains("Arm"));
         assert_eq!(c.emulator_abi, None);
+        // C-01: phones are supported on x64 PCs only
+        assert_eq!(c.status("physical_device"), Status::NotImplemented);
         // an unknown answer from Windows is never a block, and never "emulated"
         let u = evaluate(&host("unknown", true), &probed("x86_64"));
         assert!(!u.emulated);
