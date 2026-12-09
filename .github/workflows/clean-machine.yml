@@ -98,13 +98,20 @@ jobs:
           $tc = $env:TUMR_TOOLCHAINS
           $sdk = "$tc\android-sdk"
           $env:ANDROID_HOME = $sdk
-          $env:JAVA_HOME = (Get-ChildItem "$tc\jdks" -Directory | Select-Object -First 1).FullName
+          # the JDK, Flutter and Node the plan uses (installed by TUMR, or reused when the PC had
+          # a fitting one): their paths come from `tumr plan --json`, not from folder guesses
+          $env:TUMR_CORE_BIN = "$env:GITHUB_WORKSPACE\target\release\tumr-core.exe"
+          $items = (./target/release/tumr.exe plan $env:TUMR_PROJECT --json | ConvertFrom-Json).plan.items
+          $at = { param($c) ($items | Where-Object component -eq $c).action.path }
+          $env:JAVA_HOME = & $at 'jdk'
+          if (-not $env:JAVA_HOME) { throw "the plan names no JDK" }
           $env:GRADLE_USER_HOME = "$env:RUNNER_TEMP\gradle-home"
-          $flutter = Get-ChildItem "$tc\flutter" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
-          $node = Get-ChildItem "$tc\node" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+          $flutter = & $at 'flutter'
+          $node = & $at 'node'
           $extra = @("$env:JAVA_HOME\bin")
-          if ($flutter) { $extra += "$($flutter.FullName)\bin" }
-          if ($node) { $extra += $node.FullName }
+          if ($flutter) { $extra += "$flutter\bin" }
+          if ($node) { $extra += $(if (Test-Path $node -PathType Leaf) { Split-Path $node } else { $node }) }
+          "JDK $env:JAVA_HOME · Flutter $flutter · Node $node"
           $env:PATH = (($extra + $env:PATH) -join ';')
           function Get-Packages {
             Get-ChildItem $sdk -Directory | ForEach-Object {
@@ -137,6 +144,7 @@ jobs:
             "SDK size: $sdkBefore MB before, $(Get-SizeMB $sdk) MB after"
             "Gradle cache (dependencies, wrapper): $(Get-SizeMB $env:GRADLE_USER_HOME) MB"
           ) | Tee-Object gradle-first-build.txt
+          ./target/release/tumr.exe stop
           exit $code
 
       - name: Snapshot after and compare
