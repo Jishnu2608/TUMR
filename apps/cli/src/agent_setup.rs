@@ -661,10 +661,21 @@ pub struct SetupOptions {
     pub print: bool,
     /// Machine-readable result (the desktop app): never asks; applies only with `yes`.
     pub json: bool,
+    /// P-02: only the stop hook (with the agent's own plugin providing the MCP server).
+    pub hook_only: bool,
+    /// P-03: Antigravity only: install (or with `remove`, remove) the plugin itself.
+    pub plugin: bool,
 }
 
 /// `tumr agent setup <client> …`
+#[allow(clippy::too_many_lines)]
 pub async fn setup(target: &CoreTarget, agent: &str, o: SetupOptions) -> ExitCode {
+    if o.plugin {
+        if agent != "antigravity" {
+            return fail("--plugin is for antigravity (the other agents install their plugin from their marketplace)");
+        }
+        return crate::agy_plugin::run(o.remove, o.yes, o.dry_run, ask);
+    }
     let Some(c) = agent_clients::find(agent) else {
         return fail(&format!(
             "unknown agent '{agent}'; known: {}. Any other MCP client: `tumr agent add <name>`, then a stdio server `tumr.exe mcp --client <name>`",
@@ -691,10 +702,18 @@ pub async fn setup(target: &CoreTarget, agent: &str, o: SetupOptions) -> ExitCod
         Ok(s) => s,
         Err(e) => return fail(&e),
     };
-    let changes = match plan(c, scope, &project, &exe, o.remove) {
+    let mut changes = match plan(c, scope, &project, &exe, o.remove) {
         Ok(ch) => ch,
         Err(e) => return fail(&e),
     };
+    // P-02: with the agent's plugin installed, its MCP server stays the one in use (a setup
+    // entry of the same name would hide it); only the stop hook is written
+    if o.hook_only {
+        let Some(hook) = hook_place(c, scope).and_then(|p| resolve(p, &project).ok()) else {
+            return fail(&format!("{} has no stop hook", c.name));
+        };
+        changes.retain(|ch| ch.path == hook);
+    }
     if o.json {
         return match setup_json(
             target,
@@ -1782,6 +1801,7 @@ mod tests {
     /// PLUG-001: the plugin folders carry the same instructions `tumr agent setup` writes, and the
     /// runtime's version. `TUMR_BLESS=1 cargo test -p tumr-cli plugin_files` rewrites them.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn plugin_files_match_the_runtime() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
         let client = |id: &str| crate::agent_clients::find(id).unwrap();
@@ -1847,6 +1867,22 @@ mod tests {
             "README.md",
         ] {
             assert!(agy.join(f).is_file(), "antigravity: {f} missing");
+        }
+        // P-01: every plugin ships the same launcher and the stand-in MCP server it starts when
+        // TUMR is not installed
+        let launcher = std::fs::read(root.join("claude/bin/tumr.cmd")).unwrap();
+        let stand_in = std::fs::read(root.join("claude/bin/not-installed-mcp.ps1")).unwrap();
+        for p in ["codex", "cursor", "antigravity"] {
+            assert_eq!(
+                std::fs::read(root.join(p).join("bin/tumr.cmd")).unwrap(),
+                launcher,
+                "{p}/bin/tumr.cmd"
+            );
+            assert_eq!(
+                std::fs::read(root.join(p).join("bin/not-installed-mcp.ps1")).unwrap(),
+                stand_in,
+                "{p}/bin/not-installed-mcp.ps1"
+            );
         }
         for f in [".mcp.json", "mcp.json", "AGENTS.md", "hooks/hooks.json"] {
             assert!(

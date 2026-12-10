@@ -177,9 +177,9 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "press_key",
         title: "Press key",
-        description: "Press a device key: back, home, recents, enter, delete, arrows …",
+        description: "Press a device key: back, home, recents, volume, enter, delete, arrows … (no power key: on a phone only the user unlocks the screen)",
         schema: || json!({ "type": "object", "properties": { "key": { "type": "string", "enum": [
-            "back", "home", "recents", "enter", "delete", "tab", "escape", "menu", "up", "down", "left", "right"] } },
+            "back", "home", "recents", "volume_up", "volume_down", "enter", "delete", "tab", "escape", "menu", "up", "down", "left", "right"] } },
             "required": ["key"] }),
         read_only: false,
     },

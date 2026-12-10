@@ -8,9 +8,9 @@ Each agent has a plugin that brings the `tumr` MCP server, the runtime's instruc
 | Agent | Install |
 |---|---|
 | Claude Code | `/plugin marketplace add Jishnu2608/TUMR`, then `/plugin install tumr@tumr` (in a terminal: `claude plugin marketplace add Jishnu2608/TUMR`, then `claude plugin install tumr@tumr`) |
-| Codex | `codex plugin marketplace add Jishnu2608/TUMR` (in the app: Plugins → Add marketplace, source `https://github.com/Jishnu2608/TUMR.git`, ref `main`, sparse paths empty), then install **tumr**. The Codex app does not offer the hooks of a plugin from a marketplace, so for the error loop also run `tumr agent setup codex` (it adds the same `tumr` server and the Stop hook) |
+| Codex | `codex plugin marketplace add Jishnu2608/TUMR` (in the app: Plugins → Add marketplace, source `https://github.com/Jishnu2608/TUMR.git`, ref `main`, sparse paths empty), then install **tumr**. The Codex app does not offer the hooks of a plugin from a marketplace, so for the error loop also run `tumr agent setup codex --hook-only`: it adds only the Stop hook, and the plugin's `tumr` server stays the one in use (a full setup adds a server entry of the same name, which hides the plugin's) |
 | Cursor | `cursor-agent plugin marketplace add https://github.com/Jishnu2608/TUMR` (or **Import from Repo** for a team marketplace), then install **tumr** on the Customize page. Or copy `plugins\cursor` to `%USERPROFILE%\.cursor\plugins\local\tumr` and run **Developer: Reload Window** |
-| Antigravity | `agy plugin install https://github.com/Jishnu2608/tumr-antigravity`, or copy `plugins\antigravity` to `%USERPROFILE%\.gemini\config\plugins\tumr` and restart Antigravity |
+| Antigravity | `tumr agent setup antigravity --plugin` (installs the plugin into `%USERPROFILE%\.gemini\config\plugins\tumr`; `--remove --plugin` takes it out), then restart Antigravity. Or, from a clone of this repository: `agy plugin install ./plugins/antigravity` |
 | VS Code (Copilot) | The VS Code extension `tumr.tumr-vscode`, then **Connect Copilot (agent mode)** |
 | Claude Desktop | Open the `tumr-mcp_<version>_win32-x64.mcpb` file from the release page |
 | Any other MCP client | `tumr agent setup <agent>` (see below), or the MCP Registry entry `io.github.Jishnu2608/tumr` |

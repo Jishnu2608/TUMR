@@ -310,7 +310,10 @@ pub async fn approvals(target: &CoreTarget, decide: Option<(String, bool, bool)>
         println!(
             "{}  {} wants to {}: {}",
             p["id"].as_str().unwrap_or("?"),
-            p["client"].as_str().unwrap_or("?"),
+            // CL-01: the agent's name, as the desktop app shows it (A-05)
+            p["client"]
+                .as_str()
+                .map_or("?", |c| crate::agent_clients::find(c).map_or(c, |a| a.name)),
             p["action"].as_str().unwrap_or("?"),
             p["detail"].as_str().unwrap_or("")
         );

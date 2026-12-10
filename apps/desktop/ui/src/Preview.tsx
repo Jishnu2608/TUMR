@@ -161,6 +161,8 @@ export function Preview() {
   const send = (m: unknown) => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+    // PV-4: a key that cannot be sent says so instead of doing nothing
+    else if ((m as { t?: string }).t === "key") setNote(`Not connected to the device: ${(m as { key: string }).key} was not sent.`);
   };
 
   /** AUD-P1-44: copies each half of the screen into the leaf of the device that carries it (left
@@ -757,13 +759,13 @@ export function Preview() {
         </select>
         {/* UI-005: phone keys | device | app | tools, each with a recognisable icon */}
         <span className="pv-group" role="group" aria-label="Phone keys">
-          <IconButton label="Back" onClick={() => send({ t: "key", key: "GoBack" })}><ArrowLeft /></IconButton>
-          <IconButton label="Home" onClick={() => send({ t: "key", key: "GoHome" })}><House /></IconButton>
-          <IconButton label="Recent apps" onClick={() => send({ t: "key", key: "AppSwitch" })}><Layers /></IconButton>
+          <IconButton label="Back" disabled={!device} onClick={() => send({ t: "key", key: "GoBack" })}><ArrowLeft /></IconButton>
+          <IconButton label="Home" disabled={!device} onClick={() => send({ t: "key", key: "GoHome" })}><House /></IconButton>
+          <IconButton label="Recent apps" disabled={!device} onClick={() => send({ t: "key", key: "AppSwitch" })}><Layers /></IconButton>
           {/* USB-304: the phone's side keys */}
-          <IconButton label="Volume down" onClick={() => send({ t: "key", key: "AudioVolumeDown" })}><Volume1 /></IconButton>
-          <IconButton label="Volume up" onClick={() => send({ t: "key", key: "AudioVolumeUp" })}><Volume2 /></IconButton>
-          <IconButton label="Power (screen on / off)" onClick={() => send({ t: "key", key: "Power" })}><Power /></IconButton>
+          <IconButton label="Volume down" disabled={!device} onClick={() => send({ t: "key", key: "AudioVolumeDown" })}><Volume1 /></IconButton>
+          <IconButton label="Volume up" disabled={!device} onClick={() => send({ t: "key", key: "AudioVolumeUp" })}><Volume2 /></IconButton>
+          <IconButton label="Power (screen on / off)" disabled={!device} onClick={() => send({ t: "key", key: "Power" })}><Power /></IconButton>
         </span>
         <span className="pv-group" role="group" aria-label="Device">
           <IconButton
@@ -778,11 +780,22 @@ export function Preview() {
           })}><Camera /></IconButton>
         </span>
         <span className="pv-group" role="group" aria-label="App">
-          <IconButton label="Reload the app (apply saved changes)" disabled={busy} onClick={() => act("Reload", () => call("project.reload", { kind: "hot" }))}><RefreshCw /></IconButton>
+          <IconButton
+            label="Reload the app (apply saved changes)"
+            disabled={busy}
+            onClick={() =>
+              act("Reload", async () => {
+                // PV-1: Kotlin/Java has no hot reload: rebuild instead of answering "unsupported"
+                let r = await call<any>("project.reload", { kind: "hot" });
+                if (r?.status === "unsupported") r = await call<any>("project.reload", { kind: "full" });
+                return r?.status === "reloaded" ? `Reloaded (${r.kind}) in ${(r.ms / 1000).toFixed(1)} s` : `Reload: ${r?.error ?? r?.message ?? r?.status ?? "no answer"}`;
+              })
+            }
+          ><RefreshCw /></IconButton>
           {/* UI-006: stop the running app and its build tools; the emulator stays on */}
           <IconButton
             className="pv-stop"
-            label="Stop the app (the emulator stays on)"
+            label={device?.codec === "h264" ? "Stop the app (the phone stays on)" : "Stop the app (the emulator stays on)"}
             disabled={busy}
             onClick={() =>
               act("Stop", async () => {

@@ -1,8 +1,10 @@
 # Toolchain Universal Mobile Runtime for Antigravity
 
-Install: `agy plugin install https://github.com/Jishnu2608/tumr-antigravity` (a copy of this folder
-at a repository root, which Antigravity needs; published from `plugins/antigravity` by a workflow),
-or copy this folder to `%USERPROFILE%\.gemini\config\plugins\tumr` and restart Antigravity.
+Install: `tumr agent setup antigravity --plugin`, then restart Antigravity. It writes this plugin
+(built into `tumr.exe`) into `%USERPROFILE%\.gemini\config\plugins\tumr`, showing each file first;
+`tumr agent setup antigravity --plugin --remove` deletes it again. Or, from a clone of the TUMR
+repository: `agy plugin install ./plugins/antigravity`. Without the plugin, `tumr agent setup
+antigravity` writes the runtime's MCP server and stop hook into Antigravity's own settings.
 
 Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator next to Antigravity:
 
@@ -23,6 +25,12 @@ Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator ne
   https://github.com/Jishnu2608/TUMR/releases/latest (the `_x64-setup.exe` file). The plugin finds it in its default folder
   (`%LOCALAPPDATA%\Toolchain Universal Mobile Runtime`), through the `TUMR_EXE` environment
   variable, or on `PATH`.
+
+Before the first run, run TUMR's setup once for your project: open the desktop app, or run
+`tumr install <project folder>` in a terminal. It installs the Android tools and asks you to accept
+their licences, which the agent cannot do for you; until then the agent's `run_project` answers
+`tools_missing`. Without TUMR installed at all, the agent sees one tool, `tumr_not_installed`, that
+says how to install it.
 
 On first use the plugin connects Antigravity to the runtime by itself; the runtime's home screen shows
 "Antigravity connected itself through its plugin". Disconnect it on the runtime's Agents page.

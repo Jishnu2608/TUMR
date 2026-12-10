@@ -12,7 +12,10 @@ shows emulators and phones (opaque ids, never serials); a phone is used only aft
 run_project with `device`. On a phone, only the human can: accept the USB-debugging prompt, \
 authenticate (fingerprint/face), answer permission prompts, change settings or unlock — ask them; \
 screenshot works only while the app is in front (a web app: its own tab in Chrome). Problems with origin environment are not app \
-code: tell the user. select_device, run_project (new folders), clear_app_data and uninstall_app \
+code: tell the user. run_project failing with `tools_missing` means the Android tools are not \
+installed yet: ask the user to run TUMR's setup once (the desktop app, or `tumr install <folder>` in \
+a terminal, where they accept the licences); you cannot do it for them. \
+select_device, run_project (new folders), clear_app_data and uninstall_app \
 wait for the user's approval; never work around a refusal with `tumr` shell commands.";
 
 /// Long form: `SKILL.md` for Claude Code and the `AGENTS.md` section for Codex.
@@ -76,6 +79,9 @@ Runtime. Its MCP server (`tumr`) lets you see and drive it.
 ## Rules
 - Problems have an `origin`: `app` = the project's own code (fix it); `environment` = toolchain,
   device or network (do not change app code for it — tell the user what is wrong).
+- `run_project` failing with `tools_missing`: the Android tools are not installed yet. Ask the user
+  to run TUMR's setup once (the desktop app, or `tumr install <folder>` in a terminal, where they
+  accept the licences); you cannot install them yourself.
 - These wait for the user's approval in the TUMR window or `tumr approvals`: `run_project` (a
   folder not granted yet), `switch_device`, `select_device`, and every `clear_app_data` /
   `uninstall_app` (they delete data, so the user is asked each time). If refused, accept it and

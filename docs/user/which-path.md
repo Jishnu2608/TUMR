@@ -6,7 +6,7 @@ them use the same runtime underneath, so you only need the one that fits how you
 | You use… | Install | Then, once | Do you need the desktop app? |
 |---|---|---|---|
 | **VS Code** (with or without GitHub Copilot) | The TUMR installer and the [VS Code extension](vscode.md) (Marketplace or Open VSX) | Set up the Android tools for your project: the desktop app's setup, **or** `tumr install <project folder>` in a terminal; accept the licences | No. Its setup is just the easiest way to do the one-time install |
-| **Claude Code, Codex, Cursor or Antigravity** | The TUMR installer and the agent's plugin, or `tumr agent setup <agent>` (see [Agents](agents.md)) | The same one-time setup. For Codex, also run `tumr agent setup codex` for the automatic error loop | No |
+| **Claude Code, Codex, Cursor or Antigravity** | The TUMR installer and the agent's plugin, or `tumr agent setup <agent>` (see [Agents](agents.md)) | The same one-time setup. For Codex, also run `tumr agent setup codex --hook-only` for the automatic error loop | No |
 | **Claude Desktop** | The TUMR installer and the `.mcpb` file from the release | The same one-time setup | No |
 | **A terminal only, or CI** | The CLI ZIP, or the installer | Put `tumr` on your `PATH` (below), then `tumr doctor`, `tumr install <project folder>`, `tumr trust <project folder>`, `tumr run` | No |
 | **Not sure** | The installer | Open the app: it scans your PC, shows what your project needs, installs it and runs your app | It is the guided path |

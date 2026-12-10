@@ -55,6 +55,9 @@ Runtime. Its MCP server (`tumr`) lets you see and drive it.
 ## Rules
 - Problems have an `origin`: `app` = the project's own code (fix it); `environment` = toolchain,
   device or network (do not change app code for it — tell the user what is wrong).
+- `run_project` failing with `tools_missing`: the Android tools are not installed yet. Ask the user
+  to run TUMR's setup once (the desktop app, or `tumr install <folder>` in a terminal, where they
+  accept the licences); you cannot install them yourself.
 - These wait for the user's approval in the TUMR window or `tumr approvals`: `run_project` (a
   folder not granted yet), `switch_device`, `select_device`, and every `clear_app_data` /
   `uninstall_app` (they delete data, so the user is asked each time). If refused, accept it and

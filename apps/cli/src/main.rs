@@ -11,6 +11,7 @@ mod agent_cmd;
 mod agent_hook;
 mod agent_open;
 mod agent_setup;
+mod agy_plugin;
 mod core_process;
 mod create_cmd;
 mod device_cmd;
@@ -603,6 +604,14 @@ enum AgentAction {
         /// Only show what would change.
         #[arg(long)]
         dry_run: bool,
+        /// Only the stop hook (Codex with the TUMR plugin: the plugin provides the MCP server,
+        /// and a setup entry of the same name would hide it)
+        #[arg(long)]
+        hook_only: bool,
+        /// Antigravity: install the TUMR plugin into %USERPROFILE%\.gemini\config\plugins\tumr
+        /// (with --remove: delete it again). Works without the plugin repository
+        #[arg(long)]
+        plugin: bool,
         /// Machine-readable plan / result; never asks (applies only with --yes).
         #[arg(long)]
         json: bool,
@@ -1092,8 +1101,8 @@ fn run() -> ExitCode {
             Command::Mcp { client, .. } => mcp_cmd::run(&target, &client).await,
             Command::Rpc { .. } => rpc_cmd::stdio(&target).await,
             Command::Agent { action } => match action {
-                AgentAction::Setup { agent, project, scope, remove, print, yes, dry_run, json } => {
-                    let o = agent_setup::SetupOptions { project, scope, yes, dry_run, remove, print, json };
+                AgentAction::Setup { agent, project, scope, remove, print, yes, dry_run, hook_only, plugin, json } => {
+                    let o = agent_setup::SetupOptions { project, scope, yes, dry_run, remove, print, json, hook_only, plugin };
                     agent_setup::setup(&target, &agent, o).await
                 }
                 AgentAction::Link { agent, json } => agent_setup::link(&target, &agent, json).await,

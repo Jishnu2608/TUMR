@@ -25,6 +25,12 @@ Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator ne
   (`%LOCALAPPDATA%\Toolchain Universal Mobile Runtime`), through the `TUMR_EXE` environment
   variable, or on `PATH`.
 
+Before the first run, run TUMR's setup once for your project: open the desktop app, or run
+`tumr install <project folder>` in a terminal. It installs the Android tools and asks you to accept
+their licences, which the agent cannot do for you; until then the agent's `run_project` answers
+`tools_missing`. Without TUMR installed at all, the agent sees one tool, `tumr_not_installed`, that
+says how to install it.
+
 On first use the plugin connects Cursor to the runtime by itself; the runtime's home screen shows
 "Cursor connected itself through its plugin". Disconnect it on the runtime's Agents page.
 
