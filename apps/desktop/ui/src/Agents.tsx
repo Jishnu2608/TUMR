@@ -71,19 +71,12 @@ export function AgentsStep({ project, onBack }: { project: string; onBack: () =>
     <section>
       <h2>Connect your coding agent</h2>
       <Why step="agents" />
-      <p>
-        Your agent starts the runtime's MCP server on this PC and gets the screen, the problems and the controls. Connecting writes
-        one entry into the agent's own settings; you see every change before it is made, and <strong>Disconnect</strong> takes it out
-        again.
+      <p className="agents-intro">
+        Your agent gets the app's screen, problems and controls. With the <strong>error loop</strong>, each build error or crash
+        goes back to it with file and line when it finishes a task, so it keeps fixing. You see every change before it is made.
       </p>
-      <p>
-        <strong>The automatic error loop</strong> (Claude Code, Codex, Cursor, Antigravity, VS Code Copilot): when your agent finishes a task, the runtime checks the
-        app it changed. If the build failed, the app crashed or showed an error, the agent gets the problem with its file and line and
-        keeps working, without you copying anything. It works when the agent is opened in the project folder, a folder above it (a
-        repository root) or a folder inside it.
-      </p>
-      <p className="muted small">
-        Project: <code>{project || "(none chosen)"}</code>
+      <p className="muted small agents-project">
+        Project <code>{project || "(none chosen)"}</code>
       </p>
       {rows && rows.some((r) => LOOP[r.id] && r.installed) && !rows.some((r) => LOOP[r.id] && (r.project_connected || r.user_connected)) && (
         <div className="problem" role="status">
@@ -95,8 +88,7 @@ export function AgentsStep({ project, onBack }: { project: string; onBack: () =>
       {!rows && !error && <p className="busy">Looking for coding agents on this PC…</p>}
       {rows && rows.map((r) => <AgentCard key={r.id} row={r} project={project} onChanged={load} />)}
       <p className="muted small">
-        Other MCP clients: create a client with <code>tumr agent add &lt;name&gt;</code> and start <code>tumr.exe mcp --client &lt;name&gt;</code>. The
-        claude.ai website and mobile app cannot reach a program on your PC.
+        Another MCP client: <code>tumr agent add &lt;name&gt;</code>, then start <code>tumr.exe mcp --client &lt;name&gt;</code>.
       </p>
       <div className="nav">
         <button className="secondary" onClick={onBack}>Back</button>
@@ -149,19 +141,22 @@ function AgentCard({ row, project, onChanged }: { row: ClientRow; project: strin
 
   return (
     <div className="card agent">
-      <div className="row">
-        <div>
-          <p className="big">{row.name}</p>
-          <p className="small">
-            <span className={`tag ${row.installed ? "reuse" : ""}`}>{row.installed ? "Installed" : "Not found on this PC"}</span>{" "}
-            <span className={`tag ${connected ? "install" : ""}`}>
-              {connected ? `Connected (${[row.project_connected && "this project", row.user_connected && "all projects"].filter(Boolean).join(", ")})` : "Not connected"}
+      <div className="agent-head">
+        <div className="agent-id">
+          <h3 className="agent-name">{row.name}</h3>
+          <div className="agent-tags">
+            <span className={`tag ${row.installed ? "reuse" : "plain"}`}>{row.installed ? "Installed" : "Not found on this PC"}</span>
+            <span className={`tag ${connected ? "install" : "plain"}`}>
+              {connected ? `Connected · ${[row.project_connected && "this project", row.user_connected && "all projects"].filter(Boolean).join(", ")}` : "Not connected"}
             </span>
-          </p>
+            {connected && LOOP[row.id] && (
+              <span className="tag install" title={loopLine(row, true).text}>Error loop on</span>
+            )}
+          </div>
         </div>
         <div className="agent-actions">
           {scopes.length > 1 && (
-            <select aria-label={`Where to connect ${row.name}`} title="This project: only when the agent works in this folder. All projects: in every folder on this PC." value={scope} onChange={(e) => { setScope(e.target.value as "project" | "user"); setPlan(null); }}>
+            <select className="field" aria-label={`Where to connect ${row.name}`} title={`This project: only when the agent works in this folder. All projects: in every folder on this PC.${row.user_connected && !row.project_connected ? " Already connected for all projects." : ""}`} value={scope} onChange={(e) => { setScope(e.target.value as "project" | "user"); setPlan(null); }}>
               <option value="project">This project</option>
               <option value="user">All projects</option>
             </select>
@@ -178,23 +173,15 @@ function AgentCard({ row, project, onChanged }: { row: ClientRow; project: strin
           {connected && <button className="secondary" onClick={() => preview(true)} disabled={!!busy}>Disconnect</button>}
         </div>
       </div>
-      {LOOP[row.id] && <LoopControls id={row.id} name={row.name} />}
-      {row.installed && row.project_config && !row.project_connected && (
+      {LOOP[row.id] && connected && <LoopControls id={row.id} name={row.name} />}
+      {row.installed && !connected && (
         // AUD-P2-29: the status is for this folder; another project may well be connected
-        <p className="muted small">
-          {row.user_connected
-            ? `Connected for all projects. Connecting here as well adds an entry for this folder only.`
-            : `Connections are per project folder: ${row.name} may be connected in another project, but not in ${folderName(project) || "this one"}. Connect it here, or choose "All projects" to connect it everywhere.`}
+        <p className="muted small agent-note" title={row.project_config && project ? `Connections are per folder: ${row.name} may be connected in another project, but not in ${folderName(project)}.` : undefined}>
+          {LOOP[row.id] ? `Connect to send ${row.name} the app's errors automatically.` : "Ask it to check the app's problems: its runtime tools include them."}
+          {row.id === "claude-desktop" && " Quit Claude Desktop fully first, also from the tray."}
         </p>
       )}
-      {row.installed && (() => {
-        const l = loopLine(row, connected);
-        return <p className={`small loop ${l.ok ? "on" : "off"}`}>{l.text}</p>;
-      })()}
-      {row.id === "claude-desktop" && !connected && (
-        // live test 2026-11-19: a running Claude Desktop writes its settings back and drops the entry
-        <p className="muted small">Quit Claude Desktop completely first (also from the tray), then connect: while it runs it can write its settings back without this entry.</p>
-      )}
+      {row.installed && connected && !LOOP[row.id] && <p className="muted small agent-note">Ask it to check the app's problems: its runtime tools include them.</p>}
       {needsProject && <p className="muted small">Choose a project first, or connect for all projects.</p>}
       {busy && <p className="muted small">{busy}…</p>}
       {error && <div className="problem" role="alert">{error}</div>}
@@ -299,39 +286,45 @@ function LoopControls({ id, name }: { id: string; name: string }) {
   };
   if (!s) return error ? <p className="small field-error">{error}</p> : null;
   const budget = tokens ? s.budget_tokens : s.budget_sends;
+  const tip = tokens
+    ? `${name} reports its token use, so the budget is in tokens. At 90 % you are asked whether to continue.`
+    : `${name} does not report token use, so the budget counts send-backs. At 90 % you are asked whether to continue.`;
+  const off = s.mode === "off";
   return (
-    <div className="loop-controls small" role="group" aria-label={`How ${name} is sent back to fix the app`}>
-      <label>
-        Fix loop{" "}
-        <select value={s.mode} onChange={(e) => save({ ...s, mode: e.target.value })} title="Auto: sends the agent back by itself. Ask: asks you in this window before each send-back. Off: never; problems are only listed.">
-          <option value="auto">Auto</option>
-          <option value="ask">Ask me each time</option>
-          <option value="off">Off</option>
-        </select>
+    <div className="loop-controls" role="group" aria-label={`How ${name} is sent back to fix the app`}>
+      <div className="lc-field">
+        <span className="lc-label">Error loop</span>
+        <div className="segmented" role="radiogroup" aria-label="Error loop mode">
+          {([["auto", "Auto", "Sends the agent back by itself"], ["ask", "Ask me", "Asks you in this window before each send-back"], ["off", "Off", "Never; problems are only listed"]] as const).map(([v, label, t]) => (
+            <button key={v} type="button" role="radio" aria-checked={s.mode === v} className={s.mode === v ? "on" : ""} title={t} onClick={() => s.mode !== v && save({ ...s, mode: v })}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <label className="lc-field">
+        <span className="lc-label">Max in a row</span>
+        <input className="field num" type="number" min={1} max={100} value={s.cap} onChange={(e) => save({ ...s, cap: Math.max(1, Math.min(100, Number(e.target.value) || 1)) })} disabled={off} />
       </label>
-      <label>
-        at most{" "}
-        <input type="number" min={1} max={100} value={s.cap} onChange={(e) => save({ ...s, cap: Math.max(1, Math.min(100, Number(e.target.value) || 1)) })} disabled={s.mode === "off"} aria-label="Most send-backs in a row" />{" "}
-        in a row
-      </label>
-      <label title={tokens ? `${name} reports its token use, so the budget is in tokens. At 90 % you are asked whether to continue.` : `${name} does not report token use, so the budget counts send-backs. At 90 % you are asked whether to continue.`}>
-        fix budget{" "}
+      <label className="lc-field" title={tip}>
+        <span className="lc-label">Budget · {tokens ? "tokens" : "send-backs"}</span>
         <input
+          className="field num"
           type="number"
           min={0}
           step={tokens ? 10000 : 1}
           value={budget}
+          placeholder="none"
           onChange={(e) => {
             const n = Math.max(0, Number(e.target.value) || 0);
             save(tokens ? { ...s, budget_tokens: n } : { ...s, budget_sends: n });
           }}
-          disabled={s.mode === "off"}
+          disabled={off}
           aria-label={tokens ? "Fix budget in tokens (0 = none)" : "Fix budget in send-backs (0 = none)"}
-        />{" "}
-        {tokens ? "tokens" : "send-backs"} (0 = none)
+        />
       </label>
-      {saved && <span className="muted"> Saved.</span>}
-      {error && <span className="field-error"> {error}</span>}
+      <span className={`lc-saved ${saved ? "show" : ""}`} aria-live="polite">{saved ? "Saved" : ""}</span>
+      {error && <span className="field-error small">{error}</span>}
     </div>
   );
 }

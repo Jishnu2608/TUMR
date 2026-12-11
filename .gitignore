@@ -24,6 +24,7 @@
 /docs/audits/
 # USB debugging planning and audit documents (owner 2026-12-02: kept local)
 /USB_Debugging_Plan.md
+/Universal_Companion_App.md
 /docs/usb/
 
 # Rust build output

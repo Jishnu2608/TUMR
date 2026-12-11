@@ -262,7 +262,6 @@ pre.licence { max-height: 260px; overflow: auto; white-space: pre-wrap; backgrou
 .agent .big { margin: 0 0 4px; }
 .agent .small { margin: 2px 0; }
 .agent-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.agent-actions select { padding: 7px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--sunken); color: var(--text); font: inherit; }
 .agent-plan { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .agent-plan summary { cursor: pointer; margin: 6px 0; }
 pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var(--code); padding: 8px 10px; border-radius: 6px; font-size: 12px; white-space: pre; }
@@ -573,5 +572,35 @@ table.summary td:first-child { width: 120px; color: var(--muted); }
 .modal ul { margin: 4px 0 12px; padding-left: 20px; }
 .modal .row { justify-content: flex-end; gap: 8px; }
 /* AG-01: fix-loop settings under each agent */
-.loop-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
-.loop-controls input[type="number"] { width: 7.5em; }
+
+/* Agents step: one calm card per agent; actions on the right, settings in their own strip */
+.agents-intro { margin: 0 0 6px; max-width: 64ch; }
+.agents-project { margin: 0 0 16px; }
+.card.agent { padding: 18px 20px; }
+.agent-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.agent-id { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.agent-name { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.2; }
+.agent-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-note { margin: 12px 0 0; }
+.field { padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--sunken); color: var(--text); font: inherit; font-size: 14px; }
+.field:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.field:disabled { opacity: 0.5; }
+select.field { appearance: none; padding-right: 30px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat; }
+input.field.num { width: 8.5em; }
+input.field.num { -moz-appearance: textfield; }
+input.field.num::-webkit-inner-spin-button, input.field.num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.loop-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; margin-top: 16px; padding: 14px 16px; border-radius: 8px; background: transparent; border: 1px solid var(--line); }
+.lc-field { display: flex; flex-direction: column; gap: 6px; margin: 0; font-weight: 400; }
+.lc-label { font-size: 12px; color: var(--muted); }
+.segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--sunken); border: 1px solid var(--line-strong); }
+.segmented button { padding: 5px 14px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 600; font-size: 13.5px; }
+.segmented button:hover:not(.on) { background: transparent; color: var(--text); }
+.segmented button.on { background: var(--signal); color: var(--signal-ink); }
+.segmented button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.lc-saved { align-self: center; font-size: 12px; color: var(--muted); opacity: 0; transition: opacity 0.2s; }
+.lc-saved.show { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .lc-saved { transition: none; } }
+.tag.plain { background: var(--sunken); color: var(--muted); }
+.agent .agent-actions { margin-left: auto; }
