@@ -75,7 +75,8 @@ jobs:
           $project = switch ('${{ inputs.project }}') {
             'flutter' { "$env:GITHUB_WORKSPACE\sample-app\sample-dart" }
             'expo'    { "$env:GITHUB_WORKSPACE\sample-app\sample-expo" }
-            default   { "$env:GITHUB_WORKSPACE\tests\env-matrix\samples\android-native" }
+            # a complete app with its Gradle wrapper (the env-matrix fixture is for plans only)
+            default   { "$env:GITHUB_WORKSPACE\sample-app\sample-kotlin" }
           }
           "TUMR_PROJECT=$project" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           $args = @($project, '--out', 'summary.json')
@@ -112,6 +113,7 @@ jobs:
           foreach ($v in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_NDK', 'ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT', 'ANDROID_NDK_LATEST_HOME') {
             Remove-Item "Env:$v" -ErrorAction SilentlyContinue
           }
+          Get-ChildItem Env: | Where-Object { $_.Name -like 'JAVA_HOME_*' } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
           $tc = $env:TUMR_TOOLCHAINS
           $sdk = "$tc\android-sdk"
           $env:ANDROID_HOME = $sdk
