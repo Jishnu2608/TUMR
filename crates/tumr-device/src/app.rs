@@ -215,23 +215,77 @@ pub fn launch(
     if !valid_component(&component) {
         return Err(format!("'{component}' is not a valid activity"));
     }
-    let out = adb::shell_bytes(
-        port,
-        serial,
-        &format!("am start -W -n {component}"),
-        Duration::from_secs(60),
-    )
-    .map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&out);
-    let (ok, total_ms, error) = parse_am_start(&text);
-    if !ok {
-        return Err(error.unwrap_or_else(|| format!("launch failed: {}", text.trim())));
+    // A device that has just booted (or a PC under heavy load) can drop `am start` with
+    // "Broken pipe" or time out while its system UI catches up. Such failures are tried again
+    // after a pause; an app that did start in the meantime counts as launched.
+    let mut last = String::new();
+    for attempt in 0..LAUNCH_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_secs(5 * u64::from(attempt)));
+        }
+        let text = match adb::shell_bytes(
+            port,
+            serial,
+            &format!("am start -W -n {component}"),
+            Duration::from_secs(60),
+        ) {
+            Ok(out) => String::from_utf8_lossy(&out).into_owned(),
+            Err(e) => {
+                let e = e.to_string();
+                if !transient_launch_failure(&e) {
+                    return Err(e);
+                }
+                last = e;
+                continue;
+            }
+        };
+        let (ok, total_ms, error) = parse_am_start(&text);
+        if ok {
+            return Ok(Launched {
+                component,
+                total_ms,
+                pid: pid(port, serial, package),
+            });
+        }
+        let message = error.unwrap_or_else(|| format!("launch failed: {}", text.trim()));
+        if !transient_launch_failure(&text) {
+            return Err(message);
+        }
+        if let Some(p) = pid(port, serial, package) {
+            if in_front(port, serial, package) {
+                return Ok(Launched {
+                    component,
+                    total_ms: None,
+                    pid: Some(p),
+                });
+            }
+        }
+        last = message;
     }
-    Ok(Launched {
-        component,
-        total_ms,
-        pid: pid(port, serial, package),
-    })
+    Err(last)
+}
+
+/// How many times `launch` tries `am start` when the device is too busy to answer.
+const LAUNCH_ATTEMPTS: u32 = 4;
+
+/// A launch failure that comes from a busy or just-booted device, not from the app.
+#[must_use]
+pub fn transient_launch_failure(text: &str) -> bool {
+    const SIGNS: [&str; 6] = [
+        "Broken pipe",
+        "Status: timeout",
+        "LaunchState: UNKNOWN",
+        "Failure calling service",
+        "Can't find service",
+        "device offline",
+    ];
+    SIGNS.iter().any(|s| text.contains(s))
+}
+
+/// Whether the package's window has the focus.
+fn in_front(port: u16, serial: &str, package: &str) -> bool {
+    adb::shell(port, serial, "dumpsys window | grep mCurrentFocus")
+        .is_ok_and(|o| o.contains(&format!(" {package}/")))
 }
 
 /// PID of the app's main process, if it runs.
@@ -644,5 +698,21 @@ java.lang.SecurityException: does not have permission android.permission.CLEAR_A
             clear_data(f.port, s, "com.x", true).unwrap(),
             "debug access (run-as); external storage not touched"
         );
+    }
+    #[test]
+    fn launch_failures_from_a_busy_device_are_tried_again() {
+        for t in [
+            "cmd: Failure calling service activity: Broken pipe (32)",
+            "Status: timeout\nLaunchState: UNKNOWN (-1)",
+            "adb: device offline",
+        ] {
+            assert!(transient_launch_failure(t), "{t}");
+        }
+        for t in [
+            "Error type 3\nError: Activity class {com.x/.Main} does not exist.",
+            "java.lang.SecurityException: Permission Denial",
+        ] {
+            assert!(!transient_launch_failure(t), "{t}");
+        }
     }
 }

@@ -22,6 +22,17 @@ Or pick a profile in the preview window's device menu. Switching keeps the sessi
 
 On `fold` and `flip` the preview toolbar shows a posture menu (open, half-open, closed); from the command line, `tumr device posture`.
 
+## Your own phone
+
+Connect an Android phone (Android 10 or newer) by USB with USB debugging turned on, then:
+
+```powershell
+tumr device list
+tumr run --device <id>
+```
+
+Phones are shown by a short id (`d-…`) and are used only when you pick them. Kotlin, Java, Flutter, React Native and Expo apps run on the phone, saved changes reach it live, and its screen appears in the preview with touch, keyboard, back, home, recents and volume. The full guide is in [Phones](https://github.com/Jishnu2608/TUMR/blob/main/docs/user/phones.md).
+
 ## A clean start
 
 ```powershell

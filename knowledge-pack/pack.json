@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "pack_version": "2026.12.09-1",
+  "pack_version": "2026.12.11-1",
   "sources": {
     "gradle-compat": { "url": "https://docs.gradle.org/current/userguide/compatibility.html", "checked": "2026-11-12" },
     "about-agp": { "url": "https://developer.android.com/build/releases/about-agp", "checked": "2026-11-12" },
@@ -9,6 +9,7 @@
     "agp-9.0-notes": { "url": "https://developer.android.com/build/releases/past-releases/agp-9-0-0-release-notes", "checked": "2026-11-12" },
     "agp-current-notes": { "url": "https://developer.android.com/build/releases/gradle-plugin", "checked": "2026-11-12" },
     "expo-versions": { "url": "https://docs.expo.dev/versions/latest/", "checked": "2026-11-12" },
+    "clean-machine-expo58": { "url": "https://github.com/Jishnu2608/TUMR/actions/runs/48418946938", "checked": "2026-12-10" },
     "rn-env-setup": { "url": "https://reactnative.dev/docs/set-up-your-environment?os=windows&platform=android", "checked": "2026-11-12" },
     "poc-001": { "url": "https://github.com/Jishnu2608/TUMR/blob/main/poc/reports/POC-001-provisioning.md", "checked": "2026-11-11" },
     "poc-006": { "url": "https://github.com/Jishnu2608/TUMR/blob/main/poc/reports/POC-006-adapters.md", "checked": "2026-11-11" },
@@ -64,7 +65,7 @@
   "expo_sdk": [
     { "sdk": 56, "react_native": "0.85", "min_node": "20.19", "source": "expo-versions" },
     { "sdk": 57, "react_native": "0.86", "min_node": "22.13", "source": "expo-versions" },
-    { "sdk": 58, "react_native": "0.88", "min_node": "22.13", "source": "expo-versions" }
+    { "sdk": 58, "react_native": "0.88", "min_node": "22.13", "source": "expo-versions", "android": { "compile_sdk": "37.0", "build_tools": "37.0.0", "ndk": "27.1.12297006", "cmake": "3.22.1", "source": "clean-machine-expo58" } }
   ],
   "react_native": [
     { "react_native": "0.88", "min_node": "22.11.0", "recommended_jdk": 17, "source": "rn-env-setup" }

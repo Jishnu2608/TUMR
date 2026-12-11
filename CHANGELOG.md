@@ -5,7 +5,7 @@ section whose heading is the version in `Cargo.toml` (`## 0.1.34`) as the notes 
 release it drafts, so add that section before you run it. Changes not released yet go under
 `## Unreleased` until then.
 
-## Unreleased
+## 0.1.39
 
 ### Web apps in the mobile preview (new)
 
@@ -16,6 +16,51 @@ release it drafts, so add that section before you run it. Changes not released y
 ### Agents and Code Mode
 
 - Every MCP tool declares an output schema and returns structured results; failures carry a stable error code (`declined`, `approval_timeout`, `unavailable`, `busy`, `invalid_input`, ...).
+
+- **Agent fix loop under your control:** per agent, **Auto** (sent back by itself, at most 10 times in a row), **Ask me each time** (Allow / Deny in the TUMR window) or **Off**; and a **fix budget** in tokens (Claude Code, Codex) or send-backs (others), with a question at 90 %. In the Agents screen or `tumr agent loop <agent> --mode … --cap … --budget …`.
+- Plugins: without TUMR installed, the agent sees a `tumr_not_installed` tool that says how to install it (instead of a silent "MCP server failed"). The agents' instructions say what to do when `run_project` reports `tools_missing`.
+- **Antigravity:** `tumr agent setup antigravity --plugin` installs the plugin (no separate repository needed); `--remove --plugin` takes it out.
+- **Codex with the plugin:** `tumr agent setup codex --hook-only` adds only the stop hook, so the plugin's server stays in use.
+- `press_key` also offers the volume keys. `tumr approvals` names the agent.
+
+### Phone or emulator: you choose (new)
+
+- Setup asks **where you will run your app**: your phone, the emulator, or both, with the pros and cons of each. A phone-only setup leaves out the emulator and its system image: a Kotlin project needs about 0.5 GB instead of about 3 GB. Change it later in **Settings**, which offers to install what is missing. `tumr plan|install --target phone|emulator|both`.
+
+### Smaller, truer downloads
+
+- Download sizes are now the real archive sizes (they were the installed sizes, about 4–5 GB too high): about 3.0 GB for Kotlin/Java, 4.7 GB Flutter, 3.8 GB React Native, 2.9 GB Expo Go. The free-space check keeps the installed size plus room to unpack.
+- An install now plans again after its first part, so on a fresh PC Flutter's own Android platform and NDK are installed in the same run (they were left for Gradle to fetch).
+- Plans say what the first build downloads by itself (about 3.5 GB of libraries; for Expo without `node_modules`, Android packages too), measured on clean Windows machines.
+- `tumr.exe` and `tumr-core.exe` are about 27 % smaller (size-optimised build; the live preview's path keeps full speed).
+- A folder that is not a project gets no install plan (it proposed gigabytes of downloads).
+
+### Desktop app
+
+- Home starts with **Your next step**; a run refused for missing tools offers **Set up this project**.
+- The project step checks a typed path by itself; Create shows what each framework still needs to download, and remembers the last parent folder; licences are accepted with one **Accept and install**.
+- The Pocket panel starts hidden on smaller screens; approvals show the agent's name; **Connect** is off for agents not on this PC.
+- Preview window: **Reload** rebuilds Kotlin/Java apps (it reported "done" without doing anything) and shows the real result; phone keys are off while no device is connected; Stop's tooltip names the phone or the emulator.
+
+### Runs and messages
+
+- On a USB phone, the emulator's "stopped drawing" recovery no longer runs: it ended the build and hid its errors.
+- React Native / Expo: build errors point at the right file (Expo's generated `android/` files get their full path and are not "your code"); a failed full reload no longer leaves Metro stuck as "already running".
+- Hot reload says whether Metro bundled the change; reloads are named one way (`hot`, `restart`, `full`); `tumr run` says the Runtime Core keeps watching after it ends; `tumr logs` hides the app's lines below warning unless you ask (`--source logcat`).
+- `tumr doctor` reports USB phones as supported (and lists the ones it sees) on x64 PCs.
+- Hints name a command you can run: while `tumr` is not on `PATH`, they give its full path. `tumr create` points to `tumr install` (run does not offer installs).
+- The installer refuses Windows 10 (build below 22000) with a clear message before copying anything.
+
+### VS Code extension 0.1.10
+
+- **Run on Phone…** (needs TUMR 0.1.39 or later).
+- **Run on Emulator** offers **Set up the Android tools** when the project still needs them, and an older TUMR is asked to update.
+- Starts for React Native and web app folders too.
+
+### Docs and website
+
+- New **Which path is for you** page; requirements list every component with real sizes per framework.
+- Website: downloads follow the newest release automatically when one is published; clearer file cards, SmartScreen steps, no tick-box gate.
 
 ## 0.1.38
 

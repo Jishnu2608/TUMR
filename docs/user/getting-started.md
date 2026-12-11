@@ -1,6 +1,6 @@
 # Getting started
 
-From nothing to your app in the preview with an agent fixing a bug — about 15 minutes plus download time.
+From nothing to your app in the preview with an agent fixing a bug.
 
 ## 1. Install
 1. Download `Toolchain-Universal-Mobile-Runtime_<version>_x64-setup.exe` (or the portable ZIP).
@@ -25,6 +25,9 @@ Start **Toolchain Universal Mobile Runtime** from the Start menu. The wizard:
 
 2. Asks for a **project folder** and detects the framework (Kotlin/Java, Flutter, React Native, Expo, or a web app shown in the device's Chrome: see [Web apps](web-apps.md)).
 3. Asks **where you will run your app**: your Android phone over USB, the emulator, or both. Each choice shows its pros and cons first. A phone-only setup leaves out the emulator and its system image, about 2.7 GB less to download (a Kotlin project then needs about 0.5 GB). Change it any time in **Settings** (top right): when the emulator is needed again, Settings offers to install what is missing. On the command line: `tumr plan --target phone|emulator|both` and `tumr install --target …`.
+
+   ![Run on: each choice shows what is good about it and what to keep in mind](images/wizard-runon.png)
+
 4. Shows the **plan**: only what that project still needs (JDK, Android SDK packages, emulator image, Flutter, Git for Flutter, Node …), with sizes and where it goes. Existing installs are reused, read-only.
 
    ![The plan: what will be installed, reused, and how big it is](images/wizard-plan.png)
@@ -56,7 +59,7 @@ The preview docks on the right of your screen, inside a phone body with thin bez
 
 Working in VS Code? The [VS Code extension](vscode.md) does the same from the Command Palette and shows the phone in a panel beside your code.
 
-Saved files reload by themselves: Flutter hot reload, Metro Fast Refresh, and for Kotlin/Java an incremental Gradle rebuild and reinstall (about 15–40 s, depending on the PC). `tumr reload full` forces a rebuild.
+Saved files reload by themselves: Flutter hot reload, Metro Fast Refresh, and for Kotlin/Java an incremental Gradle rebuild and reinstall (under 40 s). `tumr reload full` forces a rebuild.
 
 ![The Problems panel of the preview window, with a "How to fix" link for each category](images/preview-problems.png)
 

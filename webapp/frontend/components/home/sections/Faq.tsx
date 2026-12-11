@@ -6,9 +6,11 @@ const faq = [
   {
     q: "Does it work in VS Code?",
     // R4: the store sentence was out of date (the extension is published since 0.1.5).
-    a: "Yes. The Toolchain Universal Mobile Runtime extension runs your app on the emulator from the Command Palette, shows the phone in a Mobile Preview panel beside your code, puts build errors and crashes in the Problems panel and connects Copilot's agent mode. It is on the VS Code Marketplace and Open VSX, and also installs from a .vsix file. It needs the runtime installed.",
+    a: "Yes. The Toolchain Universal Mobile Runtime extension runs your app on the emulator or your USB phone from the Command Palette, shows the phone in a Mobile Preview panel beside your code, puts build errors and crashes in the Problems panel and connects Copilot's agent mode. It is on the VS Code Marketplace and Open VSX, and also installs from a .vsix file. It needs the runtime installed.",
   },
-  { q: "Can it run iOS apps?", a: "No. The iOS Simulator needs macOS and Xcode. This runtime is for Windows 11 x64 and Android today." },
+  { q: "Can it run my app on my own phone?", a: "Yes. Connect an Android phone (Android 10 or newer) by USB, run tumr device list, then tumr run --device <id>. Saved changes reach the phone live and its screen appears in the preview." },
+  { q: "Does it run web apps?", a: "Yes. Vite, Next.js, other Node dev servers and plain HTML folders open in Chrome on the emulator or your phone, with JavaScript errors and failed requests as problems at file and line." },
+  { q: "Can it run iOS apps?", a: "The runtime is built for Android apps on Windows 11 x64. iOS apps need macOS and Xcode, Apple's own tools." },
   { q: "Which coding agents does it work with?", a: "Claude Code, Codex, Cursor, Antigravity, Claude Desktop and VS Code each connect with one command, tumr agent setup, and tumr agent doctor checks the connection. Any other MCP client can start tumr mcp by hand. The claude.ai website and mobile app cannot reach a program on your PC." },
   { q: "Does my code leave my machine?", a: "No. The runtime has no cloud service. It downloads tools from their official publishers and nothing else, unless you run tumr update." },
   { q: "What does it need from my PC?", a: "Windows 11 x64, virtualisation turned on in the firmware, and room for the toolchain and one phone image. The requirements page lists each level." },

@@ -15,7 +15,7 @@ const pillars = [
   {
     icon: MonitorSmartphone,
     title: "An emulator that stays out of the way",
-    body: "Phones boot headless from a snapshot on the runtime's own adb server, so Android Studio and your existing SDKs keep working. Six phone and tablet profiles, from compact to tablet.",
+    body: "Emulators boot headless from a snapshot on the runtime's own adb server, so Android Studio and your existing SDKs keep working. Six phone and tablet profiles, from compact to tablet.",
     fact: "Global PATH, JAVA_HOME and ANDROID_HOME untouched",
     Motif: ProfilesMotif,
   },
@@ -23,7 +23,7 @@ const pillars = [
     icon: PlugZap,
     title: "Your app beside your agent",
     body: "The running app streams into a window you dock next to Claude Code or Codex. You tap and type in it; the agent sees the same screen through screenshots and the UI tree.",
-    fact: "Flutter hot reload 0.7 to 1.8 s, measured",
+    fact: "Flutter hot reload in under 2 s, measured",
     Motif: DockMotif,
   },
   {

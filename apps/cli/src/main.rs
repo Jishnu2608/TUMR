@@ -636,7 +636,7 @@ enum AgentAction {
         #[arg(long)]
         json: bool,
     },
-    /// DEC-055: point every all-projects agent entry that runs another tumr.exe at this one (the
+    /// Point every all-projects agent entry that runs another tumr.exe at this one (the
     /// installer runs it after an install). Changes nothing else and starts nothing.
     Repoint,
     /// Connect an agent to a new project: the `tumr` server in the agent's own settings once (if
@@ -709,7 +709,7 @@ enum AgentAction {
     Grant { name: String, what: String },
     /// Take a grant back.
     Ungrant { name: String, what: String },
-    /// How the stop hook may send an agent back to fix the app (AG-01). Without options it shows
+    /// How the stop hook may send an agent back to fix the app. Without options it shows
     /// the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask`
     /// asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget:
     /// tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you

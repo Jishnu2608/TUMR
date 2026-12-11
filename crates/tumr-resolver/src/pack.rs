@@ -82,6 +82,22 @@ pub struct ExpoSdk {
     pub react_native: String,
     pub min_node: String,
     pub source: String,
+    /// C-22: the Android packages this SDK's native build needs. They come from the app's
+    /// `node_modules`, which a fresh PC does not have before the first build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android: Option<ExpoAndroid>,
+}
+
+/// C-22: an Expo SDK's Android build (measured, with its source).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpoAndroid {
+    /// `platforms/android-<compile_sdk>` (e.g. `37.0`).
+    pub compile_sdk: String,
+    pub build_tools: String,
+    pub ndk: String,
+    pub cmake: String,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +242,9 @@ impl Pack {
         }
         for r in &self.expo_sdk {
             src(&mut e, &format!("expo_sdk {}", r.sdk), &r.source);
+            if let Some(a) = &r.android {
+                src(&mut e, &format!("expo_sdk {} android", r.sdk), &a.source);
+            }
             ver.push((format!("expo_sdk {}", r.sdk), r.min_node.clone()));
         }
         for r in &self.react_native {

@@ -20,7 +20,7 @@ The extension does not run in a workspace VS Code does not trust: running a proj
 | **Reload (hot)** · **Restart the App** · **Rebuild and Reinstall** · **Stop the App** | The same as `tumr reload hot / restart / full` and `tumr run --stop` |
 | **Connect Copilot (agent mode)** | `tumr agent setup vscode`: writes `.vscode/mcp.json` and the agent instructions (shows the changes first), so Copilot's agent mode can read the status and problems, take screenshots, tap, reload and use the fingerprint sensor |
 
-Saved files apply themselves while the app runs: Flutter hot reload, React Native Fast Refresh, an incremental Gradle rebuild and reinstall for Kotlin and Java (about 15–40 s).
+Saved files apply themselves while the app runs: Flutter hot reload, React Native Fast Refresh, an incremental Gradle rebuild and reinstall for Kotlin and Java (under 40 s).
 
 The **Problems** panel lists the running app's build errors, runtime errors and crashes with file and line, marked *Toolchain Universal Mobile Runtime*; problems of the toolchain or the device say *(environment)*. The status bar shows the running app; click it for all actions.
 

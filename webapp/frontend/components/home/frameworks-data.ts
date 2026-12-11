@@ -23,7 +23,7 @@ const gradle = {
   installs: "The JDK and Android SDK packages that the Gradle wrapper, the Android Gradle Plugin and `compileSdk` ask for.",
   runs: "Gradle builds a debug APK through the project's own wrapper; the runtime installs it and launches the launcher activity.",
   save: "An incremental Gradle build and a reinstall start by themselves. Kotlin and Java have no hot reload outside Android Studio.",
-  saveFigure: "About 15 to 20 s once the Gradle daemon is warm",
+  saveFigure: "Rebuilt and reinstalled in under 40 s",
   limits: "The app restarts on every change, since it is reinstalled. The runtime never edits the project.",
   guide: { href: "/docs/guides/kotlin-java/", label: "Kotlin and Java guide" },
 };
@@ -56,7 +56,7 @@ export const frameworks: Framework[] = [
     installs: "The Flutter SDK that matches the `pubspec.yaml` constraint, Git if missing (MinGit), and the Android parts.",
     runs: "`flutter run` in machine mode, so hot reload, hot restart and the app's log come from the Flutter tool itself.",
     save: "Saved Dart files hot-reload by themselves; `tumr reload restart` resets the state.",
-    saveFigure: "Hot reload 0.7 to 1.8 s, measured",
+    saveFigure: "Hot reload in under 2 s, measured",
     problems: "Dart compile errors at file and line; Flutter framework errors and unhandled exceptions once each, at the widget or your first frame.",
     limits: "Native changes (Gradle files, plugins, `android/`) need a full reload: `tumr reload full`.",
     guide: { href: "/docs/guides/flutter/", label: "Flutter guide" },

@@ -200,6 +200,10 @@ fn profile(framework: Framework) -> &'static str {
     }
 }
 
+/// C-22: the reason text of packages planned from the Knowledge Pack's Expo table.
+const EXPO_FROM_PACK: &str =
+    "from the Knowledge Pack: the app's npm packages are not installed yet";
+
 /// Resolves what a project needs.
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -303,9 +307,13 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
         "android-system-image",
         Some(system_image_package(pack, &api)),
         Some(api.clone()),
+        // the plan may reuse an installed image at or above the project's API (C-09), so the note
+        // names the lowest API that works, never the newest one the pack would download
         format!(
-            "emulator system image for API {api} ({}, {})",
-            pack.defaults.system_image_tag, pack.defaults.system_image_abi
+            "emulator system image for API {} or newer ({}, {})",
+            project_api.as_deref().unwrap_or(&api),
+            pack.defaults.system_image_tag,
+            pack.defaults.system_image_abi
         ),
         src,
     );
@@ -331,9 +339,11 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
     let no_node_modules = !std::path::Path::new(&facts.root)
         .join("node_modules")
         .is_dir();
+    let from_pack = c.reqs.iter().any(|r| r.reason.contains(EXPO_FROM_PACK));
     if matches!(facts.framework, Framework::ReactNative | Framework::Expo)
         && facts.android.is_some()
         && no_node_modules
+        && !from_pack
     {
         c.notes.push(
             "until its npm packages are installed, this app's Android versions cannot be read: the first build may add Android packages through Gradle (SDK platform, build tools, CMake, NDK; about 2.7 GB on disk for an Expo app), under the Android SDK licence accepted here"
@@ -613,6 +623,7 @@ fn resolve_flutter(c: &mut Ctx<'_>, facts: &ProjectFacts) {
     });
 }
 
+#[allow(clippy::too_many_lines)]
 fn resolve_node(c: &mut Ctx<'_>, facts: &ProjectFacts) {
     let pack = c.pack;
     let mut min: Option<(Version, String, Vec<String>)> = None;
@@ -629,11 +640,41 @@ fn resolve_node(c: &mut Ctx<'_>, facts: &ProjectFacts) {
             .or_else(|| Version::parse(expo))
             .map(|v| v.major());
         match major.and_then(|m| pack.expo_sdk.iter().find(|r| u64::from(r.sdk) == m)) {
-            Some(r) => bump(
-                Version::parse(&r.min_node),
-                format!("Expo SDK {} needs Node {}+", r.sdk, r.min_node),
-                c.url(&r.source),
-            ),
+            Some(r) => {
+                bump(
+                    Version::parse(&r.min_node),
+                    format!("Expo SDK {} needs Node {}+", r.sdk, r.min_node),
+                    c.url(&r.source),
+                );
+                // C-22: on a PC without the app's npm packages, the Android build's packages
+                // come from the Knowledge Pack (measured per Expo SDK) instead of Gradle
+                let fresh = facts.android.is_some()
+                    && !std::path::Path::new(&facts.root)
+                        .join("node_modules")
+                        .is_dir();
+                if let Some(a) = r.android.as_ref().filter(|_| fresh) {
+                    let why = format!("Expo SDK {}'s Android build ({EXPO_FROM_PACK})", r.sdk);
+                    let src = c.url(&a.source);
+                    for (comp, pkg, ver) in [
+                        (
+                            "android-platform",
+                            format!("platforms/android-{}", a.compile_sdk),
+                            &a.compile_sdk,
+                        ),
+                        (
+                            "android-build-tools",
+                            format!("build-tools/{}", a.build_tools),
+                            &a.build_tools,
+                        ),
+                        ("android-ndk", format!("ndk/{}", a.ndk), &a.ndk),
+                        ("android-cmake", format!("cmake/{}", a.cmake), &a.cmake),
+                    ] {
+                        if !c.reqs.iter().any(|q| q.component == comp) {
+                            c.need(comp, Some(pkg), Some(ver.clone()), why.clone(), src.clone());
+                        }
+                    }
+                }
+            }
             None => c.notes.push(format!(
                 "Expo SDK {expo} is not in this Knowledge Pack ({})",
                 pack.pack_version
@@ -929,6 +970,51 @@ mod tests {
             .requirements
             .iter()
             .all(|x| x.component != "node" && x.component != "jdk"));
+    }
+
+    #[test]
+    fn system_image_note_names_the_projects_api_not_the_newest() {
+        let r = resolve(
+            &facts(
+                Framework::AndroidNative,
+                Some(native("9.0.1", "9.1.0", "36")),
+            ),
+            &pack(),
+        );
+        let why = &req(&r, "android-system-image").reason;
+        assert!(why.contains("API 36 or newer"), "{why}");
+    }
+
+    #[test]
+    fn expo_dev_build_without_node_modules_plans_its_android_packages() {
+        // C-22: the crate folder has no node_modules, like a fresh clone
+        let mut f = facts(Framework::Expo, Some(AndroidFacts::default()));
+        f.expo = Some("~58.0.24".into());
+        let r = resolve(&f, &pack());
+        for (comp, pkg) in [
+            ("android-platform", "platforms/android-37.0"),
+            ("android-ndk", "ndk/27.1.12297006"),
+            ("android-cmake", "cmake/3.22.1"),
+        ] {
+            assert_eq!(req(&r, comp).package.as_deref(), Some(pkg), "{comp}");
+        }
+        assert!(r
+            .requirements
+            .iter()
+            .any(|x| x.component == "android-build-tools"));
+        assert!(
+            !r.notes.iter().any(|n| n.contains("cannot be read")),
+            "no Gradle warning when the pack knows the SDK: {:?}",
+            r.notes
+        );
+        // an SDK the pack has no Android data for keeps the warning
+        f.expo = Some("~57.0.0".into());
+        let r = resolve(&f, &pack());
+        assert!(
+            r.notes.iter().any(|n| n.contains("cannot be read")),
+            "{:?}",
+            r.notes
+        );
     }
 
     #[test]

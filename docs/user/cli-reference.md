@@ -652,7 +652,7 @@ Commands:
   setup         Connect a coding agent (claude-code, codex, cursor, claude-desktop, vscode, antigravity): creates its client, writes its MCP server entry and agent instructions (shows the changes and asks first). `--remove` disconnects it again
   hook          The agent's stop hook (written by `setup` for claude-code, codex, cursor and antigravity): reads the hook input on stdin, waits for the rebuild the agent's saves started, and keeps the agent working while the app has a build error, a new runtime error or a crash. Never blocks when nothing of this folder runs
   link          One-click install link for Cursor or VS Code, made for this PC's tumr (creates the agent client if needed)
-  repoint       DEC-055: point every all-projects agent entry that runs another tumr at this one (the installer runs it after an install). Changes nothing else and starts nothing
+  repoint       Point every all-projects agent entry that runs another tumr at this one (the installer runs it after an install). Changes nothing else and starts nothing
   connect       Connect an agent to a new project: the `tumr` server in the agent's own settings once (if missing), plus this project's instructions. Without --yes only lists the changes (JSON)
   open          Start a coding agent in a project folder and report what TUMR could see: app launched, workspace opened, MCP config written, MCP connected, session ready
   doctor        Check each connected agent end to end: config entry, program path, token, a real MCP handshake and its last call. `--fix` repoints entries at this tumr
@@ -662,7 +662,7 @@ Commands:
   remove        Remove an agent client (its token stops working)
   grant         Let an agent run a project folder (or `device:switch`) without asking each time
   ungrant       Take a grant back
-  loop          How the stop hook may send an agent back to fix the app (AG-01). Without options it shows the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask` asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget: tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you are asked whether to continue
+  loop          How the stop hook may send an agent back to fix the app. Without options it shows the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask` asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget: tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you are asked whether to continue
   audit         What agents called (newest last)
   instructions  Print the agent instructions (`skill` = Claude Code SKILL.md, `agents` = AGENTS.md section, `short` = MCP instructions)
   help          Print this message or the help of the given subcommand(s)
@@ -688,6 +688,8 @@ Options:
       --print              Only print the server entry to add by hand; write nothing
       --yes                Do not ask
       --dry-run            Only show what would change
+      --hook-only          Only the stop hook (Codex with the TUMR plugin: the plugin provides the MCP server, and a setup entry of the same name would hide it)
+      --plugin             Antigravity: install the TUMR plugin into %USERPROFILE%\.gemini\config\plugins\tumr (with --remove: delete it again). Works without the plugin repository
       --json               Machine-readable plan / result; never asks (applies only with --yes)
   -h, --help               Print help
 ```
@@ -725,7 +727,7 @@ Options:
 ### tumr agent repoint
 
 ```text
-DEC-055: point every all-projects agent entry that runs another tumr at this one (the installer runs it after an install). Changes nothing else and starts nothing
+Point every all-projects agent entry that runs another tumr at this one (the installer runs it after an install). Changes nothing else and starts nothing
 
 Usage: tumr agent repoint
 
@@ -871,7 +873,7 @@ Options:
 ### tumr agent loop
 
 ```text
-How the stop hook may send an agent back to fix the app (AG-01). Without options it shows the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask` asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget: tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you are asked whether to continue
+How the stop hook may send an agent back to fix the app. Without options it shows the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask` asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget: tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you are asked whether to continue
 
 Usage: tumr agent loop [OPTIONS] <AGENT>
 

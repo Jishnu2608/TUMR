@@ -20,7 +20,7 @@ tumr run
 Gradle builds a debug APK through the project's own wrapper, the runtime installs it and launches the launcher activity.
 </Step>
 <Step title="Apply changes">
-Kotlin and Java have no hot reload outside Android Studio, so saving a file starts an incremental Gradle build and a reinstall by itself (about 15–20 s once the Gradle daemon is warm). To force one:
+Kotlin and Java have no hot reload outside Android Studio, so saving a file starts an incremental Gradle build and a reinstall by itself (under 40 s). To force one:
 ```powershell
 tumr reload full
 ```

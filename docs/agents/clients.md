@@ -72,7 +72,7 @@ The config entry holds no secret. The client's token stays in `%USERPROFILE%\.tu
 claude.ai web and mobile connectors: they connect from Anthropic's cloud to a public HTTPS endpoint and cannot reach a program on your PC.
 
 ## Setup, removal and checks
-`tumr agent setup <id> [--scope project|user] [--remove] [--print]` and `tumr agent doctor [id] [--fix]` work for all six clients. Every entry holds the absolute path of `tumr.exe` (DEC-055); after each install the installer runs `tumr agent repoint`, which points all-projects entries that start another `tumr.exe` at the new one (project files are left alone; `tumr agent doctor --fix` repoints those). Default scope: project for Claude Code, Cursor and VS Code; user for Codex, Claude Desktop and Antigravity.
+`tumr agent setup <id> [--scope project|user] [--remove] [--print]` and `tumr agent doctor [id] [--fix]` work for all six clients. Every entry holds the absolute path of `tumr.exe`; after each install the installer runs `tumr agent repoint`, which points all-projects entries that start another `tumr.exe` at the new one (project files are left alone; `tumr agent doctor --fix` repoints those). Default scope: project for Claude Code, Cursor and VS Code; user for Codex, Claude Desktop and Antigravity.
 
 ## Stop hooks
 `tumr agent setup` also registers `tumr agent hook <client>` as the agent's stop hook, so build errors and crashes left after the agent's turn go back to it (user guide: `docs/user/agents.md`, *Problems go back to the agent*). Formats checked against each client's documentation on 2026-11-15:

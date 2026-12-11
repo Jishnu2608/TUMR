@@ -31,7 +31,7 @@ Install the runtime first and open it once. Then:
 | Claude Code | `/plugin marketplace add Jishnu2608/TUMR`, then `/plugin install tumr@tumr` |
 | Codex | `codex plugin marketplace add Jishnu2608/TUMR`, then install **tumr** in the app's Plugins directory |
 | Cursor | `cursor-agent plugin marketplace add https://github.com/Jishnu2608/TUMR`, then install **tumr** on the Customize page |
-| Antigravity | `agy plugin install https://github.com/Jishnu2608/tumr-antigravity` |
+| Antigravity | `tumr agent setup antigravity --plugin` |
 | VS Code (Copilot) | Extension `tumr.tumr-vscode` (VS Code Marketplace or Open VSX), then **Connect Copilot (agent mode)** |
 | Claude Desktop | The `.mcpb` file from the release page |
 | Any MCP client | `tumr agent setup <agent>`, or `io.github.Jishnu2608/tumr` in the MCP Registry |
@@ -41,12 +41,13 @@ Details: [docs/user/agents.md](docs/user/agents.md).
 ## Highlights
 
 - **Setup from your project.** It reads the project and installs only what is missing — JDK, Android SDK, emulator image, Flutter, Node.js, Git — from the official publishers, each download verified. Your existing tools and settings are never changed.
-- **A real phone beside your code.** A live, interactive emulator in a phone frame with a punch-hole camera and an in-display fingerprint sensor. Click and type in it like on a phone, rotate it, switch between phone, foldable and tablet sizes.
+- **Your own Android phone over USB.** Plug it in, `tumr device list`, then `tumr run --device <id>`: Kotlin, Java, Flutter, React Native and Expo apps run on your phone, with saved changes applied live and the phone's screen in the preview ([guide](docs/user/phones.md)).
+- **A phone frame beside your code.** A live, interactive emulator in a phone frame with a punch-hole camera and an in-display fingerprint sensor. Click and type in it like on a phone, rotate it, switch between phone, foldable and tablet sizes.
 - **Every framework, one workflow.** Kotlin, Java, Flutter, React Native / Expo, and web apps in the device's Chrome, each built with its own tools. Saved files apply themselves: hot reload for Flutter, Fast Refresh for React Native, a quick rebuild for Kotlin and Java.
 - **Web apps too, as a phone shows them.** Vite, Next.js, any Node dev server or a plain HTML folder, opened in Chrome on the emulator or your phone, with JavaScript errors and failed requests as problems ([guide](docs/user/web-apps.md)).
 - **Problems your agent can act on.** Build errors, runtime errors and crashes are classified, de-duplicated and located at file and line — and marked as your code or the environment.
 - **Agents that check their own work.** Claude Code, Codex, Cursor, Antigravity, Claude Desktop and VS Code connect in one command. When an agent finishes, the runtime hands back any error it left, so it fixes it before stopping.
-- **Built for VS Code too.** Run on the emulator from the Command Palette, see the phone in a panel beside your code, and find runtime problems in the Problems panel.
+- **Built for VS Code too.** Run on the emulator or your phone from the Command Palette, see the phone in a panel beside your code, and find runtime problems in the Problems panel.
 - **Private by design.** Everything runs on your computer. No account, no cloud service, no telemetry.
 
 ## Get started
