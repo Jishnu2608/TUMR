@@ -1,0 +1,20 @@
+sample-expo            mate  first  (21.9, {'dev server ready': 2.5, 'opened in Mate (0.0 MB sent)': 5.1})
+sample-expo            mate  second (11.2, {'dev server ready': 2.5, 'opened in Mate (0.0 MB sent)': 4.0})
+sample-expo            tumr  first  271.2
+sample-expo            tumr  second 16.7
+sample-dart            mate  first  (42.3, {'Dart built': 31.5, 'opened in Mate (76.4 MB sent)': 34.3})
+sample-dart            mate  second (13.1, {'Dart built': 4.6, 'opened in Mate (76.4 MB sent)': 7.2})
+sample-dart            tumr  first  76.4
+sample-dart            tumr  second 5.8
+sample-kotlin          mate  first  (29.2, {'app built': 22.4, 'opened in Mate (11.0 MB sent)': 24.0})
+sample-kotlin          mate  second (9.6, {'app built': 2.4, 'opened in Mate (11.0 MB sent)': 4.4})
+sample-kotlin          tumr  first  27.9
+sample-kotlin          tumr  second 6.4
+sample-java            mate  first  (21.3, {'app built': 16.6, 'opened in Mate (0.9 MB sent)': 18.2})
+sample-java            mate  second (6.8, {'app built': 2.1, 'opened in Mate (0.9 MB sent)': 3.7})
+sample-java            tumr  first  22.1
+sample-java            tumr  second 3.3
+sample-web             mate  first  (10.3, {'dev server ready': 0.7, 'opened in Mate (0.0 MB sent)': 2.1})
+sample-web             mate  second (9.3, {'dev server ready': 0.7, 'opened in Mate (0.0 MB sent)': 1.9})
+sample-web             tumr  first  5.0
+sample-web             tumr  second 10.7

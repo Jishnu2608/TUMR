@@ -1,0 +1,7 @@
+at the start: (0, 0)
+PASS  camera free after closing, PROCESS  5 of 5
+PASS  microphone free after closing, PROCESS  5 of 5
+      still held (microphones, cameras): (0, 1)
+FAIL  camera free after closing, FRESH  0 of 1
+FAIL  native crash in a React Native project, FRESH: Mate survives  another process
+PASS  native crash in a React Native project, PROCESS: Mate survives  the same process

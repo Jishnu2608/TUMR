@@ -1,0 +1,6 @@
+=== Mate has: stepper 1.0.0
+PASS  check was right for needs-battery  check: 'needs-battery: missing: battery-lite 1.0.0'; really: 'RN: stopped: Error: Cannot find native m'
+PASS  check was right for needs-stepper1  check: 'needs-stepper1: fits'; really: 'Result: 1'
+PASS  check was right for needs-stepper2  check: 'needs-stepper2: wrong version: stepper 2.0.0, Mate has 1.0.0'; really: 'RN: stopped: TypeError: undefined is not'
+PASS  plain React Native project still works  
+problems: ["ERROR   [Error: Cannot find native module 'BatteryLite']  [ec17cee48379cdc9]", 'ERROR   [TypeError: undefined is not a function]  [6d823af326f8faaf]']

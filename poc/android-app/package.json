@@ -1,0 +1,10 @@
+{
+  "name": "mate-poc-modules",
+  "private": true,
+  "description": "The JavaScript side of the Mate host's native modules: Expo's Gradle plugins look for it next to the Android project. node_modules is a link to sample-app/sample-expo/node_modules.",
+  "dependencies": {
+    "expo": "~58.1.0",
+    "react": "19.3.0",
+    "react-native": "0.88.1"
+  }
+}

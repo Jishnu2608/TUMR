@@ -1,0 +1,6 @@
+FAIL  sample-web: saved changes appear  4 of 5; [2.2, 2.3, 2.3, 2.3] s, each with one or two screen readings of about 2 s; typed number still there 0 of 5
+PASS  sample-react-native: saved changes appear  5 of 5; [2.3, 2.3, 2.4, 2.4, 2.4] s, each with one or two screen readings of about 2 s; typed number still there 0 of 5
+PASS  sample-expo: saved changes appear  5 of 5; [2.3, 2.3, 2.4, 2.4, 2.4] s, each with one or two screen readings of about 2 s; typed number still there 5 of 5
+PASS  sample-dart: saved changes appear  5 of 5; [2.5, 2.6, 2.6, 2.7, 3.0] s, each with one or two screen readings of about 2 s; typed number still there 5 of 5
+PASS  sample-kotlin: saved changes appear  5 of 5; [9.5, 9.6, 10.4, 10.6, 20.7] s, each with one or two screen readings of about 2 s; typed number still there 0 of 5
+PASS  sample-java: saved changes appear  5 of 5; [5.6, 5.7, 5.9, 6.1, 8.0] s, each with one or two screen readings of about 2 s; typed number still there 0 of 5

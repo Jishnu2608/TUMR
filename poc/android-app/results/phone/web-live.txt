@@ -1,0 +1,6 @@
+port links: [True, True, True]
+PASS  Vite project opens on the phone  
+PASS  web: saved changes appear  5 of 5, up to 0.5 s
+PASS  HTML folder opens on the phone  
+PASS  React Native project loads from the dev server  
+PASS  React Native: Fast Refresh  5 of 5, up to 5.4 s including one UI read; state kept: True

@@ -1,0 +1,10 @@
+{
+  "managedBy": "TUMR",
+  "schemaVersion": 1,
+  "projectName": "kotlin-k",
+  "framework": "kotlin",
+  "language": "kotlin",
+  "packageId": "com.example.kotlink",
+  "createdAt": "2026-12-12T11:20:25Z",
+  "createdWith": "0.1.39"
+}

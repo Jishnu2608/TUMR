@@ -1,0 +1,37 @@
+project      the check says       in Mate                                                        verdict
+w-clean      Ready                works                                                          right
+w-camera     Limited              web-camera: failed Permission denied                           right
+w-push       Limited              web-notifications: failed not there                            right
+w-bluetooth  Limited              web-bluetooth: failed not there                                right
+r-clean      Ready                works                                                          right
+r-own        Limited              own-native: failed not there                                   right
+r-missing    Needs a custom Mate  tap-lite: failed TurboModuleRegistry.getEnforcing(...): 'TapLi right
+r-unused     Needs a custom Mate  works                                                          false alarm
+r-version    Full only            works                                                          by rule
+e-clean      Ready                works                                                          right
+e-battery    Ready                works                                                          right
+e-missing    Needs a custom Mate  pulse-lite: failed Cannot find native module 'PulseLite'       right
+e-version    Full only            stepper: failed undefined is not a function                    right
+e-link       Limited              links: failed Could not open URL 'elink://open': No Activity f right
+f-clean      Ready                works                                                          right
+f-own        Limited              own-native: failed MissingPluginException(No implementation fo right
+f-plugin     Needs a custom Mate  beep_lite: failed MissingPluginException(No implementation fou right
+f-version    Full only            why: You can try the following suggestion to make the pubspec  right
+k-clean      Ready                works                                                          right
+k-screens    Limited              activities: failed ActivityNotFoundException Unable to find ex right
+k-service    Limited              services: failed IllegalStateException Android does not know i right
+k-splash     Full only            stops at its start screen                                      right
+k-key        Limited              manifest-values: failed IllegalStateException no key           right
+k-library    Limited              self-starting: failed IllegalStateException the library was ne right
+k-unused     Limited              works                                                          false alarm
+j-clean      Ready                works                                                          right
+j-provider   Limited              providers: failed Exception no answer                          right
+j-reminder   Limited              receivers: failed Exception nothing came                       right
+j-permission Limited              permissions: failed Exception denied without a question        right
+j-link       Limited              links: failed ActivityNotFoundException No Activity found to h right
+j-splash     Full only            stops at its start screen                                      right
+
+right: 28  
+false alarm: 2  r-unused k-unused
+MISSED: 0  
+by rule: 1  r-version

@@ -1,0 +1,13 @@
+PASS  a project of another Flutter version shows an empty screen, no crash  
+FAIL  Mate still running  
+Traceback (most recent call last):
+  File "D:\UXA\o.py", line 6, in <module>
+    l,ms=open_project("Open Alpha (dart)","Alpha"); check("Alpha opens afterwards",bool(l),f"{ms} ms"); close()
+         ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\poc03.py", line 36, in open_project
+    tap(home(), label)
+    ~~~^^^^^^^^^^^^^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\poc01.py", line 37, in tap
+    tumr("input", "tap", *tree[text])
+                          ~~~~^^^^^^
+KeyError: 'Open Alpha (dart)'

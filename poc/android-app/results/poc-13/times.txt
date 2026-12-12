@@ -1,0 +1,26 @@
+sample-web             mate  first  (14.2, {'dev server ready': 3.1, 'opened in Mate (0.0 MB sent)': 4.6})
+sample-web             mate  second (14.1, {'dev server ready': 1.3, 'opened in Mate (0.0 MB sent)': 3.3})
+sample-web             tumr  first  543.4
+sample-web             tumr  second 19.8
+sample-react-native    mate  first  (44.6, {'dev server ready': 1.3, 'opened in Mate (0.0 MB sent)': 7.0})
+sample-react-native    mate  second (27.2, {'dev server ready': 2.5, 'opened in Mate (0.0 MB sent)': 7.3})
+sample-react-native    tumr  first  133.4
+sample-react-native    tumr  second 14.1
+sample-expo            mate  first  (22.8, {'dev server ready': 8.0, 'opened in Mate (0.0 MB sent)': 9.5})
+Traceback (most recent call last):
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\poc13.py", line 94, in <module>
+    globals()[sys.argv[1]](*([sys.argv[2:] or SAMPLES] if sys.argv[1] == "times" else []))
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\poc13.py", line 87, in times
+    r = with_mate(s) if way == "mate" else with_tumr(s)
+        ~~~~~~~~~^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\poc13.py", line 68, in with_mate
+    run.open()
+    ~~~~~~~~^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate_start.py", line 163, in open
+    mate = hello()
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate_start.py", line 69, in hello
+    return ask({"cmd": "hello"})
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate_start.py", line 51, in ask
+    raise ConnectionError("Mate does not answer")
+ConnectionError: Mate does not answer

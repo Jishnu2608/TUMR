@@ -1,0 +1,12 @@
+=== BOTH
+PASS  A opens  2520 ms
+PASS  A reacts  
+PASS  B opens after A  1174 ms
+PASS  B does not see A's global  I logcat ReactNativeJS: shown B global=none at=1797064795840
+PASS  A's timer stopped  0 ticks in 4 s
+PASS  switches  20 of 20
+      switch: median 100 ms, worst 142 ms; Mate memory 158 -> 170 MB
+      after the error: ['RN: stopped: Error: POC-03 error in B, s']
+      tumr problems: ['ERROR   [Error: POC-03 error in B]  [d96e048045bf981e]']
+PASS  Mate still running  
+PASS  A opens after B failed  56 ms

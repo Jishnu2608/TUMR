@@ -1,0 +1,6 @@
+PASS  unchanged Sample Kotlin opens  ['android:id/content', '0', '', 'AC', '⌫', '%', '÷', '7']
+      after pressing 7 and 8: True
+PASS  unchanged Sample Java opens  ['android:id/content', 'com.tumr.samples.javacalc:id/root', 'com.tumr.samples.javacalc:id/expression', '0', 'com.tumr.samples.javacalc:id/keys', 'AC', '⌫', '%']
+      after pressing 7 and 8: True
+PASS  switches  20 of 20; median 2920 ms, worst 4110 ms; Mate's memory 82 -> 84 MB
+Note: in this run the reload step failed 3 times because the script could not start Gradle (wrong path). Fixed; the real result is in reload.txt.

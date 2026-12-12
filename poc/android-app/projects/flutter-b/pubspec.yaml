@@ -1,0 +1,12 @@
+name: flutter_b
+description: POC-05 test project Beta.
+publish_to: none
+version: 1.0.0
+environment:
+  sdk: ^3.14.0
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  assets:
+    - assets/hello.txt

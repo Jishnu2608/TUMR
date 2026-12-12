@@ -1,0 +1,4 @@
+PASS  Kotlin: web page works  storage: k-web
+PASS  Java: web page at the same address does not see Kotlin's storage  storage: j-web
+PASS  Kotlin: its own storage is kept  storage: k-web
+PASS  Expo: web page works  

@@ -1,0 +1,10 @@
+{
+  "managedBy": "TUMR",
+  "schemaVersion": 1,
+  "projectName": "java-j",
+  "framework": "java",
+  "language": "java",
+  "packageId": "com.example.javaj",
+  "createdAt": "2026-12-12T11:20:25Z",
+  "createdWith": "0.1.39"
+}

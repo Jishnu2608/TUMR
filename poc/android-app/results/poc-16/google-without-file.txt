@@ -1,0 +1,5 @@
+Preview  push            failed java.lang.IllegalStateException: Default FirebaseApp is not initialized in this process com.tumr.mate.poc:apk. Make sure to call FirebaseApp.initializeApp(Context) first.
+Preview  google-sign-in  failed java.lang.IllegalArgumentException: serverClientId should not be empty
+         card: none
+Full     push            failed java.lang.IllegalStateException: Default FirebaseApp is not initialized in this process com.tumr.matetest. Make sure to call FirebaseApp.initializeApp(Context) first.
+Full     google-sign-in  failed java.lang.IllegalArgumentException: serverClientId should not be empty

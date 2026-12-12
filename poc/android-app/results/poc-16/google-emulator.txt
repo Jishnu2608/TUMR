@@ -1,0 +1,5 @@
+Preview  push            failed java.lang.IllegalStateException: Default FirebaseApp is not initialized in this process com.tumr.mate.poc:apk. Make sure to call FirebaseApp.initializeApp(Context) first.
+Preview  google-sign-in  no answer
+         card: {'providers': 'partner'}
+Full     push            ok
+Full     google-sign-in  no answer

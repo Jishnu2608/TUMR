@@ -1,0 +1,28 @@
+// POC-04: Expo Modules are linked into this Kotlin host by Expo's own settings plugin. Its project
+// root is the parent folder: package.json there, node_modules linked to sample-app/sample-expo.
+// Groovy on purpose: with settings.gradle.kts Gradle did not find Expo's plugin.
+pluginManagement {
+  repositories {
+    google()
+    mavenCentral()
+    gradlePluginPortal()
+  }
+  def modules = new File(rootDir, "../node_modules").toPath().toRealPath().toString() // the link's target, as Node reports it
+  includeBuild("$modules/@react-native/gradle-plugin")
+  includeBuild("$modules/expo-modules-autolinking/android/expo-gradle-plugin")
+}
+
+plugins {
+  id("com.facebook.react.settings")
+  id("expo-autolinking-settings")
+}
+
+expoAutolinking.projectRoot = rootDir.parentFile
+// the development client and splash screen belong to a whole app, not to a hosted project
+expoAutolinking.exclude = ["expo-dev-client", "expo-dev-launcher", "expo-dev-menu", "expo-dev-menu-interface", "expo-splash-screen"]
+expoAutolinking.useExpoModules()
+expoAutolinking.useExpoVersionCatalog()
+
+rootProject.name = "mate-host"
+include(":app")
+includeBuild(expoAutolinking.reactNativeGradlePlugin)

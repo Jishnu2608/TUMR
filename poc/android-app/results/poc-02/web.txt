@@ -1,0 +1,56 @@
+PASS  Vite page opens  
+PASS  page reacts to taps  
+Rotated emulator-5554 (left).
+PASS  page state kept after rotation  
+Rotated emulator-5554 (right).
+PASS  Vite edit 11 without touching the phone  2.0 s from save to page drawn
+PASS  Vite edit 12 without touching the phone  1.3 s from save to page drawn
+PASS  Vite edit 13 without touching the phone  1.7 s from save to page drawn
+PASS  Vite edit 14 without touching the phone  1.3 s from save to page drawn
+PASS  Vite edit 15 without touching the phone  1.6 s from save to page drawn
+--- tumr problems
+No problems in D:\Projects\Mobile Runtime Companion\poc\android-app\host.
+--- tumr logs
+I logcat MateWeb: w1: shown Vite edit 15 (http://10.0.2.2:5301/src/main.ts?t=1797061869435:23)
+I logcat MateWeb: w1: [vite] connected. (http://10.0.2.2:5301/@vite/client:912)
+E logcat MateWeb: w1: Uncaught Error: POC-02 web error on purpose (http://10.0.2.2:5301/src/main.ts?t=1797061869435:21)
+PASS  page crash leaves Mate running  
+seen instead: ['android:id/content', '', 'Close project', 'Reload', 'Kill page', 'Web: Loaded', 'Vite project']
+I logcat MateWeb: w1: [vite] connected. (http://10.0.2.2:5301/@vite/client:912)
+E logcat MateWeb: w1: Uncaught Error: POC-02 web error on purpose (http://10.0.2.2:5301/src/main.ts?t=1797061869435:21)
+E logcat MateWeb: w1: page process gone, crashed=true
+I logcat MateWeb: w1: [vite] connecting... (http://10.0.2.2:5301/@vite/client:789)
+I logcat MateWeb: w1: shown Vite edit 15 (http://10.0.2.2:5301/src/main.ts?t=1797061869435:23)
+I logcat MateWeb: w1: [vite] connected. (http://10.0.2.2:5301/@vite/client:912)
+FAIL  crashed project opens again  4 of 5
+PASS  HTML page opens  
+PASS  storage not shared with the other project  
+FAIL  HTML page reloads by itself  
+PASS  HTML page shows the change after Reload  
+{
+  "serial": "emulator-5554",
+  "perf": {
+    "package": "com.tumr.mate.poc",
+    "pid": 0,
+    "pss_kb": 133417,
+    "rss_kb": 301044,
+    "java_heap_kb": 15256,
+    "native_heap_kb": 21168,
+    "cpu_percent": 0.0
+  },
+  "startup_ms": null,
+  
+PASS  switches  20 of 20
+{
+  "serial": "emulator-5554",
+  "perf": {
+    "package": "com.tumr.mate.poc",
+    "pid": 0,
+    "pss_kb": 132639,
+    "rss_kb": 300516,
+    "java_heap_kb": 14500,
+    "native_heap_kb": 21160,
+    "cpu_percent": 0.0
+  },
+  "startup_ms": null,
+  

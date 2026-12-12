@@ -1,0 +1,20 @@
+# built by scripts/bundle-rn.sh
+host/app/src/main/assets/rn/
+__pycache__/
+node_modules/
+modules/
+projects/flutter-*/build/
+projects/flutter-*/.dart_tool/
+host/app/src/main/assets/flutter/
+host/app/src/main/assets/flutter_assets/
+host/app/src/main/assets/apk/
+results/phone/*.png
+projects/check/
+
+google-services.json
+projects/google-test/push-token*.txt
+
+# built files of the Google test app contain the Firebase values
+projects/google-test/build/
+projects/google-test/app/build/
+projects/google-test/.gradle/

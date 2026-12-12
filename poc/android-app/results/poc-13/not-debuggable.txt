@@ -1,0 +1,5 @@
+Mate built with isDebuggable = false
+PASS  sample-dart: saved changes appear  5 of 5; [2.5, 2.6, 2.6, 2.8, 2.9] s, each with one or two screen readings of about 2 s; typed number still there 5 of 5
+PASS  sample-react-native: saved changes appear  5 of 5; [2.5, 2.5, 2.5, 2.5, 2.6] s, each with one or two screen readings of about 2 s; typed number still there 0 of 5
+PASS  sample-java: saved changes appear  5 of 5; [4.8, 4.8, 4.8, 5.1, 5.2] s, each with one or two screen readings of about 2 s; typed number still there 0 of 5
+run-as: package not debuggable: com.tumr.mate.poc

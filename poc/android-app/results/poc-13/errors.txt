@@ -1,0 +1,9 @@
+PASS  Kotlin: compile error names file and line  jects/Mobile%20Runtime%20Companion/sample-app/sample-kotlin/app/src/main/kotlin/com/tumr/samples/kotlincalc/MainActivity.kt:79:19 Unresolved reference 'dsplay'.
+PASS  Kotlin: the working version stays open  
+PASS  Kotlin: runtime error is in the log with file and line  
+PASS  Kotlin: Mate survives  the same process
+PASS  React Native: syntax error shown on the phone  ['android:id/content', 'Failed to compile', 'Syntax Error', 'Unterminated regular expression.']
+      dev server: ['ERROR  SyntaxError: D:\\Projects\\Mobile Runtime Companion\\sample-app\\sample-react-native\\App.tsx: Unterminated regular expression. (55:56)', 'ERROR  SyntaxError: D:\\Projects\\Mobile Runtime Companion\\sample-app\\sample-react-native\\App.tsx: Unterminated regular expression. (55:56)']
+PASS  React Native: repaired code appears by itself  
+PASS  React Native: changes arrive after the link was cut and set again  
+PASS  React Native: Mate survives  

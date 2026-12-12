@@ -1,0 +1,3 @@
+PASS  changed app without reinstalling Mate: edit 4  build 10.2 s, then 13.6 s to see it
+PASS  changed app without reinstalling Mate: edit 5  build 4.8 s, then 10.6 s to see it
+PASS  changed app without reinstalling Mate: edit 6  build 4.2 s, then 10.3 s to see it

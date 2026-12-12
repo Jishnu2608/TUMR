@@ -1,0 +1,17 @@
+PASS  Alpha opens  810 ms
+PASS  Alpha has its own asset  
+PASS  Alpha reacts  
+Rotated emulator-5554 (left).
+PASS  state kept after rotation  
+Rotated emulator-5554 (right).
+PASS  Beta opens after Alpha  640 ms
+PASS  Beta has its own asset  
+PASS  Alpha's timer stopped  
+PASS  Beta keeps running after an error  
+      tumr problems: []
+PASS  switches Alpha and Beta  20 of 20; median 576 ms, worst 821 ms; memory 143 -> 227 MB
+PASS  switches Flutter and React Native  10 of 10; median 560 ms, worst 1029 ms; memory 224 -> 305 MB
+FAIL  the same with React Native kept alive  6 of 10; median 15 ms, worst 545 ms; memory 283 -> 384 MB
+FAIL  a project of another Flutter version is refused  
+PASS  Mate still running  
+FAIL  Alpha opens afterwards  

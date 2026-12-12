@@ -1,0 +1,16 @@
+camera_rear_photo      installed: unavailable  in Mate: unavailable  
+camera_front_photo     installed: unavailable  in Mate: unavailable  
+camera_video           installed: unavailable  in Mate: unavailable  
+flashlight             installed: unavailable  in Mate: unavailable  
+mic_record             installed: ok           in Mate: ok           
+audio_playback         installed: ok           in Mate: ok           
+biometric              installed: off          in Mate: off          
+location               installed: ok           in Mate: ok           
+background_location    installed: denied       in Mate: denied       
+contacts_undeclared    installed: denied       in Mate: denied       
+sensors                installed: ok           in Mate: ok           
+bluetooth_scan         installed: ok           in Mate: ok           
+nfc                    installed: unavailable  in Mate: unavailable  
+vibration              installed: ok           in Mate: ok           
+notification           installed: ok           in Mate: ok           
+PASS  same result inside Mate  15 of 15

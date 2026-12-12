@@ -1,0 +1,14 @@
+PASS  module versions  
+PASS  Flutter ranges  
+PASS  build file: implementation(libs.play.billing)  ['payments']
+PASS  build file: implementation "com.google.android.gms:play-serv  ['maps']
+PASS  build file: implementation(libs.androidx.work.runtime.ktx)  ['self-starting']
+PASS  build file: implementation(libs.google.auth)  ['google-sign-in']
+PASS  build file: // nothing  []
+PASS  sample-expo is Ready, as it was in Mate  0.52 s []
+PASS  sample-react-native is Ready, as it was in Mate  0.0 s []
+PASS  sample-dart is Ready, as it was in Mate  0.03 s []
+PASS  sample-kotlin is Ready, as it was in Mate  0.0 s []
+PASS  sample-java is Ready, as it was in Mate  0.0 s []
+PASS  sample-web is Ready, as it was in Mate  0.0 s []
+PASS  sample-hardware is Ready, as it was in Mate  0.01 s []

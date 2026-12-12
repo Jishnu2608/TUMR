@@ -1,0 +1,4 @@
+PASS  the same with both engines kept alive  10 of 10; median 332 ms, worst 3580 ms; memory 82 -> 266 MB
+PASS  a project of another Flutter version is refused  
+PASS  Mate still running  
+PASS  Alpha opens afterwards  

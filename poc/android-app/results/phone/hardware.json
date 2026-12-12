@@ -1,0 +1,72 @@
+{
+ "camera_rear_photo": {
+  "test": "camera_rear_photo",
+  "result": "ok",
+  "detail": "photo 1920x1080, 177784 bytes, not saved"
+ },
+ "camera_front_photo": {
+  "test": "camera_front_photo",
+  "result": "ok",
+  "detail": "photo 1920x1080, 249226 bytes, not saved"
+ },
+ "camera_video": {
+  "test": "camera_video",
+  "result": "ok",
+  "detail": "video 1280x720, 2 s, 411746 bytes, deleted (no sound)"
+ },
+ "flashlight": {
+  "test": "flashlight",
+  "result": "ok",
+  "detail": "torch on for 1 s, then off"
+ },
+ "mic_record": {
+  "test": "mic_record",
+  "result": "ok",
+  "detail": "recorded 2000 ms, peak level 30937 of 32767, played back, not saved"
+ },
+ "audio_playback": {
+  "test": "audio_playback",
+  "result": "ok",
+  "detail": "440 Hz tone for 1 s on the media stream (listen on the phone)"
+ },
+ "biometric": {
+  "test": "biometric",
+  "result": "ok",
+  "detail": "authenticated after 1 attempt(s) (no biometric data read)"
+ },
+ "location": {
+  "test": "location",
+  "result": "ok",
+  "detail": "precise fix from fused, accuracy 100 m (coordinates not logged)"
+ },
+ "contacts_undeclared": {
+  "test": "contacts_undeclared",
+  "result": "denied",
+  "detail": "READ_CONTACTS is not declared in the manifest: Permission Denial: opening provider com.android.providers.contacts.ContactsProvider2 from ProcessRecord{6b12501 22168:co"
+ },
+ "sensors": {
+  "test": "sensors",
+  "result": "ok",
+  "detail": "events in 2 s: accelerometer 120, gyroscope 121, magnetometer 100, light 13, proximity 1; not on this phone: barometer"
+ },
+ "bluetooth_scan": {
+  "test": "bluetooth_scan",
+  "result": "ok",
+  "detail": "3 device(s) nearby in 5 s (addresses and names not logged)"
+ },
+ "nfc": {
+  "test": "nfc",
+  "result": "ok",
+  "detail": "tag read, technologies: IsoDep, NfcA (tag ID not logged)"
+ },
+ "vibration": {
+  "test": "vibration",
+  "result": "ok",
+  "detail": "vibrated 0.3 s (feel it on the phone; silent mode or touch-vibration settings may mute it)"
+ },
+ "notification": {
+  "test": "notification",
+  "result": "ok",
+  "detail": "posted one notification (look at the phone's shade)"
+ }
+}

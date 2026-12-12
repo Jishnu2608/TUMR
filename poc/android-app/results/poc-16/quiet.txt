@@ -1,0 +1,6 @@
+PASS  w-clean: no card  {}
+PASS  r-clean: no card  {}
+PASS  e-battery: no card  {}
+PASS  f-clean: no card  {}
+PASS  k-clean: no card  {}
+PASS  j-clean: no card  {}

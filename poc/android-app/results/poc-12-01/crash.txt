@@ -1,0 +1,4 @@
+1 problem(s) in D:\Projects\Mobile Runtime Companion\poc\android-app\host:
+crash:
+  ERROR (your code)  MainActivity.kt:90  java.lang.IllegalStateException: POC-01 crash on purpose  [2f732134e92faa4a]
+Details and stack: `tumr problems show <fingerprint>`.

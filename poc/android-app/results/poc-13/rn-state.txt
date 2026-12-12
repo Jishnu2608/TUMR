@@ -1,0 +1,6 @@
+typed: True
+1 shown True number kept: False
+2 shown True number kept: False
+3 shown True number kept: False
+4 shown True number kept: False
+5 shown True number kept: False

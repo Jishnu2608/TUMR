@@ -1,0 +1,9 @@
+PROCESS  React Native           10 of 10; tap to drawn: median 9578 ms, worst 17087 ms; before our code runs: 3743 ms
+PROCESS  Expo                   10 of 10; tap to drawn: median 2858 ms, worst 3373 ms; before our code runs: 972 ms
+PROCESS  Flutter                10 of 10; tap to drawn: median 1657 ms, worst 1799 ms; before our code runs: 707 ms
+PROCESS  Kotlin, not installed  10 of 10; tap to drawn: median 3112 ms, worst 3522 ms; before our code runs: None ms
+(first run above, right after a fresh build; the repeat below is the one to use)
+FRESH    React Native           10 of 10; tap to drawn: median 842 ms, worst 1157 ms; before our code runs: 84 ms
+FRESH    Expo                   10 of 10; tap to drawn: median 874 ms, worst 1095 ms; before our code runs: 81 ms
+FRESH    Flutter                10 of 10; tap to drawn: median 1099 ms, worst 1422 ms; before our code runs: 75 ms
+PROCESS  React Native           10 of 10; tap to drawn: median 4221 ms, worst 4471 ms; before our code runs: 1450 ms

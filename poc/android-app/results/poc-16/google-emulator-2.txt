@@ -1,0 +1,2 @@
+Preview  push            failed java.lang.NullPointerException: Firebase Messaging component is not present
+         card: none

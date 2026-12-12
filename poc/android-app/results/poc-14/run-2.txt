@@ -1,0 +1,6 @@
+e-clean      mate      {'opened': True, 'timers': 'ok', 'mate': 'runs'}
+e-battery    mate      {'opened': True, 'battery-lite': 'ok', 'mate': 'runs'}
+e-missing    mate      {'opened': True, 'pulse-lite': "failed Cannot find native module 'PulseLite'", 'mate': 'runs'}
+e-version    mate      {'opened': True, 'stepper': 'failed undefined is not a function', 'mate': 'runs'}
+e-link       mate      {'opened': True, 'links': "failed Could not open URL 'elink://open': No Activity found to handle Intent { act=android.intent.action.VIEW dat=el", 'mate': 'runs'}
+f-plugin     mate      {'opened': True, 'beep_lite': 'failed MissingPluginException(No implementation found for method beep on channel beep_lite)', 'mate': 'runs'}

@@ -1,0 +1,42 @@
+w-clean      mate      {'opened': True, 'storage': 'ok', 'mate': 'runs'}
+w-camera     mate      {'opened': True, 'web-camera': 'failed Permission denied', 'mate': 'runs'}
+w-push       mate      {'opened': True, 'web-notifications': 'failed not there', 'mate': 'runs'}
+w-bluetooth  mate      {'opened': True, 'web-bluetooth': 'failed not there', 'mate': 'runs'}
+r-clean      mate      {'opened': True, 'timers': 'ok', 'mate': 'runs'}
+r-own        mate      {'opened': True, 'own-native': 'failed not there', 'mate': 'runs'}
+r-missing    mate      {'opened': True, 'tap-lite': "failed TurboModuleRegistry.getEnforcing(...): 'TapLite' could not be found. Verify that a module by this name is reg", 'mate': 'runs'}
+r-unused     mate      {'opened': True, 'timers': 'ok', 'mate': 'runs'}
+r-version    mate      {'opened': True, 'timers': 'ok', 'mate': 'runs'}
+e-clean      mate      {'opened': False, 'why': "the dev server did not start: code: 'MODULE_NOT_FOUND', | requireStack: [] | } | | Node.js v24.15.0", 'mate': 'runs'}
+e-battery    mate      {'opened': False, 'why': "the dev server did not start: code: 'MODULE_NOT_FOUND', | requireStack: [] | } | | Node.js v24.15.0", 'mate': 'runs'}
+e-missing    mate      {'opened': False, 'why': "the dev server did not start: code: 'MODULE_NOT_FOUND', | requireStack: [] | } | | Node.js v24.15.0", 'mate': 'runs'}
+e-version    mate      {'opened': False, 'why': "the dev server did not start: code: 'MODULE_NOT_FOUND', | requireStack: [] | } | | Node.js v24.15.0", 'mate': 'runs'}
+e-link       mate      {'opened': False, 'why': "the dev server did not start: code: 'MODULE_NOT_FOUND', | requireStack: [] | } | | Node.js v24.15.0", 'mate': 'runs'}
+f-clean      mate      {'opened': True, 'timers': 'ok', 'mate': 'runs'}
+f-own        mate      {'opened': True, 'own-native': 'failed MissingPluginException(No implementation found for method hello on channel own)', 'mate': 'runs'}
+f-plugin     mate      {'opened': False, 'why': "+ sky_engine 0.0.0 from sdk flutter + vector_math 2.4.4 Changed 9 dependencies! The plugin `beep_lite` doesn't have a main class defined in D:\\Projects\\Mobile Runtime Companion\\poc\\android-app\\project", 'mate': 'runs'}
+f-version    mate      {'opened': False, 'why': 'You can try the following suggestion to make the pubspec resolve: * Try using the Flutter SDK version: 3.52.0-0.1.pre. Failed to update packages.', 'mate': 'runs'}
+k-clean      mate      {'opened': True, 'files': 'ok', 'mate': 'runs'}
+k-screens    mate      {'opened': True, 'activities': 'failed ActivityNotFoundException Unable to find explicit activity class {com.tumr.mate.poc/com.example.kscreens.Deta', 'mate': 'runs'}
+k-service    mate      {'opened': True, 'services': 'failed IllegalStateException Android does not know it', 'mate': 'runs'}
+k-splash     mate      {'opened': True, 'mate': 'runs'}
+k-key        mate      {'opened': True, 'manifest-values': 'failed IllegalStateException no key', 'mate': 'runs'}
+k-unused     mate      {'opened': True, 'files': 'ok', 'mate': 'runs'}
+j-clean      mate      {'opened': True, 'files': 'ok', 'mate': 'runs'}
+j-provider   mate      {'opened': True, 'providers': 'failed Exception no answer', 'mate': 'runs'}
+j-reminder   mate      {'opened': True, 'receivers': 'failed Exception nothing came', 'mate': 'runs'}
+j-permission mate      {'opened': True, 'permissions': 'failed Exception denied without a question', 'mate': 'runs'}
+j-link       mate      {'opened': True, 'links': 'failed ActivityNotFoundException No Activity found to handle Intent { act=android.intent.action.VIEW dat=jlink://ope', 'mate': 'runs'}
+j-splash     mate      {'opened': True, 'mate': 'runs'}
+k-clean      installed {'opened': True, 'files': 'ok'}
+k-screens    installed {'opened': True, 'activities': 'ok'}
+k-service    installed {'opened': True, 'services': 'ok'}
+k-splash     installed {'opened': True, 'start': 'ok'}
+k-key        installed {'opened': True, 'manifest-values': 'ok'}
+k-unused     installed {'opened': True, 'files': 'ok'}
+j-clean      installed {'opened': True, 'files': 'ok'}
+j-provider   installed {'opened': True, 'providers': 'ok'}
+j-reminder   installed {'opened': True, 'receivers': 'ok'}
+j-permission installed {'opened': True, 'permissions': 'ok'}
+j-link       installed {'opened': True, 'links': 'ok'}
+j-splash     installed {'opened': True, 'start': 'ok'}

@@ -1,0 +1,5 @@
+=== BOTH
+start {'pss_kb': 81, 'java_heap_kb': 12, 'native_heap_kb': 9}
+after 10 openings {'pss_kb': 287, 'java_heap_kb': 15, 'native_heap_kb': 42}
+after 20 openings {'pss_kb': 290, 'java_heap_kb': 16, 'native_heap_kb': 43}
+20 of 20 opened; first two [1148, 791] ms, median 167 ms, worst 1148 ms

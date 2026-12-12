@@ -1,0 +1,15 @@
+camera_rear_photo      unavailable  no camera facing that way  
+camera_front_photo     unavailable  no camera facing that way  
+camera_video           unavailable  no rear camera  
+flashlight             unavailable  no camera with a flash  
+mic_record             ok           recorded 2000 ms, peak level 8 of 32767, played back, not saved  
+audio_playback         ok           440 Hz tone for 1 s on the media stream (listen on the phone)  
+biometric              off          no fingerprint or face enrolled on the phone  
+location               ok           precise fix from fused, accuracy 5 m (coordinates not logged)  
+background_location    denied       permission refused: ACCESS_BACKGROUND_LOCATION  ["Android's settings page"]
+contacts_undeclared    denied       READ_CONTACTS is not declared in the manifest: Permission Denial: opening provider com.and  
+sensors                ok           events in 2 s: accelerometer 101, gyroscope 100, magnetometer 100, light 1, proximity 1, b  
+bluetooth_scan         ok           0 device(s) nearby in 5 s (addresses and names not logged)  ['Allow TUMR Hardware to find, connect to,']
+nfc                    unavailable  no NFC  
+vibration              ok           vibrated 0.3 s (feel it on the phone; silent mode or touch-vibration settings may mute it)  
+notification           ok           posted one notification (look at the phone's shade)  ['Allow TUMR Hardware to send you notifica']

@@ -1,0 +1,21 @@
+FAIL  microphone free after closing (RN hardware (rn), FRESH)  held: True; Recording now: 1
+FAIL  microphone free after closing (RN hardware (rn), SWAP)  held: True; Recording now: 1
+FAIL  microphone free after closing (RN hardware (rn), BOTH)  held: True; Recording now: 1
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0
+PASS  microphone free after closing (Kotlin app (apk))  held: True; Recording now: 0
+PASS  microphone free after closing (Kotlin app (apk))  held: True; Recording now: 0
+PASS  microphone free after closing (Kotlin app (apk))  held: True; Recording now: 0
+PASS  microphone free after closing (Kotlin app (apk))  held: True; Recording now: 0
+PASS  microphone free after closing (Kotlin app (apk))  held: True; Recording now: 0
+PASS  microphone free after closing (Kotlin app (apk))  held: True; Recording now: 0
+PASS  microphone free after closing (Kotlin app (apk))  held: True; Recording now: 0
+PASS  microphone free after closing (Kotlin app (apk))  held: True; Recording now: 0
+PASS  microphone free after closing (Kotlin app (apk))  held: True; Recording now: 0
+PASS  microphone free after closing (Kotlin app (apk))  held: True; Recording now: 0
+PASS  native crash in a React Native project, FRESH: Mate stays  ['android:id/content', 'TUMR Mate POC', 'Edit cycle 10']  <- WRONG CHECK: Android had restarted Mate. See crashes-process.txt
+PASS  native crash in a React Native project, PROCESS: Mate stays  ['android:id/content', 'TUMR Mate POC', 'Edit cycle 10']
+PASS  React Native: state kept after rotation  
+PASS  React Native: state kept after 20 s in the background  
+PASS  React Native: state kept after the screen was off  
+PASS  Mate killed while a project was open: starts with its list  
+PASS  the same project opens again  

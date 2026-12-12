@@ -1,0 +1,10 @@
+PASS  Kotlin app: refusal 1 is answered, app runs on  prompt: True, pressed: True
+PASS  Kotlin app: refusal 2 is answered, app runs on  prompt: True, pressed: True
+      third time: prompt shown: False | Mic: denied
+      React Native project, after the Kotlin app was refused: prompt shown: False | Microphone: never_ask_again
+      Microphone: never_ask_again
+PASS  React Native project can ask by itself  Microphone: ok 16000 samples
+PASS  allowed in Android's settings: works without a prompt  Microphone: ok 16000 samples
+PASS  Kotlin app holds the microphone  
+      after withdrawing it while the app runs, back on: ['Kotlin edit 6', "Text from K's resources", 'Own picture', 'Count: 0', 'Package: com.tumr.mate.poc'] | Count: 0 | Mic: not used
+PASS  Mate is usable afterwards  

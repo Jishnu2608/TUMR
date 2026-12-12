@@ -1,0 +1,6 @@
+      installed with another key: Performing Incremental Install
+Performing Streamed Install
+Success
+      tumr run says: tall it on the device, or with `tumr app uninstall <package>`, then run again. Uninstalling deletes that app's data; TUMR never does it by itself (adb.exe: failed to install D:\Projects\Mobile Runtime Companion\poc\android-app\projects\kotlin-k\app\build\outputs\apk\debug\app-debug.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.example.kotlink signatures do not match newer version; ignoring!])
+PASS  the app of the other key and its data are still there  
+PASS  the message explains it  

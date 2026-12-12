@@ -1,0 +1,4 @@
+      Mate: Success
+      new entry visible while Mate is already in front: False
+PASS  the entry is there after coming back to Mate  
+PASS  an app removed outside Mate is named, and leaves the list  Kotlin K is no longer installed

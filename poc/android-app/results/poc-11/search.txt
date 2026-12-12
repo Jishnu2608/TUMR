@@ -1,0 +1,10 @@
+PASS  java-j.aab  0.6 MB, 22 files  nothing of Mate or TUMR
+PASS  java-j.apk  0.6 MB, 15 files  nothing of Mate or TUMR
+PASS  kotlin-k.aab  7.6 MB, 158 files  nothing of Mate or TUMR
+PASS  kotlin-k.apk  8.0 MB, 148 files  nothing of Mate or TUMR
+PASS  sample-dart.aab  30.1 MB, 79 files  nothing of Mate or TUMR
+PASS  sample-dart.apk  30.5 MB, 65 files  nothing of Mate or TUMR
+FOUND  sample-expo.aab  26.0 MB, 658 files  {'base/dex/classes.dex': ['expo-dev-launcher']}
+FOUND  sample-expo.apk  37.4 MB, 636 files  {'classes.dex': ['expo-dev-launcher']}
+PASS  sample-react-native.aab  21.9 MB, 510 files  nothing of Mate or TUMR
+PASS  sample-react-native.apk  31.6 MB, 491 files  nothing of Mate or TUMR

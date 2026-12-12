@@ -1,0 +1,4 @@
+=== repeat
+      Alpha: no log line; on screen: True
+PASS  Flutter: switches  30 of 30; median 247 ms, worst 385 ms; Mate's memory 111 -> 104 MB
+PASS  React Native and Flutter: switches  10 of 10; median 253 ms, worst 292 ms; Mate's memory 107 -> 110 MB

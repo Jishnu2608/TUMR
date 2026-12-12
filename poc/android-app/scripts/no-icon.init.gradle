@@ -1,0 +1,28 @@
+// POC-15: builds an app without its launcher entry, without changing the project's files.
+// Used as `gradlew --init-script no-icon.init.gradle :app:assembleDebug`.
+// It edits the merged manifest through the Android Gradle plugin's public artifact API.
+abstract class RemoveLauncherEntry extends DefaultTask {
+  @InputFile abstract RegularFileProperty getSource()
+  @OutputFile abstract RegularFileProperty getResult()
+
+  @TaskAction void run() {
+    def text = source.get().asFile.getText("UTF-8")
+    def changed = text.replaceAll(/(<category\s+android:name=")android\.intent\.category\.LAUNCHER(")/, '$1android.intent.category.DEFAULT$2')
+    result.get().asFile.setText(changed, "UTF-8")
+  }
+}
+
+allprojects { project ->
+  project.plugins.withId("com.android.application") { plugin ->
+    def android = project.extensions.getByName("androidComponents")
+    def loader = android.class.classLoader
+    def function = loader.loadClass("kotlin.jvm.functions.Function1")
+    def merged = loader.loadClass('com.android.build.api.artifact.SingleArtifact$MERGED_MANIFEST').getField("INSTANCE").get(null)
+    android.onVariants(android.selector().withBuildType("debug"), { variant ->
+      def task = project.tasks.register("tumrRemoveLauncherEntry" + variant.name.capitalize(), RemoveLauncherEntry)
+      variant.artifacts.use(task)
+        .wiredWithFiles({ it.source }.asType(function), { it.result }.asType(function))
+        .toTransform(merged)
+    } as Action)
+  }
+}

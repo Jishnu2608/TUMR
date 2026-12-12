@@ -1,0 +1,6 @@
+start {'pss_kb': 82, 'java_heap_kb': 13, 'native_heap_kb': 9}
+after 10 openings {'pss_kb': 180, 'java_heap_kb': 15, 'native_heap_kb': 61}
+after 20 openings {'pss_kb': 219, 'java_heap_kb': 13, 'native_heap_kb': 101}
+after 30 openings {'pss_kb': 261, 'java_heap_kb': 15, 'native_heap_kb': 141}
+after 40 openings {'pss_kb': 299, 'java_heap_kb': 15, 'native_heap_kb': 180}
+after 50 openings {'pss_kb': 339, 'java_heap_kb': 14, 'native_heap_kb': 220}

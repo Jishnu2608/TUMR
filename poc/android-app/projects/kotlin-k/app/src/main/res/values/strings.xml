@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">kotlin-k</string>
+    <string name="own_text">Text from K\'s resources</string>
+</resources>

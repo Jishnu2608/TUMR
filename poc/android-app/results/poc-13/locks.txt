@@ -1,0 +1,10 @@
+PASS  another app on the phone is refused  
+PASS  wrong token  refused: wrong token
+PASS  one byte of the file changed  refused: the file is not the one TUMR announced
+PASS  right token and file  opened
+PASS  the same token a second time  refused: wrong token
+PASS  a project id that leaves the folder  failed: java.lang.IllegalArgumentException: bad id
+PASS  a file in the package that leaves the folder  failed: java.util.zip.ZipException: Invalid zip entry path: ../../../evil
+PASS  nothing was written there  
+PASS  another Flutter version  refused: built with another Flutter version
+PASS  Mate still opens projects  opened

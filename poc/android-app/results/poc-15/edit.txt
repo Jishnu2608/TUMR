@@ -1,0 +1,3 @@
+PASS  the change shows in Preview  24 s
+PASS  the same change shows in Full  11 s
+PASS  the next change reaches Full by itself  47 s

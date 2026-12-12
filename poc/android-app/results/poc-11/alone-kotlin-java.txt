@@ -1,0 +1,8 @@
+Java app, installed alone, release build:
+Count: 1
+Second: opened
+Kotlin app, installed alone, release build:
+Native: hello from K's C++      
+Second screen of K
+Package: com.example.kotlink
+Second: opened

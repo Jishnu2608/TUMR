@@ -1,0 +1,12 @@
+PASS  sample-react-native: release app installs  
+PASS  sample-expo: release app installs  
+PASS  sample-dart: release app installs  
+PASS  kotlin-k: release app installs  
+PASS  java-j: release app installs  
+flight mode on: True
+PASS  sample-react-native alone, in flight mode: opens and calculates  
+PASS  sample-expo alone, in flight mode: opens and calculates  
+PASS  sample-dart alone, in flight mode: opens and calculates  
+PASS  kotlin-k alone, in flight mode: opens  
+PASS  java-j alone, in flight mode: opens  
+flight mode off: True

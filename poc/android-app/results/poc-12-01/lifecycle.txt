@@ -1,0 +1,8 @@
+PASS  open project  
+PASS  tap counted 3 times  
+Rotated emulator-5554 (left).
+PASS  state kept after rotation  ['Calculator', 'Taps: 3', 'Tap']
+Rotated emulator-5554 (right).
+PASS  in background  
+PASS  state kept after background  ['Calculator', 'Taps: 3', 'Tap']
+PASS  back closes the project  

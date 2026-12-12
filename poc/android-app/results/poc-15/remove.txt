@@ -1,0 +1,6 @@
+      installed: Success Success
+      Android asks: ['kotlin-k', 'Do you want to uninstall this app?', 'Cancel', 'OK']
+PASS  Cancel: nothing is removed  Kotlin K kept
+      Android asks: ['kotlin-k', 'Do you want to uninstall this app?', 'Cancel', 'OK']
+PASS  OK: only this app is gone  Kotlin K removed
+PASS  removed from Mate's list  

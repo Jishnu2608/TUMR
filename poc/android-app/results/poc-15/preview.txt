@@ -1,0 +1,16 @@
+     2.2 s  app built
+     2.8 s  opened in Mate (11.9 MB sent)
+      the check says:
+        - more screens as Android activities: SecondActivity, ThirdActivity
+        - background services: KService
+        - events and reminders: KReminder
+        - permissions Mate does not have: FOREGROUND_SERVICE, FOREGROUND_SERVICE_DATA_SYNC, USE_EXACT_ALARM
+      Package: com.tumr.mate.poc
+      the prompt names: Allow mate-host to send you notification
+      Preview: Third: Full: third: ActivityNotFoundException
+      Preview: Service: Full: service: IllegalStateException
+      Preview: Remind: Full: reminder: SecurityException
+PASS  Preview: third screen  
+PASS  Preview: background service  
+PASS  Preview: reminder after 15 s  
+PASS  Preview: the project stays open and Mate runs  

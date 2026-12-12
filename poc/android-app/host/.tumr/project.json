@@ -1,0 +1,10 @@
+{
+  "managedBy": "TUMR",
+  "schemaVersion": 1,
+  "projectName": "mate-host",
+  "framework": "kotlin",
+  "language": "kotlin",
+  "packageId": "com.tumr.mate.poc",
+  "createdAt": "2026-12-12T07:15:45Z",
+  "createdWith": "0.1.39"
+}

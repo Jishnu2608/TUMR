@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="page">#E8F5E9</color>
+    <string name="heading">Java edit 0</string>
+    <string name="count_start">Count: 0</string>
+    <string name="count">Count: %1$d</string>
+    <string name="second_start">Second: not used</string>
+    <string name="add">Add one</string>
+    <string name="open">Second screen</string>
+    <style name="Heading">
+        <item name="android:textSize">28sp</item>
+        <item name="android:textColor">#1B5E20</item>
+    </style>
+</resources>

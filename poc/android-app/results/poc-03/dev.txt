@@ -1,0 +1,11 @@
+PASS  A loads from the dev server  
+PASS  Fast Refresh: Counter edit 6  3.4 s (includes up to one UI read); state kept: True
+PASS  Fast Refresh: Counter edit 7  2.4 s (includes up to one UI read); state kept: True
+PASS  Fast Refresh: Counter edit 8  2.4 s (includes up to one UI read); state kept: True
+PASS  Fast Refresh: Counter edit 9  2.2 s (includes up to one UI read); state kept: True
+PASS  Fast Refresh: Counter edit 10  2.4 s (includes up to one UI read); state kept: True
+PASS  B loads from the same dev server  
+PASS  Fast Refresh: List edit 2  
+wrong version, on screen: ['android:id/content', 'Close project', 'RN: Wrong version FRESH pid (n)', 'Counter edit 5', 'Count: 0', 'Add one', 'Throw in A']
+wrong version, problems: ['ERROR   React Native version mismatch.  [c0fc49748ad69655]']
+wrong version, log: ['E logcat ReactNativeJS: React Native version mismatch.', 'E logcat unknown:ReactNative: [runtime not ready]: console.error: React Native version mismatch.']

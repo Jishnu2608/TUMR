@@ -1,0 +1,4 @@
+React Native           {'Mate': 140, ':rn1': 130} MB
+Expo                   {'Mate': 141, ':rn2': 140} MB
+Flutter                {'Mate': 141, ':dart': 195} MB
+Kotlin, not installed  {'Mate': 141, ':apk': 108} MB

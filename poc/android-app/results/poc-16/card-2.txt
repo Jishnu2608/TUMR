@@ -1,0 +1,8 @@
+PASS  k-splash: card  {'activities': 'MainActivity'}
+PASS  k-splash: Mate runs on  
+PASS  r-throw: card  {'module-missing': 'TapLite'}
+PASS  r-throw: Mate runs on  
+PASS  e-throw: card  {'module-missing': 'PulseLite'}
+PASS  e-throw: Mate runs on  
+PASS  f-throw: card  {'module-missing': 'beep_lite'}
+PASS  f-throw: Mate runs on  

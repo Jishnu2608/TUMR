@@ -1,0 +1,269 @@
+{
+ "w-clean": {
+  "mate": {
+   "opened": true,
+   "storage": "ok",
+   "mate": "runs"
+  }
+ },
+ "w-camera": {
+  "mate": {
+   "opened": true,
+   "web-camera": "failed Permission denied",
+   "mate": "runs"
+  }
+ },
+ "k-clean": {
+  "mate": {
+   "opened": true,
+   "files": "ok",
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "files": "ok"
+  }
+ },
+ "k-screens": {
+  "mate": {
+   "opened": true,
+   "activities": "failed ActivityNotFoundException Unable to find explicit activity class {com.tumr.mate.poc/com.example.kscreens.Deta",
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "activities": "ok"
+  }
+ },
+ "k-splash": {
+  "mate": {
+   "opened": true,
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "start": "ok"
+  }
+ },
+ "j-link": {
+  "mate": {
+   "opened": true,
+   "links": "failed ActivityNotFoundException No Activity found to handle Intent { act=android.intent.action.VIEW dat=jlink://ope",
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "links": "ok"
+  }
+ },
+ "w-push": {
+  "mate": {
+   "opened": true,
+   "web-notifications": "failed not there",
+   "mate": "runs"
+  }
+ },
+ "w-bluetooth": {
+  "mate": {
+   "opened": true,
+   "web-bluetooth": "failed not there",
+   "mate": "runs"
+  }
+ },
+ "r-clean": {
+  "mate": {
+   "opened": true,
+   "timers": "ok",
+   "mate": "runs"
+  }
+ },
+ "r-own": {
+  "mate": {
+   "opened": true,
+   "own-native": "failed not there",
+   "mate": "runs"
+  }
+ },
+ "r-missing": {
+  "mate": {
+   "opened": true,
+   "tap-lite": "failed TurboModuleRegistry.getEnforcing(...): 'TapLite' could not be found. Verify that a module by this name is reg",
+   "mate": "runs"
+  }
+ },
+ "r-unused": {
+  "mate": {
+   "opened": true,
+   "timers": "ok",
+   "mate": "runs"
+  }
+ },
+ "r-version": {
+  "mate": {
+   "opened": true,
+   "timers": "ok",
+   "mate": "runs"
+  }
+ },
+ "e-clean": {
+  "mate": {
+   "opened": true,
+   "timers": "ok",
+   "mate": "runs"
+  }
+ },
+ "e-battery": {
+  "mate": {
+   "opened": true,
+   "battery-lite": "ok",
+   "mate": "runs"
+  }
+ },
+ "e-missing": {
+  "mate": {
+   "opened": true,
+   "pulse-lite": "failed Cannot find native module 'PulseLite'",
+   "mate": "runs"
+  }
+ },
+ "e-version": {
+  "mate": {
+   "opened": true,
+   "stepper": "failed undefined is not a function",
+   "mate": "runs"
+  }
+ },
+ "e-link": {
+  "mate": {
+   "opened": true,
+   "links": "failed Could not open URL 'elink://open': No Activity found to handle Intent { act=android.intent.action.VIEW dat=el",
+   "mate": "runs"
+  }
+ },
+ "f-clean": {
+  "mate": {
+   "opened": true,
+   "timers": "ok",
+   "mate": "runs"
+  }
+ },
+ "f-own": {
+  "mate": {
+   "opened": true,
+   "own-native": "failed MissingPluginException(No implementation found for method hello on channel own)",
+   "mate": "runs"
+  }
+ },
+ "f-plugin": {
+  "mate": {
+   "opened": true,
+   "beep_lite": "failed MissingPluginException(No implementation found for method beep on channel beep_lite)",
+   "mate": "runs"
+  }
+ },
+ "f-version": {
+  "mate": {
+   "opened": false,
+   "why": "You can try the following suggestion to make the pubspec resolve: * Try using the Flutter SDK version: 3.52.0-0.1.pre. Failed to update packages.",
+   "mate": "runs"
+  }
+ },
+ "k-service": {
+  "mate": {
+   "opened": true,
+   "services": "failed IllegalStateException Android does not know it",
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "services": "ok"
+  }
+ },
+ "k-key": {
+  "mate": {
+   "opened": true,
+   "manifest-values": "failed IllegalStateException no key",
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "manifest-values": "ok"
+  }
+ },
+ "k-unused": {
+  "mate": {
+   "opened": true,
+   "files": "ok",
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "files": "ok"
+  }
+ },
+ "j-clean": {
+  "mate": {
+   "opened": true,
+   "files": "ok",
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "files": "ok"
+  }
+ },
+ "j-provider": {
+  "mate": {
+   "opened": true,
+   "providers": "failed Exception no answer",
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "providers": "ok"
+  }
+ },
+ "j-reminder": {
+  "mate": {
+   "opened": true,
+   "receivers": "failed Exception nothing came",
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "receivers": "ok"
+  }
+ },
+ "j-permission": {
+  "mate": {
+   "opened": true,
+   "permissions": "failed Exception denied without a question",
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "permissions": "ok"
+  }
+ },
+ "j-splash": {
+  "mate": {
+   "opened": true,
+   "mate": "runs"
+  },
+  "installed": {
+   "opened": true,
+   "start": "ok"
+  }
+ },
+ "k-library": {
+  "installed": {
+   "opened": true,
+   "self-starting": "ok"
+  },
+  "mate": {
+   "opened": true,
+   "self-starting": "failed IllegalStateException the library was never started",
+   "mate": "runs"
+  }
+ }
+}

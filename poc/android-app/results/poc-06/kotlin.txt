@@ -1,0 +1,13 @@
+PASS  Kotlin app opens  2745 ms
+PASS  own text and picture  
+PASS  own Application class ran  
+      it sees as its package name: Package: com.tumr.mate.poc
+PASS  reacts  
+Rotated emulator-5554 (left).
+PASS  ViewModel kept after rotation  
+Rotated emulator-5554 (right).
+PASS  C++ library from the APK  Native: hello from K's C++
+PASS  file access  File: saved by K
+      second activity: Second: ActivityNotFoundException
+PASS  a crash in the app leaves Mate running  ['android:id/content', 'TUMR Mate POC', 'Edit cycle 10']
+      tumr problems: []

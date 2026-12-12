@@ -1,0 +1,5 @@
+in Mate's process:     first never | same address, other project: yes
+own process, shared data folder, after Mate used a WebView: did not open
+    1797087312473 (n) E AndroidRuntime: java.lang.RuntimeException: Using WebView from more than one process at once with the same data directory is not supported. https://crbug.com/558377 : Current process com.tumr.mate.poc:web (pid (n)), lock owner com.tumr.ma
+in Mate again: yes
+own process, own data:  first never | other project: never | first again: yes

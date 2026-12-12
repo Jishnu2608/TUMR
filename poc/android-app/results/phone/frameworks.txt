@@ -1,0 +1,36 @@
+=== frameworks
+PASS  React Native: switches  20 of 20; median 285 ms, worst 310 ms; Mate's memory 129 -> 113 MB
+PASS  Expo: switches  20 of 20; median 1797083203438 ms, worst 1797083374265 ms; Mate's memory 114 -> 108 MB
+FAIL  Flutter: switches  19 of 20; median 248 ms, worst 371 ms; Mate's memory 109 -> 106 MB
+PASS  Kotlin and Java, not installed: switches  20 of 20; median 603 ms, worst 699 ms; Mate's memory 106 -> 103 MB
+FAIL  React Native and Flutter: switches  8 of 10; median 252 ms, worst 306 ms; Mate's memory 105 -> 108 MB
+PASS  TUMR's sample: Sample RN (rn) calculates 7 + 8  
+PASS  TUMR's sample: Sample Expo (rn) calculates 7 + 8  
+PASS  TUMR's sample: Sample Flutter (dart) calculates 7 + 8  
+PASS  TUMR's sample: Sample Kotlin (apk) calculates 7 + 8  
+PASS  TUMR's sample: Sample Java (apk) calculates 7 + 8  
+=== fit
+PASS  Needs battery  expected number; Result: 85
+PASS  Needs stepper 2  expected number; Result: 5
+PASS  Needs stepper 1  expected error; RN: stopped: TypeError: undefined is not
+PASS  another Flutter version is refused  
+=== modes
+PASS  React Native, FRESH: switches  10 of 10; median 167 ms, worst 233 ms; Mate's memory 150 -> 191 MB
+FAIL  Flutter, FRESH: switches  9 of 10; median 252 ms, worst 283 ms; Mate's memory 157 -> 198 MB
+Traceback (most recent call last):
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\phone.py", line 89, in <module>
+    step()
+    ~~~~^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\phone.py", line 55, in modes
+    switches(f"React Native, {mode}", ((A, "A"), (B, "B")), 5)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\phone.py", line 22, in switches
+    line, ms = open_project(label, name, word=word)
+               ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\poc03.py", line 36, in open_project
+    tap(home(), label)
+    ~~~^^^^^^^^^^^^^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\poc01.py", line 37, in tap
+    tumr("input", "tap", *tree[text])
+                          ~~~~^^^^^^
+KeyError: 'Open Counter (rn)'

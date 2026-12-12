@@ -1,0 +1,4 @@
+PASS  the card names the limit  {'activities': 'ThirdActivity'}
+PASS  TUMR hears the choice  
+PASS  the project opens as Full  7 s after the choice
+PASS  the same button works there  

@@ -1,0 +1,4 @@
+PASS  Java app opens  2266 ms
+PASS  own XML layout and texts  
+PASS  reacts  Count: 1
+      second activity: Second: ActivityNotFoundException

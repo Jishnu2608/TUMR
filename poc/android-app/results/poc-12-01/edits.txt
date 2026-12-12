@@ -1,0 +1,11 @@
+PASS  Edit cycle 1  14.3 s from save to seen (includes up to one UI read)
+PASS  Edit cycle 2  13.7 s from save to seen (includes up to one UI read)
+PASS  Edit cycle 3  13.4 s from save to seen (includes up to one UI read)
+PASS  Edit cycle 4  13.0 s from save to seen (includes up to one UI read)
+PASS  Edit cycle 5  13.1 s from save to seen (includes up to one UI read)
+PASS  Edit cycle 6  12.2 s from save to seen (includes up to one UI read)
+PASS  Edit cycle 7  13.3 s from save to seen (includes up to one UI read)
+PASS  Edit cycle 8  12.7 s from save to seen (includes up to one UI read)
+PASS  Edit cycle 9  12.5 s from save to seen (includes up to one UI read)
+PASS  Edit cycle 10  12.3 s from save to seen (includes up to one UI read)
+median 13.1 s, worst 14.3 s

@@ -1,0 +1,3 @@
+PASS  sample-react-native inside Mate: opens and calculates  
+PASS  sample-expo inside Mate: opens and calculates  
+PASS  sample-dart inside Mate: opens and calculates  

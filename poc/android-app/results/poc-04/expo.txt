@@ -1,0 +1,19 @@
+      A opens in 1097 ms
+      B opens in 456 ms
+PASS  React Native projects still work  
+PASS  Expo project opens  455 ms
+      App name: mate-poc-modules | Environment: bare
+PASS  expo-file-system writes and reads  File: from Expo Notes
+PASS  expo-keep-awake  Keep awake: on
+PASS  expo-constants  App name: mate-poc-modules
+      second Expo project sees: Other project's file: from Expo Notes
+PASS  missing module is named  Haptics: Cannot find native module 'Expo
+      unguarded, on screen: RN: stopped: Error: Cannot find native m
+      tumr problems: ["ERROR   [Error: Cannot find native module 'ExpoHaptics']  ×2  [dc9ef4c050029c5a]"]
+PASS  switches Expo and React Native  10 of 10; median 423 ms, worst 505 ms; memory 148 -> 152 MB
+PASS  Expo project loads from Expo's dev server  
+PASS  Fast Refresh: Expo edit 6  2.4 s; state kept: True
+PASS  Fast Refresh: Expo edit 7  2.3 s; state kept: True
+PASS  Fast Refresh: Expo edit 8  2.3 s; state kept: True
+PASS  Fast Refresh: Expo edit 9  2.5 s; state kept: True
+PASS  Fast Refresh: Expo edit 10  2.3 s; state kept: True

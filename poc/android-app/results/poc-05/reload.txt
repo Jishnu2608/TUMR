@@ -1,0 +1,6 @@
+PASS  flutter attach connects  
+PASS  hot reload: Alpha edit 1  3.0 s; state kept: True; {'code': 0, 'message': 'Reloaded 1 of 483 libraries'}
+PASS  hot reload: Alpha edit 2  2.7 s; state kept: True; {'code': 0, 'message': 'Reloaded 1 of 483 libraries'}
+PASS  hot reload: Alpha edit 3  2.4 s; state kept: True; {'code': 0, 'message': 'Reloaded 1 of 483 libraries'}
+PASS  hot reload: Alpha edit 4  2.6 s; state kept: True; {'code': 0, 'message': 'Reloaded 1 of 483 libraries'}
+PASS  hot reload: Alpha edit 5  2.4 s; state kept: True; {'code': 0, 'message': 'Reloaded 1 of 483 libraries'}

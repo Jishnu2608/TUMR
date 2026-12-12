@@ -1,0 +1,13 @@
+      as the developer wrote it: Success
+PASS  as the developer wrote it: in the app list  31 entries read, mate-host among them: True
+      built by TUMR without a launcher entry: Success
+PASS  built by TUMR without a launcher entry: not in the app list  30 entries read, mate-host among them: True
+PASS  the project's files are unchanged  
+PASS  Mate still opens it  com.example.kotlink/com.example.kotlink.MainActivity
+      the prompt names: Allow kotlin-k to send you notifications
+      Full without icon: Third: Full: third started
+      Full without icon: Service: Full: service started
+      Full without icon: Remind: Full: reminder started
+PASS  Full without icon: third screen  
+PASS  Full without icon: background service  
+PASS  Full without icon: reminder after the app was closed  

@@ -1,0 +1,89 @@
+{
+ "camera_rear_photo": {
+  "result": "unavailable",
+  "detail": "no camera facing that way",
+  "prompts": [
+   "Allow mate-host to take pictures and rec"
+  ]
+ },
+ "camera_front_photo": {
+  "result": "unavailable",
+  "detail": "no camera facing that way",
+  "prompts": []
+ },
+ "camera_video": {
+  "result": "unavailable",
+  "detail": "no rear camera",
+  "prompts": []
+ },
+ "flashlight": {
+  "result": "unavailable",
+  "detail": "no camera with a flash",
+  "prompts": []
+ },
+ "mic_record": {
+  "result": "ok",
+  "detail": "recorded 2000 ms, peak level 8 of 32767, played back, not saved",
+  "prompts": [
+   "Allow mate-host to record audio?"
+  ]
+ },
+ "audio_playback": {
+  "result": "ok",
+  "detail": "440 Hz tone for 1 s on the media stream (listen on the phone)",
+  "prompts": []
+ },
+ "biometric": {
+  "result": "off",
+  "detail": "no fingerprint or face enrolled on the phone",
+  "prompts": []
+ },
+ "location": {
+  "result": "ok",
+  "detail": "precise fix from fused, accuracy 100 m (coordinates not logged)",
+  "prompts": [
+   "Allow mate-host to access this device\u2019s"
+  ]
+ },
+ "background_location": {
+  "result": "denied",
+  "detail": "permission refused: ACCESS_BACKGROUND_LOCATION",
+  "prompts": [
+   "Android's settings page"
+  ]
+ },
+ "contacts_undeclared": {
+  "result": "denied",
+  "detail": "READ_CONTACTS is not declared in the manifest: Permission Denial: opening provider com.android.providers.contacts.ContactsProvider2 from ProcessRecord{7263f87 17159:co",
+  "prompts": []
+ },
+ "sensors": {
+  "result": "ok",
+  "detail": "events in 2 s: accelerometer 107, gyroscope 107, magnetometer 105, light 1, proximity 1, barometer 100",
+  "prompts": []
+ },
+ "bluetooth_scan": {
+  "result": "ok",
+  "detail": "0 device(s) nearby in 5 s (addresses and names not logged)",
+  "prompts": [
+   "Allow mate-host to find, connect to, and"
+  ]
+ },
+ "nfc": {
+  "result": "unavailable",
+  "detail": "no NFC",
+  "prompts": []
+ },
+ "vibration": {
+  "result": "ok",
+  "detail": "vibrated 0.3 s (feel it on the phone; silent mode or touch-vibration settings may mute it)",
+  "prompts": []
+ },
+ "notification": {
+  "result": "ok",
+  "detail": "posted one notification (look at the phone's shade)",
+  "prompts": [
+   "Allow mate-host to send you notification"
+  ]
+ }
+}

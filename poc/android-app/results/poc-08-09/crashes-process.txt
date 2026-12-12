@@ -1,0 +1,12 @@
+FAIL  native crash in a React Native project, FRESH: Mate survives  another process
+PASS  native crash in a React Native project, PROCESS: Mate survives  the same process
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0
+PASS  microphone free after closing (RN hardware (rn), PROCESS)  held: True; Recording now: 0

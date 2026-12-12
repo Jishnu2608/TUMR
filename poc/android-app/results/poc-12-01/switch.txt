@@ -1,0 +1,16 @@
+PASS  open and close  30 of 30
+{
+  "serial": "emulator-5554",
+  "perf": {
+    "package": "com.tumr.mate.poc",
+    "pid": 0,
+    "pss_kb": 71726,
+    "rss_kb": 201324,
+    "java_heap_kb": 14132,
+    "native_heap_kb": 10616,
+    "cpu_percent": 0.0
+  },
+  "startup_ms": null,
+  "limits": "Basic snapshot, not a profiler: memory from `dumpsys meminfo` (PSS/RSS), CPU from one `top` sample, start-up time from Android's \"Displayed\" log line. For traces, frames and allocations use Android Studio's profiler."
+}
+

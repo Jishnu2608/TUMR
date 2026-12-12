@@ -1,0 +1,12 @@
+PASS  Full: built and installed by one tumr run  9 s
+PASS  Full: in Mate's list  ['android:id/content', 'TUMR Mate POC', 'Edit cycle 10', 'Open Kotlin K (Full)', 'Remove Kotlin K']
+PASS  Full: opened from Mate, with its own identity  com.example.kotlink/com.example.kotlink.MainActivity
+PASS  Full: starts without Preview's data  Saved before: no
+PASS  Back from Full leads to Mate  com.tumr.mate.poc/com.tumr.mate.poc.MainActivity
+      the prompt names: Allow kotlin-k to send you notifications
+      Full: Third: Full: third started
+      Full: Service: Full: service started
+      Full: Remind: Full: reminder started
+PASS  Full: third screen  
+PASS  Full: background service  
+PASS  Full: reminder after the app was closed  

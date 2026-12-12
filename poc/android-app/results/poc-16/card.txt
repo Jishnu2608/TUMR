@@ -1,0 +1,18 @@
+PASS  k-screens: card  {'activities': 'DetailActivity'}
+PASS  k-screens: Mate runs on  
+PASS  k-service: card  {'services': 'Sync'}
+PASS  k-service: Mate runs on  
+FAIL  k-splash: card  {'activities': 'MainActivity'}
+PASS  k-splash: Mate runs on  
+PASS  j-provider: card  {'providers': 'notes'}
+PASS  j-provider: Mate runs on  
+PASS  j-permission: card  {'permissions': 'READ_CONTACTS'}
+PASS  j-permission: Mate runs on  
+PASS  j-link: card  {'links': 'jlink:'}
+PASS  j-link: Mate runs on  
+      k-key: no sign in the log: only the check before opening can tell
+PASS  k-key: Mate runs on  
+      k-library: no sign in the log: only the check before opening can tell
+PASS  k-library: Mate runs on  
+      j-reminder: no sign in the log: only the check before opening can tell
+PASS  j-reminder: Mate runs on  

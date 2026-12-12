@@ -1,0 +1,5 @@
+PASS  React Native project opens  
+FAIL  React Native: Camera  Camera: failed: Call to function 'Hardwa
+PASS  React Native: Microphone  Microphone: ok 16000 samples
+PASS  React Native: Sensor  Sensor: ok event
+PASS  React Native: Vibrate  Vibrate: ok started

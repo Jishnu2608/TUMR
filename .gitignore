@@ -2,6 +2,7 @@
 /master_build.md
 /workflow_context.md
 /todo.md
+/todo_android.md
 
 # Build output of throwaway PoCs
 /poc/**/target/
