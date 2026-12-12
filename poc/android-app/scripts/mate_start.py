@@ -23,7 +23,15 @@ def adb(*args):
     return subprocess.run([ADB, "-s", SERIAL, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", env=ENV).stdout.strip()
 
 
-def free_port():
+def free_port(seed):
+    """The same port for the same project: for a web page another port is another address with empty storage."""
+    n = 20000 + int(hashlib.sha256(seed.encode()).hexdigest(), 16) % 20000
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", n))
+            return n
+        except OSError:
+            pass
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
@@ -160,7 +168,7 @@ class Run:
 
     def serve(self, cmd, env):
         """The project's dev server, linked to the phone's localhost."""
-        self.port = free_port()
+        self.port = free_port(self.id)
         self.spawn([c.replace("PORT", str(self.port)) for c in cmd], {**env, "PORT": str(self.port)})
         end = time.time() + 90
         while time.time() < end:

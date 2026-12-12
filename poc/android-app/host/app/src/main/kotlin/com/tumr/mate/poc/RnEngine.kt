@@ -90,7 +90,7 @@ class RnEngine(private val app: Application) {
 
   /** Copies the bundle to app storage, read-only, as if TUMR had sent it. */
   private fun bundleFile(project: Project): File {
-    val file = File(app.filesDir, "rn/${project.entry}-${android.os.Process.myPid()}.bundle")
+    val file = File(app.mateDir, "rn/${project.entry}-${android.os.Process.myPid()}.bundle")
     file.parentFile?.mkdirs()
     file.delete()
     app.assets.open("rn/${project.entry}.bundle").use { input -> file.outputStream().use { input.copyTo(it) } }

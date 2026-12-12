@@ -139,9 +139,9 @@ object MateLink {
     val o = request.getJSONObject("project")
     val id = o.getString("id")
     require(id.matches(Regex("[a-z0-9-]{1,60}"))) { "bad id" }
-    val folder = File(app.filesDir, "received/$id")
+    val folder = File(app.mateDir, "received/$id")
     val size = request.optLong("size")
-    val part = File(app.filesDir, "received/$id.part")
+    val part = File(app.mateDir, "received/$id.part")
     if (size > 0) {
       part.parentFile!!.mkdirs()
       part.delete()
@@ -176,6 +176,8 @@ object MateLink {
     File(folder, "project.json").writeText(JSONArray().put(o).toString())
     val project = ProjectRegistry(app).load().first { it.id == id }
     val activity = activity!!
+    if (projectRuns(app)) return error("the open project did not end; its data is not touched")
+    DataFolders(app).apply { killAfter = request.optInt("test_kill_after", -1) }.change(id)
     when (project.framework) {
       "web" -> WebProcess.open(activity, project, ownData = true)
       "rn" -> RnActivity.open(activity, project, RnMode.LIVE)
@@ -204,14 +206,29 @@ object MateLink {
     }
   }
 
-  /** Asks the open project to finish, and waits until its process is gone. */
+  /**
+   * Asks the open project to finish, and waits until its process is gone. Asks again and again, because
+   * a project that is still starting does not listen yet; ends its process if it never answers.
+   */
   private fun closeProject(app: Context) {
-    app.sendBroadcast(Intent(CLOSE).setPackage(app.packageName))
-    if (!until(5000) { !projectRuns(app) }) Log.w(TAG, "the project's process did not end")
+    var asked = 0L
+    val closed = until(6000) {
+      if (System.currentTimeMillis() - asked > 400) {
+        asked = System.currentTimeMillis()
+        app.sendBroadcast(Intent(CLOSE).setPackage(app.packageName))
+      }
+      !projectRuns(app)
+    }
+    if (closed) return
+    Log.w(TAG, "the project did not close by itself: ending its process")
+    projectProcesses(app).forEach { android.os.Process.killProcess(it.pid) }
+    until(2000) { !projectRuns(app) }
   }
 
-  private fun projectRuns(app: Context) = app.getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty()
-    .any { it.uid == app.applicationInfo.uid && ":" in it.processName }
+  private fun projectRuns(app: Context) = projectProcesses(app).isNotEmpty()
+
+  private fun projectProcesses(app: Context) = app.getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty()
+    .filter { it.uid == app.applicationInfo.uid && ":" in it.processName }
 
   private fun until(ms: Int, test: () -> Boolean): Boolean {
     val end = System.currentTimeMillis() + ms

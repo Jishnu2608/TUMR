@@ -1,0 +1,30 @@
+PASS  killed after move 1: yes  
+PASS  killed after move 2: yes  
+PASS  killed after move 3: yes  
+PASS  killed after move 4: yes  
+PASS  killed after move 5: yes  
+PASS  killed after move 6: yes  
+PASS  killed after move 7: yes  
+PASS  killed after move 8: yes  
+PASS  killed after move 9: yes  
+PASS  killed after move 10: yes  
+PASS  killed after move 11: yes  
+PASS  killed after move 12: yes  
+PASS  killed after move 13: yes  
+PASS  killed after move 14: yes  
+Traceback (most recent call last):
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate080.py", line 67, in <module>
+    globals()[sys.argv[1]]()
+    ~~~~~~~~~~~~~~~~~~~~~~^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate080.py", line 57, in kill
+    fa, fb = visit(a), visit(b)
+             ~~~~~^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate080.py", line 18, in visit
+    run.open()
+    ~~~~~~~~^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate_start.py", line 225, in open
+    ask({"cmd": "open", "token": mate["token"], "project": {"id": self.id, **project}, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}, data)
+    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate_start.py", line 62, in ask
+    raise Refused(answer["error"])
+mate_start.Refused: the open project did not end; its data is not touched

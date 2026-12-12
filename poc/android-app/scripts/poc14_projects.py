@@ -49,6 +49,7 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.database.*;
+import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
 import android.os.*;
 import android.util.Log;
@@ -127,7 +128,33 @@ ANDROID["j-web"] = dict(body="""android.webkit.WebView web = new android.webkit.
     });
     setContentView(web);
     web.loadDataWithBaseURL("https://same.example/", "<h1>page</h1><script>console.log('web-view ok ' + (localStorage.getItem('by') || 'empty')); localStorage.setItem('by', 'j-web')</script>", "text/html", null, null);""")
-EXTRA = ["k-web", "j-web", "e-web", "r-throw", "e-throw", "f-throw"]
+# MATE-080: what does a project find in each place, before it writes its own name there?
+ANDROID["k-data"] = dict(body="""val db = openOrCreateDatabase("d.db", 0, null).apply { execSQL("create table if not exists t(x text)") }
+    val prefs = getSharedPreferences("s", 0)
+    val places = mapOf("file" to java.io.File(filesDir, "who.txt"), "cache" to java.io.File(cacheDir, "who.txt"), "own" to java.io.File(getDir("own", 0), "who.txt"), "shared" to java.io.File(getExternalFilesDir(null), "who.txt"), "nobackup" to java.io.File(noBackupFilesDir, "who.txt"))
+    val found = places.map { (k, f) -> k + "=" + (if (f.exists()) f.readText() else "-") } + ("prefs=" + (prefs.getString("who", "-"))) + ("db=" + db.rawQuery("select x from t", null).use { if (it.moveToFirst()) it.getString(0) else "-" })
+    Log.i("Check", "CHECK k-data had " + found.joinToString(" "))
+    places.values.forEach { it.writeText("k-data") }
+    prefs.edit().putString("who", "k-data").commit()
+    db.execSQL("delete from t"); db.execSQL("insert into t values('k-data')"); db.close()""")
+ANDROID["j-data"] = dict(body="""SQLiteDatabase db = openOrCreateDatabase("d.db", 0, null);
+    db.execSQL("create table if not exists t(x text)");
+    SharedPreferences prefs = getSharedPreferences("s", 0);
+    java.util.Map<String, java.io.File> places = new java.util.LinkedHashMap<>();
+    places.put("file", new java.io.File(getFilesDir(), "who.txt")); places.put("cache", new java.io.File(getCacheDir(), "who.txt"));
+    places.put("own", new java.io.File(getDir("own", 0), "who.txt")); places.put("shared", new java.io.File(getExternalFilesDir(null), "who.txt")); places.put("nobackup", new java.io.File(getNoBackupFilesDir(), "who.txt"));
+    StringBuilder found = new StringBuilder();
+    try {
+      for (String k : places.keySet()) { java.nio.file.Path f = places.get(k).toPath(); found.append(k + "=" + (java.nio.file.Files.exists(f) ? new String(java.nio.file.Files.readAllBytes(f)) : "-") + " "); }
+      Cursor c = db.rawQuery("select x from t", null);
+      found.append("prefs=" + prefs.getString("who", "-") + " db=" + (c.moveToFirst() ? c.getString(0) : "-"));
+      c.close();
+      Log.i("Check", "CHECK j-data had " + found);
+      for (java.io.File f : places.values()) java.nio.file.Files.write(f.toPath(), "j-data".getBytes());
+    } catch (java.io.IOException e) { throw new RuntimeException(e); }
+    prefs.edit().putString("who", "j-data").commit();
+    db.execSQL("delete from t"); db.execSQL("insert into t values('j-data')"); db.close();""")
+EXTRA = ["k-data", "j-data", "e-data", "e-data2", "f-data", "f-data2", "w-data", "k-web", "j-web", "e-web", "r-throw", "e-throw", "f-throw"]
 
 
 def android():
@@ -194,6 +221,8 @@ RN = {
     "r-version": dict(rn="0.85.2", body=CLEAN_JS),
 }
 EXPO = {
+    "e-data": dict(imports="import { File, Paths } from 'expo-file-system';", body="const f = new File(Paths.document, 'who.txt'); const c = new File(Paths.cache, 'who.txt'); const r = (x) => (x.exists ? x.textSync() : '-'); console.log('CHECK e-data had file=' + r(f) + ' cache=' + r(c)); for (const x of [f, c]) { if (!x.exists) x.create(); x.writeSync('e-data'); }"),
+    "e-data2": dict(imports="import { File, Paths } from 'expo-file-system';", body="const f = new File(Paths.document, 'who.txt'); const c = new File(Paths.cache, 'who.txt'); const r = (x) => (x.exists ? x.textSync() : '-'); console.log('CHECK e-data2 had file=' + r(f) + ' cache=' + r(c)); for (const x of [f, c]) { if (!x.exists) x.create(); x.writeSync('e-data2'); }"),
     "e-throw": dict(deps={"pulse-lite": "1.0.0"}, imports="import { requireNativeModule } from 'expo';", body="requireNativeModule('PulseLite');"),
     "e-clean": dict(body=CLEAN_JS),
     "e-battery": dict(deps={"battery-lite": "1.0.0"}, imports="import { level } from 'battery-lite';", body="feature('battery-lite', () => need(level()));"),
@@ -266,6 +295,17 @@ void main() {{
 }}
 """
 FLUTTER = {
+    # plain Dart, no plugin: the app's folder is the one above its temporary folder
+    "f-data": dict(imports="import 'dart:io';\n", body="""final home = Directory.systemTemp.parent.path;
+    Directory('$home/files').createSync();
+    final places = {'file': File('$home/files/who.txt'), 'temp': File('${Directory.systemTemp.path}/who.txt')};
+    print('CHECK f-data had ${places.entries.map((e) => '${e.key}=${e.value.existsSync() ? e.value.readAsStringSync() : '-'}').join(' ')} (${Directory.systemTemp.path.split('/').last})');
+    for (final f in places.values) { f.writeAsStringSync('f-data'); }"""),
+    "f-data2": dict(imports="import 'dart:io';\n", body="""final home = Directory.systemTemp.parent.path;
+    Directory('$home/files').createSync();
+    final places = {'file': File('$home/files/who.txt'), 'temp': File('${Directory.systemTemp.path}/who.txt')};
+    print('CHECK f-data2 had ${places.entries.map((e) => '${e.key}=${e.value.existsSync() ? e.value.readAsStringSync() : '-'}').join(' ')} (${Directory.systemTemp.path.split('/').last})');
+    for (final f in places.values) { f.writeAsStringSync('f-data2'); }"""),
     "f-throw": dict(deps="  beep_lite:\n    path: ../beep_lite\n", imports="import 'package:beep_lite/beep_lite.dart';\n", body="beep();"),
     "f-clean": dict(body="feature('timers', () => Future.delayed(const Duration(milliseconds: 10)));"),
     "f-own": dict(body="feature('own-native', () => const MethodChannel('own').invokeMethod('hello'));"),
@@ -290,6 +330,7 @@ def flutter():
 
 # ---- Web -------------------------------------------------------------------------------------------
 WEB = {
+    "w-data": "console.log('CHECK w-data had storage=' + (localStorage.getItem('who') || '-')); localStorage.setItem('who', 'w-data');",
     "w-clean": "feature('storage', () => { localStorage.setItem('a', '1'); need(localStorage.getItem('a')); });",
     "w-camera": "feature('web-camera', () => navigator.mediaDevices.getUserMedia({ video: false, audio: true }));",
     "w-push": "feature('web-notifications', async () => { need(window.Notification); need(window.PushManager); });",

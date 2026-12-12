@@ -1,0 +1,7 @@
+PASS  killed after move 10: yes  
+PASS  killed after move 11: yes  
+PASS  killed after move 12: yes  
+PASS  killed after move 13: yes  
+PASS  killed after move 14: yes  
+PASS  killed after move 15: no, there were fewer moves  
+PASS  no data lost or mixed  

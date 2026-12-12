@@ -94,7 +94,7 @@ class HostedApk(private val file: File, private val activity: String, private va
     /** The project of this process; set only in `:apk`. */
     var running: HostedApk? = null
 
-    private fun current(dataDir: String) = File(dataDir, "files/apk/current.json")
+    private fun current(dataDir: String) = File(dataDir, "mate/apk/current.json")
 
     /** Called in the new process, before anything of the app exists. */
     fun read(dataDir: String): HostedApk {
@@ -105,7 +105,7 @@ class HostedApk(private val file: File, private val activity: String, private va
     /** Called in Mate: fetches the APK (dev server first, then the copy in Mate) and opens it. Not on the main thread. */
     fun open(context: Context, project: Project) {
       Log.i(TAG, "open ${project.component} at=${System.currentTimeMillis()}")
-      val folder = File(context.filesDir, "apk").apply { mkdirs() }
+      val folder = File(context.mateDir, "apk").apply { mkdirs() }
       val file = File(folder, "${project.entry}.apk")
       file.delete()
       val bytes = fetch(project.url) ?: context.assets.open("apk/${project.entry}.apk").use { it.readBytes() }
@@ -118,7 +118,7 @@ class HostedApk(private val file: File, private val activity: String, private va
 
     /** Opens an APK that is already in Mate's storage, read-only. */
     fun start(context: Context, project: Project, file: File) {
-      File(context.filesDir, "apk").mkdirs()
+      File(context.mateDir, "apk").mkdirs()
       val info = context.packageManager.getPackageArchiveInfo(file.path, PackageManager.GET_ACTIVITIES)!!
       val activity = info.activities!!.first { if (project.activity.isEmpty()) it.name.endsWith(".MainActivity") else it.name == project.activity }
       // the label is a resource of the APK, so Android has to be told where that is

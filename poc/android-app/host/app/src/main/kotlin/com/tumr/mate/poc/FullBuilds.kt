@@ -29,7 +29,7 @@ private const val TAG = "MateFull"
 data class FullBuild(val id: String, val name: String, val packageName: String, val activity: String)
 
 object FullBuilds {
-  private fun folder(context: Context) = File(context.filesDir, "full").apply { mkdirs() }
+  private fun folder(context: Context) = File(context.mateDir, "full").apply { mkdirs() }
 
   fun save(context: Context, o: JSONObject) = File(folder(context), o.getString("id") + ".json").writeText(o.toString())
 

@@ -1,0 +1,18 @@
+PASS  first visit, k-data  {'file': '-', 'cache': '-', 'own': '-', 'shared': '-', 'nobackup': '-', 'prefs': '-', 'db': '-'}; folders moved in 66 ms
+PASS  first visit, j-data  {'file': '-', 'cache': '-', 'own': '-', 'shared': '-', 'nobackup': '-', 'prefs': '-', 'db': '-'}; folders moved in 23 ms
+PASS  first visit, e-data  {'file': '-', 'cache': '-'}; folders moved in 13 ms
+PASS  first visit, e-data2  {'file': '-', 'cache': '-'}; folders moved in 40 ms
+PASS  first visit, f-data  {'file': '-', 'temp': '-'}; folders moved in 4 ms
+PASS  first visit, w-data  {'storage': '-'}; folders moved in 3 ms
+PASS  second visit, k-data  {'file': 'k-data', 'cache': 'k-data', 'own': 'k-data', 'shared': 'k-data', 'nobackup': 'k-data', 'prefs': 'k-data', 'db': 'k-data'}; folders moved in 3 ms
+PASS  second visit, j-data  {'file': 'j-data', 'cache': 'j-data', 'own': 'j-data', 'shared': 'j-data', 'nobackup': 'j-data', 'prefs': 'j-data', 'db': 'j-data'}; folders moved in 10 ms
+PASS  second visit, e-data  {'file': 'e-data', 'cache': 'e-data'}; folders moved in 10 ms
+PASS  second visit, e-data2  {'file': 'e-data2', 'cache': 'e-data2'}; folders moved in 4 ms
+PASS  second visit, f-data  {'file': 'f-data', 'temp': 'f-data'}; folders moved in 3 ms
+PASS  second visit, w-data  {'storage': 'w-data'}; folders moved in 3 ms
+PASS  third visit, k-data  {'file': 'k-data', 'cache': 'k-data', 'own': 'k-data', 'shared': 'k-data', 'nobackup': 'k-data', 'prefs': 'k-data', 'db': 'k-data'}; folders moved in 3 ms
+PASS  third visit, j-data  {'file': 'j-data', 'cache': 'j-data', 'own': 'j-data', 'shared': 'j-data', 'nobackup': 'j-data', 'prefs': 'j-data', 'db': 'j-data'}; folders moved in 3 ms
+PASS  third visit, e-data  {'file': 'e-data', 'cache': 'e-data'}; folders moved in 4 ms
+PASS  third visit, e-data2  {'file': 'e-data2', 'cache': 'e-data2'}; folders moved in 6 ms
+PASS  third visit, f-data  {'file': 'f-data', 'temp': 'f-data'}; folders moved in 3 ms
+PASS  third visit, w-data  {'storage': 'w-data'}; folders moved in 4 ms

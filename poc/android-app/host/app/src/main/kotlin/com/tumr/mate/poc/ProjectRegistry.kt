@@ -23,14 +23,14 @@ data class Project(
 class ProjectRegistry(private val context: Context) {
   /** The PC: the emulator has a special address for it; a phone reaches it through `adb reverse`. */
   private val devHost = if (Build.MODEL.startsWith("sdk_gphone")) "10.0.2.2" else "localhost"
-  private val file = File(context.filesDir, "projects.json")
+  private val file = File(context.mateDir, "projects.json")
 
   fun load(): List<Project> {
     context.assets.open("projects.json").use { input ->
       file.outputStream().use { input.copyTo(it) }
     }
     // POC-13: projects TUMR has sent
-    val received = File(context.filesDir, "received").listFiles().orEmpty().map { File(it, "project.json") }.filter { it.exists() }
+    val received = File(context.mateDir, "received").listFiles().orEmpty().map { File(it, "project.json") }.filter { it.exists() }
     return (listOf(file) + received).flatMap { read(JSONArray(it.readText())) }
   }
 

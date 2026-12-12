@@ -41,7 +41,7 @@ class FlutterEngines(private val app: Application) {
     return hash == app.assets.open("flutter_assets/sdk_hash").use { it.readBytes().decodeToString() }
   }
 
-  private fun received(project: Project) = File(app.filesDir, "received/${project.id}")
+  private fun received(project: Project) = File(app.mateDir, "received/${project.id}")
 
   private val kept = mutableMapOf<String, FlutterEngine>()
 
@@ -67,7 +67,7 @@ class FlutterEngines(private val app: Application) {
   /** Copies the project's bundle to app storage once per install of Mate, as if TUMR had sent it. */
   private fun unpack(project: Project): File {
     if (File(received(project), "assets").exists()) return received(project)
-    val folder = File(app.filesDir, "flutter/${project.entry}")
+    val folder = File(app.mateDir, "flutter/${project.entry}")
     val stamp = File(folder, "installed")
     val installed = app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime.toString()
     if (stamp.exists() && stamp.readText() == installed) return folder

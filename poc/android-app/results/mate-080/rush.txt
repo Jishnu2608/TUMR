@@ -1,0 +1,4 @@
+PASS  opened while the other one was still starting  20 of 20
+PASS  afterwards k-data has only its own data  {'file': 'k-data', 'cache': 'k-data', 'own': 'k-data', 'shared': 'k-data', 'nobackup': 'k-data', 'prefs': 'k-data', 'db': 'k-data'}
+PASS  afterwards j-data has only its own data  {'file': 'j-data', 'cache': 'j-data', 'own': 'j-data', 'shared': 'j-data', 'nobackup': 'j-data', 'prefs': 'j-data', 'db': 'j-data'}
+FAIL  afterwards f-data has only its own data  {'file': 'f-data', 'temp': '-'}
