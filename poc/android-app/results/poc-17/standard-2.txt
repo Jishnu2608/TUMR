@@ -1,0 +1,2 @@
+standard r-community  {'mate': 'runs', 'card': 'none'}
+standard f-community  {'opened': True, 'geolocator': 'failed MissingPluginException(No implementation found for method checkPermission on channel flutter.baseflow.com/geo', 'mate': 'runs', 'card': 'none'}

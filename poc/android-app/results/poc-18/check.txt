@@ -1,0 +1,30 @@
+web          vite/packages/create-vite/template-react-ts web          Ready                 0.04 s  
+web          vite/packages/create-vite/template-vue-ts web          Ready                 0.01 s  
+web          vite/packages/create-vite/template-svelte-ts web          Ready                 0.01 s  
+web          vite/packages/create-vite/template-preact-ts web          Ready                 0.01 s  
+web          vite/packages/create-vite/template-vanilla-ts web          Ready                 0.01 s  
+expo         expo/with-router                         expo         Full only             0.01 s  engine-version: React Native 0.86.0, Mate has 0.88.1, Expo ^57.0.1, Mate has 58.1.0; packages-missing: 3 of 6, for example expo-router
+expo         expo/with-camera                         expo         Full only              0.0 s  engine-version: React Native 0.86.0, Mate has 0.88.1, Expo ^57.0.1, Mate has 58.1.0; packages-missing: 4 of 8, for example expo-camera
+expo         expo/with-maps                           expo         Full only              0.0 s  engine-version: React Native 0.86.0, Mate has 0.88.1, Expo ^57.0.1, Mate has 58.1.0; packages-missing: 3 of 6, for example react-dom
+expo         expo/with-sqlite                         expo         Full only              0.0 s  engine-version: React Native 0.86.0, Mate has 0.88.1, Expo ^57.0.1, Mate has 58.1.0; packages-missing: 1 of 6, for example expo-sqlite
+expo         expo/with-svg                            expo         Full only              0.0 s  engine-version: React Native 0.86.0, Mate has 0.88.1, Expo ^57.0.1, Mate has 58.1.0; packages-missing: 5 of 8, for example @expo/metro-runtime
+react-native calendars                                react-native Full only             0.02 s  engine-version: React Native 0.73.11, Mate has 0.88.1; packages-missing: 45 of 53, for example @babel/eslint-parser
+react-native mmkv/example                             react-native Full only             0.01 s  engine-version: React Native 0.85.3, Mate has 0.88.1; packages-missing: 27 of 33, for example @babel/preset-env
+react-native flash-list/fixture/react-native          react-native Full only             0.02 s  engine-version: React Native 0.84.1, Mate has 0.88.1; packages-missing: 29 of 36, for example @babel/preset-env
+react-native safe-area/example                        react-native Full only             0.01 s  engine-version: React Native ^0.85.0, Mate has 0.88.1; packages-missing: 21 of 27, for example @babel/preset-env
+react-native pager-view/example                       react-native Needs a custom Mate   3.96 s  module-missing: react-native-pager-view 10.0.3, react-native-reanimated 4.7.1, react-n; links: pagerview://
+flutter      flutter/animations                       flutter      Ready                 0.03 s  
+flutter      flutter/form_app                         flutter      Ready                 0.02 s  
+flutter      flutter/material_3_demo                  flutter      Needs a custom Mate   0.01 s  module-missing: url_launcher_android
+flutter      flutter/navigation_and_routing           flutter      Needs a custom Mate   0.02 s  module-missing: url_launcher_android
+flutter      flutter/google_maps                      flutter      Needs a custom Mate   0.02 s  module-missing: flutter_plugin_android_lifecycle, google_maps_flutter_android; maps: google_maps_flutter; manifest-values: com.google.android.geo.API_KEY
+kotlin       compose/JetNews                          android      Limited               0.02 s  links: https://; receivers: JetnewsGlanceAppWidgetReceiver
+kotlin       compose/Jetchat                          android      Limited               0.01 s  receivers: WidgetReceiver
+kotlin       compose/Reply                            android      Ready                 0.01 s  
+kotlin       architecture                             android      Ready                 0.01 s  
+kotlin       ui/Haptics                               android      Ready                  0.0 s  
+java         connectivity/BluetoothChat               android      Limited                0.0 s  activities: DeviceListActivity; permissions: BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT
+java         connectivity/BluetoothLeGatt             android      Ready                  0.0 s  
+java         connectivity/BluetoothAdvertisements     android      Ready                  0.0 s  
+java         connectivity/NetworkConnect              android      Ready                  0.0 s  
+java         connectivity/WifiRttScan                 android      Ready                  0.0 s  

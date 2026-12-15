@@ -5,11 +5,19 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
+// POC-17: set when TUMR builds a custom Mate (scripts/custom_mate.py)
+val custom = providers.gradleProperty("mateCustom").orNull?.let { file(it) }
+
 android {
   namespace = "com.tumr.mate.poc"
   compileSdk = 37
   defaultConfig {
     applicationId = "com.tumr.mate.poc"
+    // POC-17: a custom Mate is a second app with its own id, next to the standard one
+    if (custom != null) {
+      applicationIdSuffix = ".custom"
+      resValue("string", "app_name", "mate-host custom")
+    }
     minSdk = 24
     targetSdk = 37
     versionCode = 1
@@ -19,6 +27,7 @@ android {
       cmake {
         val sample = rootDir.resolve("../../../sample-app/sample-react-native/node_modules/react-native/ReactAndroid")
         arguments += listOf("-DANDROID_STL=c++_shared", "-DREACT_ANDROID_DIR=${sample.canonicalPath.replace('\\', '/')}")
+        if (custom != null) arguments += "-DMATE_CUSTOM_JNI=${custom.resolve("jni").canonicalPath.replace('\\', '/')}"
       }
     }
   }
@@ -32,6 +41,8 @@ android {
   externalNativeBuild {
     cmake {
       path = file("src/main/cpp/CMakeLists.txt")
+      // POC-17: Windows allows 260 characters per path; the C++ build of community modules needs a short folder
+      if (custom != null) buildStagingDirectory = file(System.getenv("MATE_SHORT") ?: "D:/UMR/tmp/mc").resolve("cxx")
       version = "3.22.1"
     }
   }
@@ -46,7 +57,9 @@ android {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
+  sourceSets["main"].java.srcDir(if (custom != null) custom.resolve("kotlin") else file("src/standard/kotlin"))
   buildFeatures {
+    resValues = true
     compose = true
     prefab = true
     aidl = false
@@ -105,6 +118,11 @@ dependencies {
   // POC-04: Expo Modules, linked in settings.gradle.kts
   implementation(project(":expo"))
   implementation(libs.androidx.appcompat)
+  // POC-17: the custom Mate's extra modules and plugins
+  custom?.let { groovy.json.JsonSlurper().parse(it.resolve("projects.json")) as Map<*, *> }?.let { parts ->
+    (parts["react_native"] as List<*>).forEach { implementation(project(":${(it as Map<*, *>)["name"]}")) }
+    (parts["flutter"] as List<*>).forEach { implementation(project(":flutter-${(it as Map<*, *>)["name"]}")) }
+  }
 
   // POC-05: Flutter's engine as plain libraries; the version is the engine of Flutter 3.50.0
   val flutterEngine = "1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee"

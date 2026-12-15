@@ -1,0 +1,185 @@
+{
+ "vite/packages/create-vite/template-react-ts": {
+  "drew": [],
+  "web": "Web: Loaded",
+  "still runs": true,
+  "errors": [],
+  "card": {},
+  "note": "lines of other apps (Google Play services, uiautomator) removed from errors"
+ },
+ "vite/packages/create-vite/template-vue-ts": {
+  "drew": [],
+  "web": "Web: Loaded",
+  "still runs": true,
+  "errors": [],
+  "card": {}
+ },
+ "vite/packages/create-vite/template-svelte-ts": {
+  "drew": [],
+  "web": "Web: Loaded",
+  "still runs": true,
+  "errors": [],
+  "card": {},
+  "note": "lines of other apps (Google Play services, uiautomator) removed from errors"
+ },
+ "vite/packages/create-vite/template-preact-ts": {
+  "drew": [],
+  "web": "Web: Loaded",
+  "still runs": true,
+  "errors": [],
+  "card": {}
+ },
+ "vite/packages/create-vite/template-vanilla-ts": {
+  "drew": [],
+  "web": "Web: Loaded",
+  "still runs": true,
+  "errors": [],
+  "card": {},
+  "note": "lines of other apps (Google Play services, uiautomator) removed from errors"
+ },
+ "pager-view/example": {
+  "drew": [],
+  "web": null,
+  "still runs": true,
+  "errors": [],
+  "card": {}
+ },
+ "flutter/animations": {
+  "drew": [
+   "Animation Samples",
+   "Basics",
+   "AnimatedContainer",
+   "PageRouteBuilder"
+  ],
+  "web": null,
+  "still runs": true,
+  "errors": [],
+  "card": {}
+ },
+ "flutter/form_app": {
+  "drew": [
+   "Form Samples",
+   "Sign in with HTTP",
+   "Autofill",
+   "Form widgets"
+  ],
+  "web": null,
+  "still runs": true,
+  "errors": [],
+  "card": {},
+  "note": "lines of other apps (Google Play services, uiautomator) removed from errors"
+ },
+ "flutter/material_3_demo": {
+  "drew": [
+   "Material 3",
+   "Toggle brightness",
+   "Switch to Material 2",
+   "Select a seed color"
+  ],
+  "web": null,
+  "still runs": true,
+  "errors": [],
+  "card": {}
+ },
+ "flutter/navigation_and_routing": {
+  "drew": [
+   "Sign in"
+  ],
+  "web": null,
+  "still runs": true,
+  "errors": [],
+  "card": {}
+ },
+ "flutter/google_maps": {
+  "drew": [
+   "Sydney"
+  ],
+  "web": null,
+  "still runs": true,
+  "errors": [
+   "E/flutter (n): ",
+   "E/flutter (n): #0 StandardMethodCodec.decodeEnvelope (package:flutter/src/services/message_codecs.dart:656:7)",
+   "E/flutter (n): #1 MethodChannel._invokeMethod (package:flutter/src/services/platform_channel.dart:365:18)",
+   "E/flutter (n): #2 TextureAndroidViewController._sendCreateMessage (package:flutter/src/services/platform_views.dart:1292:30)"
+  ],
+  "card": {}
+ },
+ "compose/JetNews": {
+  "drew": [
+   "Top stories for you",
+   "Redesigning the Android Studio Logo",
+   "Android Studio Team",
+   "May 10 - 5 min read"
+  ],
+  "web": null,
+  "still runs": true,
+  "errors": [],
+  "card": {}
+ },
+ "compose/Jetchat": {
+  "drew": [
+   "Check it out!",
+   "Taylor Brooks",
+   "8:06 PM",
+   "Here's a demo of the new blur regions fe"
+  ],
+  "web": null,
+  "still runs": true,
+  "errors": [],
+  "card": {}
+ },
+ "compose/Reply": {
+  "drew": [
+   "Search",
+   "Search emails",
+   "Profile",
+   "Google Express"
+  ],
+  "web": null,
+  "still runs": true,
+  "errors": [],
+  "card": {}
+ },
+ "architecture": {
+  "drew": [
+   "No tasks image",
+   "You have no tasks!",
+   "Open Drawer",
+   "Todo"
+  ],
+  "web": null,
+  "still runs": true,
+  "errors": [],
+  "card": {},
+  "note": "lines of other apps (Google Play services, uiautomator) removed from errors"
+ },
+ "ui/Haptics": {
+  "drew": [
+   "Drawer menu",
+   "Vibration effects",
+   "Predefined effects",
+   "Tick"
+  ],
+  "web": null,
+  "still runs": true,
+  "errors": [],
+  "card": {}
+ },
+ "connectivity/BluetoothChat": {
+  "drew": [
+   "com.google.android.apps.nexuslauncher:id",
+   "At a glance",
+   "Wed, Dec 16",
+   "Gmail"
+  ],
+  "web": null,
+  "still runs": false,
+  "errors": [
+   "Caused by: android.app.Fragment$InstantiationException: Unable to instantiate fragment com.example.android.common.logger.LogFragment: make sure class ",
+   "Caused by: android.view.InflateException: Binary XML file line #49 in com.example.android.bluetoothchat:layout/activity_main: Binary XML file line #49",
+   "Caused by: android.view.InflateException: Binary XML file line #49 in com.example.android.bluetoothchat:layout/activity_main: Error inflating class fr",
+   "Caused by: java.lang.ClassNotFoundException: Didn't find class \"com.example.android.common.logger.LogFragment\" on path: DexPathList[[zip file \"/data/a"
+  ],
+  "card": {}
+ }
+}

@@ -40,7 +40,7 @@ class Sample(Run):
 
     def package(self):
         i = os.path.basename(self.folder)
-        if i in RN:
+        if i in RN or i == "r-community":
             self.serve(["node", os.path.join(SAMPLE, "node_modules", "react-native", "cli.js"), "start", "--config", os.path.join(self.folder, "metro.config.js"), "--host", "127.0.0.1", "--port", "PORT", "--no-interactive"], ENV)
             return {"framework": "rn", "url": f"localhost:{self.port}", "entry": "index", "component": i, "name": i}, b""
         if i in EXPO:
@@ -55,7 +55,7 @@ class Sample(Run):
         return super().package()
 
     def spawn(self, cmd, env, cwd=None):
-        return super().spawn(cmd, env, SAMPLE if os.path.basename(self.folder) in RN else cwd)
+        return super().spawn(cmd, env, SAMPLE if os.path.basename(self.folder) in (*RN, "r-community") else cwd)
 
 
 def mate(which):

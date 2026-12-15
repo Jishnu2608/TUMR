@@ -25,6 +25,27 @@ allprojects {
   }
 }
 
+// POC-17: what React Native's and Flutter's own Gradle plugins give the libraries of an app
+extra["compileSdkVersion"] = 37
+extra["targetSdkVersion"] = 37
+extra["minSdkVersion"] = 24
+extra["kotlinVersion"] = "2.2.0"
+extra["webkitVersion"] = "1.14.0"
+extra["ndkVersion"] = "27.1.12297006"
+subprojects {
+  if (name.startsWith("flutter-")) {
+    extensions.create("flutter", MateFlutterValues::class.java)
+    // Expo's libraries need AGP's built-in Kotlin off (gradle.properties) for the whole build; newer
+    // Flutter plugins expect it on. They get the Kotlin plugin applied for them instead.
+    pluginManager.withPlugin("com.android.library") {
+      if (!pluginManager.hasPlugin("org.jetbrains.kotlin.android")) pluginManager.apply("org.jetbrains.kotlin.android")
+    }
+    afterEvaluate {
+      dependencies.add("compileOnly", "io.flutter:flutter_embedding_debug:1.0.0-371f77202a73e8dff57a8b3bff75bca55c090aee")
+    }
+  }
+}
+
 // React Native's app plugin would do this: one Java level for every linked library
 subprojects {
   pluginManager.withPlugin("com.android.library") {

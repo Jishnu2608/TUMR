@@ -11,6 +11,7 @@
     "manifest-values": { "route": "limited", "text": "Values in the app's manifest ({what}), such as map keys, cannot be read in Preview", "proven": true },
     "own-native": { "route": "limited", "text": "The project's own Android code ({what}) is not part of Preview", "proven": true },
     "self-starting": { "route": "limited", "text": "Libraries that Android starts by itself ({what}) are not started in Preview", "proven": true },
+    "packages-missing": { "route": "unknown", "text": "Its packages are not installed yet ({what}); TUMR installs them, then checks again", "proven": true },
     "android-version": { "route": "none", "text": "The app needs Android API {what}; this phone is older. Full cannot run either", "proven": false },
     "module-missing": { "route": "custom", "text": "Mate does not contain the native module {what}", "proven": true },
     "module-version": { "route": "full", "text": "Another version of a native module: {what}", "proven": true },

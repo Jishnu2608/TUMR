@@ -7,7 +7,7 @@ import os, re, subprocess, sys, time
 TUMR = os.path.join(os.environ["LOCALAPPDATA"], "Toolchain Universal Mobile Runtime", "tumr.exe")
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MAIN = os.path.join(ROOT, "host", "app", "src", "main", "kotlin", "com", "tumr", "mate", "poc", "MainActivity.kt")
-PKG = "com.tumr.mate.poc"
+PKG = os.environ.get("MATE_PKG", "com.tumr.mate.poc")
 OPEN = {"a": "Open Calculator (react-native)", "b": "Open Notes (expo)", "c": "Open Shop (flutter)"}
 
 

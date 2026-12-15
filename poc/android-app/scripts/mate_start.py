@@ -12,7 +12,7 @@ UMR = "D:\\UMR"
 ADB = UMR + r"\android-sdk\platform-tools\adb.exe"
 FLUTTER = UMR + r"\flutter\3.50.0\bin\flutter.bat"
 SERIAL = os.environ.get("MATE_SERIAL", "emulator-5554")
-PKG = "com.tumr.mate.poc"
+PKG = os.environ.get("MATE_PKG", "com.tumr.mate.poc")  # POC-17: or the custom Mate
 ENV = {**os.environ, "JAVA_HOME": UMR + r"\jdks\temurin-17.0.21_9", "ANDROID_HOME": UMR + r"\android-sdk", "ANDROID_USER_HOME": UMR + r"\android-user-home",
        "ANDROID_ADB_SERVER_PORT": "5137", "PUB_CACHE": UMR + r"\cache\pub", "npm_config_cache": UMR + r"\cache\npm",
        "__UNSAFE_EXPO_HOME_DIRECTORY": UMR + r"\expo-home", "EXPO_NO_TELEMETRY": "1", "TEMP": UMR + r"\tmp", "TMP": UMR + r"\tmp"}
@@ -43,7 +43,7 @@ class Refused(Exception):
 
 def ask(request, body=b""):
     """One request to Mate: a line of JSON, then the file."""
-    port = int(adb("forward", "tcp:0", "localabstract:tumr-mate-poc"))
+    port = int(adb("forward", "tcp:0", f"localabstract:{PKG}.link"))
     try:
         with socket.create_connection(("127.0.0.1", port), 10) as s:
             s.settimeout(60 if body else 8)
@@ -69,7 +69,7 @@ def hello():
     """Brings Mate to the front (Android lets only the app in front open a screen), then asks for a one-time token."""
     # without a process, a screen of another app can still sit on Mate's old task (Google's sign-in did): start clean
     fresh = [] if adb("shell", "pidof", PKG) else ["-S", "--activity-clear-task"]
-    adb("shell", "am", "start", *fresh, "-n", f"{PKG}/.MainActivity")
+    adb("shell", "am", "start", *fresh, "-n", f"{PKG}/com.tumr.mate.poc.MainActivity")
     end = time.time() + 20
     while True:
         try:
@@ -133,7 +133,7 @@ class Limits:
         time.sleep(1.5)  # a limit in the first screen ends the project: let that happen first
         try:
             if not any(":" in p for p in adb("shell", "ps", "-A", "-o", "NAME").split() if p.startswith(PKG)):
-                adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")  # the project is gone: Mate shows the card
+                adb("shell", "am", "start", "-n", f"{PKG}/com.tumr.mate.poc.MainActivity")  # the project is gone: Mate shows the card
                 time.sleep(1)
             ask({"cmd": "limit", "text": text})
             self.times[key] = time.time()
@@ -142,6 +142,21 @@ class Limits:
 
     def stop(self):
         self.p.kill()
+
+
+def app_name(folder):
+    """The name a React Native project registers: from app.json, else from index.js."""
+    if os.path.exists(os.path.join(folder, "app.json")):
+        return json.load(open(os.path.join(folder, "app.json"), encoding="utf-8"))["name"]
+    for f in ("index.js", "index.ts", "index.tsx"):
+        if os.path.exists(os.path.join(folder, f)):
+            m = re.search(r"registerComponent\(\s*['\"]([^'\"]+)", open(os.path.join(folder, f), encoding="utf-8").read())
+            if m:
+                return m.group(1)
+            m = re.search(r"from ['\"]\./package\.json['\"]|require\(['\"]\./package\.json", open(os.path.join(folder, f), encoding="utf-8").read())
+            if m:
+                return json.load(open(os.path.join(folder, "package.json"), encoding="utf-8"))["name"]
+    return "main"
 
 
 class Failed(Exception):
@@ -172,6 +187,10 @@ class Run:
         self.spawn([c.replace("PORT", str(self.port)) for c in cmd], {**env, "PORT": str(self.port)})
         end = time.time() + 90
         while time.time() < end:
+            # some servers ignore PORT and say which one they took (Vite: "Local: http://localhost:5173/"), as TUMR's web adapter reads it
+            said = [int(m.group(1)) for l in self.log for m in [re.search(r"Local:.*?https?://(?:localhost|127\.0\.0\.1):(\d+)", re.sub(r"\x1b\[[0-9;]*m", "", l))] if m]
+            if said:
+                self.port = said[-1]
             try:
                 socket.create_connection(("127.0.0.1", self.port), 0.5).close()
                 break
@@ -195,11 +214,14 @@ class Run:
             if not self.port:
                 cli = ["node_modules/expo/bin/cli", "start", "--port", "PORT", "--localhost"] if k == "expo" else ["node_modules/react-native/cli.js", "start", "--host", "127.0.0.1", "--port", "PORT", "--no-interactive"]
                 self.serve(["node", *cli], ENV)
-            component = "main" if k == "expo" else json.load(open(os.path.join(self.folder, "app.json"), encoding="utf-8"))["name"]
+            component = "main" if k == "expo" else app_name(self.folder)
             return {"framework": "rn", "url": f"localhost:{self.port}", "entry": "index", "component": component, "name": name}, b""
         if k == "web":
             if not self.port:
-                self.serve(["cmd", "/c", "npm", "run", "dev"], ENV)
+                dev = json.load(open(os.path.join(self.folder, "package.json"), encoding="utf-8")).get("scripts", {}).get("dev", "")
+                # as TUMR's web adapter does: Vite chooses its own port and, on Windows, often only IPv6 (::1)
+                extra = ["--", "--port", "PORT", "--strictPort", "--host", "127.0.0.1"] if dev.split(" ")[0] == "vite" else []
+                self.serve(["cmd", "/c", "npm", "run", "dev", *extra], ENV)
             return {"framework": "web", "url": f"http://localhost:{self.port}/", "name": name}, b""
         if k == "flutter":
             abi = "android-x64" if "x86_64" in adb("shell", "getprop", "ro.product.cpu.abi") else "android-arm64"

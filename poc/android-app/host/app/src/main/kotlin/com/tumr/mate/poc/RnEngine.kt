@@ -109,7 +109,7 @@ private class SwitchableDelegate(
   override var jsBundleLoader: JSBundleLoader,
   private val onError: (Exception) -> Unit,
 ) : ReactHostDelegate {
-  override val reactPackages: List<ReactPackage> = listOf(MainReactPackage(), ExpoModulesPackage())
+  override val reactPackages: List<ReactPackage> = listOf(MainReactPackage(), ExpoModulesPackage()) + CustomParts.reactPackages
   override val jsRuntimeFactory: JSRuntimeFactory = HermesInstance()
   override val bindingsInstaller: BindingsInstaller? = null
   override val turboModuleManagerDelegateBuilder: ReactPackageTurboModuleManagerDelegate.Builder =

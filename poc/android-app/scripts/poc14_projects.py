@@ -154,7 +154,7 @@ ANDROID["j-data"] = dict(body="""SQLiteDatabase db = openOrCreateDatabase("d.db"
     } catch (java.io.IOException e) { throw new RuntimeException(e); }
     prefs.edit().putString("who", "j-data").commit();
     db.execSQL("delete from t"); db.execSQL("insert into t values('j-data')"); db.close();""")
-EXTRA = ["k-data", "j-data", "e-data", "e-data2", "f-data", "f-data2", "w-data", "k-web", "j-web", "e-web", "r-throw", "e-throw", "f-throw"]
+EXTRA = ["r-community", "f-community", "k-data", "j-data", "e-data", "e-data2", "f-data", "f-data2", "w-data", "k-web", "j-web", "e-web", "r-throw", "e-throw", "f-throw"]
 
 
 def android():
@@ -346,6 +346,56 @@ def web():
         write(f"{i}/app.js", f"const need = (v) => {{ if (v == null) throw new Error('not there'); return v; }};\nconst feature = async (key, use) => {{\n  try {{ await use(); console.log('CHECK {i} ' + key + ' ok'); }} catch (e) {{ console.log('CHECK {i} ' + key + ' failed ' + e.message); }}\n}};\nconsole.log('CHECK {i} opened');\n{body}\n")
 
 
+# POC-17: projects with downloaded native parts; their node_modules and pubspec.lock are not written here
+COMMUNITY = {
+    "r-community": ("App.js", """import { useEffect } from 'react';
+import { Text, View } from 'react-native';
+import { WebView } from 'react-native-webview';
+import { GestureHandlerRootView, TouchableOpacity } from 'react-native-gesture-handler';
+
+export default function App() {
+  useEffect(() => console.log('CHECK r-community opened'), []);
+  return (
+    <GestureHandlerRootView style={{ flex: 1, padding: 60 }} onLayout={() => console.log('CHECK r-community gesture-handler ok')}>
+      <Text>r-community</Text>
+      <TouchableOpacity><Text>Touch</Text></TouchableOpacity>
+      <WebView style={{ width: 300, height: 200 }} source={{ html: '<h1>page</h1><script>window.ReactNativeWebView.postMessage("1")</script>' }}
+        onMessage={() => console.log('CHECK r-community webview ok')} onError={(e) => console.log('CHECK r-community webview failed ' + e.nativeEvent.description)} />
+    </GestureHandlerRootView>
+  );
+}
+"""),
+    "f-community": ("lib/main.dart", """import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+Future<void> feature(String key, Future<void> Function() use) async {
+  try { await use(); print('CHECK f-community $key ok'); } catch (e) { print('CHECK f-community $key failed $e'.replaceAll('\\n', ' ')); }
+}
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  late final WebViewController web;
+  try {
+    web = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..addJavaScriptChannel('Mate', onMessageReceived: (_) => print('CHECK f-community webview ok'))
+      ..loadHtmlString('<h1>page</h1><script>Mate.postMessage("1")</script>');
+  } catch (e) {
+    print('CHECK f-community webview failed $e');
+  }
+  runApp(MaterialApp(home: Scaffold(body: Padding(padding: const EdgeInsets.only(top: 60), child: Column(children: [
+    const Text('f-community'),
+    SizedBox(height: 200, child: Builder(builder: (_) { try { return WebViewWidget(controller: web); } catch (e) { return Text('$e'); } })),
+  ])))));
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    print('CHECK f-community opened');
+    feature('geolocator', () async { await Geolocator.checkPermission(); });
+  });
+}
+"""),
+}
+
 ALL = [i for i in (*WEB, *RN, *EXPO, *FLUTTER, *ANDROID) if i not in EXTRA]
 
 
@@ -355,5 +405,11 @@ def folder(i):
 
 if __name__ == "__main__":
     os.makedirs(os.path.join(OUT, "android"), exist_ok=True)
+    for i, (f, text) in COMMUNITY.items():
+        write(f"{i}/{f}", text)
+    write("r-community/index.js", "import { AppRegistry } from 'react-native';\nimport App from './App';\nAppRegistry.registerComponent('r-community', () => App);\n")
+    write("r-community/app.json", '{"name": "r-community"}\n')
+    shutil.copy(os.path.join(OUT, "r-clean", "metro.config.js"), os.path.join(OUT, "r-community", "metro.config.js")) if os.path.exists(os.path.join(OUT, "r-clean", "metro.config.js")) else None
     android(), javascript(), flutter(), web()
+    shutil.copy(os.path.join(OUT, "r-clean", "metro.config.js"), os.path.join(OUT, "r-community", "metro.config.js"))
     print(len(ALL), "projects in", OUT)

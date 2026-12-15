@@ -1,0 +1,6 @@
+vite/packages/create-vite/template-react-ts {'drew': [], 'web': 'Web: Loading', 'still runs': True, 'errors': [], 'card': {}}
+vite/packages/create-vite/template-vue-ts {'drew': [], 'web': 'Web: Loaded', 'still runs': True, 'errors': [], 'card': {}}
+vite/packages/create-vite/template-svelte-ts {'drew': [], 'web': 'Web: Loaded', 'still runs': True, 'errors': [], 'card': {}}
+vite/packages/create-vite/template-preact-ts {'drew': [], 'web': 'Web: Loaded', 'still runs': True, 'errors': [], 'card': {}}
+vite/packages/create-vite/template-vanilla-ts {'drew': [], 'web': 'Web: Loaded', 'still runs': True, 'errors': [], 'card': {}}
+vite/packages/create-vite/template-react-ts {'drew': [], 'web': 'Web: Loaded', 'still runs': True, 'errors': [], 'card': {}}

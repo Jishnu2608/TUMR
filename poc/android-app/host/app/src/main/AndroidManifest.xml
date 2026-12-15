@@ -31,7 +31,7 @@
 
     <application
         android:name=".MateApplication"
-        android:appComponentFactory=".MateComponentFactory"
+        android:appComponentFactory="com.tumr.mate.poc.MateComponentFactory"
         tools:replace="android:appComponentFactory"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

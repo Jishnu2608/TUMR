@@ -71,7 +71,7 @@ class Report:
         reasons = [{"key": k, "route": RULES["features"][k]["route"], "proven": RULES["features"][k]["proven"], "what": f["what"],
                     "text": RULES["features"][k]["text"].format(what=", ".join(f["what"])), "file": f["file"]} for k, f in self.found.items()]
         routes = {r["route"] for r in reasons}
-        answer = "Full only" if routes & {"full", "none"} else "Needs a custom Mate" if "custom" in routes else "Limited" if routes else "Ready"
+        answer = "Full only" if routes & {"full", "none"} else "Not known yet" if "unknown" in routes else "Needs a custom Mate" if "custom" in routes else "Limited" if routes else "Ready"
         return {"answer": answer, "reasons": reasons}
 
 
@@ -141,6 +141,30 @@ def libraries(app, text):
     return text
 
 
+def installed(folder, name):
+    """Where Node.js would find the package: node_modules here or in a folder above."""
+    here = os.path.abspath(folder)
+    while True:
+        if os.path.exists(os.path.join(here, "node_modules", name, "package.json")):
+            return os.path.join(here, "node_modules", name)
+        up = os.path.dirname(here)
+        if up == here:
+            return None
+        here = up
+
+
+def app_modules(folder):
+    """POC-18: the app modules of a Gradle project, from its settings (Google's Java samples call theirs
+    `Application`, not `app`). A module counts if its build file applies the Android app plugin."""
+    if os.path.exists(os.path.join(folder, "src", "main")):
+        return [folder]
+    settings = read(folder, "settings.gradle") + read(folder, "settings.gradle.kts")
+    names = [n.strip(":").replace(":", os.sep) for n in re.findall(r"""['"](:[\w:.-]+)['"]""", settings)] or ["app"]
+    apps = [os.path.join(folder, n) for n in names
+            if re.search(r"com\.android\.application|android\.application|alias\(libs\.plugins\.android\.app", read(folder, n, "build.gradle") + read(folder, n, "build.gradle.kts"))]
+    return apps or [os.path.join(folder, "app")]
+
+
 def key_for_service(permission):
     return ".FOREGROUND_SERVICE" in permission
 
@@ -151,14 +175,25 @@ def javascript(r, package, expo):
         r.add("engine-version", f"React Native {deps['react-native']}, Mate has {mate()['react-native']}", file)
     if expo and version(deps["expo"])[0] != version(mate()["modules"]["expo"])[0]:
         r.add("engine-version", f"Expo {deps['expo']}, Mate has {mate()['modules']['expo']}", file)
+    missing = [d for d in deps if not installed(r.folder, d)]
+    if missing:
+        r.add("packages-missing", f"{len(missing)} of {len(deps)}, for example {missing[0]}", file)
+        return
     native = {}
+    if not expo:  # POC-18: React Native's own linker list also has libraries named in react-native.config.js
+        tool = os.path.join(ROOT, "node_modules", "expo-modules-autolinking", "bin", "expo-modules-autolinking.js")
+        out = subprocess.run(["node", tool, "react-native-config", "--platform", "android", "--json"], cwd=r.folder, capture_output=True, text=True, encoding="utf-8").stdout
+        for n, d in (json.loads(out or "{}").get("dependencies") or {}).items():
+            if d.get("platforms", {}).get("android"):
+                native[n] = json.loads(read(d["root"], "package.json") or "{}").get("version", "?")
     if expo:
         tool = os.path.join(ROOT, "node_modules", "expo-modules-autolinking", "bin", "expo-modules-autolinking.js")
         out = subprocess.run(["node", tool, "resolve", "--platform", "android", "--json"], cwd=r.folder, capture_output=True, text=True, encoding="utf-8").stdout
         native = {m["packageName"]: m["packageVersion"] for m in json.loads(out)["modules"]}
     for d in deps:  # React Native links only what package.json names
-        if d not in native and d not in ("react-native", "expo") and any(os.path.exists(os.path.join(r.folder, "node_modules", d, "android", g)) for g in ("build.gradle", "build.gradle.kts")):
-            native[d] = json.loads(read(r.folder, "node_modules", d, "package.json"))["version"]
+        home = installed(r.folder, d)
+        if d not in native and d not in ("react-native", "expo") and home and any(os.path.exists(os.path.join(home, "android", g)) for g in ("build.gradle", "build.gradle.kts")):
+            native[d] = json.loads(read(home, "package.json"))["version"]
     for d, v in native.items():
         if d in RULES["parts_of_a_whole_app"]:
             continue
@@ -190,6 +225,8 @@ def flutter(r):
         r.add("engine-version", f"Flutter {pinned.group(1)}, Mate has {mate()['flutter']}", os.path.join(r.folder, ".fvmrc"))
     elif wanted and not allows(wanted.group(1), mate()["flutter"]):
         r.add("engine-version", f"Flutter {wanted.group(1).strip()}, Mate has {mate()['flutter']}", file)
+    if not os.path.exists(os.path.join(r.folder, "pubspec.lock")):
+        r.add("packages-missing", "no pubspec.lock", file)
     for name, body in packages(r.folder, text):
         plugin = read(body, "pubspec.yaml")
         if re.search(r"(?ms)^flutter:.*?^\s+plugin:.*?^\s+android:.*?(pluginClass|ffiPlugin|dartPluginClass)", plugin):
@@ -228,15 +265,17 @@ def check(folder):
     if os.path.exists(os.path.join(folder, "pubspec.yaml")):
         kind = "flutter"
         flutter(r)
-    elif "react-native" in deps:
+    elif "react-native" in deps or ("react-native" in package.get("devDependencies", {}) and os.path.isdir(os.path.join(folder, "android"))):
+        # POC-18: a library with its example app names React Native only among its development tools
         kind = "expo" if "expo" in deps else "react-native"
-        javascript(r, package, kind == "expo")
+        javascript(r, {**package, "dependencies": {**package.get("devDependencies", {}), **deps}}, kind == "expo")
     elif package:
         kind = "web"
         web(r)
     else:
         kind = "android"
-        android(r, folder if os.path.exists(os.path.join(folder, "src", "main")) else os.path.join(folder, "app"), hosted=True)
+        for module in app_modules(folder):
+            android(r, module, hosted=True)
     return {"project": os.path.basename(r.folder), "kind": kind, **r.result(), "seconds": round(time.time() - t0, 2)}
 
 

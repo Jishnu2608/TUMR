@@ -1,0 +1,539 @@
+{
+ "vite/packages/create-vite/template-react-ts": {
+  "project": "template-react-ts",
+  "kind": "web",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.04
+ },
+ "vite/packages/create-vite/template-vue-ts": {
+  "project": "template-vue-ts",
+  "kind": "web",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.01
+ },
+ "vite/packages/create-vite/template-svelte-ts": {
+  "project": "template-svelte-ts",
+  "kind": "web",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.01
+ },
+ "vite/packages/create-vite/template-preact-ts": {
+  "project": "template-preact-ts",
+  "kind": "web",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.01
+ },
+ "vite/packages/create-vite/template-vanilla-ts": {
+  "project": "template-vanilla-ts",
+  "kind": "web",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.01
+ },
+ "expo/with-router": {
+  "project": "with-router",
+  "kind": "expo",
+  "answer": "Full only",
+  "reasons": [
+   {
+    "key": "engine-version",
+    "route": "full",
+    "proven": true,
+    "what": [
+     "React Native 0.86.0, Mate has 0.88.1",
+     "Expo ^57.0.1, Mate has 58.1.0"
+    ],
+    "text": "Built for another version: React Native 0.86.0, Mate has 0.88.1, Expo ^57.0.1, Mate has 58.1.0",
+    "file": "package.json"
+   },
+   {
+    "key": "packages-missing",
+    "route": "unknown",
+    "proven": true,
+    "what": [
+     "3 of 6, for example expo-router"
+    ],
+    "text": "Its packages are not installed yet (3 of 6, for example expo-router); TUMR installs them, then checks again",
+    "file": "package.json"
+   }
+  ],
+  "seconds": 0.01
+ },
+ "expo/with-camera": {
+  "project": "with-camera",
+  "kind": "expo",
+  "answer": "Full only",
+  "reasons": [
+   {
+    "key": "engine-version",
+    "route": "full",
+    "proven": true,
+    "what": [
+     "React Native 0.86.0, Mate has 0.88.1",
+     "Expo ^57.0.1, Mate has 58.1.0"
+    ],
+    "text": "Built for another version: React Native 0.86.0, Mate has 0.88.1, Expo ^57.0.1, Mate has 58.1.0",
+    "file": "package.json"
+   },
+   {
+    "key": "packages-missing",
+    "route": "unknown",
+    "proven": true,
+    "what": [
+     "4 of 8, for example expo-camera"
+    ],
+    "text": "Its packages are not installed yet (4 of 8, for example expo-camera); TUMR installs them, then checks again",
+    "file": "package.json"
+   }
+  ],
+  "seconds": 0.0
+ },
+ "expo/with-maps": {
+  "project": "with-maps",
+  "kind": "expo",
+  "answer": "Full only",
+  "reasons": [
+   {
+    "key": "engine-version",
+    "route": "full",
+    "proven": true,
+    "what": [
+     "React Native 0.86.0, Mate has 0.88.1",
+     "Expo ^57.0.1, Mate has 58.1.0"
+    ],
+    "text": "Built for another version: React Native 0.86.0, Mate has 0.88.1, Expo ^57.0.1, Mate has 58.1.0",
+    "file": "package.json"
+   },
+   {
+    "key": "packages-missing",
+    "route": "unknown",
+    "proven": true,
+    "what": [
+     "3 of 6, for example react-dom"
+    ],
+    "text": "Its packages are not installed yet (3 of 6, for example react-dom); TUMR installs them, then checks again",
+    "file": "package.json"
+   }
+  ],
+  "seconds": 0.0
+ },
+ "expo/with-sqlite": {
+  "project": "with-sqlite",
+  "kind": "expo",
+  "answer": "Full only",
+  "reasons": [
+   {
+    "key": "engine-version",
+    "route": "full",
+    "proven": true,
+    "what": [
+     "React Native 0.86.0, Mate has 0.88.1",
+     "Expo ^57.0.1, Mate has 58.1.0"
+    ],
+    "text": "Built for another version: React Native 0.86.0, Mate has 0.88.1, Expo ^57.0.1, Mate has 58.1.0",
+    "file": "package.json"
+   },
+   {
+    "key": "packages-missing",
+    "route": "unknown",
+    "proven": true,
+    "what": [
+     "1 of 6, for example expo-sqlite"
+    ],
+    "text": "Its packages are not installed yet (1 of 6, for example expo-sqlite); TUMR installs them, then checks again",
+    "file": "package.json"
+   }
+  ],
+  "seconds": 0.0
+ },
+ "expo/with-svg": {
+  "project": "with-svg",
+  "kind": "expo",
+  "answer": "Full only",
+  "reasons": [
+   {
+    "key": "engine-version",
+    "route": "full",
+    "proven": true,
+    "what": [
+     "React Native 0.86.0, Mate has 0.88.1",
+     "Expo ^57.0.1, Mate has 58.1.0"
+    ],
+    "text": "Built for another version: React Native 0.86.0, Mate has 0.88.1, Expo ^57.0.1, Mate has 58.1.0",
+    "file": "package.json"
+   },
+   {
+    "key": "packages-missing",
+    "route": "unknown",
+    "proven": true,
+    "what": [
+     "5 of 8, for example @expo/metro-runtime"
+    ],
+    "text": "Its packages are not installed yet (5 of 8, for example @expo/metro-runtime); TUMR installs them, then checks again",
+    "file": "package.json"
+   }
+  ],
+  "seconds": 0.0
+ },
+ "calendars": {
+  "project": "calendars",
+  "kind": "react-native",
+  "answer": "Full only",
+  "reasons": [
+   {
+    "key": "engine-version",
+    "route": "full",
+    "proven": true,
+    "what": [
+     "React Native 0.73.11, Mate has 0.88.1"
+    ],
+    "text": "Built for another version: React Native 0.73.11, Mate has 0.88.1",
+    "file": "package.json"
+   },
+   {
+    "key": "packages-missing",
+    "route": "unknown",
+    "proven": true,
+    "what": [
+     "45 of 53, for example @babel/eslint-parser"
+    ],
+    "text": "Its packages are not installed yet (45 of 53, for example @babel/eslint-parser); TUMR installs them, then checks again",
+    "file": "package.json"
+   }
+  ],
+  "seconds": 0.02
+ },
+ "mmkv/example": {
+  "project": "example",
+  "kind": "react-native",
+  "answer": "Full only",
+  "reasons": [
+   {
+    "key": "engine-version",
+    "route": "full",
+    "proven": true,
+    "what": [
+     "React Native 0.85.3, Mate has 0.88.1"
+    ],
+    "text": "Built for another version: React Native 0.85.3, Mate has 0.88.1",
+    "file": "package.json"
+   },
+   {
+    "key": "packages-missing",
+    "route": "unknown",
+    "proven": true,
+    "what": [
+     "27 of 33, for example @babel/preset-env"
+    ],
+    "text": "Its packages are not installed yet (27 of 33, for example @babel/preset-env); TUMR installs them, then checks again",
+    "file": "package.json"
+   }
+  ],
+  "seconds": 0.01
+ },
+ "flash-list/fixture/react-native": {
+  "project": "react-native",
+  "kind": "react-native",
+  "answer": "Full only",
+  "reasons": [
+   {
+    "key": "engine-version",
+    "route": "full",
+    "proven": true,
+    "what": [
+     "React Native 0.84.1, Mate has 0.88.1"
+    ],
+    "text": "Built for another version: React Native 0.84.1, Mate has 0.88.1",
+    "file": "package.json"
+   },
+   {
+    "key": "packages-missing",
+    "route": "unknown",
+    "proven": true,
+    "what": [
+     "29 of 36, for example @babel/preset-env"
+    ],
+    "text": "Its packages are not installed yet (29 of 36, for example @babel/preset-env); TUMR installs them, then checks again",
+    "file": "package.json"
+   }
+  ],
+  "seconds": 0.02
+ },
+ "safe-area/example": {
+  "project": "example",
+  "kind": "react-native",
+  "answer": "Full only",
+  "reasons": [
+   {
+    "key": "engine-version",
+    "route": "full",
+    "proven": true,
+    "what": [
+     "React Native ^0.85.0, Mate has 0.88.1"
+    ],
+    "text": "Built for another version: React Native ^0.85.0, Mate has 0.88.1",
+    "file": "package.json"
+   },
+   {
+    "key": "packages-missing",
+    "route": "unknown",
+    "proven": true,
+    "what": [
+     "21 of 27, for example @babel/preset-env"
+    ],
+    "text": "Its packages are not installed yet (21 of 27, for example @babel/preset-env); TUMR installs them, then checks again",
+    "file": "package.json"
+   }
+  ],
+  "seconds": 0.01
+ },
+ "pager-view/example": {
+  "project": "example",
+  "kind": "react-native",
+  "answer": "Needs a custom Mate",
+  "reasons": [
+   {
+    "key": "module-missing",
+    "route": "custom",
+    "proven": true,
+    "what": [
+     "react-native-pager-view 10.0.3",
+     "react-native-reanimated 4.7.1",
+     "react-native-safe-area-context 5.10.1",
+     "react-native-screens 4.29.0",
+     "react-native-worklets 0.13.0"
+    ],
+    "text": "Mate does not contain the native module react-native-pager-view 10.0.3, react-native-reanimated 4.7.1, react-native-safe-area-context 5.10.1, react-native-screens 4.29.0, react-native-worklets 0.13.0",
+    "file": "package.json"
+   },
+   {
+    "key": "links",
+    "route": "limited",
+    "proven": true,
+    "what": [
+     "pagerview://"
+    ],
+    "text": "Links that open the app (pagerview://) do not reach it in Preview",
+    "file": "android/app/src/main/AndroidManifest.xml"
+   }
+  ],
+  "seconds": 3.96
+ },
+ "flutter/animations": {
+  "project": "animations",
+  "kind": "flutter",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.03
+ },
+ "flutter/form_app": {
+  "project": "form_app",
+  "kind": "flutter",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.02
+ },
+ "flutter/material_3_demo": {
+  "project": "material_3_demo",
+  "kind": "flutter",
+  "answer": "Needs a custom Mate",
+  "reasons": [
+   {
+    "key": "module-missing",
+    "route": "custom",
+    "proven": true,
+    "what": [
+     "url_launcher_android"
+    ],
+    "text": "Mate does not contain the native module url_launcher_android",
+    "file": "pubspec.yaml"
+   }
+  ],
+  "seconds": 0.01
+ },
+ "flutter/navigation_and_routing": {
+  "project": "navigation_and_routing",
+  "kind": "flutter",
+  "answer": "Needs a custom Mate",
+  "reasons": [
+   {
+    "key": "module-missing",
+    "route": "custom",
+    "proven": true,
+    "what": [
+     "url_launcher_android"
+    ],
+    "text": "Mate does not contain the native module url_launcher_android",
+    "file": "pubspec.yaml"
+   }
+  ],
+  "seconds": 0.02
+ },
+ "flutter/google_maps": {
+  "project": "google_maps",
+  "kind": "flutter",
+  "answer": "Needs a custom Mate",
+  "reasons": [
+   {
+    "key": "module-missing",
+    "route": "custom",
+    "proven": true,
+    "what": [
+     "flutter_plugin_android_lifecycle",
+     "google_maps_flutter_android"
+    ],
+    "text": "Mate does not contain the native module flutter_plugin_android_lifecycle, google_maps_flutter_android",
+    "file": "pubspec.yaml"
+   },
+   {
+    "key": "maps",
+    "route": "limited",
+    "proven": false,
+    "what": [
+     "google_maps_flutter"
+    ],
+    "text": "Google Maps (google_maps_flutter) needs a key tied to the app's own identity",
+    "file": "pubspec.yaml"
+   },
+   {
+    "key": "manifest-values",
+    "route": "limited",
+    "proven": true,
+    "what": [
+     "com.google.android.geo.API_KEY"
+    ],
+    "text": "Values in the app's manifest (com.google.android.geo.API_KEY), such as map keys, cannot be read in Preview",
+    "file": "android/app/src/main/AndroidManifest.xml"
+   }
+  ],
+  "seconds": 0.02
+ },
+ "compose/JetNews": {
+  "project": "JetNews",
+  "kind": "android",
+  "answer": "Limited",
+  "reasons": [
+   {
+    "key": "links",
+    "route": "limited",
+    "proven": true,
+    "what": [
+     "https://"
+    ],
+    "text": "Links that open the app (https://) do not reach it in Preview",
+    "file": "app/src/main/AndroidManifest.xml"
+   },
+   {
+    "key": "receivers",
+    "route": "limited",
+    "proven": true,
+    "what": [
+     "JetnewsGlanceAppWidgetReceiver"
+    ],
+    "text": "Events and reminders (JetnewsGlanceAppWidgetReceiver) do not arrive in Preview",
+    "file": "app/src/main/AndroidManifest.xml"
+   }
+  ],
+  "seconds": 0.02
+ },
+ "compose/Jetchat": {
+  "project": "Jetchat",
+  "kind": "android",
+  "answer": "Limited",
+  "reasons": [
+   {
+    "key": "receivers",
+    "route": "limited",
+    "proven": true,
+    "what": [
+     "WidgetReceiver"
+    ],
+    "text": "Events and reminders (WidgetReceiver) do not arrive in Preview",
+    "file": "app/src/main/AndroidManifest.xml"
+   }
+  ],
+  "seconds": 0.01
+ },
+ "compose/Reply": {
+  "project": "Reply",
+  "kind": "android",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.01
+ },
+ "architecture": {
+  "project": "architecture",
+  "kind": "android",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.01
+ },
+ "ui/Haptics": {
+  "project": "Haptics",
+  "kind": "android",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.0
+ },
+ "connectivity/BluetoothChat": {
+  "project": "BluetoothChat",
+  "kind": "android",
+  "answer": "Limited",
+  "reasons": [
+   {
+    "key": "activities",
+    "route": "limited",
+    "proven": true,
+    "what": [
+     "DeviceListActivity"
+    ],
+    "text": "More screens as Android activities (DeviceListActivity) do not open in Preview",
+    "file": "Application/src/main/AndroidManifest.xml"
+   },
+   {
+    "key": "permissions",
+    "route": "limited",
+    "proven": true,
+    "what": [
+     "BLUETOOTH_ADVERTISE",
+     "BLUETOOTH_CONNECT"
+    ],
+    "text": "Permissions Mate does not have (BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT) are denied in Preview",
+    "file": "Application/src/main/AndroidManifest.xml"
+   }
+  ],
+  "seconds": 0.0
+ },
+ "connectivity/BluetoothLeGatt": {
+  "project": "BluetoothLeGatt",
+  "kind": "android",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.0
+ },
+ "connectivity/BluetoothAdvertisements": {
+  "project": "BluetoothAdvertisements",
+  "kind": "android",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.0
+ },
+ "connectivity/NetworkConnect": {
+  "project": "NetworkConnect",
+  "kind": "android",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.0
+ },
+ "connectivity/WifiRttScan": {
+  "project": "WifiRttScan",
+  "kind": "android",
+  "answer": "Ready",
+  "reasons": [],
+  "seconds": 0.0
+ }
+}

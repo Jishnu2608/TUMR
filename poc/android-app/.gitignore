@@ -18,3 +18,5 @@ projects/google-test/push-token*.txt
 projects/google-test/build/
 projects/google-test/app/build/
 projects/google-test/.gradle/
+host/buildSrc/build/
+host/buildSrc/.gradle/

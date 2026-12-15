@@ -1,0 +1,7 @@
+standard r-community  {'mate': 'runs', 'card': 'none'}
+standard f-community  {'opened': True, 'geolocator': 'failed MissingPluginException(No implementation found for method checkPermission on channel flutter.baseflow.com/geo', 'mate': 'runs', 'card': 'none'}
+standard r-clean      {'opened': True, 'timers': 'ok', 'mate': 'runs', 'card': 'none'}
+standard e-battery    {'opened': True, 'battery-lite': 'ok', 'mate': 'runs', 'card': 'none'}
+standard f-clean      {'opened': True, 'timers': 'ok', 'mate': 'runs', 'card': 'none'}
+standard k-clean      {'opened': True, 'files': 'ok', 'mate': 'runs', 'card': 'none'}
+standard w-clean      {'opened': True, 'storage': 'ok', 'mate': 'runs', 'card': 'none'}

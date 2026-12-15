@@ -44,7 +44,8 @@ class MateService : Service() {
  */
 object MateLink {
   private const val TAG = "MateLink"
-  private const val NAME = "tumr-mate-poc"
+  // one per Mate app, so that a standard and a custom Mate can be on one phone (POC-17)
+  private val NAME get() = activity!!.packageName + ".link"
   private const val CLOSE = "com.tumr.mate.poc.CLOSE"
   private const val RELOAD = "com.tumr.mate.poc.RELOAD"
   private const val LIMIT = "com.tumr.mate.poc.LIMIT"

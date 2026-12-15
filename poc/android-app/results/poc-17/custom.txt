@@ -1,0 +1,7 @@
+custom   r-community  {'opened': True, 'gesture-handler': 'ok', 'webview': 'ok', 'mate': 'runs', 'card': 'none'}
+custom   f-community  {'opened': True, 'geolocator': 'ok', 'webview': 'ok', 'mate': 'runs', 'card': 'none'}
+custom   r-clean      {'opened': True, 'timers': 'ok', 'mate': 'runs', 'card': 'none'}
+custom   e-battery    {'opened': True, 'battery-lite': 'ok', 'mate': 'runs', 'card': 'none'}
+custom   f-clean      {'opened': True, 'timers': 'ok', 'mate': 'runs', 'card': 'none'}
+custom   k-clean      {'opened': True, 'files': 'ok', 'mate': 'runs', 'card': 'none'}
+custom   w-clean      {'opened': True, 'storage': 'ok', 'mate': 'runs', 'card': 'none'}

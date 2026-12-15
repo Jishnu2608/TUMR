@@ -32,7 +32,10 @@ open class FlutterProjectActivity : FlutterActivity() {
   }
 
   // no plugins in this POC; the default looks for a class that only a Flutter app has
-  override fun configureFlutterEngine(flutterEngine: FlutterEngine) = Unit
+  // POC-17: a custom Mate also has the plugins of the projects it was built for
+  override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+    CustomParts.flutterPlugins().forEach { flutterEngine.plugins.add(it) }
+  }
 
   override fun shouldDestroyEngineWithHost() = mode != RnMode.BOTH
 

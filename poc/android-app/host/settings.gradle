@@ -25,4 +25,18 @@ expoAutolinking.useExpoVersionCatalog()
 
 rootProject.name = "mate-host"
 include(":app")
+
+// POC-17: a custom Mate includes the native parts of projects (written by scripts/custom_mate.py)
+def custom = providers.gradleProperty("mateCustom").orNull
+if (custom) {
+  def parts = new groovy.json.JsonSlurper().parse(new File(custom, "projects.json"))
+  parts.react_native.each { m ->
+    include(":${m.name}")
+    project(":${m.name}").projectDir = new File(m.dir)
+  }
+  parts.flutter.each { p ->
+    include(":flutter-${p.name}")
+    project(":flutter-${p.name}").projectDir = new File(p.dir)
+  }
+}
 includeBuild(expoAutolinking.reactNativeGradlePlugin)
