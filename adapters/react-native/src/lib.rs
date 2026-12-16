@@ -689,15 +689,8 @@ impl Adapter for ReactNative {
             });
         }
         if mode(root) == Mode::Native {
-            let len = root.display().to_string().len();
-            if len > MAX_NATIVE_PATH {
-                v.push(Issue {
-                    message: format!(
-                        "the project folder path has {len} characters; React Native's C++ build (CMake / ninja) fails beyond the Windows path limit with folders deeper than {MAX_NATIVE_PATH}"
-                    ),
-                    fix: r"move the project to a short folder such as C:\dev\app".into(),
-                });
-            }
+            // TB-33: a folder deeper than MAX_NATIVE_PATH no longer stops the run: the Gradle
+            // adapter builds such a project through a short link to the same folder
             if !root.join("android").join("gradlew.bat").is_file() {
                 v.push(Issue {
                     message: "android/gradlew.bat is missing".into(),

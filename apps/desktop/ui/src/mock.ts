@@ -58,7 +58,7 @@ function mockCreateCheck(r: any): any {
   const target = d.mode === "new-in" ? `${String(d.parent).replace(/[\\/]+$/, "")}\\${name}` : String(d.path ?? "");
   if (/full/i.test(target)) throw new Error(`${target} is not empty; choose an empty folder or a parent folder for a new one`);
   if (/^[^A-Za-z]|^[A-Za-z][^:]/.test(target)) throw new Error(`${target} is not an absolute path`);
-  const warnings = target.length > 60 ? [`the project path is ${target.length} characters long; native C++ builds of React Native modules can hit Windows' 260-character limit (a short folder such as C:\\dev is safer)`] : [];
+  const warnings = target.length > 60 ? [`the project path is ${target.length} characters long; for the native C++ builds of React Native modules TUMR builds it through a short link of its own (Windows' 260-character limit); a short folder such as C:\\dev avoids that`] : [];
   return { target, creates_folder: d.mode === "new-in", package_id: pkg, warnings };
 }
 

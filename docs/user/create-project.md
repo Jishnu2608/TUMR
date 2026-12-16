@@ -35,7 +35,7 @@ TUMR checks the tools above before it writes anything. If one is missing, it off
   - **An existing, empty folder**, which becomes the project. TUMR refuses a folder with anything in it.
 
   Paths with spaces work; quotes around a pasted path are removed. TUMR records the folder's full path, so a short Windows name such as `C:\Users\JOHNSM~1` becomes the real one.
-- **Long paths:** for Expo and React Native, TUMR warns when the project path is longer than 60 characters. Native C++ builds of their modules can hit Windows' 260-character limit, so a short folder such as `C:\dev` is safer.
+- **Long paths:** for Expo and React Native, TUMR notes when the project path is longer than 60 characters. Native C++ builds of their modules can hit Windows' 260-character limit; TUMR then builds the project through a short link of its own (in TUMR's folder, nothing is copied or moved). A short folder such as `C:\dev` keeps builds direct.
 
 TUMR never overwrites anything. If the creation fails or you cancel it, TUMR removes only what this creation made. It also removes the new folder, if it made one.
 
@@ -137,7 +137,7 @@ tumr create --framework flutter --name "My App" --parent "D:\Work" --agent curso
 | "… already exists; TUMR never overwrites an existing folder" | Choose another name or another parent folder |
 | "Flutter needs Flutter SDK first" (exit code 4) | Install it from the environment check (**Install**), or run `tumr create … --install` in a terminal |
 | "create-expo-app failed (exit code 1). Last output: … network …" | The official tools download their templates: check your internet connection or proxy, then **Try again**. Nothing was left behind |
-| "the project path is … characters long" | A warning for Expo and React Native: move the project to a short folder such as `C:\dev` before the first native build |
+| "the project path is … characters long" | A note for Expo and React Native: TUMR builds such a project through a short link; move it to a short folder such as `C:\dev` to build it directly |
 | "Not trusted yet … files TUMR did not expect" | Look at the listed files. If you know them, **Trust it anyway** (or `tumr trust <folder>`) |
 | "the Gradle wrapper shipped with TUMR is damaged" | Reinstall TUMR; the Java template's wrapper did not match its checksum |
 | The agent opened but **MCP connected** shows a question mark | Do what the step says for your agent (accept Claude Code's trust prompt, switch `tumr` on in Cursor's MCP settings, open Chat in VS Code), then check with `tumr agent doctor <agent>` |

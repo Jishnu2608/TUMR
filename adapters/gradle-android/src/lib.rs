@@ -453,6 +453,63 @@ pub fn build_with(
     extra: &[String],
     sink: &Sink,
 ) -> Result<PathBuf, AdapterError> {
+    // TB-33: a project that once needed a short path builds through it from then on; a deep
+    // project with C++ parts (React Native: `node_modules` next to `android`) at once
+    let deep_native = ctx.project.display().to_string().len() > DEEP_NATIVE_PATH
+        && ctx
+            .project
+            .parent()
+            .is_some_and(|p| p.join("node_modules").is_dir());
+    if let Some(short) = short_context(ctx, deep_native) {
+        if deep_native {
+            sink(Event::Phase {
+                phase: Phase::Building,
+                message: format!(
+                    "the project's folder is deep for Windows' 260-character limit; building through the short link {}",
+                    short.project.display()
+                ),
+            });
+        }
+        return build_short(ctx, &short, module, extra, sink);
+    }
+    match build_with_repair(ctx, module, extra, sink) {
+        // TB-33: Windows' 260-character limit broke the C++ build of a deep project: build
+        // again through a short link to the same folder (nothing is copied or moved)
+        Err(AdapterError::BuildFailed { summary, problems })
+            if too_long_paths(&std::fs::read_to_string(gradle_log(ctx)).unwrap_or_default()) =>
+        {
+            let Some(short) = short_context(ctx, true) else {
+                return Err(too_long_error(ctx, summary, problems));
+            };
+            sink(Event::Phase {
+                phase: Phase::Building,
+                message: format!(
+                    "the project's folder is too deep for Windows' 260-character limit; building through the short link {}",
+                    short.project.display()
+                ),
+            });
+            build_short(ctx, &short, module, extra, sink).map_err(|e| match e {
+                AdapterError::BuildFailed { summary, problems }
+                    if too_long_paths(
+                        &std::fs::read_to_string(gradle_log(&short)).unwrap_or_default(),
+                    ) =>
+                {
+                    too_long_error(ctx, summary, problems)
+                }
+                e => e,
+            })
+        }
+        r => r,
+    }
+}
+
+/// [`build_once`], plus TB-17's repair of output a stopped build left behind.
+fn build_with_repair(
+    ctx: &AdapterContext,
+    module: &str,
+    extra: &[String],
+    sink: &Sink,
+) -> Result<PathBuf, AdapterError> {
     match build_once(ctx, module, extra, sink) {
         // TB-17: a build stopped halfway leaves half-written files that break every later build;
         // clear this module's intermediate files once and build again
@@ -497,6 +554,107 @@ pub fn wait_until_free(
         std::thread::sleep(Duration::from_millis(200));
     }
     true
+}
+
+/// TB-33: deeper than this (the Gradle project's folder), React Native's C++ build passes
+/// Windows' 260-character limit (measured: 121 characters built, 175 did not).
+pub const DEEP_NATIVE_PATH: usize = 80;
+
+/// TB-33: the build tools' words when a path went over Windows' 260 characters: Gradle's own
+/// message, or `CMake`'s compiler test failing because `Ninja` could not create its folder.
+#[must_use]
+pub fn too_long_paths(log: &str) -> bool {
+    log.contains("Filename longer than 260 characters")
+        || (log.contains("ninja: error: mkdir(")
+            && log.contains("compiler identification is unknown"))
+}
+
+/// TB-33: the short link for a project: `<TUMR's folder>\s\<hash>` pointing at the project's
+/// root (the folder above `android` when it holds `package.json` or `pubspec.yaml`, so
+/// `../node_modules` resolves too). `create`: make it when it does not exist yet. The context
+/// it returns builds through the link.
+fn short_context(ctx: &AdapterContext, create: bool) -> Option<AdapterContext> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let base = ctx.sdk.parent()?.join("s");
+    let parent = ctx.project.parent()?;
+    let js_root = ["package.json", "pubspec.yaml"]
+        .iter()
+        .any(|f| parent.join(f).is_file());
+    let (root, inner) = if js_root {
+        (
+            parent.to_path_buf(),
+            ctx.project.file_name().map(PathBuf::from),
+        )
+    } else {
+        (ctx.project.clone(), None)
+    };
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in root.to_string_lossy().to_lowercase().bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let link = base.join(format!("{:08x}", h & 0xffff_ffff));
+    let points_here = std::fs::canonicalize(&link)
+        .ok()
+        .zip(std::fs::canonicalize(&root).ok())
+        .is_some_and(|(a, b)| a == b);
+    if !points_here {
+        if !create {
+            return None;
+        }
+        std::fs::create_dir_all(&base).ok()?;
+        let _ = std::fs::remove_dir(&link); // an old link: removes the link only, never files
+        let ok = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&root)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !ok {
+            return None;
+        }
+    }
+    let mut short = ctx.clone();
+    short.project = inner.map_or(link.clone(), |i| link.join(i));
+    Some(short)
+}
+
+/// Builds through the short link; the APK and problems name the real folder.
+fn build_short(
+    ctx: &AdapterContext,
+    short: &AdapterContext,
+    module: &str,
+    extra: &[String],
+    sink: &Sink,
+) -> Result<PathBuf, AdapterError> {
+    let real = |p: PathBuf| {
+        p.strip_prefix(&short.project)
+            .map_or(p.clone(), |rest| ctx.project.join(rest))
+    };
+    build_with_repair(short, module, extra, sink).map(real)
+}
+
+/// TB-33: what to tell when even the short link did not help.
+fn too_long_error(
+    ctx: &AdapterContext,
+    summary: String,
+    mut problems: Vec<Problem>,
+) -> AdapterError {
+    let p = Problem {
+        severity: Severity::Error,
+        message: format!(
+            "The project's folder is too deep for Windows' 260-character path limit (the C++ build of a module failed): {}. Move the project to a shorter folder (for example D:\\Projects\\{}), or switch on Windows' long paths (Settings › System › For developers › Enable long paths; needs an administrator)",
+            ctx.project.display(),
+            ctx.project.parent().and_then(|p| p.file_name()).map_or("app".into(), |n| n.to_string_lossy().to_string())
+        ),
+        file: None,
+        line: None,
+        column: None,
+        source: "gradle".into(),
+    };
+    problems.insert(0, p);
+    AdapterError::BuildFailed { summary, problems }
 }
 
 /// TB-17: Gradle's words for output a stopped build left half-written.
@@ -916,6 +1074,19 @@ mod tests {
             "free: no wait"
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn too_long_paths_are_recognised() {
+        // TB-33: both forms seen: POC-17 (Gradle) and the deep sample (CMake's compiler test)
+        assert!(too_long_paths("C/C++: Filename longer than 260 characters"));
+        assert!(too_long_paths(
+            "ninja: error: mkdir(CMakeFiles/cmTC_33951.dir): No such file or directory\n-- The C compiler identification is unknown"
+        ));
+        assert!(!too_long_paths(
+            "ninja: error: mkdir(x): No such file or directory"
+        ));
+        assert!(!too_long_paths("e: Main.kt:3:5 Unresolved reference: foo"));
     }
 
     #[test]

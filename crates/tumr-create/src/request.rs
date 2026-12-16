@@ -295,7 +295,7 @@ pub fn validate(r: &CreateRequest) -> Result<Validated, String> {
     let len = target.display().to_string().chars().count();
     if len > LONG_PATH && matches!(r.framework, Framework::ReactNative | Framework::Expo) {
         warnings.push(format!(
-            "the project path is {len} characters long; native C++ builds of React Native modules can hit Windows' 260-character limit (a short folder such as C:\\dev is safer)"
+            "the project path is {len} characters long; for the native C++ builds of React Native modules TUMR builds it through a short link of its own (Windows' 260-character limit); a short folder such as C:\\dev avoids that"
         ));
     }
     if let Some(a) = &r.agent {
