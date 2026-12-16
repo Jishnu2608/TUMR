@@ -1,0 +1,18 @@
+QR codes: qr-install.png qr-pair.png
+waiting for Mate
+  phone asked for /mate.apk
+  phone asked for /pair
+  refused: wrong, used or old pairing key
+  paired: (phone)
+PASS  over Wi-Fi: Mate answers  Android 37, 0.04 s
+PASS  over Wi-Fi: Kotlin sample opens (11.0 MB sent)  1.1 s 
+PASS  over Wi-Fi: Java sample opens (0.9 MB sent)  0.8 s 
+PASS  over Wi-Fi: a wrong token is refused  
+PASS  over Wi-Fi: Full build handed to Android's installer  now the phone asks
+  >>> on the phone: allow Mate to install apps if asked, then confirm the install
+  install: started
+  install: Android asks the user
+  install: result 0 INSTALL_SUCCEEDED: Session installed
+PASS  over Wi-Fi: Full build installed  result 0 INSTALL_SUCCEEDED: Session installed
+  link ended after 35 s more
+  refused a connection: SSLError

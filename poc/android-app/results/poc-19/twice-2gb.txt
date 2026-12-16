@@ -1,0 +1,6 @@
+PASS  sample-web opened twice: one project process, a fresh start  first 3.4 s, again 5.2 s; processes 1; pid changed True
+PASS  sample-react-native opened twice: one project process, a fresh start  first 5.6 s, again 6.3 s; processes 1; pid changed True
+PASS  sample-expo opened twice: one project process, a fresh start  first 11.2 s, again 12.8 s; processes 1; pid changed True
+PASS  sample-dart opened twice: one project process, a fresh start  first 7.3 s, again 10.8 s; processes 1; pid changed True
+PASS  sample-kotlin opened twice: one project process, a fresh start  first 4.2 s, again 4.4 s; processes 1; pid changed True
+PASS  sample-java opened twice: one project process, a fresh start  first 4.7 s, again 4.0 s; processes 1; pid changed True

@@ -1,0 +1,41 @@
+QR codes: qr-install.png qr-pair.png
+waiting for Mate
+  phone asked for /mate.apk
+  phone asked for /pair
+  paired: (phone)
+PASS  over Wi-Fi: Mate answers  Android 37, 0.01 s
+PASS  over Wi-Fi: Kotlin sample opens (11.0 MB sent)  1.0 s 
+PASS  over Wi-Fi: Java sample opens (0.9 MB sent)  0.9 s 
+PASS  over Wi-Fi: a wrong token is refused  
+PASS  over Wi-Fi: Full build handed to Android's installer  now the phone asks
+  >>> on the phone: allow Mate to install apps if asked, then confirm the install
+Traceback (most recent call last):
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate_wifi.py", line 174, in <module>
+    serve(session)
+    ~~~~~^^^^^^^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate_wifi.py", line 121, in serve
+    on_link(Link(conn), pairing)
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate_wifi.py", line 161, in session
+    print("  stranger with the used key:", stranger(lan_ip(), pairing.key), flush=True)
+                                           ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Projects\Mobile Runtime Companion\poc\android-app\scripts\mate_wifi.py", line 129, in stranger
+    with socket.create_connection((ip, LINK_PORT), 5) as raw, tls.wrap_socket(raw) as c:
+                                                              ~~~~~~~~~~~~~~~^^^^^
+  File "C:\Python314\Lib\ssl.py", line 455, in wrap_socket
+    return self.sslsocket_class._create(
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        sock=sock,
+        ^^^^^^^^^^
+    ...<5 lines>...
+        session=session
+        ^^^^^^^^^^^^^^^
+    )
+    ^
+  File "C:\Python314\Lib\ssl.py", line 1076, in _create
+    self.do_handshake()
+    ~~~~~~~~~~~~~~~~~^^
+  File "C:\Python314\Lib\ssl.py", line 1372, in do_handshake
+    self._sslobj.do_handshake()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^
+TimeoutError: _ssl.c:1063: The handshake operation timed out

@@ -47,10 +47,23 @@ private const val TAG = "MateHost"
 
 /** POC-01: the smallest host. Lists projects, opens one, closes it again. No engine yet. */
 class MainActivity : ComponentActivity() {
+  // POC-20: the pairing link of the QR code opens Mate again
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    intent.data?.takeIf { it.scheme == "tumrmate" }?.let { WifiLink.pair(this, it) }
+  }
+
+  @Deprecated("Deprecated in Java")
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode == 37) WifiLink.permissionAnswered(grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     MateLink.start(this)
+    intent?.data?.takeIf { it.scheme == "tumrmate" }?.let { WifiLink.pair(this, it) }
     val projects = ProjectRegistry(this).load()
     setContent {
       MateHostTheme {

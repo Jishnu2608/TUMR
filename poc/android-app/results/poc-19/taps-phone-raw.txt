@@ -1,0 +1,201 @@
+12-16 15:48:09.005 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:48:09.010 I/ActivityTaskManager(pid): START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 xflg=0x4 cmp=com.tumr.mate.poc/.MainActivity bnds=[354,1953][629,2303] (has extras) mCallingUid=10274} with LAUNCH_SINGLE_TOP from uid 10274 (com.android.launcher) (sr=207224223) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:48:09.121 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.MainActivity for user 0: +127ms
+12-16 15:48:09.128 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:48:34.777 I/MateHost(pid): loaded a
+12-16 15:48:39.093 I/MateHost(pid): unloaded a
+12-16 15:48:39.158 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:48:39.909 I/MateHost(pid): loaded b
+12-16 15:48:41.248 I/MateHost(pid): unloaded b
+12-16 15:48:41.311 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:48:41.709 I/MateHost(pid): loaded c
+12-16 15:48:43.006 I/MateHost(pid): unloaded c
+12-16 15:48:43.076 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:48:43.801 E/MateWeb (pid): w1: net::ERR_CONNECTION_REFUSED (http://localhost:5301/)
+12-16 15:48:46.524 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:48:47.793 E/MateWeb (pid): w2: net::ERR_CONNECTION_REFUSED (http://localhost:5302/)
+12-16 15:48:49.225 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:48:50.433 E/MateWeb (pid): w3: net::ERR_CONNECTION_REFUSED (http://localhost:5302/)
+12-16 15:48:51.782 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:48:53.751 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:48:53.760 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:48:53.823 I/MateRn  (pid): open A SWAP at=t start=t
+12-16 15:48:53.867 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +118ms
+12-16 15:48:58.308 I/MateRn  (pid): closed ra SWAP
+12-16 15:48:59.648 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:48:59.655 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:48:59.686 I/MateRn  (pid): open B SWAP at=t start=t
+12-16 15:48:59.708 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +62ms
+12-16 15:49:03.086 I/MateRn  (pid): closed rb SWAP
+12-16 15:49:04.306 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:49:04.314 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:49:04.341 I/MateRn  (pid): open OLD SWAP at=t start=t
+12-16 15:49:04.374 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +70ms
+12-16 15:49:06.484 I/MateRn  (pid): closed ro SWAP
+12-16 15:49:06.712 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:49:06.720 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:49:06.745 I/MateRn  (pid): open EXPO-INDEX SWAP at=t start=t
+12-16 15:49:06.771 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +62ms
+12-16 15:49:10.844 I/MateRn  (pid): closed ea SWAP
+12-16 15:49:11.717 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:49:11.725 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:49:11.750 I/MateRn  (pid): open EXPO-OTHER SWAP at=t start=t
+12-16 15:49:11.779 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +64ms
+12-16 15:49:16.997 I/MateRn  (pid): closed eb SWAP
+12-16 15:49:17.774 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:49:17.782 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:49:17.807 I/MateRn  (pid): open NEEDS-BATTERY SWAP at=t start=t
+12-16 15:49:17.836 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +65ms
+12-16 15:49:20.788 I/MateRn  (pid): closed mc SWAP
+12-16 15:49:21.702 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:49:21.710 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:49:21.736 I/MateRn  (pid): open NEEDS-STEPPER1 SWAP at=t start=t
+12-16 15:49:21.763 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +64ms
+12-16 15:49:22.464 E/MateRn  (pid): ra: React Native instance failed
+12-16 15:49:22.464 E/MateRn  (pid): com.facebook.react.common.JavascriptException: TypeError: undefined is not a function, stack:
+12-16 15:49:22.464 E/MateRn  (pid): u@17:224
+12-16 15:49:22.464 E/MateRn  (pid): onPress@16:357
+12-16 15:49:22.464 E/MateRn  (pid): _performTransitionSideEffects@355:7157
+12-16 15:49:22.464 E/MateRn  (pid): _receiveSignal@355:6505
+12-16 15:49:22.464 E/MateRn  (pid): onResponderRelease@355:5065
+12-16 15:49:22.464 E/MateRn  (pid): q@163:4144
+12-16 15:49:22.464 E/MateRn  (pid): anonymous@163:847
+12-16 15:49:22.464 E/MateRn  (pid): b@161:316
+12-16 15:49:22.464 E/MateRn  (pid): anonymous@166:126151
+12-16 15:49:22.464 E/MateRn  (pid): Je@166:130830
+12-16 15:49:22.464 E/MateRn  (pid): Ze@166:17219
+12-16 15:49:22.464 E/MateRn  (pid): anonymous@166:125865
+12-16 15:49:22.464 E/MateRn  (pid): 
+12-16 15:49:22.464 E/MateRn  (pid): 	at com.facebook.react.modules.core.ExceptionsManagerModule.reportException(ExceptionsManagerModule.kt:52)
+12-16 15:49:22.464 E/MateRn  (pid): 	at com.facebook.jni.NativeRunnable.run(Native Method)
+12-16 15:49:22.464 E/MateRn  (pid): 	at android.os.Handler.handleCallback(Handler.java:1101)
+12-16 15:49:22.464 E/MateRn  (pid): 	at android.os.Handler.dispatchMessageImpl(Handler.java:141)
+12-16 15:49:22.464 E/MateRn  (pid): 	at android.os.Handler.dispatchMessage(Handler.java:131)
+12-16 15:49:22.464 E/MateRn  (pid): 	at com.facebook.react.bridge.queue.MessageQueueThreadHandler.dispatchMessage(MessageQueueThreadHandler.kt:21)
+12-16 15:49:22.464 E/MateRn  (pid): 	at android.os.Looper.loopOnce(Looper.java:380)
+12-16 15:49:22.464 E/MateRn  (pid): 	at android.os.Looper.loop(Looper.java:504)
+12-16 15:49:22.464 E/MateRn  (pid): 	at com.facebook.react.bridge.queue.MessageQueueThreadImpl$Companion.startNewBackgroundThread$lambda$0(MessageQueueThreadImpl.kt:151)
+12-16 15:49:22.464 E/MateRn  (pid): 	at com.facebook.react.bridge.queue.MessageQueueThreadImpl$Companion$$ExternalSyntheticLambda0.run(D8$$SyntheticClass:0)
+12-16 15:49:22.464 E/MateRn  (pid): 	at java.lang.Thread.run(Thread.java:1571)
+12-16 15:49:24.800 I/MateRn  (pid): closed ms SWAP
+12-16 15:49:26.400 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:49:26.407 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:49:26.433 I/MateRn  (pid): open NEEDS-STEPPER2 SWAP at=t start=t
+12-16 15:49:26.459 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +61ms
+12-16 15:49:29.630 I/MateRn  (pid): closed md SWAP
+12-16 15:49:30.921 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.FlutterProjectActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:49:30.930 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:49:30.950 I/MateFlutter(pid): open Alpha at=t start=t
+12-16 15:49:31.034 I/MateFlutter(pid): unpacked a in 83 ms
+12-16 15:49:31.384 I/MateFlutter(pid): drawn Alpha at=t
+12-16 15:49:31.405 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.FlutterProjectActivity for user 0: +485ms
+12-16 15:49:31.406 I/ActivityTaskManager(pid): Fully drawn com.tumr.mate.poc/.FlutterProjectActivity: +485ms
+12-16 15:49:33.698 I/MateFlutter(pid): closed Alpha
+12-16 15:49:34.053 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.FlutterProjectActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:49:34.062 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:49:34.080 I/MateFlutter(pid): open Beta at=t start=t
+12-16 15:49:34.166 I/MateFlutter(pid): unpacked b in 86 ms
+12-16 15:49:34.443 I/MateFlutter(pid): drawn Beta at=t
+12-16 15:49:34.460 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.FlutterProjectActivity for user 0: +408ms
+12-16 15:49:34.461 I/ActivityTaskManager(pid): Fully drawn com.tumr.mate.poc/.FlutterProjectActivity: +408ms
+12-16 15:49:36.438 I/MateFlutter(pid): closed Beta
+12-16 15:49:40.025 I/MateApk (pid): open K at=t
+12-16 15:49:40.104 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.ApkActivity mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:49:40.672 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.ApkActivity for user 0: +575ms
+12-16 15:49:47.120 W/ActivityTaskManager(pid):   Force finishing activity com.tumr.mate.poc/.ApkActivity
+12-16 15:49:47.622 W/ActivityTaskManager(pid): Activity top resumed state loss timeout for ActivityRecord{92274194 u0 com.tumr.mate.poc/.ApkActivity t24531 f} isExiting}
+12-16 15:49:49.500 I/MateApk (pid): open J at=t
+12-16 15:49:49.525 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.ApkActivity mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:49:49.879 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.ApkActivity for user 0: +360ms
+12-16 15:49:52.157 I/MateApk (pid): open SK at=t
+12-16 15:49:52.197 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.ApkActivity mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:49:52.239 I/ActivityTaskManager(pid): Process com.tumr.mate.poc:apk restarted
+12-16 15:49:52.773 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.ApkActivity for user 0: +580ms
+12-16 15:49:58.406 I/MateApk (pid): open SJ at=t
+12-16 15:49:58.428 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.ApkActivity mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:49:58.472 I/ActivityTaskManager(pid): Process com.tumr.mate.poc:apk restarted
+12-16 15:49:58.778 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.ApkActivity for user 0: +356ms
+12-16 15:50:01.641 I/MateApk (pid): open HW at=t
+12-16 15:50:01.849 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.ApkActivity mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:50:02.326 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.ApkActivity for user 0: +482ms
+12-16 15:50:04.433 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:50:04.441 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:50:04.469 I/MateRn  (pid): open NEEDS-HARDWARE SWAP at=t start=t
+12-16 15:50:04.500 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +68ms
+12-16 15:50:11.226 I/ActivityTaskManager(pid): START u0 {act=android.content.pm.action.REQUEST_PERMISSIONS xflg=0x4 pkg=com.google.android.permissioncontroller cmp=com.google.android.permissioncontroller/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (rr=92237832) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:50:13.725 I/ActivityTaskManager(pid): START u0 {act=android.content.pm.action.REQUEST_PERMISSIONS xflg=0x4 pkg=com.google.android.permissioncontroller cmp=com.google.android.permissioncontroller/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (rr=92237832) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:50:14.931 I/MateHost(pid): held microphones=0 cameras=1
+12-16 15:50:14.931 I/MateHost(pid): held microphones=0 cameras=1
+12-16 15:50:15.040 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:50:15.040 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:50:17.192 I/MateRn  (pid): closed rh SWAP
+12-16 15:50:17.747 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:50:17.754 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:50:17.768 I/MateRn  (pid): open NEEDS-HARDWARE SWAP at=t start=t
+12-16 15:50:17.787 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +42ms
+12-16 15:50:19.308 I/MateRn  (pid): closed rh SWAP
+12-16 15:50:19.583 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:50:19.590 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:50:19.612 I/MateRn  (pid): open SAMPLE-REACT-NATIVE SWAP at=t start=t
+12-16 15:50:19.645 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +62ms
+12-16 15:50:21.225 I/MateRn  (pid): closed s1 SWAP
+12-16 15:50:21.360 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:50:21.367 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:50:21.390 I/MateRn  (pid): open SAMPLE-EXPO SWAP at=t start=t
+12-16 15:50:21.416 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +56ms
+12-16 15:50:22.868 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.FlutterProjectActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:50:22.871 I/MateRn  (pid): closed s2 SWAP
+12-16 15:50:22.881 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:50:22.898 I/MateFlutter(pid): open Sample at=t start=t
+12-16 15:50:23.124 I/MateFlutter(pid): unpacked sample in 225 ms
+12-16 15:50:23.897 I/MateFlutter(pid): drawn Sample at=t
+12-16 15:50:23.914 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.FlutterProjectActivity for user 0: +1s45ms
+12-16 15:50:23.914 I/ActivityTaskManager(pid): Fully drawn com.tumr.mate.poc/.FlutterProjectActivity: +1s45ms
+12-16 15:50:25.702 I/MateFlutter(pid): closed Sample
+12-16 15:50:25.799 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=161452879) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:50:25.804 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:50:25.819 I/MateRn  (pid): open INDEX SWAP at=t start=t
+12-16 15:50:25.826 W/ActivityTaskManager(pid):   Force finishing activity com.tumr.mate.poc/.RnActivity
+12-16 15:50:25.827 W/ActivityTaskManager(pid):   Force finishing activity com.tumr.mate.poc/.MainActivity
+12-16 15:50:26.326 W/ActivityTaskManager(pid): Activity top resumed state loss timeout for ActivityRecord{262594786 u0 com.tumr.mate.poc/.RnActivity t-1 f}}
+12-16 15:50:27.642 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:50:27.726 I/MateRn  (pid): closed sample-react-native-3c2cd4 LIVE
+12-16 15:50:39.926 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=60847222) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:50:39.940 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:50:40.014 I/MateRn  (pid): open INDEX SWAP at=t start=t
+12-16 15:50:40.016 W/ActivityTaskManager(pid):   Force finishing activity com.tumr.mate.poc/.RnActivity
+12-16 15:50:40.017 W/ActivityTaskManager(pid):   Force finishing activity com.tumr.mate.poc/.MainActivity
+12-16 15:50:40.517 W/ActivityTaskManager(pid): Activity top resumed state loss timeout for ActivityRecord{67155051 u0 com.tumr.mate.poc/.RnActivity t-1 f}}
+12-16 15:50:41.312 I/ActivityTaskManager(pid): START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 xflg=0x4 cmp=com.tumr.mate.poc/.MainActivity bnds=[356,1955][631,2305] (has extras) mCallingUid=10274} with LAUNCH_SINGLE_TOP from uid 10274 (com.android.launcher) (sr=207224223) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:50:41.813 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.MainActivity for user 0: +510ms
+12-16 15:50:41.826 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:50:43.225 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=11096190) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:50:43.231 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:50:43.287 I/MateRn  (pid): open INDEX SWAP at=t start=t
+12-16 15:50:43.289 W/ActivityTaskManager(pid):   Force finishing activity com.tumr.mate.poc/.RnActivity
+12-16 15:50:43.290 W/ActivityTaskManager(pid):   Force finishing activity com.tumr.mate.poc/.MainActivity
+12-16 15:50:43.791 W/ActivityTaskManager(pid): Activity top resumed state loss timeout for ActivityRecord{76337872 u0 com.tumr.mate.poc/.RnActivity t-1 f}}
+12-16 15:50:44.162 I/ActivityTaskManager(pid): START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 xflg=0x4 cmp=com.tumr.mate.poc/.MainActivity bnds=[354,1953][629,2303] (has extras) mCallingUid=10274} with LAUNCH_SINGLE_TOP from uid 10274 (com.android.launcher) (sr=207224223) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:50:44.659 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.MainActivity for user 0: +511ms
+12-16 15:50:44.672 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:50:45.798 I/MateHost(pid): loaded a
+12-16 15:50:48.282 I/MateHost(pid): unloaded a
+12-16 15:50:48.316 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:50:54.976 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.RnActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=60846391) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=0
+12-16 15:50:54.983 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:50:55.039 I/MateRn  (pid): open EXPO-INDEX SWAP at=t start=t
+12-16 15:50:55.078 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.RnActivity for user 0: +103ms
+12-16 15:50:58.330 I/MateRn  (pid): closed ea SWAP
+12-16 15:51:06.202 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.FlutterProjectActivity (has extras) mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=60846391) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:51:06.210 I/ActivityTaskManager(pid): The Process com.tumr.mate.poc Already Exists in BG. So sending its PID: x
+12-16 15:51:06.242 I/MateFlutter(pid): open Sample at=t start=t
+12-16 15:51:06.846 I/MateFlutter(pid): drawn Sample at=t
+12-16 15:51:06.865 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.FlutterProjectActivity for user 0: +664ms
+12-16 15:51:06.865 I/ActivityTaskManager(pid): Fully drawn com.tumr.mate.poc/.FlutterProjectActivity: +664ms
+12-16 15:51:08.209 I/MateFlutter(pid): closed Sample
+12-16 15:51:10.217 E/MateWeb (pid): w1: net::ERR_CONNECTION_REFUSED (http://localhost:5301/)
+12-16 15:51:11.105 I/MateHost(pid): held microphones=0 cameras=0
+12-16 15:51:14.214 I/MateApk (pid): open SK at=t
+12-16 15:51:14.273 I/ActivityTaskManager(pid): START u0 {xflg=0x4 cmp=com.tumr.mate.poc/.ApkActivity mCallingUid=10518} with LAUNCH_MULTIPLE from uid 10518 (com.tumr.mate.poc) (sr=60846391) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window; BAL_ALLOW_GRACE_PERIOD)) result code=0
+12-16 15:51:14.830 I/ActivityTaskManager(pid): Displayed com.tumr.mate.poc/.ApkActivity for user 0: +562ms
+12-16 15:51:26.669 I/ActivityTaskManager(pid): START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 xflg=0x4 cmp=com.tumr.mate.poc/.MainActivity bnds=[356,1781][631,2131] (has extras) mCallingUid=10274} with LAUNCH_SINGLE_TOP from uid 10274 (com.android.launcher) (sr=207224223) (BAL_ALLOW_VISIBLE_WINDOW (callingUid has visible non-pinned window)) result code=2

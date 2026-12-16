@@ -1,0 +1,12 @@
+Android 11, 2.9 GB
+PASS  sample-web opens  12.0 s, com.tumr.mate.poc:web, PSS MB {'web': 106}, Mate 68 MB
+PASS  sample-expo opens  10.0 s, com.tumr.mate.poc:rn1, PSS MB {'rn1': 90}, Mate 77 MB
+PASS  sample-dart opens  17.1 s, com.tumr.mate.poc:dart, PSS MB {'dart': 235}, Mate 79 MB
+PASS  sample-kotlin opens  6.0 s, com.tumr.mate.poc:apk, PSS MB {'apk': 88}, Mate 78 MB
+PASS  sample-java opens  4.4 s, com.tumr.mate.poc:apk, PSS MB {'apk': 39}, Mate 78 MB
+PASS  Mate's main process stayed the same through all opens  
+Android 11, 2.9 GB
+PASS  Mate's main process stayed the same through all opens  
+Android 11, 2.9 GB
+PASS  sample-react-native opens  3.0 s, com.tumr.mate.poc:rn1, PSS MB {'rn1': 69}, Mate 24 MB
+PASS  Mate's main process stayed the same through all opens  

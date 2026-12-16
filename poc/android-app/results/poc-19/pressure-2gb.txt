@@ -1,0 +1,18 @@
+  lowest available while the memory was taken: 7 MB
+  sample-kotlin: project process gone, Mate gone, 2 kill lines, 1417 MB available
+PASS  sample-kotlin after ten other apps: Mate answers and the project opens again  5.3 s
+  lowest available while the memory was taken: 0 MB
+  sample-web: project process gone, Mate gone, 2 kill lines, 1546 MB available
+PASS  sample-web after ten other apps: Mate answers and the project opens again  3.7 s
+  lowest available while the memory was taken: 0 MB
+  sample-expo: project process gone, Mate gone, 2 kill lines, 1461 MB available
+PASS  sample-expo after ten other apps: Mate answers and the project opens again  12.3 s
+  lowest available while the memory was taken: 0 MB
+  sample-dart: project process gone, Mate gone, 2 kill lines, 1450 MB available
+PASS  sample-dart after ten other apps: Mate answers and the project opens again  8.5 s
+  lowest available while the memory was taken: 0 MB
+  sample-java: project process gone, Mate gone, 2 kill lines, 1405 MB available
+PASS  sample-java after ten other apps: Mate answers and the project opens again  5.3 s
+  lowest available while the memory was taken: 0 MB
+  sample-react-native: project process gone, Mate gone, 3 kill lines, 1346 MB available
+PASS  sample-react-native after ten other apps: Mate answers and the project opens again  3.8 s

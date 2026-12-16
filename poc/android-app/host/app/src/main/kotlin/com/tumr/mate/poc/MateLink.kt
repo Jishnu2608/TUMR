@@ -98,7 +98,11 @@ object MateLink {
   private fun handle(socket: LocalSocket): JSONObject {
     if (socket.peerCredentials.uid !in ADB) return error("refused: not TUMR")
     val input = DataInputStream(socket.inputStream)
-    val request = JSONObject(line(input))
+    return request(JSONObject(line(input)), input)
+  }
+
+  /** One request, from adb (above) or from a paired PC over Wi-Fi (POC-20, [WifiLink]). */
+  internal fun request(request: JSONObject, input: InputStream): JSONObject {
     val app = activity!!.applicationContext
     when (request.getString("cmd")) {
       "hello" -> {
@@ -107,6 +111,7 @@ object MateLink {
           .put("flutter", app.assets.open("flutter_assets/sdk_hash").use { it.readBytes().decodeToString() })
           .put("modules", runCatching { JSONObject(app.assets.open("native-modules.json").use { it.readBytes().decodeToString() }) }.getOrNull())
       }
+      "status" -> return JSONObject().put("install", FullInstall.last)
       "reload" -> app.sendBroadcast(Intent(RELOAD).setPackage(app.packageName))
       "close" -> closeProject(app)
       "limit" -> {
@@ -121,12 +126,43 @@ object MateLink {
         if (expected == null || request.optString("token") != expected) return error("refused: wrong token")
         if (request.getString("cmd") == "full") FullBuilds.save(app, request.getJSONObject("project")) else open(app, request, input)?.let { return it }
       }
+      "install" -> {
+        // POC-20: a Full build without a cable; Android asks the user, Mate cannot install alone
+        val expected = token
+        token = null
+        if (expected == null || request.optString("token") != expected) return error("refused: wrong token")
+        val apk = receive(app, request, input, "full.apk") ?: return error("refused: the file is not the one TUMR announced")
+        closeProject(app) // Mate has to be in front, or Android does not show its question
+        activity!!.startActivity(Intent(activity, activity!!.javaClass).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        Thread.sleep(800)
+        FullInstall.start(activity!!, apk)
+      }
       else -> return error("unknown command")
     }
     return JSONObject().put("ok", true)
   }
 
-  private fun line(input: InputStream): String {
+  /** Receives a file of the announced size and hash, read-only; null if the hash differs. */
+  private fun receive(app: Context, request: JSONObject, input: InputStream, name: String): File? {
+    val part = File(app.mateDir, "received/$name")
+    part.parentFile!!.mkdirs()
+    part.delete()
+    val digest = MessageDigest.getInstance("SHA-256")
+    part.outputStream().use {
+      val buffer = ByteArray(1 shl 16)
+      var left = request.getLong("size")
+      while (left > 0) {
+        val n = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+        if (n < 0) break
+        digest.update(buffer, 0, n)
+        it.write(buffer, 0, n)
+        left -= n
+      }
+    }
+    return if (digest.digest().joinToString("") { "%02x".format(it) } == request.getString("sha256")) part else null.also { part.delete() }
+  }
+
+  internal fun line(input: InputStream): String {
     val bytes = ArrayList<Byte>()
     while (bytes.size < 10_000) {
       val b = input.read()

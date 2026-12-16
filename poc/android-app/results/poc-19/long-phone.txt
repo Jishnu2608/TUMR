@@ -1,0 +1,9 @@
+     5.8 s  dev server ready
+     7.2 s  opened in Mate (0.0 MB sent)
+open; Mate 96 MB, project [136] MB
+   10 changes, 11 min: on screen in 0.2 s (median), 0 still missing, 0 arrived later; Mate 90 MB, project [206] MB
+   20 changes, 23 min: on screen in 0.2 s (median), 0 still missing, 0 arrived later; Mate 89 MB, project [234] MB
+   30 changes, 35 min: on screen in 0.2 s (median), 6 still missing, 0 arrived later; Mate 78 MB, project [230] MB
+   40 changes, 47 min: on screen in 0.2 s (median), 16 still missing, 0 arrived later; Mate 76 MB, project [176] MB
+   50 changes, 59 min: on screen in 0.2 s (median), 26 still missing, 0 arrived later; Mate 80 MB, project [210] MB
+  stopped by hand after change 51 of 100: no change arrived after the phone was locked (from change 25 on); see POC-19 notes

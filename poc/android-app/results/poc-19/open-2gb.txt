@@ -1,0 +1,8 @@
+Android 16, 2.4 GB
+PASS  sample-web opens  6.1 s, com.tumr.mate.poc:web, PSS MB {'web': 138}, Mate 81 MB
+PASS  sample-react-native opens  11.7 s, com.tumr.mate.poc:rn1, PSS MB {'rn1': 99}, Mate 85 MB
+PASS  sample-expo opens  24.9 s, com.tumr.mate.poc:rn1, PSS MB {'rn1': 99}, Mate 84 MB
+PASS  sample-dart opens  34.2 s, com.tumr.mate.poc:dart, PSS MB {'dart': 299}, Mate 84 MB
+PASS  sample-kotlin opens  49.3 s, com.tumr.mate.poc:apk, PSS MB {'apk': 113}, Mate 88 MB
+PASS  sample-java opens  9.6 s, com.tumr.mate.poc:apk, PSS MB {'apk': 79}, Mate 85 MB
+PASS  Mate's main process stayed the same through all opens  

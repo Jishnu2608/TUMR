@@ -1,0 +1,9 @@
+QR codes: qr-install.png qr-pair.png
+waiting for Mate
+  phone asked for /pair
+  refused: wrong, used or old pairing key
+PASS  a device without the key is turned away  
+  paired: test
+PASS  the right key pairs once  
+  refused: wrong, used or old pairing key
+PASS  the same key a second time is turned away  
