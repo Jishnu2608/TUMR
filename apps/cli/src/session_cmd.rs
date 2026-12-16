@@ -239,11 +239,12 @@ pub async fn screenshot(
     out: Option<PathBuf>,
     serial: Option<String>,
     json: bool,
+    any_app: bool,
 ) -> ExitCode {
     let v = match call(
         target,
         methods::DEVICE_SCREENSHOT,
-        serde_json::json!({ "target": serial }),
+        serde_json::json!({ "target": serial, "any_app": any_app }),
     )
     .await
     {
@@ -274,11 +275,16 @@ pub async fn screenshot(
     ExitCode::SUCCESS
 }
 
-pub async fn ui(target: &CoreTarget, serial: Option<String>, json: bool) -> ExitCode {
+pub async fn ui(
+    target: &CoreTarget,
+    serial: Option<String>,
+    json: bool,
+    any_app: bool,
+) -> ExitCode {
     let v = match call(
         target,
         methods::DEVICE_UI,
-        serde_json::json!({ "target": serial }),
+        serde_json::json!({ "target": serial, "any_app": any_app }),
     )
     .await
     {

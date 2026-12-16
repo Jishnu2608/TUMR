@@ -318,6 +318,10 @@ enum Command {
         target: Option<String>,
         #[arg(long)]
         json: bool,
+        /// On a phone, also when another app is in front (by default TUMR reads and touches only
+        /// the app it runs, for privacy).
+        #[arg(long)]
+        any_app: bool,
     },
     /// Show the UI tree of the current screen (text, ids, bounds, clickable elements).
     Ui {
@@ -325,6 +329,10 @@ enum Command {
         target: Option<String>,
         #[arg(long)]
         json: bool,
+        /// On a phone, also when another app is in front (by default TUMR reads and touches only
+        /// the app it runs, for privacy).
+        #[arg(long)]
+        any_app: bool,
     },
     /// Send input to the current device.
     Input {
@@ -332,6 +340,10 @@ enum Command {
         action: InputCmd,
         #[arg(long, global = true)]
         target: Option<String>,
+        /// On a phone, also when another app is in front (by default TUMR touches only the app
+        /// it runs, for privacy).
+        #[arg(long, global = true)]
+        any_app: bool,
     },
     /// Check for a newer version and install it (installed copies; portable copies get a link).
     Update {
@@ -1209,11 +1221,11 @@ fn run() -> ExitCode {
                 };
                 session_cmd::call_print(&target, method, params).await
             }
-            Command::Screenshot { out, target: t, json } => {
-                session_cmd::screenshot(&target, out, t, json).await
+            Command::Screenshot { out, target: t, json, any_app } => {
+                session_cmd::screenshot(&target, out, t, json, any_app).await
             }
-            Command::Ui { target: t, json } => session_cmd::ui(&target, t, json).await,
-            Command::Input { action, target: t } => {
+            Command::Ui { target: t, json, any_app } => session_cmd::ui(&target, t, json, any_app).await,
+            Command::Input { action, target: t, any_app } => {
                 let params = match action {
                     InputCmd::Tap { x, y } => serde_json::json!({ "action": "tap", "x": x, "y": y }),
                     InputCmd::Swipe { x1, y1, x2, y2, ms } => serde_json::json!({
@@ -1224,6 +1236,7 @@ fn run() -> ExitCode {
                 };
                 let mut params = params;
                 params["target"] = serde_json::json!(t);
+                params["any_app"] = serde_json::json!(any_app);
                 session_cmd::call_print(&target, methods::DEVICE_INPUT, params).await
             }
             Command::Project { path, json } => match project_dir(path) {

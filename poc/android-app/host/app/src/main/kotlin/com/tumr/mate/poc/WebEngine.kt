@@ -60,7 +60,8 @@ private fun createWebView(context: android.content.Context, project: Project, on
       override fun onConsoleMessage(m: ConsoleMessage): Boolean {
         val line = "${project.id}: ${m.message()} (${m.sourceId()}:${m.lineNumber()})"
         if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.e(TAG, line) else Log.i(TAG, line)
-        return true
+        // TB-09: also Android's own console line (tag `chromium`), which TUMR reads for every app
+        return false
       }
     }
     webViewClient = object : WebViewClient() {

@@ -416,6 +416,9 @@
               "profile": {
                 "type": "string"
               },
+              "size": {
+                "type": "string"
+              },
               "class": {
                 "type": "string"
               },

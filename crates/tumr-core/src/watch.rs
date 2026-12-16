@@ -145,6 +145,9 @@ fn spawn(
     std::thread::Builder::new()
         .name("tumr-watch".into())
         .spawn(move || {
+            // TB-20: however this watcher ends (stopped, replaced by a new run, its files gone),
+            // the "busy" it set is cleared; else agents waited for a build that had long ended
+            let _idle = IdleOnExit(weak.clone());
             let adapters = crate::run_api::adapters();
             let Some(adapter) = adapters.iter().find(|a| a.id() == id) else {
                 return;
@@ -231,9 +234,50 @@ fn spawn(
     })
 }
 
+/// Clears the watcher's "busy" flag when its thread ends (TB-20).
+struct IdleOnExit(Weak<ApiState>);
+
+impl Drop for IdleOnExit {
+    fn drop(&mut self) {
+        if let Some(s) = self.0.upgrade() {
+            s.watch_busy.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TB-20: a save marks the watcher busy; when the watcher is stopped before it handled the
+    /// save (a new run replaces it), "busy" must not stay set.
+    #[test]
+    fn a_stopped_watcher_leaves_nothing_busy() {
+        let tmp = crate::test_support::TempRoot::new("watch-busy");
+        let auth =
+            crate::auth::AuthStore::load(&tmp.path().join("clients.json"), "tumr_admin").unwrap();
+        let db = tumr_storage::Db::open_in(tmp.path()).unwrap();
+        let state = Arc::new(ApiState::new(tmp.path().to_path_buf(), auth, db));
+        let _ = state.self_ref.set(Arc::downgrade(&state));
+        let project = tmp.path().join("project");
+        std::fs::create_dir_all(project.join("app/src")).unwrap();
+        let w = start(&state, &project, "gradle-android").unwrap();
+        std::fs::write(project.join("app/src/Main.kt"), "fun main() {}").unwrap();
+        let t = Instant::now();
+        while !state.watch_busy.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(state.watch_busy.load(Ordering::SeqCst), "the save was seen");
+        drop(w); // stopped before the debounce ran out
+        let t = Instant::now();
+        while state.watch_busy.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !state.watch_busy.load(Ordering::SeqCst),
+            "busy cleared after the stop"
+        );
+    }
 
     #[test]
     fn decides_the_strongest_reload_and_skips_generated_files() {

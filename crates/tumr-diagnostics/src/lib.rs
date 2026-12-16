@@ -22,6 +22,7 @@
 
 pub mod classify;
 pub mod crash;
+pub mod embedded;
 pub mod fingerprint;
 pub mod js;
 pub mod model;
@@ -31,8 +32,8 @@ pub mod sanitize;
 mod tests;
 
 pub use classify::{
-    from_adapter_error, from_anr, from_crash, from_js_error, from_message, from_problem,
-    is_dependency_warning, missing_expo_module,
+    from_adapter_error, from_anr, from_crash, from_embedded_error, from_js_error, from_message,
+    from_problem, is_dependency_warning, missing_expo_module,
 };
 pub use fingerprint::{Added, Dedupe, Entry};
 pub use model::{Category, Context, Diagnostic, Origin, Severity};

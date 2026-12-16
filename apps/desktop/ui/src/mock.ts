@@ -210,9 +210,12 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
     case "device.profiles":
       return {
         profiles: [
-          { profile: { id: "standard", class: "phone" } },
-          { profile: { id: "fold", class: "Book foldable", fold: { kind: "book" } } },
-          { profile: { id: "flip", class: "Flip foldable", fold: { kind: "flip" } } },
+          { profile: { id: "compact", class: "phone" }, size: '6.1" · 1080×2340' },
+          { profile: { id: "standard", class: "phone" }, size: '6.3" · 1080×2400' },
+          { profile: { id: "large", class: "phone" }, size: '6.8" · 1440×3120' },
+          { profile: { id: "fold", class: "Book foldable", fold: { kind: "book" } }, size: '7.6" · 1768×2208 (open)' },
+          { profile: { id: "flip", class: "Flip foldable", fold: { kind: "flip" } }, size: '6.7" · 1080×2636' },
+          { profile: { id: "tablet", class: "tablet" }, size: '11" · 1600×2560' },
         ],
       };
     case "diagnostics.list":

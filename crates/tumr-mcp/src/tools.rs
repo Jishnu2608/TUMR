@@ -337,7 +337,7 @@ pub fn output_schema(name: &str) -> Value {
             "elements": arr(o(json!({ "center": arr(i.clone()), "class": s.clone(), "text": s.clone(), "id": s.clone(), "desc": s.clone(), "clickable": b.clone(), "scrollable": b.clone() }))),
         })),
         "list_device_profiles" => o(
-            json!({ "profiles": arr(o(json!({ "profile": s.clone(), "class": s.clone(), "exists": b.clone() }))) }),
+            json!({ "profiles": arr(o(json!({ "profile": s.clone(), "size": s.clone(), "class": s.clone(), "exists": b.clone() }))) }),
         ),
         "tap" | "swipe" | "type_text" | "press_key" => o(
             json!({ "done": s.clone(), "x": i.clone(), "y": i.clone(), "chars": i.clone(), "key": s.clone() }),
@@ -619,7 +619,7 @@ pub async fn run<C: Core>(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|p| json!({ "profile": p["profile"]["id"], "class": p["profile"]["class"], "exists": !p["avd"].is_null() }))
+                .map(|p| json!({ "profile": p["profile"]["id"], "size": p["size"], "class": p["profile"]["class"], "exists": !p["avd"].is_null() }))
                 .collect();
             Ok(vec![text(&compact(&json!({ "profiles": p })))])
         }

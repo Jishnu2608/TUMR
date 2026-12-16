@@ -27,6 +27,43 @@ pub struct AppPerf {
     /// CPU in percent of one core, from one `top` sample.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_percent: Option<f32>,
+    /// TB-24: each process of the app (`com.x`, `com.x:rn1`, …); the fields above are their sums.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub processes: Vec<ProcessPerf>,
+}
+
+/// One process of the app (TB-24).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ProcessPerf {
+    pub name: String,
+    pub pid: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pss_kb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rss_kb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_percent: Option<f32>,
+}
+
+/// One measured process with its Java and native heap (KB), for [`totals`].
+pub type Measured = (ProcessPerf, Option<u64>, Option<u64>);
+
+/// TB-24: the app's totals from its processes, in an [`AppPerf`] without package or list
+/// (a field stays empty when no process has it).
+#[must_use]
+pub fn totals(procs: &[Measured]) -> AppPerf {
+    fn sum<T: std::iter::Sum + Copy>(v: impl Iterator<Item = Option<T>>) -> Option<T> {
+        let v: Vec<T> = v.flatten().collect();
+        (!v.is_empty()).then(|| v.into_iter().sum())
+    }
+    AppPerf {
+        pss_kb: sum(procs.iter().map(|(p, _, _)| p.pss_kb)),
+        rss_kb: sum(procs.iter().map(|(p, _, _)| p.rss_kb)),
+        java_heap_kb: sum(procs.iter().map(|(_, j, _)| *j)),
+        native_heap_kb: sum(procs.iter().map(|(_, _, n)| *n)),
+        cpu_percent: sum(procs.iter().map(|(p, _, _)| p.cpu_percent)),
+        ..AppPerf::default()
+    }
 }
 
 /// Memory numbers from `dumpsys meminfo <package>` (App Summary / totals).
@@ -123,24 +160,75 @@ pub fn app_perf(port: u16, serial: &str, package: &str) -> AppPerf {
     if !crate::app::valid_package(package) {
         return p;
     }
-    p.pid = crate::app::pid(port, serial, package);
-    if let Ok(mem) = adb::shell(port, serial, &format!("dumpsys meminfo {package}")) {
-        let (pss, rss, java, native) = parse_meminfo(&mem);
-        p.pss_kb = pss;
-        p.rss_kb = rss;
-        p.java_heap_kb = java;
-        p.native_heap_kb = native;
+    // TB-24: every process of the app, not only the one named like the package
+    let procs = crate::app::pids(port, serial, package);
+    p.pid = procs.first().map(|(pid, _)| *pid);
+    if procs.is_empty() {
+        return p;
     }
-    if let Some(pid) = p.pid {
-        if let Ok(top) = adb::shell(port, serial, &format!("top -b -n 1 -p {pid}")) {
-            p.cpu_percent = parse_top(&top, pid);
-        }
-    }
+    let list: Vec<String> = procs.iter().map(|(pid, _)| pid.to_string()).collect();
+    let top =
+        adb::shell(port, serial, &format!("top -b -n 1 -p {}", list.join(","))).unwrap_or_default();
+    let measured: Vec<Measured> = procs
+        .iter()
+        .map(|(pid, name)| {
+            let mem =
+                adb::shell(port, serial, &format!("dumpsys meminfo {pid}")).unwrap_or_default();
+            let (pss, rss, java, native) = parse_meminfo(&mem);
+            let proc = ProcessPerf {
+                name: name.clone(),
+                pid: *pid,
+                pss_kb: pss,
+                rss_kb: rss,
+                cpu_percent: parse_top(&top, *pid),
+            };
+            (proc, java, native)
+        })
+        .collect();
+    let t = totals(&measured);
+    p.pss_kb = t.pss_kb;
+    p.rss_kb = t.rss_kb;
+    p.java_heap_kb = t.java_heap_kb;
+    p.native_heap_kb = t.native_heap_kb;
+    p.cpu_percent = t.cpu_percent;
+    p.processes = measured.into_iter().map(|(pr, _, _)| pr).collect();
     p
 }
 
 #[cfg(test)]
 mod tests {
+
+    /// TB-24: the app's memory is the sum of its processes, each listed.
+    #[test]
+    fn memory_of_all_processes_is_summed() {
+        let pr = |name: &str, pid, pss, cpu| ProcessPerf {
+            name: name.into(),
+            pid,
+            pss_kb: pss,
+            rss_kb: pss.map(|v| v * 2),
+            cpu_percent: cpu,
+        };
+        let main = (
+            pr("com.x", 1, Some(80_000), Some(1.5)),
+            Some(10_000),
+            Some(20_000),
+        );
+        let dart = (
+            pr("com.x:dart", 2, Some(195_000), Some(4.0)),
+            Some(5_000),
+            Some(150_000),
+        );
+        let t = totals(&[main.clone(), dart]);
+        assert_eq!(t.pss_kb, Some(275_000), "195 MB of :dart counted");
+        assert_eq!(
+            (t.rss_kb, t.java_heap_kb, t.native_heap_kb),
+            (Some(550_000), Some(15_000), Some(170_000))
+        );
+        assert_eq!(t.cpu_percent, Some(5.5));
+        assert_eq!(totals(&[main]).pss_kb, Some(80_000));
+        assert_eq!(totals(&[]).pss_kb, None);
+    }
+
     use super::*;
 
     const MEMINFO: &str = "Applications Memory Usage (in Kilobytes):\n** MEMINFO in pid 4242 [com.x.calc] **\n                   Pss  Private  Private  SwapPss      Rss\n                 Total    Dirty    Clean    Dirty    Total\n  Native Heap     5068     5000        0       12     5560\n  Dalvik Heap     3120     3100        0        0     8000\n        TOTAL    45923    20000    10000      123   130608\n\n App Summary\n                       Pss(KB)                        Rss(KB)\n                        ------                         ------\n           Java Heap:     4312                          16620\n         Native Heap:     5068                           5560\n               TOTAL PSS:    45923            TOTAL RSS:   130608       TOTAL SWAP PSS:      123\n";

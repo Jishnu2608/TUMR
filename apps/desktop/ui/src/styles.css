@@ -604,3 +604,7 @@ input.field.num::-webkit-inner-spin-button, input.field.num::-webkit-outer-spin-
 @media (prefers-reduced-motion: reduce) { .lc-saved { transition: none; } }
 .tag.plain { background: var(--sunken); color: var(--muted); }
 .agent .agent-actions { margin-left: auto; }
+
+/* DEVP-01: device sizes line up in one column next to the names */
+.pv-select.pv-sizes { max-width: 240px; }
+.pv-select.pv-sizes, .pv-select.pv-sizes option { font-family: ui-monospace, Consolas, monospace; }

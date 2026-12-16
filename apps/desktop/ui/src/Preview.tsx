@@ -41,6 +41,8 @@ interface AuthState {
 
 interface Profile {
   profile: { id: string; class: string; fold?: { kind: string } | null };
+  /** DEVP-01: `6.3" · 1080×2400`, from the Core's catalogue. */
+  size?: string;
   /** AUD-P1-45: switching to it starts from a saved snapshot (seconds), not a first long start. */
   warm?: boolean | null;
   preparing?: boolean;
@@ -729,7 +731,7 @@ export function Preview() {
     <div className="pv">
       <div className="pv-bar">
         <select
-          className="pv-select"
+          className="pv-select pv-sizes"
           value={profile}
           disabled={busy}
           title="Device"
@@ -749,7 +751,9 @@ export function Preview() {
           {!profile && <option value="">device…</option>}
           {profiles.map((p) => (
             <option key={p.profile.id} value={p.profile.id}>
-              {p.profile.id}
+              {/* DEVP-01: the size in one aligned column (fixed-width font, names padded) */}
+              {p.profile.id.padEnd(9, "\u00a0")}
+              {p.size ?? ""}
               {p.preparing ? " (getting ready…)" : p.warm === false && p.profile.id !== profile ? " (first start about 2 min)" : ""}
             </option>
           ))}
@@ -775,7 +779,7 @@ export function Preview() {
           ><RotateCwSquare /></IconButton>
         {foldable && <HingeMenu fold={fold} disabled={busy} onAngle={setAngle} />}
           <IconButton label="Screenshot" disabled={busy} onClick={() => act("Screenshot", async () => {
-            const r = await call<{ path: string }>("device.screenshot", {});
+            const r = await call<{ path: string }>("device.screenshot", { any_app: true }) /* TB-21: the person pressed it and sees the whole screen anyway */;
             return `Saved ${r.path}`;
           })}><Camera /></IconButton>
         </span>

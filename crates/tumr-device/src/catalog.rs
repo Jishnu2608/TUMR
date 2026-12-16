@@ -85,6 +85,24 @@ pub struct Profile {
     pub fold: Option<Fold>,
 }
 
+impl Profile {
+    /// DEVP-01: the size shown next to the name everywhere (Desktop, CLI, MCP), from this
+    /// catalogue only: `6.3" · 1080×2400`, a foldable's open screen marked `(open)`.
+    #[must_use]
+    pub fn size_label(&self) -> String {
+        // a book-style foldable's size is its open screen; a flip phone's is the usual one
+        let open = if self.fold.as_ref().is_some_and(|f| f.kind == FoldKind::Book) {
+            " (open)"
+        } else {
+            ""
+        };
+        format!(
+            "{}\" · {}×{}{open}",
+            self.diagonal_in, self.width, self.height
+        )
+    }
+}
+
 const BOOK: &[Posture] = &[Posture::Closed, Posture::HalfOpened, Posture::Opened];
 
 /// The MVP catalogue (master build §12; DEC-006: ≥ 4 GB guest RAM).
@@ -284,6 +302,19 @@ pub fn validate(profiles: &[Profile]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// DEVP-01: the labels the owner asked for, from this catalogue.
+    #[test]
+    fn size_labels_next_to_the_names() {
+        let label = |id: &str| find(id).unwrap().size_label();
+        assert_eq!(label("compact"), "6.1\" · 1080×2340");
+        assert_eq!(label("standard"), "6.3\" · 1080×2400");
+        assert_eq!(label("large"), "6.8\" · 1440×3120");
+        assert_eq!(label("fold"), "7.6\" · 1768×2208 (open)");
+        assert_eq!(label("flip"), "6.7\" · 1080×2636");
+        assert_eq!(label("tablet"), "11\" · 1600×2560");
+    }
+
     use super::*;
 
     #[test]

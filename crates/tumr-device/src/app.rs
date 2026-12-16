@@ -302,6 +302,42 @@ pub fn pid(port: u16, serial: &str, package: &str) -> Option<u32> {
         .ok()
 }
 
+/// TB-12: whether a process belongs to the app: the package itself or one of its own processes
+/// (`com.example:rn1`, Android's name for `android:process=":rn1"`).
+#[must_use]
+pub fn is_app_process(name: &str, package: &str) -> bool {
+    name == package
+        || name
+            .strip_prefix(package)
+            .is_some_and(|r| r.starts_with(':'))
+}
+
+/// TB-12: `(pid, name)` of every process of the app in `ps -A -o PID,NAME` output.
+#[must_use]
+pub fn parse_app_pids(ps: &str, package: &str) -> Vec<(u32, String)> {
+    ps.lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let pid = it.next()?.parse().ok()?;
+            let name = it.next()?;
+            is_app_process(name, package).then(|| (pid, name.to_string()))
+        })
+        .collect()
+}
+
+/// TB-12: every running process of the app (main first), not only the one `pidof` names.
+#[must_use]
+pub fn pids(port: u16, serial: &str, package: &str) -> Vec<(u32, String)> {
+    if !valid_package(package) {
+        return Vec::new();
+    }
+    let mut v = adb::shell(port, serial, "ps -A -o PID,NAME")
+        .map(|o| parse_app_pids(&o, package))
+        .unwrap_or_default();
+    v.sort_by_key(|(_, n)| n != package);
+    v
+}
+
 pub fn force_stop(port: u16, serial: &str, package: &str) -> Result<(), String> {
     check_package(package)?;
     adb::shell(port, serial, &format!("am force-stop {package}"))
@@ -548,6 +584,26 @@ pub fn installed_same(port: u16, serial: &str, package: &str, apk: &Path) -> boo
 
 #[cfg(test)]
 mod tests {
+
+    /// TB-12: the app's own processes count; other apps with a similar name do not.
+    #[test]
+    fn every_process_of_the_app_counts() {
+        assert!(is_app_process("com.x", "com.x"));
+        assert!(is_app_process("com.x:rn1", "com.x"));
+        assert!(!is_app_process("com.xy", "com.x"), "another app");
+        assert!(!is_app_process("com.x.other", "com.x"));
+        let ps = "  PID NAME\n 1835 com.x\n 1990 com.x:rn1\n 2001 com.xy\n 2100 com.x:apk\n";
+        let v = parse_app_pids(ps, "com.x");
+        assert_eq!(
+            v,
+            vec![
+                (1835, "com.x".into()),
+                (1990, "com.x:rn1".into()),
+                (2100, "com.x:apk".into())
+            ]
+        );
+    }
+
     #[test]
     fn package_info_from_dumpsys() {
         let text = "Packages:

@@ -480,7 +480,12 @@ impl Poll {
         };
         let crashes: Vec<_> = tumr_diagnostics::parse_crash_buffer(&text)
             .into_iter()
-            .filter(|c| c.package.as_deref() == Some(self.package.as_str()))
+            // TB-12: a crash in one of the app's own processes (`com.example:rn1`) counts too
+            .filter(|c| {
+                c.package
+                    .as_deref()
+                    .is_some_and(|p| tumr_device::app::is_app_process(p, &self.package))
+            })
             .collect();
         if crashes.len() < self.crashes {
             self.crashes = 0; // the buffer was cleared
@@ -495,7 +500,7 @@ impl Poll {
         let text = self.shell(&format!("logcat -d -v epoch -s ActivityManager -t {since}"));
         let anrs: Vec<_> = tumr_diagnostics::parse_anr(&text)
             .into_iter()
-            .filter(|a| a.package == self.package)
+            .filter(|a| tumr_device::app::is_app_process(&a.package, &self.package))
             .collect();
         if anrs.len() < self.anrs {
             self.anrs = 0;
@@ -504,21 +509,28 @@ impl Poll {
             lock(store).problem(tumr_diagnostics::from_anr(a));
         }
         self.anrs = anrs.len();
-        // the app's own log lines
-        let pid = tumr_device::app::pid(self.port, &self.serial, &self.package);
-        if pid.is_none() {
+        // the app's own log lines, from every process of the app (TB-12: `:rn1`, `:apk`, …)
+        let procs = tumr_device::app::pids(self.port, &self.serial, &self.package);
+        let Some(&(main, _)) = procs.first() else {
             return;
-        }
-        if pid != self.pid {
-            self.pid = pid;
+        };
+        if Some(main) != self.pid {
+            self.pid = Some(main);
             self.last_ms = self.since_ms;
             self.seen_at_last.clear();
         }
-        let Some(p) = pid else { return };
-        let text = self.shell(&format!(
-            "logcat -d -v epoch --pid={p} -t {}",
-            since_arg(self.last_ms)
-        ));
+        let ids: std::collections::HashSet<u32> = procs.iter().map(|(p, _)| *p).collect();
+        let text = if ids.len() == 1 {
+            self.shell(&format!(
+                "logcat -d -v epoch --pid={main} -t {}",
+                since_arg(self.last_ms)
+            ))
+        } else {
+            self.shell(&format!(
+                "logcat -d -v epoch -t {}",
+                since_arg(self.last_ms)
+            ))
+        };
         let mut s = lock(store);
         // new lines, kept for the React Native error reader below
         let mut fresh: Vec<(u64, char, String, String)> = Vec::new();
@@ -526,6 +538,9 @@ impl Poll {
             let Some((ms, lpid, level, tag, msg)) = parse_epoch_line(line) else {
                 continue;
             };
+            if !ids.contains(&lpid) {
+                continue;
+            }
             if ms < self.last_ms || (ms == self.last_ms && self.seen_at_last.contains(line)) {
                 continue;
             }
@@ -547,6 +562,7 @@ impl Poll {
                 lock(store).problem(tumr_diagnostics::from_js_error(&e));
             }
         }
+        embedded_errors(store, &fresh);
         // EXPO-003: an Expo native module missing from the build (once per module)
         for (_, level, _, msg) in &fresh {
             if matches!(level, 'E' | 'W' | 'F') {
@@ -556,6 +572,51 @@ impl Poll {
             }
         }
     }
+}
+
+/// TB-09: errors of a web page in a `WebView` (Android logs them as `chromium`), placed on the
+/// source line through the page's dev server source map; and Flutter errors.
+fn embedded_errors(store: &Mutex<DiagStore>, fresh: &[(u64, char, String, String)]) {
+    for (_, _, tag, msg) in fresh {
+        if let Some(e) = tumr_diagnostics::embedded::parse_page_error(tag, msg) {
+            let (file, line) = page_source(&e)
+                .map_or((Some(e.url.clone()), Some(e.line)), |(f, l)| {
+                    (Some(f), Some(l))
+                });
+            lock(store).problem(tumr_diagnostics::from_embedded_error(
+                "webview",
+                &e.message,
+                file,
+                line,
+                None,
+                Vec::new(),
+            ));
+        }
+    }
+    for e in tumr_diagnostics::embedded::flutter_errors(fresh) {
+        lock(store).problem(tumr_diagnostics::from_embedded_error(
+            "flutter", &e.message, e.file, e.line, e.column, e.stack,
+        ));
+    }
+}
+
+/// TB-09: the source file and line of a page error, from the dev server's source map (the page's
+/// URL names the port; on a phone it is the PC's port through `adb reverse`).
+fn page_source(e: &tumr_diagnostics::embedded::PageError) -> Option<(String, u32)> {
+    use tumr_adapter_web::sourcemap::{map_ref, source_path, MapRef, SourceMap};
+    let port = tumr_diagnostics::embedded::dev_port(&e.url)?;
+    let path = e.url.splitn(4, '/').nth(3).map(|p| format!("/{p}"))?;
+    let script = tumr_adapter_web::cdp::http_get(port, &path)?;
+    let text = match map_ref(&script, path.split('?').next().unwrap_or(&path))? {
+        MapRef::Inline(t) => t,
+        MapRef::Url(u) => tumr_adapter_web::cdp::http_get(port, &u)?,
+    };
+    let map = SourceMap::parse(&serde_json::from_str(&text).ok()?)?;
+    let (src, line, _) = map.lookup(e.line.checked_sub(1)?, 0)?;
+    Some((
+        source_path(src)?.trim_start_matches('/').to_string(),
+        line + 1,
+    ))
 }
 
 /// Starts reading `package`'s crashes, ANRs and log lines on the device.

@@ -197,6 +197,26 @@ pub struct Connection {
     pub principal: Option<Principal>,
 }
 
+/// USB-702, TB-21: for callers without admin rights the Core itself limits screen reads and
+/// input on a phone to the app under test, and clears a request to switch that off.
+fn own_app_forced(req: &Request, limited: bool) -> Option<Request> {
+    if !limited
+        || !matches!(
+            req.method.as_str(),
+            methods::DEVICE_SCREENSHOT | methods::DEVICE_UI | methods::DEVICE_INPUT
+        )
+    {
+        return None;
+    }
+    let mut r = req.clone();
+    if !r.params.is_object() {
+        r.params = serde_json::json!({});
+    }
+    r.params["own_app_only"] = serde_json::json!(true);
+    r.params["any_app"] = serde_json::json!(false);
+    Some(r)
+}
+
 /// Scope needed for a method; `None` = allowed without login.
 ///
 /// Unknown methods also require a login (observe), so probing without a token reveals
@@ -481,23 +501,16 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
     // USB-702: an agent's screenshot / screen read of a phone is limited to the app under test
     // by the Core itself, not only by `tumr mcp` (an agent may talk to the API directly)
     let forced;
-    let req = if matches!(
-        req.method.as_str(),
-        methods::DEVICE_SCREENSHOT | methods::DEVICE_UI
-    ) && conn
+    let limited = conn
         .principal
         .as_ref()
-        .is_some_and(|p| !p.allows(Scope::Admin))
-    {
-        let mut r = req.clone();
-        if !r.params.is_object() {
-            r.params = serde_json::json!({});
+        .is_some_and(|p| !p.allows(Scope::Admin));
+    let req = match own_app_forced(req, limited) {
+        Some(r) => {
+            forced = r;
+            &forced
         }
-        r.params["own_app_only"] = serde_json::json!(true);
-        forced = r;
-        &forced
-    } else {
-        req
+        None => req,
     };
     let id = req.id.clone();
     match req.method.as_str() {
@@ -1287,6 +1300,31 @@ mod tests {
         assert_eq!(required_scope("some.new_method"), Some(Scope::Admin));
         assert_eq!(required_scope(methods::INFO), Some(Scope::Observe));
         assert_eq!(required_scope(methods::PING), None);
+    }
+
+    /// TB-21: an agent (no admin rights) cannot switch the phone check off, for reads and input;
+    /// a person (admin) keeps what they asked for; other methods are untouched.
+    #[test]
+    fn own_app_check_forced_for_agents() {
+        let req = |m: &str, p: Value| Request {
+            jsonrpc: "2.0".into(),
+            id: Id::Num(1),
+            method: m.into(),
+            params: p,
+        };
+        for m in [
+            methods::DEVICE_SCREENSHOT,
+            methods::DEVICE_UI,
+            methods::DEVICE_INPUT,
+        ] {
+            let r = own_app_forced(&req(m, serde_json::json!({ "any_app": true })), true).unwrap();
+            assert_eq!(r.params["own_app_only"], true, "{m}");
+            assert_eq!(r.params["any_app"], false, "{m}");
+            assert!(
+                own_app_forced(&req(m, serde_json::json!({ "any_app": true })), false).is_none()
+            );
+        }
+        assert!(own_app_forced(&req(methods::DEVICE_LIST, Value::Null), true).is_none());
     }
 
     /// USB-601/602: what an agent's MCP tools need. Observe-only agents read devices, logs and

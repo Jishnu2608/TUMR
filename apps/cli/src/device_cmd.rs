@@ -559,13 +559,12 @@ pub async fn profiles(target: &CoreTarget, json_out: bool) -> ExitCode {
         } else {
             "not created yet"
         };
+        // DEVP-01: the size from the catalogue, in one aligned column next to the name
         println!(
-            "  {:<9} {:<15} {:>4}\"  {}×{} @{}dpi{}{}  [{created}]",
+            "  {:<9} {:<26} {:<15} @{}dpi{}{}  [{created}]",
             p["id"].as_str().unwrap_or("?"),
+            item["size"].as_str().unwrap_or("?"),
             p["class"].as_str().unwrap_or("?"),
-            p["diagonal_in"],
-            p["width"],
-            p["height"],
             p["density"],
             if p["default"] == true {
                 "  (default)"

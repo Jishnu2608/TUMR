@@ -176,7 +176,7 @@ fn own_screen(state: &ApiState, serial: &str) -> Result<(), RpcError> {
     if app.is_none() || front != app {
         return Err(RpcError::new(
             codes::UNAVAILABLE,
-            "the phone is not showing your app right now (another app, the home screen or the lock screen is in front); for privacy TUMR only captures the app it runs — ask the user to open it",
+            "the phone is not showing your app right now (another app, the home screen or the lock screen is in front); for privacy TUMR only reads and touches the app it runs — ask the user to open it (a person at the terminal can add `--any-app`)",
         ));
     }
     let shows_run = state
@@ -194,13 +194,26 @@ fn own_screen(state: &ApiState, serial: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
+/// TB-21: whether a phone's screen may only be read or touched while the run's app is in front.
+/// The default for every caller; a person switches it off with `any_app` (never an agent:
+/// the API server clears it for callers without admin rights). Emulators are TUMR's own.
+/// The key `wakeup` only turns the screen on and is always allowed.
+pub(crate) fn own_app_check(
+    serial: &str,
+    own_app_only: bool,
+    any_app: bool,
+    key: Option<&str>,
+) -> bool {
+    !serial.starts_with("emulator-") && (own_app_only || !any_app) && key != Some("wakeup")
+}
+
 pub fn screenshot(state: &ApiState, id: Id, p: &TargetParams) -> Response {
     let t = match target(state, p.target.as_deref()) {
         Ok(t) => t,
         Err(e) => return Response::err(Some(id), e),
     };
-    // USB-601: an agent never captures a phone screen showing another app
-    if p.own_app_only && !t.serial.starts_with("emulator-") {
+    // USB-601, TB-21: a phone screen showing another app is never captured, unless a person asks
+    if own_app_check(&t.serial, p.own_app_only, p.any_app, None) {
         if let Err(e) = own_screen(state, &t.serial) {
             return Response::err(Some(id), e);
         }
@@ -277,8 +290,8 @@ pub fn ui(state: &ApiState, id: Id, p: &TargetParams) -> Response {
         Ok(t) => t,
         Err(e) => return Response::err(Some(id), e),
     };
-    // USB-601: an agent never captures a phone screen showing another app
-    if p.own_app_only && !t.serial.starts_with("emulator-") {
+    // USB-601, TB-21: a phone screen showing another app is never read, unless a person asks
+    if own_app_check(&t.serial, p.own_app_only, p.any_app, None) {
         if let Err(e) = own_screen(state, &t.serial) {
             return Response::err(Some(id), e);
         }
@@ -350,6 +363,10 @@ fn do_input(state: &ApiState, t: &Target, p: &InputParams) -> Result<&'static st
 
 pub fn input(state: &ApiState, id: Id, p: &InputParams) -> Response {
     let r = target(state, p.target.as_deref()).and_then(|t| {
+        // TB-21: a tap or text never lands in another app on a phone, unless a person asks
+        if own_app_check(&t.serial, p.own_app_only, p.any_app, p.key.as_deref()) {
+            own_screen(state, &t.serial)?;
+        }
         let via = do_input(state, &t, p)?;
         Ok(serde_json::json!({ "serial": t.shown, "via": via }))
     });
@@ -867,6 +884,43 @@ pub fn uninstall(state: &ApiState, id: Id, p: &AppParams) -> Response {
 
 #[cfg(test)]
 mod tests {
+
+    /// TB-21: the phone check is the default for everyone; only a person's explicit switch
+    /// turns it off; emulators and the wake-up key are never checked.
+    #[test]
+    fn own_app_check_is_the_default_on_phones() {
+        use super::own_app_check;
+        assert!(
+            own_app_check("0123456789ABCDEF", false, false, None),
+            "phone, nobody asked: checked"
+        );
+        assert!(own_app_check("0123456789ABCDEF", true, false, None));
+        assert!(
+            own_app_check("0123456789ABCDEF", true, true, None),
+            "own_app_only wins over any_app"
+        );
+        assert!(
+            !own_app_check("0123456789ABCDEF", false, true, None),
+            "a person switched it off"
+        );
+        assert!(
+            !own_app_check("emulator-5554", false, false, None),
+            "emulators are TUMR's own"
+        );
+        assert!(!own_app_check(
+            "0123456789ABCDEF",
+            false,
+            false,
+            Some("wakeup")
+        ));
+        assert!(own_app_check(
+            "0123456789ABCDEF",
+            false,
+            false,
+            Some("home")
+        ));
+    }
+
     /// USB-207: deleting data is refused unless confirmed.
     #[test]
     fn clear_and_uninstall_need_confirmation() {

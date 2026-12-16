@@ -538,6 +538,7 @@ interface Perf {
   java_heap_kb?: number;
   native_heap_kb?: number;
   cpu_percent?: number;
+  processes?: { name: string; pid: number; pss_kb?: number }[];
 }
 
 /** USB-404: a basic snapshot of the running app (every 3 s), with its limits stated. */
@@ -571,6 +572,7 @@ function PerfTab() {
         <div className="dg-line"><strong>{p.package}</strong>{p.pid ? ` · process ${p.pid}` : " · not running"}</div>
         <div className="dg-line">Memory: {mb(p.pss_kb)} PSS · {mb(p.rss_kb)} RSS · Java heap {mb(p.java_heap_kb)} · native heap {mb(p.native_heap_kb)}</div>
         <div className="dg-line">CPU: {p.cpu_percent == null ? "—" : `${p.cpu_percent.toFixed(1)} % of one core`}</div>
+        {p.processes && p.processes.length > 1 && <div className="dg-line">Processes: {p.processes.map((x) => `${x.name.includes(":") ? x.name.slice(x.name.indexOf(":")) : "main"} ${mb(x.pss_kb)}`).join(" · ")}</div>}
         <div className="dg-line">Last start-up: {v.startup_ms == null ? "— (start the app while TUMR reads the device log)" : `${v.startup_ms} ms`}</div>
         <div className="dg-empty">{v.limits}</div>
       </div>

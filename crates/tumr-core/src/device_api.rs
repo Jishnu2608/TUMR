@@ -1190,7 +1190,7 @@ pub fn profiles(state: &ApiState, id: Id, p: &ProfilesParams) -> Response {
                         .contains(&tumr_device::avd::info(&home, h.id, a).name)
                 })
             });
-            serde_json::json!({ "profile": prof, "avd": avd, "warm": warm, "preparing": preparing })
+            serde_json::json!({ "profile": prof, "size": prof.size_label(), "avd": avd, "warm": warm, "preparing": preparing })
         })
         .collect();
     ok(id, &serde_json::json!({ "api": api, "profiles": list }))

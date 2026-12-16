@@ -475,6 +475,32 @@ pub fn from_js_error(e: &JsError) -> Diagnostic {
     )
 }
 
+/// TB-09: an error of a web page in a `WebView` or of Flutter code inside the app, with the
+/// place in the project when it is known.
+#[must_use]
+pub fn from_embedded_error(
+    source: &str,
+    message: &str,
+    file: Option<String>,
+    line: Option<u32>,
+    column: Option<u32>,
+    stack: Vec<String>,
+) -> Diagnostic {
+    let category = rule_category(message).unwrap_or(Category::Runtime);
+    let located = file.as_deref().is_some_and(is_app_file);
+    make(
+        category,
+        located,
+        Severity::Error,
+        source,
+        message,
+        file,
+        line,
+        column,
+        stack,
+    )
+}
+
 /// An Application Not Responding report.
 #[must_use]
 pub fn from_anr(a: &AnrEvent) -> Diagnostic {

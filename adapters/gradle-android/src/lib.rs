@@ -119,10 +119,14 @@ fn newest_input(dir: &Path, depth: usize, budget: &mut usize) -> Option<std::tim
 #[must_use]
 pub fn up_to_date_apk(root: &Path, module: &str, extra: &[PathBuf]) -> Option<PathBuf> {
     let apk = debug_apk(root, module)?;
-    // a no-change Gradle build leaves the APK's time alone: the stamp holds when the last
-    // successful build started, which covers every input it saw
-    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let built = time(&apk).max(time(&stamp_path(&apk)))?;
+    // TB-16: only the start of TUMR's last successful build covers every input it saw: a file
+    // saved while it ran is older than the finished APK but may not be in it. And the APK must
+    // be the one that build produced: one built by hand (another app id, POC-17) is not reused.
+    let stamp = stamp_path(&apk);
+    if std::fs::read_to_string(&stamp).ok()? != apk_identity(&apk)? {
+        return None;
+    }
+    let built = std::fs::metadata(&stamp).and_then(|m| m.modified()).ok()?;
     let mut budget = 60_000;
     let tree = newest_input(root, 12, &mut budget)?;
     let files = extra
@@ -137,10 +141,23 @@ fn stamp_path(apk: &Path) -> PathBuf {
     apk.with_file_name(".tumr-built")
 }
 
-/// Records that the build that started at `started` produced `apk` (AUD-P1-45).
+/// Which APK file a build left: its size and time of writing (TB-16).
+fn apk_identity(apk: &Path) -> Option<String> {
+    let m = std::fs::metadata(apk).ok()?;
+    let t = m
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(format!("{} {}", m.len(), t.as_nanos()))
+}
+
+/// Records that the build that started at `started` produced `apk` (AUD-P1-45, TB-16): the
+/// stamp's time is the start, its content the APK it left.
 fn stamp(apk: &Path, started: std::time::SystemTime) {
     let p = stamp_path(apk);
-    if std::fs::write(&p, b"").is_ok() {
+    let Some(id) = apk_identity(apk) else { return };
+    if std::fs::write(&p, id).is_ok() {
         if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&p) {
             let _ = f.set_modified(started);
         }
@@ -430,8 +447,71 @@ pub fn build(ctx: &AdapterContext, module: &str, sink: &Sink) -> Result<PathBuf,
 ///
 /// # Errors
 /// The build failed (with the problems found) or could not start.
-#[allow(clippy::too_many_lines)] // start, follow the log, judge the result
 pub fn build_with(
+    ctx: &AdapterContext,
+    module: &str,
+    extra: &[String],
+    sink: &Sink,
+) -> Result<PathBuf, AdapterError> {
+    match build_once(ctx, module, extra, sink) {
+        // TB-17: a build stopped halfway leaves half-written files that break every later build;
+        // clear this module's intermediate files once and build again
+        Err(AdapterError::BuildFailed { .. })
+            if broken_output(&std::fs::read_to_string(gradle_log(ctx)).unwrap_or_default()) =>
+        {
+            let dir = ctx.project.join(module).join("build").join("intermediates");
+            sink(Event::Phase {
+                phase: Phase::Building,
+                message: format!(
+                    "an earlier stopped build left broken files; clearing {} and building again",
+                    dir.display()
+                ),
+            });
+            let _ = std::fs::remove_dir_all(&dir);
+            build_once(ctx, module, extra, sink)
+        }
+        r => r,
+    }
+}
+
+/// TB-14: waits while the process `name` runs (up to `limit`); `waiting` is called once if it
+/// does. Returns whether it waited.
+pub fn wait_until_free(
+    sup: &tumr_supervisor::Supervisor,
+    name: &str,
+    limit: Duration,
+    waiting: impl FnOnce(),
+) -> bool {
+    let busy = || {
+        matches!(
+            sup.status(name).map(|s| s.state),
+            Some(RunState::Running | RunState::Restarting)
+        )
+    };
+    if !busy() {
+        return false;
+    }
+    waiting();
+    let start = Instant::now();
+    while busy() && start.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    true
+}
+
+/// TB-17: Gradle's words for output a stopped build left half-written.
+#[must_use]
+pub fn broken_output(log: &str) -> bool {
+    log.contains("already contains entry") || log.contains("cannot overwrite")
+}
+
+fn gradle_log(ctx: &AdapterContext) -> PathBuf {
+    ctx.log_dir
+        .join(format!("gradle-{}.log", ctx.group.replace(':', "-")))
+}
+
+#[allow(clippy::too_many_lines)] // start, follow the log, judge the result
+fn build_once(
     ctx: &AdapterContext,
     module: &str,
     extra: &[String],
@@ -439,9 +519,7 @@ pub fn build_with(
 ) -> Result<PathBuf, AdapterError> {
     let root = &ctx.project;
     let name = format!("gradle:{}", ctx.group);
-    let log = ctx
-        .log_dir
-        .join(format!("gradle-{}.log", ctx.group.replace(':', "-")));
+    let log = gradle_log(ctx);
     // EXPO-007: say so when this is the project's first native build (it takes minutes, once)
     let first = first_build(root, module);
     let spec = gradle_spec(ctx, module, extra, &name, &log);
@@ -455,6 +533,18 @@ pub fn build_with(
         sink(Event::Phase {
             phase: Phase::Building,
             message: FIRST_BUILD_NOTE.into(),
+        });
+    }
+    // TB-14: a build of this project already runs (the watcher's, after a save): wait for it
+    // instead of failing with "already running"; this build then starts on its result
+    if wait_until_free(&ctx.supervisor, &name, BUILD_TIMEOUT, || {
+        sink(Event::Phase {
+            phase: Phase::Building,
+            message: "another build of this project is running; waiting for it".into(),
+        });
+    }) {
+        sink(Event::Log {
+            line: "the other build ended; building now".into(),
         });
     }
     let start = Instant::now();
@@ -725,12 +815,12 @@ mod tests {
 
     #[test]
     fn an_unchanged_project_reuses_its_apk() {
-        // AUD-P1-45
+        // AUD-P1-45, TB-16
         let d = tmp("reuse");
+        let at = |secs: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
         let set = |p: &Path, secs: u64| {
             let f = std::fs::OpenOptions::new().write(true).open(p).unwrap();
-            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
-                .unwrap();
+            f.set_modified(at(secs)).unwrap();
         };
         let src = d.join("app/src/main/java/Main.kt");
         std::fs::create_dir_all(src.parent().unwrap()).unwrap();
@@ -742,6 +832,10 @@ mod tests {
         let apk = out.join("app-debug.apk");
         std::fs::write(&apk, "apk").unwrap();
         set(&apk, 2_000);
+        // TB-16: an APK no TUMR build stamped (built by hand, another app id) is not reused
+        assert_eq!(up_to_date_apk(&d, "app", &[]), None, "unstamped APK");
+        // TUMR's build started at 1_500 and wrote the APK at 2_000
+        stamp(&apk, at(1_500));
         // build output newer than the APK does not count
         let tmp_out = d.join("app/build/tmp/x.txt");
         std::fs::create_dir_all(tmp_out.parent().unwrap()).unwrap();
@@ -750,28 +844,89 @@ mod tests {
             up_to_date_apk(&d, "app", &[]).as_deref(),
             Some(apk.as_path())
         );
+        // TB-16: saved while the build ran (after its start, before the APK): build again
+        set(&src, 1_800);
+        assert_eq!(
+            up_to_date_apk(&d, "app", &[]),
+            None,
+            "file saved during the build"
+        );
         // a later edit of the sources: build again
         set(&src, 3_000);
         assert_eq!(up_to_date_apk(&d, "app", &[]), None);
         // … unless a later no-change build confirmed the APK (its time stays old, the stamp is new)
-        stamp(
-            &apk,
-            std::time::UNIX_EPOCH + std::time::Duration::from_secs(4_000),
-        );
+        stamp(&apk, at(4_000));
         assert_eq!(
             up_to_date_apk(&d, "app", &[]).as_deref(),
             Some(apk.as_path())
         );
-        std::fs::remove_file(stamp_path(&apk)).unwrap();
+        // TB-16: the APK replaced after TUMR's build (a build by hand): build again
+        std::fs::write(&apk, "another app").unwrap();
+        set(&apk, 4_500);
+        assert_eq!(up_to_date_apk(&d, "app", &[]), None, "APK replaced");
+        stamp(&apk, at(4_000));
         set(&src, 1_000);
         // React Native: a newer package.json (native modules) also means a build
         let pkg = d.join("package.json");
         std::fs::write(&pkg, "{}").unwrap();
-        set(&pkg, 3_000);
+        set(&pkg, 5_000);
         assert_eq!(up_to_date_apk(&d, "app", std::slice::from_ref(&pkg)), None);
         set(&pkg, 1_500);
         assert!(up_to_date_apk(&d, "app", &[pkg]).is_some());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_second_build_waits_for_the_running_one() {
+        // TB-14: before, the second start failed with "… is already running"
+        let d = tmp("wait");
+        let sup = tumr_supervisor::Supervisor::new();
+        let spec = |tag: &str| {
+            tumr_supervisor::ProcessSpec::new(
+                "gradle:run:x",
+                "cmd.exe",
+                d.join(format!("{tag}.log")),
+            )
+            .args(["/d", "/c", "ping -n 3 127.0.0.1 >nul"])
+        };
+        sup.start(spec("first")).unwrap();
+        assert!(sup.start(spec("clash")).is_err(), "the clash TB-14 saw");
+        let t = Instant::now();
+        let mut said = false;
+        assert!(wait_until_free(
+            &sup,
+            "gradle:run:x",
+            Duration::from_secs(30),
+            || said = true
+        ));
+        assert!(
+            said && t.elapsed() >= Duration::from_millis(1000),
+            "it really waited"
+        );
+        sup.start(spec("second"))
+            .expect("starts once the first ended");
+        assert!(wait_until_free(
+            &sup,
+            "gradle:run:x",
+            Duration::from_secs(30),
+            || ()
+        ));
+        assert!(
+            !wait_until_free(&sup, "gradle:run:x", Duration::from_secs(30), || ()),
+            "free: no wait"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn half_written_output_is_recognised() {
+        // TB-17: the words of POC-05, and nothing else
+        assert!(broken_output(
+            "> Task :app:compressDebugAssets FAILED\njava.util.zip.ZipException: \
+             zip file already contains entry 'assets/flutter_assets/a.bin', cannot overwrite"
+        ));
+        assert!(!broken_output("e: Main.kt:3:5 Unresolved reference: foo"));
+        assert!(!broken_output(""));
     }
 
     fn tmp(tag: &str) -> PathBuf {

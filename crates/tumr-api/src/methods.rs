@@ -506,6 +506,11 @@ pub struct TargetParams {
     /// session's app is in front (an agent never captures the user's other apps).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_app_only: bool,
+    /// TB-21: on a phone the check above is the default for everyone; a person can switch it
+    /// off on purpose (`--any-app` in the CLI, the Desktop app's own screenshot button).
+    /// Ignored when `own_app_only` is set, and never honoured for callers without admin rights.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_app: bool,
     /// `device.screenshot` only: scale the image down to at most this width (emulators scale
     /// on their side; physical devices return full size).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -545,6 +550,12 @@ pub struct InputParams {
     /// `volume_up`, `volume_down`, `up`, `down`, `left`, `right`, `wakeup`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// TB-21: on a phone, refused unless the session's app is in front (the default).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_app_only: bool,
+    /// TB-21: a person's explicit switch to act on any app (see [`TargetParams::any_app`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_app: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
