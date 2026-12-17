@@ -19,6 +19,11 @@
 //! The phone is not changed: no settings, no installs. On an emulator only, Chrome's
 //! first-run screens are skipped with its command-line file (`/data/local/tmp/chrome-command-line`,
 //! read by Chrome on emulator images), removed again when the run stops.
+//!
+//! TB-26: Chrome's own dialogs (for example "Chrome notifications make things easier") can
+//! cover the page. On TUMR's emulator Chrome may post notifications, so it never asks; on any
+//! device the run looks for a Chrome dialog after the page opens and names it. TUMR never
+//! answers such a dialog on a phone.
 
 #![allow(clippy::doc_markdown)] // "DevTools" is Chrome's name, not code
 
@@ -30,8 +35,8 @@ use std::time::{Duration, Instant};
 
 use tumr_adapter::problems::{parse_line, LogFollower};
 use tumr_adapter::{
-    Adapter, AdapterContext, AdapterError, Capabilities, Event, Framework, Issue, Phase,
-    ReloadKind, RunningApp, Sink,
+    Adapter, AdapterContext, AdapterError, Capabilities, Event, Framework, Issue, Phase, Problem,
+    ReloadKind, RunningApp, Severity, Sink,
 };
 use tumr_supervisor::{ProcessSpec, RunState};
 
@@ -43,6 +48,80 @@ pub mod sourcemap;
 pub const CHROME: &str = "com.android.chrome";
 /// Chrome's command-line file (read on emulator images and other debuggable builds).
 const CHROME_FLAGS_FILE: &str = "/data/local/tmp/chrome-command-line";
+/// The emulator only: Chrome skips its first-run screens (the file is removed on stop) and
+/// may post notifications, so it never asks over the page (TB-26).
+fn prepare_emulator_chrome(dev: &AdbTarget) {
+    // skip Chrome's first-run screens (emulator only; the file is removed on stop)
+    let _ = dev.shell(&format!(
+        "echo '_ --disable-fre --no-default-browser-check --no-first-run' > {CHROME_FLAGS_FILE}"
+    ));
+    // TB-26: Chrome may post notifications on TUMR's emulator, so it never asks over the page
+    // tumr-guard: allow — emulator only (`dev.emulator()`); phones are never changed
+    let _ = dev.shell(&format!(
+        "pm grant {CHROME} android.permission.POST_NOTIFICATIONS"
+    ));
+    let _ = tumr_device::app::force_stop(dev.port, &dev.serial, CHROME);
+}
+
+/// TB-26: the view of every Chrome dialog (app-modal and tab-modal).
+const CHROME_DIALOG_ID: &str = "com.android.chrome:id/modal_dialog_view";
+
+/// TB-26: the title of a Chrome dialog over the page, if the screen shows one.
+#[must_use]
+pub fn chrome_dialog(nodes: &[tumr_device::ui::UiNode]) -> Option<String> {
+    let at = nodes.iter().position(|n| n.id == CHROME_DIALOG_ID)?;
+    Some(
+        nodes[at..]
+            .iter()
+            .find(|n| n.package == CHROME && !n.text.trim().is_empty())
+            .map_or_else(|| "a Chrome dialog".into(), |n| n.text.trim().to_string()),
+    )
+}
+
+/// TB-26: the problem that names a Chrome dialog covering the page.
+fn dialog_problem(title: &str, emulator: bool) -> Problem {
+    let how = if emulator {
+        "answer it in the preview"
+    } else {
+        "answer it on the phone (TUMR never answers Chrome's dialogs on a phone)"
+    };
+    Problem {
+        severity: Severity::Warning,
+        message: format!(
+            "Chrome shows its own dialog over the page: \"{title}\". The app is behind it; {how}"
+        ),
+        file: None,
+        line: None,
+        column: None,
+        source: "chrome".into(),
+    }
+}
+
+/// TB-26: looks for a Chrome dialog right after the page opens, then every 3 seconds for 30
+/// seconds in the background: a fresh Chrome asks about 15 seconds after it starts, and the
+/// screen cannot be read while the page still loads. Reported once, as a problem of the run.
+fn watch_for_dialog(dev: &AdbTarget, sink: &Sink) {
+    let look = |port: u16, serial: &str| {
+        tumr_device::ui::dump(port, serial)
+            .ok()
+            .and_then(|n| chrome_dialog(&n))
+    };
+    let emulator = dev.emulator();
+    if let Some(t) = look(dev.port, &dev.serial) {
+        sink(Event::Problem(dialog_problem(&t, emulator)));
+        return;
+    }
+    let (port, serial, sink) = (dev.port, dev.serial.clone(), sink.clone());
+    std::thread::spawn(move || {
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_secs(3));
+            if let Some(t) = look(port, &serial) {
+                sink(Event::Problem(dialog_problem(&t, emulator)));
+                return;
+            }
+        }
+    });
+}
 /// Longest wait for a dependency install or a dev server's first start.
 pub const SLOW: Duration = Duration::from_secs(20 * 60);
 
@@ -467,12 +546,8 @@ impl Adapter for Web {
             return Err(e);
         }
         if app.dev.emulator() {
-            // skip Chrome's first-run screens (emulator only; the file is removed on stop)
-            let _ = app.dev.shell(&format!(
-                "echo '_ --disable-fre --no-default-browser-check --no-first-run' > {CHROME_FLAGS_FILE}"
-            ));
+            prepare_emulator_chrome(&app.dev);
             app.flags_written = true;
-            let _ = tumr_device::app::force_stop(app.dev.port, &app.dev.serial, CHROME);
         }
         let opened = app.dev.shell(&open_command(&url))?;
         if opened.contains("Error") {
@@ -501,6 +576,7 @@ impl Adapter for Web {
             package: CHROME.into(),
             pid: tumr_device::app::pid(app.dev.port, &app.dev.serial, CHROME),
         });
+        watch_for_dialog(&app.dev, &sink);
         Ok(Box::new(app))
     }
 
@@ -648,6 +724,23 @@ impl RunningApp for WebApp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_chrome_dialog_over_the_page_is_named() {
+        // TB-26: the dump of the emulator with Chrome's notification question (2026-12-17)
+        let n = tumr_device::ui::parse_dump(include_str!("chrome-dialog.test.xml"));
+        assert_eq!(
+            super::chrome_dialog(&n).as_deref(),
+            Some("Chrome notifications make things easier")
+        );
+        let p = super::dialog_problem("X", false);
+        assert!(p.message.contains("\"X\"") && p.message.contains("never answers"));
+        let page = n
+            .into_iter()
+            .filter(|x| x.id != "com.android.chrome:id/modal_dialog_view")
+            .collect::<Vec<_>>();
+        assert_eq!(super::chrome_dialog(&page), None);
+    }
+
     use super::*;
 
     #[test]

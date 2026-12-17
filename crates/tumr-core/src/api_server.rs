@@ -105,6 +105,9 @@ pub struct ApiState {
     /// AUD-P1-41: the hinge of the running foldable as last set (angle, posture, cover screen).
     pub fold: Mutex<Option<crate::fold_api::FoldState>>,
     pub run_cancelled: std::sync::atomic::AtomicBool,
+    /// TB-02: the app module chosen with `tumr run --module`, per project folder; later runs
+    /// of the folder (a device switch, the watcher) build it too.
+    pub app_modules: Mutex<std::collections::HashMap<String, String>>,
     pub run_events: Arc<Mutex<crate::run_api::EventLog>>,
     /// ADP-006: file watcher of the current run.
     pub run_watch: Mutex<Option<crate::watch::Watch>>,
@@ -179,6 +182,7 @@ impl ApiState {
             run_starting: Mutex::new(None),
             fold: Mutex::new(None),
             run_cancelled: std::sync::atomic::AtomicBool::new(false),
+            app_modules: Mutex::default(),
             run_events: Arc::default(),
             run_watch: Mutex::new(None),
             watch_busy: std::sync::atomic::AtomicBool::new(false),
@@ -242,6 +246,8 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::PROJECT_RELOAD
         | methods::PROJECT_STOP
         | methods::ADAPTER_CHECK
+        | methods::DEVICE_SIZE_ADD
+        | methods::DEVICE_SIZE_REMOVE
         | methods::DEVICE_SELECT
         | methods::DEVICE_LOGS_CLEAR
         | methods::DEVICE_LOGS_EXPORT
@@ -609,6 +615,18 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             id,
             &req.params,
             |id, p: tumr_api::methods::DeviceInfoParams| crate::device_api::info(state, id, &p.id),
+        ),
+        methods::DEVICE_SIZE_ADD => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::SizeAddParams| crate::device_api::size_add(state, id, p),
+        ),
+        methods::DEVICE_SIZE_REMOVE => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::SizeRemoveParams| {
+                crate::device_api::size_remove(state, id, &p.name)
+            },
         ),
         methods::DEVICE_PROFILES => {
             let params = if req.params.is_null() {

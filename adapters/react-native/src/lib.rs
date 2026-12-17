@@ -506,7 +506,8 @@ fn native_build(ctx: &AdapterContext, port: u16, sink: &Sink) -> Result<String, 
         outer(e);
     }) as Sink);
     g.env.insert("RCT_METRO_PORT".into(), port.to_string());
-    let module = tumr_adapter_gradle::app_module(&g.project).unwrap_or_else(|| "app".into());
+    // TB-02: the chosen module, else `app` (React Native has one app module)
+    let module = tumr_adapter_gradle::choose_module(&g)?.0;
     // only the device's ABI: React Native compiles C++ per ABI (4x the work for all of them)
     let abi = tumr_device::adb::shell(
         ctx.device.adb.port,

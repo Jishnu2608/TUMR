@@ -513,7 +513,13 @@ fn sdk_level(app: &str, key: &str, catalog: &str) -> Option<String> {
                 .take_while(|c| c.is_ascii_digit() || *c == '.')
                 .collect();
             if !num.is_empty() {
-                return Some(num);
+                // TB-34: only a plain number counts; `33 + 1` or `33 * x` is computed, and half
+                // of it would plan the wrong SDK part
+                let after = rest[num.len()..].trim_start();
+                let plain = after.is_empty()
+                    || after.starts_with([')', '}', ';'])
+                    || after.starts_with("//");
+                return plain.then_some(num);
             }
             if let Some(name) = rest.strip_prefix("libs.versions.") {
                 let name: String = name
@@ -840,6 +846,29 @@ mod flutter_default_tests {
 
 #[cfg(test)]
 mod tests {
+
+    /// TB-34: a computed compileSdk is "not known", never half read.
+    #[test]
+    fn only_plain_sdk_numbers_count() {
+        assert_eq!(
+            sdk_level("android {\n  compileSdk = 34\n}", "compileSdk", "").as_deref(),
+            Some("34")
+        );
+        assert_eq!(
+            sdk_level("compileSdk 34 // target", "compileSdk", "").as_deref(),
+            Some("34")
+        );
+        assert_eq!(
+            sdk_level("defaultConfig { minSdk = 24 }", "minSdk", "").as_deref(),
+            Some("24")
+        );
+        assert_eq!(sdk_level("compileSdk = 33 + 1", "compileSdk", ""), None);
+        assert_eq!(
+            sdk_level("compileSdkVersion(33 * 1)", "compileSdkVersion", ""),
+            None
+        );
+    }
+
     use super::*;
 
     const EXPO_PLUGIN: &str = r#"

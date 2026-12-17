@@ -84,7 +84,7 @@ async fn the_catalogue_is_well_formed() {
         .await
         .unwrap();
     let list = r["result"]["tools"].as_array().unwrap();
-    assert_eq!(list.len(), 31);
+    assert_eq!(list.len(), 33);
     for t in list {
         let name = t["name"].as_str().unwrap();
         assert!(
@@ -180,7 +180,19 @@ async fn tools_map_onto_core_methods() {
             "run_project",
             json!({"path": "C:/p"}),
             "project.run",
-            json!({"path": "C:/p", "profile": null, "device": null, "watch": true}),
+            json!({"path": "C:/p", "profile": null, "device": null, "module": null, "watch": true}),
+        ),
+        (
+            "add_device_size",
+            json!({"name": "nba", "width": 1080, "height": 2340, "density": 400}),
+            "device.size_add",
+            json!({"name": "nba", "width": 1080, "height": 2340, "density": 400}),
+        ),
+        (
+            "remove_device_size",
+            json!({"name": "nba"}),
+            "device.size_remove",
+            json!({"name": "nba"}),
         ),
         (
             "switch_device",

@@ -134,6 +134,15 @@ pub fn child_env(ctx: &ScanContext, sel: &Selection) -> HashMap<String, String> 
         // backend and tells the user to replug instead (USB-D12 a + b + c)
     }
 
+    // TB-34: SDK parts come only through TUMR's plan (size and licence first). The Android
+    // Gradle plugin reads this as a project property, so it holds for every framework that
+    // runs Gradle (Kotlin, Java, React Native, Expo, Flutter): a missing part is an error
+    // that TUMR names, never a silent download into TUMR's SDK
+    env.insert(
+        "ORG_GRADLE_PROJECT_android.builder.sdkDownload".into(),
+        "false".into(),
+    );
+
     // Caches and settings that would otherwise land in AppData or ~/.expo (step 1.11)
     env.insert("PUB_CACHE".into(), s(&dirs.pub_cache));
     env.insert("npm_config_cache".into(), s(&dirs.npm_cache));
@@ -230,6 +239,10 @@ mod tests {
             r"-Djdk.net.unixdomain.tmpdir=D:\TUMR\tmp\jvm"
         );
         assert_eq!(env["FLUTTER_SUPPRESS_ANALYTICS"], "true");
+        assert_eq!(
+            env["ORG_GRADLE_PROJECT_android.builder.sdkDownload"], "false",
+            "TB-34: no SDK downloads by Gradle itself"
+        );
         assert_eq!(env["EXPO_NO_TELEMETRY"], "1");
         assert!(
             !env.contains_key("GRADLE_USER_HOME"),

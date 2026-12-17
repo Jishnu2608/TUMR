@@ -85,6 +85,9 @@ pub const DEVICE_AUTHORIZE: &str = "device.authorize";
 /// `device.profiles` [`ProfilesParams`] → `{ "api": "36", "profiles": [{profile, avd}] }`:
 /// the size-class catalogue and which AVDs exist. Scope: observe.
 pub const DEVICE_PROFILES: &str = "device.profiles";
+/// DEVP-02: add (or replace) a size of the user's own; `device.size_remove` deletes it.
+pub const DEVICE_SIZE_ADD: &str = "device.size_add";
+pub const DEVICE_SIZE_REMOVE: &str = "device.size_remove";
 /// `device.prepare` [`CreateDeviceParams`] → `{ profile, status }`: AUD-P1-45 — gets a
 /// profile's emulator ready for fast switching in the background: creates the AVD, cold-boots
 /// it once to save its warm snapshot, then stops it (`status`: `preparing`, `ready` = it has a
@@ -391,6 +394,26 @@ pub struct ProjectPlanParams {
     /// else `emulator`. `phone` leaves out the emulator and its system image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct SizeAddParams {
+    /// 1 to 24 characters a-z, 0-9 and -; the size's id becomes `custom-<name>`.
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub density: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagonal_in: Option<f64>,
+    /// `true`: an exact size (an emulator of its own with this screen, restarted on a switch);
+    /// `false`: fast, on the standard emulator.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exact: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SizeRemoveParams {
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -739,6 +762,10 @@ pub struct RunParams {
     /// the last successful start, else `host`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<String>,
+    /// TB-02: the app module to build when the project has several (`app`, `wear`, …);
+    /// remembered for the folder's later runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

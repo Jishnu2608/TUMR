@@ -180,6 +180,9 @@ pub struct AdapterContext {
     /// Supervisor group of this run (`run:<session id>`): stopped with the session.
     pub group: String,
     pub log_dir: PathBuf,
+    /// TB-02: the app module the user chose (`tumr run --module`); `None`: `app`, else the
+    /// first module that applies `com.android.application`.
+    pub module: Option<String>,
 }
 
 /// A framework adapter.

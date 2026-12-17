@@ -91,7 +91,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "list_device_profiles",
         title: "Device profiles",
-        description: "Device sizes available for switch_device (phone, foldable, tablet …).",
+        description: "Device sizes available for switch_device (phone, foldable, tablet …), including the user's own (`custom-<name>`).",
         schema: no_args,
         read_only: true,
     },
@@ -229,7 +229,8 @@ const TOOLS: &[Tool] = &[
         schema: || json!({ "type": "object", "properties": {
             "path": { "type": "string", "description": "Absolute project folder." },
             "device": { "type": "string", "description": "id from list_devices; default: the active device" },
-            "profile": { "type": "string", "description": "Device profile; default: the current one." } },
+            "profile": { "type": "string", "description": "Device profile; default: the current one." },
+            "module": { "type": "string", "description": "App module to build when the project has several (e.g. `wear`); default `app`, else the first app module. Kept for the folder's later runs." } },
             "required": ["path"] }),
         read_only: false,
     },
@@ -280,6 +281,24 @@ const TOOLS: &[Tool] = &[
         title: "Switch device",
         description: "Switch to (and boot) another device profile, keeping the session. Waits for the user's approval.",
         schema: || json!({ "type": "object", "properties": { "profile": { "type": "string" } }, "required": ["profile"] }),
+        read_only: false,
+    },
+    Tool {
+        name: "add_device_size",
+        title: "Add a device size",
+        description: "DEVP-02: a device size of your own: name (a-z, 0-9, -), width and height in pixels (320 to 3840, at most 3 times as long as wide), density in dpi (120 to 640), optional diagonal in inches. Default fast: shown on the standard emulator, switching takes seconds, an unusual shape shows black edges. `exact: true`: an emulator of its own with exactly this screen; switching to or between exact sizes restarts it (about 1.5 minutes), about 1 GB of disk once. Then switch_device with `custom-<name>`.",
+        schema: || json!({ "type": "object", "properties": {
+            "name": { "type": "string" }, "width": { "type": "integer" }, "height": { "type": "integer" },
+            "density": { "type": "integer" }, "diagonal_in": { "type": "number" },
+            "exact": { "type": "boolean" } },
+            "required": ["name", "width", "height", "density"] }),
+        read_only: false,
+    },
+    Tool {
+        name: "remove_device_size",
+        title: "Remove a device size",
+        description: "DEVP-02: delete a device size of your own by name.",
+        schema: || json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] }),
         read_only: false,
     },
 ];
@@ -366,6 +385,8 @@ pub fn output_schema(name: &str) -> Value {
             json!({ "profile": nul("string"), "state": s.clone(), "device": nul("string"), "app": nul("string") }),
         ),
         "select_device" => o(json!({ "active": nul("string"), "previous": nul("string") })),
+        "add_device_size" => o(json!({ "id": s.clone(), "size": s.clone(), "mode": s.clone() })),
+        "remove_device_size" => o(json!({ "removed": b.clone() })),
         "start_app" | "restart_app" | "clear_app_data" | "uninstall_app" => o(json!({
             "package": s.clone(), "result": s.clone(), "device": nul("string"), "pid": i.clone(), "ms": i.clone(), "how": s.clone(),
         })),
@@ -736,7 +757,7 @@ pub async fn run<C: Core>(
                 .core
                 .call(
                     "project.run",
-                    json!({ "path": path, "profile": args["profile"].as_str(), "device": args["device"].as_str(), "watch": true }),
+                    json!({ "path": path, "profile": args["profile"].as_str(), "device": args["device"].as_str(), "module": args["module"].as_str(), "watch": true }),
                 )
                 .await?;
             let mut r = json!({ "status": v["status"], "adapter": v["adapter"], "package": v["package"],
@@ -752,6 +773,14 @@ pub async fn run<C: Core>(
             Ok(vec![text(&compact(
                 &json!({ "stopped": !v["stopped"].is_null() }),
             ))])
+        }
+        "add_device_size" => {
+            let v = s.core.call("device.size_add", args.clone()).await?;
+            Ok(vec![text(&compact(&v))])
+        }
+        "remove_device_size" => {
+            let v = s.core.call("device.size_remove", args.clone()).await?;
+            Ok(vec![text(&compact(&v))])
         }
         "switch_device" => {
             let p = args["profile"]

@@ -30,6 +30,12 @@ pub struct GradleAndroid;
 /// The application module: a sub-folder whose build file applies `com.android.application`.
 #[must_use]
 pub fn app_module(root: &Path) -> Option<String> {
+    app_modules(root).into_iter().next()
+}
+
+/// TB-02: every application module, `app` first, then by name.
+#[must_use]
+pub fn app_modules(root: &Path) -> Vec<String> {
     let has_app_plugin = |dir: &Path| {
         ["build.gradle.kts", "build.gradle"].iter().any(|f| {
             std::fs::read_to_string(dir.join(f)).is_ok_and(|t| {
@@ -37,19 +43,52 @@ pub fn app_module(root: &Path) -> Option<String> {
             })
         })
     };
-    if has_app_plugin(&root.join("app")) {
-        return Some("app".into());
-    }
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
     dirs.sort();
-    dirs.into_iter()
-        .find(|d| has_app_plugin(d))
-        .and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
+    let mut v: Vec<String> = dirs
+        .into_iter()
+        .filter(|d| has_app_plugin(d))
+        .filter_map(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    if let Some(i) = v.iter().position(|m| m == "app") {
+        let app = v.remove(i);
+        v.insert(0, app);
+    }
+    v
+}
+
+/// TB-02: the module to build: the one chosen (`tumr run --module`), else [`app_module`].
+/// Also returns the other application modules, so the run can name them.
+///
+/// # Errors
+/// The chosen module is not an application module of the project (the message lists them).
+pub fn choose_module(ctx: &AdapterContext) -> Result<(String, Vec<String>), AdapterError> {
+    pick_module(app_modules(&ctx.project), ctx.module.as_deref())
+}
+
+fn pick_module(
+    all: Vec<String>,
+    chosen: Option<&str>,
+) -> Result<(String, Vec<String>), AdapterError> {
+    let pick = match chosen {
+        Some(m) if all.iter().any(|a| a == m) => m.to_string(),
+        Some(m) => {
+            return Err(AdapterError::Missing(format!(
+                "'{m}' is not an app module of this project (app modules: {}); choose one with `tumr run --module <name>`",
+                if all.is_empty() { "none".into() } else { all.join(", ") }
+            )))
+        }
+        None => all.first().cloned().unwrap_or_else(|| "app".into()),
+    };
+    let others = all.into_iter().filter(|m| *m != pick).collect();
+    Ok((pick, others))
 }
 
 /// Newest `.apk` in `<module>/build/outputs/apk/debug`.
@@ -265,7 +304,15 @@ impl Adapter for GradleAndroid {
         if let Some(i) = self.validate(ctx).into_iter().next() {
             return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
         }
-        let module = app_module(&ctx.project).unwrap_or_else(|| "app".into());
+        let (module, others) = choose_module(ctx)?;
+        if !others.is_empty() {
+            sink(Event::Log {
+                line: format!(
+                    "building the app module '{module}'; other app modules: {} (choose one with `tumr run --module <name>`)",
+                    others.join(", ")
+                ),
+            });
+        }
         // AUD-P1-45: nothing changed since the last build (a device switch): install that APK
         let (apk, reused) = match up_to_date_apk(&ctx.project, &module, &[]) {
             Some(apk) => {
@@ -365,6 +412,9 @@ fn gradle_spec(
             // EXPO-007: reuse task outputs across clean builds and projects (Kotlin of the Expo
             // modules, resources); a clean sample-expo build went from 96 s to 50 s
             "--build-cache".into(),
+            // TB-34: SDK parts come only through TUMR's plan (size and licence shown first);
+            // the Android Gradle plugin does not download any by itself
+            "-Pandroid.builder.sdkDownload=false".into(),
         ]
         .into_iter()
         .chain(extra.iter().cloned()),
@@ -769,6 +819,21 @@ fn build_once(
     let code = status.and_then(|s| s.exit_code);
     if code != Some(0) {
         let text = std::fs::read_to_string(&log).unwrap_or_default();
+        // TB-34: a part Gradle may no longer download by itself: name it and the way to get it
+        if let Some(part) = tumr_adapter::problems::missing_sdk_part(&text) {
+            let p = Problem {
+                severity: Severity::Error,
+                message: format!(
+                    "{part} is missing from TUMR's Android SDK. TUMR installs SDK parts itself, with size and licence shown first: run `tumr install` for this project (the Desktop app: Install step), then run it again"
+                ),
+                file: None,
+                line: None,
+                column: None,
+                source: "gradle".into(),
+            };
+            sink(Event::Problem(p.clone()));
+            problems.insert(0, p);
+        }
         let summary = gradle_failure(&text)
             .unwrap_or_else(|| format!("Gradle exited with {code:?}; log: {}", log.display()));
         if problems.is_empty() {
@@ -1131,6 +1196,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(app_module(&d).as_deref(), Some("app"), "`app` wins");
+        // TB-02: every app module, `app` first; the chosen one, or a clear refusal
+        assert_eq!(app_modules(&d), ["app", "mobile"]);
+        let all = app_modules(&d);
+        assert_eq!(
+            pick_module(all.clone(), None).unwrap(),
+            ("app".into(), vec!["mobile".into()])
+        );
+        assert_eq!(
+            pick_module(all.clone(), Some("mobile")).unwrap(),
+            ("mobile".into(), vec!["app".into()])
+        );
+        let e = pick_module(all, Some("lib")).unwrap_err().to_string();
+        assert!(
+            e.contains("'lib' is not an app module") && e.contains("app, mobile"),
+            "{e}"
+        );
 
         let out = d.join("app/build/outputs/apk/debug");
         std::fs::create_dir_all(&out).unwrap();

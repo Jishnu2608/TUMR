@@ -454,6 +454,25 @@ impl LogFollower {
     }
 }
 
+/// TB-34: the SDK part a build needed and did not find (with Gradle's own downloads off):
+/// `Failed to find target with hash string 'android-34'` → "Android SDK Platform 34",
+/// `Failed to find Build Tools revision 35.0.0` → "Android SDK Build-Tools 35.0.0".
+#[must_use]
+pub fn missing_sdk_part(output: &str) -> Option<String> {
+    if let Some(rest) = output
+        .split("Failed to find target with hash string 'android-")
+        .nth(1)
+    {
+        let api = rest.split('\'').next()?;
+        return Some(format!("Android SDK Platform {api}"));
+    }
+    if let Some(rest) = output.split("Failed to find Build Tools revision ").nth(1) {
+        let v = rest.split_whitespace().next()?.trim_end_matches(['.', ',']);
+        return Some(format!("Android SDK Build-Tools {v}"));
+    }
+    None
+}
+
 /// Gradle's summary after `* What went wrong:` (up to the next `* ` section).
 #[must_use]
 pub fn gradle_failure(output: &str) -> Option<String> {
@@ -475,6 +494,26 @@ mod tests {
 
     fn root() -> &'static Path {
         Path::new(r"C:\work\demo")
+    }
+
+    #[test]
+    fn a_missing_sdk_part_is_named() {
+        // TB-34: Gradle's words with its own downloads switched off
+        assert_eq!(
+            missing_sdk_part(
+                "> Failed to find target with hash string 'android-34' in: D:\\UMR\\android-sdk"
+            )
+            .as_deref(),
+            Some("Android SDK Platform 34")
+        );
+        assert_eq!(
+            missing_sdk_part("> Failed to find Build Tools revision 35.0.0").as_deref(),
+            Some("Android SDK Build-Tools 35.0.0")
+        );
+        assert_eq!(
+            missing_sdk_part("e: Main.kt:3:5 Unresolved reference"),
+            None
+        );
     }
 
     #[test]

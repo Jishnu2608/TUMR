@@ -207,6 +207,10 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       return { serial: "emulator-5554", id: 1, touch: "tap" };
     case "project.stop":
       return { stopped: { package: "com.example.my_app" } };
+    case "device.size_add":
+      return { id: `custom-${(_params as any)?.name}`, size: `${(_params as any)?.width}×${(_params as any)?.height} · ${(_params as any)?.density} dpi${(_params as any)?.exact ? " · exact" : ""}`, mode: (_params as any)?.exact ? "exact" : "fast" };
+    case "device.size_remove":
+      return { removed: true };
     case "device.profiles":
       return {
         profiles: [

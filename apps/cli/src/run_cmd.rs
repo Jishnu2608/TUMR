@@ -161,13 +161,14 @@ pub async fn run(
     device: Option<String>,
     cold: bool,
     gpu: Option<String>,
+    module: Option<String>,
     watch: bool,
     json: bool,
 ) -> ExitCode {
     let dir = path.unwrap_or_else(|| PathBuf::from("."));
     let params = serde_json::json!({
         "path": abs(&dir), "profile": profile, "device": device, "cold": cold, "watch": watch,
-        "gpu": gpu,
+        "gpu": gpu, "module": module,
     });
     if !json {
         println!("Running {} ...", abs(&dir));

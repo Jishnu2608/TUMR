@@ -1193,7 +1193,75 @@ pub fn profiles(state: &ApiState, id: Id, p: &ProfilesParams) -> Response {
             serde_json::json!({ "profile": prof, "size": prof.size_label(), "avd": avd, "warm": warm, "preparing": preparing })
         })
         .collect();
+    // DEVP-02: the user's own sizes, after the six fixed ones; shown on the standard emulator
+    let standard = list
+        .iter()
+        .find(|v| v["profile"]["id"] == "standard")
+        .cloned();
+    let mut list = list;
+    for c in crate::custom_sizes::load(&state.data_root) {
+        // exact sizes: the shared emulator, started cold every time (no snapshot to warm)
+        let (class, avd, warm, preparing) = if c.exact {
+            let info = api.as_deref().map(|a| {
+                tumr_device::avd::info(&avd_home(state), crate::custom_sizes::EXACT_AVD, a)
+            });
+            (
+                "Your size (exact: own emulator, restarts on a switch)",
+                info.and_then(|i| serde_json::to_value(i).ok()),
+                Some(serde_json::Value::Bool(false)),
+                Some(serde_json::Value::Bool(false)),
+            )
+        } else {
+            (
+                "Your size (fast: on the standard emulator)",
+                standard.as_ref().map(|s| s["avd"].clone()),
+                standard.as_ref().map(|s| s["warm"].clone()),
+                standard.as_ref().map(|s| s["preparing"].clone()),
+            )
+        };
+        list.push(serde_json::json!({
+            "profile": {
+                "id": c.id(), "class": class,
+                "diagonal_in": c.diagonal_in, "width": c.width, "height": c.height,
+                "density": c.density, "default": false, "custom": true, "exact": c.exact,
+            },
+            "size": c.size_label(),
+            "avd": avd,
+            "warm": warm,
+            "preparing": preparing,
+        }));
+    }
     ok(id, &serde_json::json!({ "api": api, "profiles": list }))
+}
+
+/// DEVP-02: `device.size_add`: a size of the user's own, checked against the limits.
+pub fn size_add(state: &ApiState, id: Id, p: tumr_api::methods::SizeAddParams) -> Response {
+    let s = crate::custom_sizes::CustomSize {
+        name: p.name,
+        width: p.width,
+        height: p.height,
+        density: p.density,
+        diagonal_in: p.diagonal_in,
+        exact: p.exact,
+    };
+    match crate::custom_sizes::add(&state.data_root, s) {
+        Ok(s) => ok(
+            id,
+            &serde_json::json!({
+                "id": s.id(), "size": s.size_label(),
+                "mode": if s.exact { "exact" } else { "fast" },
+            }),
+        ),
+        Err(e) => Response::err(Some(id), RpcError::new(codes::INVALID_PARAMS, e)),
+    }
+}
+
+/// DEVP-02: `device.size_remove`.
+pub fn size_remove(state: &ApiState, id: Id, name: &str) -> Response {
+    match crate::custom_sizes::remove(&state.data_root, name) {
+        Ok(removed) => ok(id, &serde_json::json!({ "removed": removed })),
+        Err(e) => Response::err(Some(id), RpcError::new(codes::INTERNAL_ERROR, e)),
+    }
 }
 
 /// Whether the AVD in `dir` has the product's warm snapshot (and its record).
@@ -1317,7 +1385,17 @@ pub(crate) fn resolve_avd(
     profile: &str,
     api: Option<&str>,
 ) -> Result<tumr_device::avd::AvdInfo, RpcError> {
-    // SNAP-003: compact and large are shown on the standard phone's emulator
+    // SNAP-003: compact and large are shown on the standard phone's emulator; DEVP-02: so are
+    // the user's own fast sizes. Exact sizes: the shared `custom` emulator with this screen
+    let custom = crate::custom_sizes::find(&state.data_root, profile);
+    if let Some(c) = custom.as_ref().filter(|c| c.exact) {
+        return exact_avd(state, c, api);
+    }
+    let profile = if custom.is_some() {
+        "standard"
+    } else {
+        profile
+    };
     let Some(prof) = tumr_device::catalog::host(profile) else {
         let ids: Vec<&str> = tumr_device::catalog::PROFILES
             .iter()
@@ -1336,6 +1414,33 @@ pub(crate) fn resolve_avd(
         .map_err(|e| RpcError::new(codes::INTERNAL_ERROR, e))
 }
 
+/// DEVP-02: the shared exact emulator, its hardware definition set to `c`'s screen. When it
+/// runs with another screen it is stopped first, so the next boot starts with the new one.
+fn exact_avd(
+    state: &ApiState,
+    c: &crate::custom_sizes::CustomSize,
+    api: Option<&str>,
+) -> Result<tumr_device::avd::AvdInfo, RpcError> {
+    let (sdk, api) = api_level(state, api)?;
+    let home = avd_home(state);
+    let screen = |dir: &str| {
+        std::fs::read_to_string(Path::new(dir).join("config.ini"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.starts_with("hw.lcd."))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let old = screen(&tumr_device::avd::info(&home, crate::custom_sizes::EXACT_AVD, &api).dir);
+    let info = tumr_device::avd::ensure(&home, &sdk, &c.exact_profile(), &api, TAG, abi()?)
+        .map_err(|e| RpcError::new(codes::INTERNAL_ERROR, e))?;
+    if old != screen(&info.dir) && running(state).iter().any(|r| r.avd == info.name) {
+        tracing::info!(avd = %info.name, size = %c.size_label(), "restarting the exact emulator with the new screen");
+        stop_avd(state, &info.name);
+    }
+    Ok(info)
+}
+
 /// SNAP-003: sets the screen size and density for `profile` on its (shared) emulator: another
 /// size for compact and large, the emulator's own for standard. Profiles with their own emulator
 /// are left alone. `adb shell wm` takes about a second; the running app gets a configuration
@@ -1345,7 +1450,10 @@ pub(crate) fn apply_display(
     serial: &str,
     profile: &str,
 ) -> Option<Result<String, String>> {
-    let cmd = tumr_device::catalog::display_command(profile)?;
+    let cmd = match crate::custom_sizes::find(&state.data_root, profile) {
+        Some(s) => s.display_command(),
+        None => tumr_device::catalog::display_command(profile)?,
+    };
     // USB-702: a display override is an emulator profile; on a phone it would change a setting
     if !serial.starts_with("emulator-") {
         return Some(Err("display sizes apply to emulators only".into()));
@@ -1450,7 +1558,12 @@ pub(crate) fn boot_avd(
     opts.env = tumr_env::recipe::child_env(&ctx, &sel);
     opts.log_dir = state.data_root.join("logs");
     opts.discovery_dirs = tumr_env::recipe::emulator_discovery_dirs(&ctx);
-    opts.force_cold = cold;
+    // DEVP-02: the exact emulator's screen changes between starts: never from a snapshot
+    let exact = avd.profile == crate::custom_sizes::EXACT_AVD;
+    opts.force_cold = cold || exact;
+    if exact {
+        opts.save_snapshot = false;
+    }
     opts.window = window;
     opts.gpu = gpu;
     // HW-07: a graphics driver update invalidates a `host` snapshot
@@ -1570,8 +1683,20 @@ pub(crate) fn stop_avd(state: &ApiState, name: &str) -> bool {
     if let Some(i) = inst {
         i.stop();
         tracing::info!(avd = %name, "emulator stopped");
+        drop_exact_snapshot(state, name);
     }
     stopped
+}
+
+/// DEVP-02: the emulator saves its own quick-start snapshot (about 4 GB) when it stops, even
+/// with `-no-snapshot-save`; the exact emulator never starts from one (its screen changes), so
+/// it is deleted right after every stop.
+fn drop_exact_snapshot(state: &ApiState, name: &str) {
+    if name.starts_with(&format!("tumr_{}_", crate::custom_sizes::EXACT_AVD)) {
+        let dir = avd_home(state).join(format!("{name}.avd"));
+        let freed = tumr_device::emulator::prune_quickboot(&dir);
+        tracing::info!(avd = %name, freed, "exact emulator: quick-start snapshot deleted");
+    }
 }
 
 pub fn stop(state: &ApiState, id: Id, p: &DeviceRefParams) -> Response {
@@ -1593,9 +1718,15 @@ pub(crate) fn stop_avd_background(state: &ApiState, name: &str) {
         .remove(name);
     if let Some(i) = inst {
         let name = name.to_string();
+        let dir = avd_home(state).join(format!("{name}.avd"));
+        let exact = name.starts_with(&format!("tumr_{}_", crate::custom_sizes::EXACT_AVD));
         std::thread::spawn(move || {
             i.stop();
             tracing::info!(avd = %name, "emulator stopped");
+            if exact {
+                let freed = tumr_device::emulator::prune_quickboot(&dir);
+                tracing::info!(avd = %name, freed, "exact emulator: quick-start snapshot deleted");
+            }
         });
     }
 }
@@ -1611,6 +1742,7 @@ pub fn stop_all(state: &ApiState) {
     for (name, inst) in all {
         inst.stop();
         tracing::info!(avd = %name, "emulator stopped");
+        drop_exact_snapshot(state, &name);
     }
 }
 

@@ -36,6 +36,9 @@ const ALLOWED: &[&str] = &[
     methods::DEVICE_POSTURE,
     methods::DEVICE_SCREENSHOT,
     methods::DEVICE_PROFILES,
+    // DEVP-02: the device menu's "Your own size…"
+    methods::DEVICE_SIZE_ADD,
+    methods::DEVICE_SIZE_REMOVE,
     methods::DEVICE_PREPARE,
     methods::SESSION_STATUS,
     methods::SESSION_START,

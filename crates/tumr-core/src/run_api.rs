@@ -486,6 +486,12 @@ fn context(
         supervisor: state.supervisor.clone(),
         group: group.to_string(),
         log_dir: state.data_root.join("logs"),
+        module: state
+            .app_modules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(project)
+            .cloned(),
     })
 }
 
@@ -797,6 +803,14 @@ fn round1(s: f64) -> f64 {
 }
 
 pub fn run(state: &ApiState, id: Id, p: &RunParams) -> Response {
+    // TB-02: an app module chosen for this folder stays chosen for its later runs
+    if let Some(m) = p.module.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        state
+            .app_modules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(normalise(&p.path), m.to_string());
+    }
     match run_inner(
         state,
         &p.path,

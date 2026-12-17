@@ -4,6 +4,7 @@
 // PRV-016: the screen sits in a phone body (thin bezel, punch-hole camera) and shows an
 // in-display fingerprint sensor while the lock screen or an app's biometric prompt waits for one.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, Power, RefreshCw, RotateCwSquare, ScrollText, Square, TriangleAlert, Volume1, Volume2 } from "lucide-react";
 import { call, inApp, inTauri, setWindowTitle, widenWindow } from "./api";
 import { createRenderer, FrameRenderer, percentiles, type Renderer } from "./gl";
@@ -39,8 +40,37 @@ interface AuthState {
   lock_disabled?: boolean;
 }
 
+/** DEVP-02: the three ways to a device size, with what each costs (owner 2026-12-17). */
+const SIZE_WAYS = [
+  {
+    key: "standard",
+    title: "One of the six standard sizes",
+    button: "Keep the standard sizes",
+    pros: ["Ready in seconds after their first start", "Phone, foldable, flip and tablet hardware"],
+    cons: ["Only these six sizes"],
+  },
+  {
+    key: "fast",
+    title: "Your own size, fast",
+    button: "Fast own size",
+    pros: ["Switching takes 1 to 2 seconds", "No extra disk space", "Your app lays itself out for exactly this size"],
+    cons: ["A shape very unlike a phone shows inside black edges", "The standard phone's hardware underneath"],
+  },
+  {
+    key: "exact",
+    title: "Your own size, exact",
+    button: "Exact own size",
+    pros: ["The window has exactly this shape, no black edges", "Your app lays itself out for exactly this size"],
+    cons: [
+      "Each switch to it restarts its emulator: about 1.5 minutes (the first start about 2.5)",
+      "About 1 GB of disk, once, for all exact sizes together",
+      "One exact size at a time; the standard phone's hardware otherwise",
+    ],
+  },
+] as const;
+
 interface Profile {
-  profile: { id: string; class: string; fold?: { kind: string } | null };
+  profile: { id: string; class: string; fold?: { kind: string } | null; custom?: boolean; exact?: boolean };
   /** DEVP-01: `6.3" · 1080×2400`, from the Core's catalogue. */
   size?: string;
   /** AUD-P1-45: switching to it starts from a saved snapshot (seconds), not a first long start. */
@@ -91,6 +121,9 @@ export function Preview() {
   const [device, setDevice] = useState<Hello | null>(null);
   const [profile, setProfile] = useState<string>("");
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [sizeForm, setSizeForm] = useState<{ name: string; size: string; density: string; error: string; exact: boolean } | null>(null);
+  // DEVP-02: before the form, a choice with what each way costs
+  const [sizeChoice, setSizeChoice] = useState(false);
   // AUD-P1-13: frames per second while the screen changes; null while it is still (the emulator
   // sends no frames then, and "0 fps" read like a broken stream)
   const [fps, setFps] = useState<number | null>(null);
@@ -742,6 +775,12 @@ export function Preview() {
               prepareOthers();
               return;
             }
+            if (id === "__custom") {
+              // DEVP-02: a size of the user's own; first what each way costs
+              e.target.value = profile;
+              setSizeChoice(true);
+              return;
+            }
             const cold = profiles.find((p) => p.profile.id === id)?.warm === false;
             setProfile(id);
             setSwitching({ to: id, t0: Date.now(), cold });
@@ -752,7 +791,7 @@ export function Preview() {
           {profiles.map((p) => (
             <option key={p.profile.id} value={p.profile.id}>
               {/* DEVP-01: the size in one aligned column (fixed-width font, names padded) */}
-              {p.profile.id.padEnd(9, "\u00a0")}
+              {p.profile.id.padEnd(Math.max(9, ...profiles.map((x) => x.profile.id.length + 1)), "\u00a0")}
               {p.size ?? ""}
               {p.preparing ? " (getting ready…)" : p.warm === false && p.profile.id !== profile ? " (first start about 2 min)" : ""}
             </option>
@@ -760,6 +799,7 @@ export function Preview() {
           {profiles.some((p) => p.warm === false && !p.preparing && p.profile.id !== profile) && (
             <option value="__prepare">Get the other devices ready in the background…</option>
           )}
+          <option value="__custom">Your own size…</option>
         </select>
         {/* UI-005: phone keys | device | app | tools, each with a recognisable icon */}
         <span className="pv-group" role="group" aria-label="Phone keys">
@@ -835,6 +875,101 @@ export function Preview() {
           {device ? (fps === null ? "still" : `${fps} fps`) : ""}
         </span>
       </div>
+      {sizeForm && (
+        // DEVP-02: a size of the user's own, shown on the standard emulator (fast)
+        <form
+          className="pv-sizeform"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const m = sizeForm.size.match(/^\s*(\d+)\s*[x×X]\s*(\d+)\s*$/);
+            if (!m) {
+              setSizeForm({ ...sizeForm, error: "Width x height in pixels, for example 1080x2340" });
+              return;
+            }
+            const params = { name: sizeForm.name.trim(), width: Number(m[1]), height: Number(m[2]), density: Number(sizeForm.density), exact: sizeForm.exact };
+            call<{ id: string }>("device.size_add", params)
+              .then(async (r) => {
+                const v = await call<{ profiles: Profile[] }>("device.profiles").catch(() => null);
+                if (v) setProfiles(v.profiles ?? []);
+                setSizeForm(null);
+                setProfile(r.id);
+                setSwitching({ to: r.id, t0: Date.now(), cold: params.exact });
+                act(`Switching to ${r.id}`, () => call("session.start", { profile: r.id })).finally(() => setSwitching(null));
+              })
+              .catch((err) => setSizeForm({ ...sizeForm, error: String(err?.message ?? err) }));
+          }}
+        >
+          <span className="pv-sizeform-title">Your own size ({sizeForm.exact ? "exact" : "fast"})</span>
+          <label>Name <input value={sizeForm.name} onChange={(e) => setSizeForm({ ...sizeForm, name: e.target.value })} placeholder="nba-test" required /></label>
+          <label>Pixels <input value={sizeForm.size} onChange={(e) => setSizeForm({ ...sizeForm, size: e.target.value })} placeholder="1080x2340" required /></label>
+          <label>Density <input value={sizeForm.density} onChange={(e) => setSizeForm({ ...sizeForm, density: e.target.value })} inputMode="numeric" required /> dpi</label>
+          <button type="submit">Add and switch</button>
+          <button type="button" onClick={() => setSizeForm(null)}>Cancel</button>
+          <span className="pv-sizeform-note">
+            {sizeForm.exact
+              ? "Exact: an emulator of its own with exactly this screen; each switch to it restarts it (about 1.5 minutes)."
+              : "Fast: shown on the standard emulator, switching takes seconds."}
+          </span>
+          {sizeForm.error && <span className="pv-sizeform-error" role="alert">{sizeForm.error}</span>}
+        </form>
+      )}
+      {profile.startsWith("custom-") && !sizeForm && (
+        <div className="pv-sizeform">
+          <span className="pv-sizeform-note">Your own size {profile.slice(7)}</span>
+          <button
+            type="button"
+            onClick={() =>
+              act("Removing the size", async () => {
+                await call("device.size_remove", { name: profile.slice(7) });
+                const v = await call<{ profiles: Profile[] }>("device.profiles").catch(() => null);
+                if (v) setProfiles(v.profiles ?? []);
+                setProfile("standard");
+                await call("session.start", { profile: "standard" });
+              })
+            }
+          >
+            Remove this size
+          </button>
+        </div>
+      )}
+      {sizeChoice &&
+        createPortal(
+          <div className="modal-backdrop" role="presentation" onClick={() => setSizeChoice(false)}>
+            <div
+              className="modal card pv-sizepick"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="size-pick-title"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.key === "Escape" && setSizeChoice(false)}
+            >
+              <h3 id="size-pick-title">Which device size?</h3>
+              {SIZE_WAYS.map((w) => (
+                <section key={w.key} className="pv-sizeway">
+                  <h4>{w.title}</h4>
+                  <p className="small">Good:</p>
+                  <ul className="small">{w.pros.map((x) => <li key={x}>{x}</li>)}</ul>
+                  <p className="small">Keep in mind:</p>
+                  <ul className="small">{w.cons.map((x) => <li key={x}>{x}</li>)}</ul>
+                  <button
+                    className={w.key === "standard" ? "primary" : "secondary"}
+                    autoFocus={w.key === "standard"}
+                    onClick={() => {
+                      setSizeChoice(false);
+                      if (w.key !== "standard") setSizeForm({ name: "", size: "", density: "420", error: "", exact: w.key === "exact" });
+                    }}
+                  >
+                    {w.button}
+                  </button>
+                </section>
+              ))}
+              <div className="row">
+                <button className="secondary" onClick={() => setSizeChoice(false)}>Back</button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
       <Approvals />
       <RunBanner
         problems={problems}

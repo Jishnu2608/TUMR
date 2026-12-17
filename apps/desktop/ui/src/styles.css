@@ -608,3 +608,14 @@ input.field.num::-webkit-inner-spin-button, input.field.num::-webkit-outer-spin-
 /* DEVP-01: device sizes line up in one column next to the names */
 .pv-select.pv-sizes { max-width: 240px; }
 .pv-select.pv-sizes, .pv-select.pv-sizes option { font-family: ui-monospace, Consolas, monospace; }
+/* DEVP-02: the form for a size of the user's own */
+.pv-sizeform { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--sunken); font-size: 12px; }
+.pv-sizeform label { display: inline-flex; align-items: center; gap: 4px; }
+.pv-sizeform input { width: 96px; height: 24px; border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 6px; background: var(--panel); color: var(--text); }
+.pv-sizeform-title { font-weight: 600; }
+.pv-sizeform-note { color: var(--muted); }
+.pv-sizeform-error { color: var(--bad); }
+.pv-sizepick { max-width: 520px; max-height: 90vh; overflow-y: auto; }
+.pv-sizeway { border-top: 1px solid var(--line); padding: 10px 0; }
+.pv-sizeway h4 { margin: 0 0 4px; }
+.pv-sizeway ul { margin: 2px 0 6px; }

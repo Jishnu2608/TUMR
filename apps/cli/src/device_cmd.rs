@@ -548,6 +548,15 @@ pub async fn profiles(target: &CoreTarget, json_out: bool) -> ExitCode {
     }
     let api = v["api"].as_str().unwrap_or("none installed");
     println!("System image API {api}\n");
+    // DEVP-01/02: one aligned column, also with the longer ids of the user's own sizes
+    let width = v["profiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| i["profile"]["id"].as_str().map(str::len))
+        .max()
+        .unwrap_or(8)
+        .max(8);
     for item in v["profiles"].as_array().into_iter().flatten() {
         let p = &item["profile"];
         let fold = match p["fold"]["kind"].as_str() {
@@ -561,7 +570,7 @@ pub async fn profiles(target: &CoreTarget, json_out: bool) -> ExitCode {
         };
         // DEVP-01: the size from the catalogue, in one aligned column next to the name
         println!(
-            "  {:<9} {:<26} {:<15} @{}dpi{}{}  [{created}]",
+            "  {:<width$} {:<26} {:<15} @{}dpi{}{}  [{created}]",
             p["id"].as_str().unwrap_or("?"),
             item["size"].as_str().unwrap_or("?"),
             p["class"].as_str().unwrap_or("?"),

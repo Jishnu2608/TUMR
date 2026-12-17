@@ -205,6 +205,10 @@ enum Command {
         /// emulator in another mode restarts.
         #[arg(long)]
         gpu: Option<String>,
+        /// The app module to build when the project has several (for example `wear`); kept
+        /// for the folder's later runs. Default: `app`, else the first app module.
+        #[arg(long)]
+        module: Option<String>,
         /// Stop the running app and its tools instead.
         #[arg(long)]
         stop: bool,
@@ -383,6 +387,31 @@ enum Command {
     },
 }
 
+/// DEVP-02: `tumr device size …`.
+#[derive(Debug, Subcommand)]
+enum SizeAction {
+    /// Add (or replace) a size: `tumr device size add nba-test 1080x2340 --density 400`.
+    Add {
+        /// 1 to 24 characters a-z, 0-9 and -; the size's id becomes custom-<name>.
+        name: String,
+        /// Width x height in pixels, for example 1080x2340.
+        size: String,
+        /// Screen density in dpi (120 to 640), for example 420.
+        #[arg(long)]
+        density: u32,
+        /// Screen diagonal in inches, only for the label.
+        #[arg(long)]
+        diagonal: Option<f64>,
+        /// Exact: an emulator of its own with exactly this screen (no black edges). Switching to
+        /// or between exact sizes restarts it (about 1.5 minutes); about 1 GB of disk once.
+        /// Without it: fast, on the standard emulator (seconds).
+        #[arg(long)]
+        exact: bool,
+    },
+    /// Delete one of your sizes.
+    Remove { name: String },
+}
+
 #[derive(Debug, Subcommand)]
 enum DeviceAction {
     /// List devices and emulators (starts the product's private adb server if needed).
@@ -480,11 +509,17 @@ enum DeviceAction {
         #[arg(long)]
         json: bool,
     },
-    /// Show the device size classes (compact, standard, large, fold, flip, tablet).
+    /// Show the device size classes (compact, standard, large, fold, flip, tablet) and your own.
     Profiles {
         /// Print machine-readable JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// DEVP-02: your own device sizes, shown on the standard emulator (switching takes seconds).
+    /// Use one with `tumr run --profile custom-<name>`.
+    Size {
+        #[command(subcommand)]
+        action: SizeAction,
     },
     /// Create the emulator (AVD) for a size class from the product's own hardware definition.
     Create {
@@ -1016,6 +1051,26 @@ fn run() -> ExitCode {
                     device_cmd::authorize(&target, &id, timeout, json).await
                 }
                 DeviceAction::Profiles { json } => device_cmd::profiles(&target, json).await,
+                DeviceAction::Size { action } => {
+                    let (method, params) = match action {
+                        SizeAction::Add { name, size, density, diagonal, exact } => {
+                            let Some((w, h)) = size
+                                .split_once(['x', 'X', '×'])
+                                .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)))
+                            else {
+                                return fail(&format!("size '{size}': write width x height in pixels, for example 1080x2340"));
+                            };
+                            (
+                                methods::DEVICE_SIZE_ADD,
+                                serde_json::json!({ "name": name, "width": w, "height": h, "density": density, "diagonal_in": diagonal, "exact": exact }),
+                            )
+                        }
+                        SizeAction::Remove { name } => {
+                            (methods::DEVICE_SIZE_REMOVE, serde_json::json!({ "name": name }))
+                        }
+                    };
+                    session_cmd::call_print(&target, method, params).await
+                }
                 DeviceAction::Create { profile, api } => {
                     device_cmd::create(&target, &profile, api).await
                 }
@@ -1081,6 +1136,7 @@ fn run() -> ExitCode {
                 no_watch,
                 no_preview,
                 device,
+                module,
                 ..
             } => {
                 // AC-CLI-01: the app appears in the docked window (phones: USB-301, later)
@@ -1089,7 +1145,7 @@ fn run() -> ExitCode {
                         eprintln!("tumr: preview window: {e}");
                     }
                 }
-                run_cmd::run(&target, path, profile, device, cold, gpu, !no_watch, json).await
+                run_cmd::run(&target, path, profile, device, cold, gpu, module, !no_watch, json).await
             }
             Command::Preview { action, dock } => match action {
                 None => preview_cmd::open(&target, &dock).await,
