@@ -139,6 +139,18 @@ pub const MIGRATIONS: &[Migration] = &[
         ALTER TABLE sessions ADD COLUMN device_id TEXT;
     ",
     },
+    Migration {
+        version: 6,
+        description: "diagnostics kept across a Core restart",
+        sql: r"
+        -- DEC-022: the current run's problems and newest log lines as JSON, one row.
+        CREATE TABLE diag_snapshot (
+            id         INTEGER PRIMARY KEY CHECK (id = 1),
+            saved_unix INTEGER NOT NULL,
+            data       TEXT NOT NULL
+        ) STRICT;
+    ",
+    },
 ];
 
 /// Highest schema version this build understands.

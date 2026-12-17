@@ -12,6 +12,7 @@
 pub mod components;
 pub mod config;
 pub mod db;
+pub mod diag_snapshot;
 pub mod env_scans;
 pub mod install;
 mod migrations;

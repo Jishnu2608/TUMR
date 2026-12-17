@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tumr_api::methods::{DiagnosticGetParams, DiagnosticsParams, LogsParams};
 use tumr_api::rpc::{codes, Id, Response, RpcError};
@@ -44,6 +44,95 @@ pub struct LogLine {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
     pub text: String,
+}
+
+/// DEC-022: newest log lines kept across a Core restart (all problems are kept).
+const SAVED_LOGS: usize = 1000;
+
+/// DEC-022: what is kept of the current run when the Core restarts.
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    problems: Vec<tumr_diagnostics::Entry>,
+    logs: Vec<SavedLine>,
+    next_log: u64,
+    #[serde(default)]
+    context: Option<tumr_diagnostics::Context>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedLine {
+    seq: u64,
+    at_ms: u64,
+    source: String,
+    level: char,
+    #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
+    pid: Option<u32>,
+    text: String,
+}
+
+/// A saved source name back as the `&'static str` [`LogLine`] holds.
+fn source_name(s: &str) -> &'static str {
+    match s {
+        "tool" => "tool",
+        "logcat" => "logcat",
+        _ => "tumr",
+    }
+}
+
+/// DEC-022: loads what the previous Core saved, then saves the run's problems and newest log
+/// lines whenever they change (checked every 3 seconds), so a Core restart (an update, a crash)
+/// keeps them. A new run clears them as before.
+pub fn keep_across_restarts(state: &Arc<ApiState>) {
+    let saved = state
+        .db
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .load_diag_snapshot();
+    match saved {
+        Ok(Some((_, json))) => {
+            let mut d = state.diag.lock().unwrap_or_else(PoisonError::into_inner);
+            match d.restore_json(&json) {
+                Ok(()) => tracing::info!(
+                    problems = d.problems.len(),
+                    "diagnostics of the last run restored"
+                ),
+                Err(e) => tracing::warn!(error = %e, "saved diagnostics could not be read"),
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "cannot read saved diagnostics"),
+    }
+    let weak = Arc::downgrade(state);
+    let _ = std::thread::Builder::new()
+        .name("tumr-diag-save".into())
+        .spawn(move || {
+            let mut last = None;
+            loop {
+                std::thread::sleep(Duration::from_secs(3));
+                let Some(state) = weak.upgrade() else { return };
+                let (sig, json) = {
+                    let d = state.diag.lock().unwrap_or_else(PoisonError::into_inner);
+                    let sig = d.signature();
+                    if last == Some(sig) {
+                        continue;
+                    }
+                    (sig, d.snapshot_json())
+                };
+                #[allow(clippy::cast_possible_wrap)]
+                let now = (now_ms() / 1000) as i64;
+                let saved = state
+                    .db
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .save_diag_snapshot(now, &json);
+                match saved {
+                    Ok(()) => last = Some(sig),
+                    Err(e) => tracing::warn!(error = %e, "cannot save diagnostics"),
+                }
+            }
+        });
 }
 
 /// Problems (deduplicated) and log lines of the current run.
@@ -243,6 +332,64 @@ impl DiagStore {
     pub fn build_fixed(&mut self) {
         self.problems
             .retain(|e| e.diagnostic.category != Category::Build);
+    }
+
+    /// DEC-022: changes whenever problems or log lines change (a new run, a new problem or
+    /// repeat, a dropped problem, a new line).
+    #[must_use]
+    pub fn signature(&self) -> (u64, u64, usize) {
+        (self.problems.cursor(), self.next_log, self.problems.len())
+    }
+
+    /// DEC-022: the problems, the newest log lines and the run's context as JSON.
+    #[must_use]
+    pub fn snapshot_json(&self) -> String {
+        let skip = self.logs.len().saturating_sub(SAVED_LOGS);
+        let s = Snapshot {
+            problems: self.problems.entries().to_vec(),
+            logs: self
+                .logs
+                .iter()
+                .skip(skip)
+                .map(|l| SavedLine {
+                    seq: l.seq,
+                    at_ms: l.at_ms,
+                    source: l.source.into(),
+                    level: l.level,
+                    tag: l.tag.clone(),
+                    pid: l.pid,
+                    text: l.text.clone(),
+                })
+                .collect(),
+            next_log: self.next_log,
+            context: self.context.clone(),
+        };
+        serde_json::to_string(&s).unwrap_or_default()
+    }
+
+    /// DEC-022: puts back what [`Self::snapshot_json`] saved.
+    ///
+    /// # Errors
+    /// The text is not a saved snapshot.
+    pub fn restore_json(&mut self, json: &str) -> Result<(), serde_json::Error> {
+        let s: Snapshot = serde_json::from_str(json)?;
+        self.problems.restore(s.problems);
+        self.logs = s
+            .logs
+            .into_iter()
+            .map(|l| LogLine {
+                seq: l.seq,
+                at_ms: l.at_ms,
+                source: source_name(&l.source),
+                level: l.level,
+                tag: l.tag,
+                pid: l.pid,
+                text: l.text,
+            })
+            .collect();
+        self.next_log = self.next_log.max(s.next_log);
+        self.context = s.context;
+        Ok(())
     }
 
     pub fn log(
@@ -894,6 +1041,46 @@ mod tests {
         assert!(s.logs[0].text.starts_with("warning in a dependency:"));
         s.problem(warning("app/src/main/java/com/x/MainActivity.kt"));
         assert_eq!(s.problems.len(), 1, "the project's own warning stays");
+    }
+
+    #[test]
+    fn problems_and_logs_survive_a_core_restart() {
+        // DEC-022: saved by one Core, read back by the next
+        let mut s = DiagStore::default();
+        s.log("tool", 'I', None, None, "building");
+        s.log(
+            "logcat",
+            'E',
+            Some("AndroidRuntime".into()),
+            Some(42),
+            "FATAL EXCEPTION",
+        );
+        s.problem(tumr_diagnostics::from_message(
+            "kotlinc",
+            "Unresolved reference: foo",
+            Category::Build,
+        ));
+        s.problem(tumr_diagnostics::from_message(
+            "kotlinc",
+            "Unresolved reference: foo",
+            Category::Build,
+        ));
+        let before = s.signature();
+        let json = s.snapshot_json();
+        let mut next = DiagStore::default();
+        next.restore_json(&json).unwrap();
+        assert_eq!(next.problems.len(), 1);
+        assert_eq!(next.problems.entries()[0].count, 2);
+        assert_eq!(next.signature(), before, "cursors continue where they were");
+        assert_eq!(next.logs.len(), 2);
+        assert_eq!(next.logs[1].source, "logcat");
+        assert_eq!(next.logs[1].tag.as_deref(), Some("AndroidRuntime"));
+        next.problem(tumr_diagnostics::from_message("x", "new", Category::Build));
+        assert!(
+            next.problems.cursor() > before.0,
+            "a new problem gets a newer cursor"
+        );
+        assert!(next.restore_json("not json").is_err());
     }
 
     #[test]

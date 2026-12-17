@@ -1,10 +1,10 @@
 //! The normalised diagnostic every collector's output becomes (DIA-002).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 pub use tumr_adapter::Severity;
 
 /// The six categories of the PRD (FR-DIA-02).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
     /// The machine or toolchain: missing/wrong SDK, JDK, licence, tool, port in use, out of memory.
@@ -22,7 +22,7 @@ pub enum Category {
 }
 
 /// Whether the user's own code is at fault (FR-DIA-04).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
     /// Located in the project's own sources (not `build/`, `node_modules/`, generated code).
@@ -33,7 +33,7 @@ pub enum Origin {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub category: Category,
     pub origin: Origin,
@@ -41,13 +41,13 @@ pub struct Diagnostic {
     /// Tool or collector that reported it: `kotlinc`, `gradle`, `dart`, `metro`, `logcat`, ...
     pub source: String,
     pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<u32>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stack: Vec<String>,
     /// Stable identity of "the same problem" ([`crate::fingerprint`]): equal for repeats.
     pub fingerprint: String,
@@ -62,22 +62,22 @@ pub struct Diagnostic {
 }
 
 /// USB-402: the run a problem belongs to.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     /// Android package.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
     /// The device as shown: an emulator name or a phone's opaque ID (never a phone serial).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
     /// Device model (`CPH2745`, `sdk_gphone64_x86_64`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     /// The run's operation ID (USB-206), which also names its build.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<String>,
 }

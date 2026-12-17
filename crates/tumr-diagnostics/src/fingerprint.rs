@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::classify::is_app_frame;
 use crate::model::{Category, Diagnostic};
@@ -80,7 +80,7 @@ pub fn fingerprint(d: &Diagnostic) -> String {
     format!("{:016x}", fnv1a(&key))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub diagnostic: Diagnostic,
     /// How many times it was seen (≥ 1).
@@ -209,5 +209,17 @@ impl Dedupe {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.index.clear();
+    }
+
+    /// DEC-022: puts back entries saved before a Core restart (the newest `limit` of them);
+    /// the cursor continues after the highest saved one.
+    pub fn restore(&mut self, mut entries: Vec<Entry>) {
+        entries.sort_by_key(|e| e.first_seen_ms);
+        let skip = entries.len().saturating_sub(self.limit);
+        self.entries = entries.into_iter().skip(skip).collect();
+        self.seq = self
+            .seq
+            .max(self.entries.iter().map(|e| e.seq).max().unwrap_or(0));
+        self.reindex();
     }
 }

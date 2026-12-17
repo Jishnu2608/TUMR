@@ -155,6 +155,8 @@ where
     let _ = state.self_ref.set(Arc::downgrade(&state));
     // Sessions whose emulators ended with the previous Core (step 2.6).
     crate::session_api::recover(&state);
+    // DEC-022: the last run's problems and log lines, as the previous Core left them
+    crate::diag_api::keep_across_restarts(&state);
     // INS-003: finish or roll back installs a crash interrupted, before any new one starts.
     match tumr_installer::txn::recover(
         &tumr_installer::layout::Layout::new(&state.toolchains),
