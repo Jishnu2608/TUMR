@@ -305,8 +305,7 @@ impl Client {
 
 /// `tumr agent clients [--project <folder>] [--json]`.
 pub fn list(project: &Path, json_out: bool) -> std::process::ExitCode {
-    let exe =
-        std::env::current_exe().map_or_else(|_| "tumr.exe".into(), |p| p.display().to_string());
+    let exe = crate::agent_setup::current_exe().unwrap_or_else(|_| "tumr.exe".into());
     let rows: Vec<Value> = CLIENTS
         .iter()
         .map(|c| {

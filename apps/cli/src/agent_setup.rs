@@ -632,10 +632,34 @@ fn ask(question: &str) -> bool {
     matches!(answer.trim(), "y" | "Y" | "yes")
 }
 
+/// The `tumr.exe` agent entries and hooks run. From an app package (the Microsoft Store's
+/// MSIX), that is the App Execution Alias, whose path stays the same across updates (STORE-003);
+/// the package's own folder (`…\WindowsApps\<name>_<version>_…\`) changes with each version.
+///
+/// # Errors
+/// Windows cannot tell where `tumr.exe` is.
 pub fn current_exe() -> Result<String, String> {
-    std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .map_err(|e| format!("cannot locate tumr.exe: {e}"))
+    let exe = std::env::current_exe().map_err(|e| format!("cannot locate tumr.exe: {e}"))?;
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    Ok(stable_exe(&exe, local.as_deref(), std::path::Path::is_file)
+        .display()
+        .to_string())
+}
+
+/// STORE-003: the alias `%LOCALAPPDATA%\Microsoft\WindowsApps\tumr.exe` for a `tumr.exe` inside an
+/// installed package, when that alias exists; else `exe` unchanged.
+fn stable_exe(
+    exe: &std::path::Path,
+    local_app_data: Option<&std::path::Path>,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> PathBuf {
+    let text = exe.display().to_string().to_ascii_lowercase();
+    let packaged = text.contains("\\program files\\windowsapps\\");
+    let alias = local_app_data.map(|l| l.join("Microsoft").join("WindowsApps").join("tumr.exe"));
+    match alias {
+        Some(a) if packaged && exists(&a) => a,
+        _ => exe.to_path_buf(),
+    }
 }
 
 fn project_dir(project: Option<PathBuf>) -> Result<PathBuf, String> {
@@ -1777,6 +1801,27 @@ pub async fn doctor(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_packaged_tumr_points_entries_at_its_alias() {
+        // STORE-003: the Store's MSIX folder changes with every version; the alias does not
+        let local = Path::new(r"C:\Users\u\AppData\Local");
+        let alias = local.join("Microsoft").join("WindowsApps").join("tumr.exe");
+        let packaged = Path::new(r"C:\Program Files\WindowsApps\TUMR_0.1.40.0_x64__abc\tumr.exe");
+        assert_eq!(super::stable_exe(packaged, Some(local), |_| true), alias);
+        // no alias registered: the real path, as before
+        assert_eq!(
+            super::stable_exe(packaged, Some(local), |_| false),
+            packaged
+        );
+        // the normal install is left alone
+        let installed =
+            Path::new(r"C:\Users\u\AppData\Local\Toolchain Universal Mobile Runtime\tumr.exe");
+        assert_eq!(
+            super::stable_exe(installed, Some(local), |_| true),
+            installed
+        );
+    }
+
     /// USB-601: a repoint for all projects never writes into the folder it runs from (Codex's
     /// full setup would create `AGENTS.md` there).
     #[test]
