@@ -91,7 +91,7 @@ pub fn accel_check_ok(output: &str) -> bool {
     lines.next() == Some("0")
 }
 
-fn proxy(ctx: &ScanContext) -> Proxy {
+pub(crate) fn proxy(ctx: &ScanContext) -> Proxy {
     let system_proxy = if ctx.use_registry {
         let key = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
         let enabled = tumr_platform::registry::read_dword(

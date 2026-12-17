@@ -1495,6 +1495,20 @@ pub fn boot(state: &ApiState, id: Id, p: &BootDeviceParams) -> Response {
     }
 }
 
+/// The emulator's environment: TUMR's recipe without a proxy of its own (TB-37). The emulator
+/// routes all its guest traffic through a proxy it is given, so TUMR adds none from Windows'
+/// setting; only the user's own variables reach it, as before.
+fn emulator_env(
+    ctx: &tumr_env::ScanContext,
+    sel: &tumr_env::recipe::Selection,
+) -> std::collections::HashMap<String, String> {
+    let mut env = tumr_env::recipe::child_env(ctx, sel);
+    for k in ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"] {
+        env.remove(k);
+    }
+    env
+}
+
 /// Boots an AVD (or returns the running report); shared by `device.boot` and `session.start`.
 pub(crate) fn boot_avd(
     state: &ApiState,
@@ -1555,7 +1569,7 @@ pub(crate) fn boot_avd(
     );
     opts.supervisor = state.supervisor.clone();
     opts.ports = state.ports.clone();
-    opts.env = tumr_env::recipe::child_env(&ctx, &sel);
+    opts.env = emulator_env(&ctx, &sel);
     opts.log_dir = state.data_root.join("logs");
     opts.discovery_dirs = tumr_env::recipe::emulator_discovery_dirs(&ctx);
     // DEVP-02: the exact emulator's screen changes between starts: never from a snapshot

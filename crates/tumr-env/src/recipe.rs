@@ -159,6 +159,15 @@ pub fn child_env(ctx: &ScanContext, sel: &Selection) -> HashMap<String, String> 
         Some(existing) => format!("{existing} {fix}"),
         None => fix,
     };
+    // TB-37: the proxy for tools that only read variables (Android CLI, npm, Flutter) or JVM
+    // options (Gradle), also when Windows' own proxy setting is the only one
+    let (proxy_vars, jvm_proxy) = proxy_env(&crate::host::proxy(ctx), &jto);
+    env.extend(proxy_vars);
+    let jto = if jvm_proxy.is_empty() {
+        jto
+    } else {
+        format!("{jto} {jvm_proxy}")
+    };
     env.insert("JAVA_TOOL_OPTIONS".into(), jto);
 
     // No telemetry by default
@@ -169,6 +178,88 @@ pub fn child_env(ctx: &ScanContext, sel: &Selection) -> HashMap<String, String> 
 
     env.insert("PATH".into(), child_path(ctx, sel));
     env
+}
+
+/// Loopback stays direct: Metro, adb, the web dev server and the browser tools are on this PC.
+const LOCAL_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
+
+/// TB-37: `http://host:port` from Windows' proxy setting (`ProxyServer`): one `host:port`
+/// for every protocol, or `http=…;https=…` per protocol (the HTTPS one wins).
+#[must_use]
+pub fn system_proxy_url(server: &str) -> Option<String> {
+    let parts: Vec<&str> = server
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let pick = parts
+        .iter()
+        .find_map(|p| p.strip_prefix("https="))
+        .or_else(|| parts.iter().find_map(|p| p.strip_prefix("http=")))
+        .or_else(|| parts.iter().find(|p| !p.contains('=')).copied())?;
+    let pick = pick.trim();
+    if pick.is_empty() {
+        return None;
+    }
+    Some(if pick.contains("://") {
+        pick.to_string()
+    } else {
+        format!("http://{pick}")
+    })
+}
+
+/// TB-37: what children get for a proxy. Variables: `HTTPS_PROXY` / `HTTP_PROXY` from
+/// Windows' setting when the user set none (theirs are inherited unchanged), and `NO_PROXY`
+/// with this PC's own addresses added. JVM options (Gradle reads no variables): proxy host,
+/// port and local exceptions, unless `JAVA_TOOL_OPTIONS` already sets a proxy.
+#[must_use]
+pub fn proxy_env(p: &crate::model::Proxy, jto: &str) -> (Vec<(String, String)>, String) {
+    let mut vars = Vec::new();
+    let url = p
+        .https_proxy
+        .clone()
+        .or_else(|| p.http_proxy.clone())
+        .or_else(|| p.system_proxy.as_deref().and_then(system_proxy_url));
+    let Some(url) = url else {
+        return (vars, String::new());
+    };
+    if p.https_proxy.is_none() && p.http_proxy.is_none() {
+        vars.push(("HTTPS_PROXY".into(), url.clone()));
+        vars.push(("HTTP_PROXY".into(), url.clone()));
+    }
+    let mut no: Vec<String> = p
+        .no_proxy
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    for h in LOCAL_HOSTS {
+        if !no.iter().any(|x| x.eq_ignore_ascii_case(h)) {
+            no.push(h.into());
+        }
+    }
+    vars.push(("NO_PROXY".into(), no.join(",")));
+    let jvm = if jto.contains("proxyHost") {
+        String::new()
+    } else {
+        let rest = url.split_once("://").map_or(url.as_str(), |(_, r)| r);
+        let hostport = rest
+            .rsplit('@')
+            .next()
+            .unwrap_or(rest)
+            .trim_end_matches('/');
+        let (host, port) = match hostport.rsplit_once(':') {
+            Some((h, p)) if p.parse::<u16>().is_ok() => (h, p),
+            _ => (hostport, "80"),
+        };
+        let non = "localhost|127.0.0.1|[::1]";
+        format!(
+            "-Dhttps.proxyHost={host} -Dhttps.proxyPort={port} -Dhttp.proxyHost={host} -Dhttp.proxyPort={port} -Dhttp.nonProxyHosts={non}"
+        )
+    };
+    (vars, jvm)
 }
 
 /// Folders where a running emulator writes its discovery file (`pid_<n>.ini`, holds the gRPC
@@ -224,6 +315,60 @@ pub fn child_path(ctx: &ScanContext, sel: &Selection) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_proxy_reaches_every_tool() {
+        use crate::model::Proxy;
+        // Windows' setting only: variables and JVM options from it, loopback direct
+        assert_eq!(
+            super::system_proxy_url("proxy.corp:8080").as_deref(),
+            Some("http://proxy.corp:8080")
+        );
+        assert_eq!(
+            super::system_proxy_url("http=a:1;https=b:2;ftp=c:3").as_deref(),
+            Some("http://b:2")
+        );
+        assert_eq!(super::system_proxy_url(""), None);
+        let sys = Proxy {
+            system_proxy: Some("proxy.corp:8080".into()),
+            ..Proxy::default()
+        };
+        let (v, jvm) = super::proxy_env(&sys, "-Dx=1");
+        let get = |k: &str| v.iter().find(|(a, _)| a == k).map(|(_, b)| b.as_str());
+        assert_eq!(get("HTTPS_PROXY"), Some("http://proxy.corp:8080"));
+        assert_eq!(get("HTTP_PROXY"), Some("http://proxy.corp:8080"));
+        assert_eq!(get("NO_PROXY"), Some("localhost,127.0.0.1,::1"));
+        assert!(
+            jvm.contains("-Dhttps.proxyHost=proxy.corp -Dhttps.proxyPort=8080"),
+            "{jvm}"
+        );
+        assert!(jvm.contains("-Dhttp.nonProxyHosts=localhost|127.0.0.1|[::1]"));
+        // the user's own variables are kept (inherited), their NO_PROXY extended
+        let own = Proxy {
+            https_proxy: Some("http://user:pw@p:3128".into()),
+            no_proxy: Some("intra.corp, localhost".into()),
+            ..Proxy::default()
+        };
+        let (v, jvm) = super::proxy_env(&own, "");
+        assert!(v.iter().all(|(k, _)| k != "HTTPS_PROXY"));
+        assert_eq!(
+            v,
+            vec![(
+                "NO_PROXY".to_string(),
+                "intra.corp,localhost,127.0.0.1,::1".to_string()
+            )]
+        );
+        assert!(
+            jvm.contains("-Dhttps.proxyHost=p -Dhttps.proxyPort=3128"),
+            "{jvm}"
+        );
+        // the user's JVM proxy options win; no proxy: nothing
+        assert_eq!(super::proxy_env(&own, "-Dhttps.proxyHost=x").1, "");
+        assert_eq!(
+            super::proxy_env(&Proxy::default(), ""),
+            (vec![], String::new())
+        );
+    }
+
     use super::*;
 
     #[test]

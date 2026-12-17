@@ -3,6 +3,8 @@ name: Clean machine
 # Manual only. Full first-run install on a fresh GitHub-hosted Windows VM:
 # real downloads (~6 GB), licence gate, a hard Core kill mid-download, resume, re-plan,
 # and a before/after diff of the global environment and the known leak locations.
+# With `proxy` (experiment 8, TB-37): everything goes through a local HTTPS proxy, and
+# TUMR, Android CLI and the JDK are blocked from going out directly.
 on:
   workflow_dispatch:
     inputs:
@@ -15,6 +17,10 @@ on:
         type: choice
         options: [android-native, flutter, expo]
         default: android-native
+      proxy:
+        description: "Install through a local HTTPS proxy; direct connections of TUMR, Android CLI and Java blocked (experiment 8)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,6 +69,19 @@ jobs:
         shell: pwsh
         run: ./tests/env-matrix/collect.ps1 -Out before.json
 
+      - name: Start the proxy (experiment 8)
+        if: inputs.proxy
+        shell: pwsh
+        run: |
+          $log = "$env:RUNNER_TEMP\proxy.log"
+          Start-Process python -ArgumentList '-I', 'tests/env-matrix/proxy.py', '--port', '3128', '--log', $log -WindowStyle Hidden
+          Start-Sleep 2
+          if (-not (Test-NetConnection 127.0.0.1 -Port 3128 -InformationLevel Quiet)) { throw "the proxy did not start" }
+          "PROXY_LOG=$log" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          # the product's children get it from these (TUMR's recipe adds the JVM options)
+          "HTTPS_PROXY=http://127.0.0.1:3128" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "HTTP_PROXY=http://127.0.0.1:3128" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
       - name: Install from scratch (licences, kill, resume, re-plan)
         shell: pwsh
         run: |
@@ -79,6 +98,22 @@ jobs:
             default   { "$env:GITHUB_WORKSPACE\sample-app\sample-kotlin" }
           }
           "TUMR_PROJECT=$project" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          if ('${{ inputs.proxy }}' -eq 'true') {
+            # experiment 8: TUMR, Android CLI and the JDK the plan installs may not go out
+            # directly; loopback (the proxy) is not filtered by Windows Firewall
+            $items = (./target/release/tumr.exe plan $project --json | ConvertFrom-Json).plan.items
+            $jdk = ($items | Where-Object component -eq 'jdk').action.path
+            $blocked = @(
+              $env:TUMR_CORE_BIN,
+              "$env:TUMR_TOOLCHAINS\android-sdk\cmdline-tools\latest\bin\android.exe"
+            )
+            if ($jdk) { $blocked += "$jdk\bin\java.exe", "$jdk\bin\javaw.exe" }
+            foreach ($b in $blocked) {
+              New-NetFirewallRule -DisplayName "tumr-exp8 $([IO.Path]::GetFileName($b))" -Direction Outbound -Action Block -Program $b -Profile Any | Out-Null
+              Write-Host "direct connections blocked: $b"
+            }
+            ./target/release/tumr.exe stop
+          }
           $args = @($project, '--out', 'summary.json')
           if ('${{ inputs.interrupt }}' -eq 'false') { $args += '--no-interrupt' }
           ./target/release/examples/clean_machine.exe @args
@@ -86,6 +121,18 @@ jobs:
           ./target/release/tumr.exe components
           ./target/release/tumr.exe stop
           exit $code
+
+      - name: Downloads went through the proxy (experiment 8)
+        if: always() && inputs.proxy
+        shell: pwsh
+        run: |
+          Get-NetFirewallRule -DisplayName 'tumr-exp8 *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+          if (-not (Test-Path $env:PROXY_LOG)) { throw "the proxy saw no connection" }
+          $lines = Get-Content $env:PROXY_LOG
+          $hosts = $lines | Where-Object { $_ -match ' CONNECT ' } | ForEach-Object { ($_ -split ' ')[2] } | Group-Object | Sort-Object Count -Descending
+          $hosts | Format-Table Count, Name -AutoSize
+          $lines | Where-Object { $_ -match 'failed' } | Select-Object -First 20
+          if (-not ($hosts | Where-Object Name -like 'dl.google.com:*')) { throw "no SDK download went through the proxy" }
 
       - name: Snapshot after and compare
         if: always()
