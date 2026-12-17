@@ -160,6 +160,23 @@ fn build_tools_reason(project_agp: &str, rule_agp: &str) -> String {
     }
 }
 
+/// TB-35: lowest JDK of the Android Gradle plugin before 7.0 (3.x and 4.x run on Java 8;
+/// <https://developer.android.com/build/releases/past-releases/agp-7-0-0-release-notes>).
+const OLD_AGP_MIN_JDK: u32 = 8;
+
+/// TB-35: the default build-tools of AGP lines before 7.0 (AGP release notes), for old projects
+/// the Knowledge Pack has no rule for.
+fn old_agp_build_tools(agp: &Version) -> Option<&'static str> {
+    let line = (agp.0.first().copied()?, agp.0.get(1).copied().unwrap_or(0));
+    Some(match line {
+        (4, 2) => "30.0.2",
+        (4, 0 | 1) => "29.0.2",
+        (3, 2..=6) => "28.0.3",
+        (3, 1) => "27.0.3",
+        _ => return None,
+    })
+}
+
 /// Highest Java version a Gradle version can run on.
 fn max_java_for_gradle(pack: &Pack, gradle: &Version) -> Option<u32> {
     pack.gradle_java
@@ -392,27 +409,32 @@ fn resolve_android(
     let mut min_jdk = pack.defaults.jdk_major.min(17);
     let mut jdk_src = c.url(&pack.defaults.source);
     if let (Some(v), Some((r, exact))) = (&agp, rule) {
-        match r {
-            Some(r) => {
-                min_jdk = r.min_jdk;
-                jdk_src = c.url(&r.source);
-                if !exact {
-                    c.notes.push(format!("AGP {v} is newer than this Knowledge Pack ({}); using the AGP {} rules", pack.pack_version, r.agp));
-                }
-                if let Some(g) = &gradle {
-                    if let Some(min_g) = Version::parse(&r.min_gradle) {
-                        if *g < min_g {
-                            c.conflict(
+        if let Some(r) = r {
+            min_jdk = r.min_jdk;
+            jdk_src = c.url(&r.source);
+            if !exact {
+                c.notes.push(format!(
+                    "AGP {v} is newer than this Knowledge Pack ({}); using the AGP {} rules",
+                    pack.pack_version, r.agp
+                ));
+            }
+            if let Some(g) = &gradle {
+                if let Some(min_g) = Version::parse(&r.min_gradle) {
+                    if *g < min_g {
+                        c.conflict(
                                 "gradle-too-old-for-agp",
                                 format!("Gradle {g} (wrapper) is older than AGP {v} needs (Gradle {min_g} or newer)"),
                                 format!("Update distributionUrl in {}/gradle/wrapper/gradle-wrapper.properties to Gradle {min_g} or newer, or use an older AGP", a.dir),
                                 c.url(&r.source),
                             );
-                        }
                     }
                 }
             }
-            None => c.notes.push(format!("AGP {v} is older than every rule in this Knowledge Pack; requirements are best effort")),
+        } else {
+            // TB-35: AGP before 7.0 runs on Java 8 and newer (7.0 was the first to need 11),
+            // so an old project's JDK is limited only by its Gradle version
+            min_jdk = OLD_AGP_MIN_JDK;
+            c.notes.push(format!("AGP {v} is older than every rule in this Knowledge Pack; requirements are best effort"));
         }
     }
     let max_jdk = gradle.as_ref().and_then(|g| max_java_for_gradle(pack, g));
@@ -494,7 +516,10 @@ fn resolve_android(
             "android-platform",
             Some(platform_package(pack, api)),
             Some(api.clone()),
-            format!("compileSdk = {api} in {}/app/build.gradle(.kts)", a.dir),
+            format!(
+                "compileSdk = {api} in the app module's build file (in {})",
+                a.dir
+            ),
             c.url(&pack.defaults.source),
         );
     }
@@ -524,6 +549,18 @@ fn resolve_android(
             build_tools_reason(a.agp.as_deref().unwrap_or(&r.agp), &r.agp),
             c.url(&r.source),
         );
+    } else if let Some(bt) = agp.as_ref().and_then(old_agp_build_tools) {
+        // TB-35: AGP before 7.0 is older than every rule of the pack
+        c.need(
+            "android-build-tools",
+            Some(format!("build-tools/{bt}")),
+            Some(bt.to_string()),
+            format!(
+                "default build-tools of AGP {} (from its release notes; AGP downloads it if missing)",
+                a.agp.as_deref().unwrap_or("?")
+            ),
+            Vec::new(),
+        );
     }
 
     // NDK and CMake (RES-005).
@@ -533,7 +570,10 @@ fn resolve_android(
             "android-ndk",
             Some(format!("ndk/{ndk}")),
             Some(ndk.clone()),
-            format!("ndkVersion = \"{ndk}\" in {}/app/build.gradle(.kts)", a.dir),
+            format!(
+                "ndkVersion = \"{ndk}\" in the app module's build file (in {})",
+                a.dir
+            ),
             Vec::new(),
         );
     } else if a.uses_cmake || rn {
@@ -905,6 +945,48 @@ mod tests {
         );
         assert_eq!(
             req(&r, "android-build-tools").version.as_deref(),
+            Some("30.0.2")
+        );
+    }
+
+    #[test]
+    fn an_old_project_gets_a_jdk_its_gradle_runs_on() {
+        // TB-35: Google's connectivity samples: AGP 4.1, Gradle 6.7.1 (Java 11 at most here)
+        let r = resolve(
+            &facts(
+                Framework::AndroidNative,
+                Some(native("4.1.1", "6.7.1", "30")),
+            ),
+            &pack(),
+        );
+        let jdk = req(&r, "jdk");
+        assert_eq!(
+            (
+                jdk.min.as_deref(),
+                jdk.max.as_deref(),
+                jdk.version.as_deref()
+            ),
+            (Some("8"), Some("11"), Some("11"))
+        );
+        assert!(
+            r.conflicts.iter().all(|c| c.id != "no-jdk-fits"),
+            "{:?}",
+            r.conflicts
+        );
+        // and the build-tools that AGP line uses by default
+        assert_eq!(
+            req(&r, "android-build-tools").version.as_deref(),
+            Some("29.0.2")
+        );
+        let r42 = resolve(
+            &facts(
+                Framework::AndroidNative,
+                Some(native("4.2.2", "6.7.1", "28")),
+            ),
+            &pack(),
+        );
+        assert_eq!(
+            req(&r42, "android-build-tools").version.as_deref(),
             Some("30.0.2")
         );
     }

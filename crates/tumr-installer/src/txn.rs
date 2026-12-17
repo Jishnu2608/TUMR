@@ -383,6 +383,40 @@ pub fn android_cli_args(sdk_root: &Path, package: &str) -> Vec<String> {
     ]
 }
 
+/// TB-35: Google's zip of build-tools 30.0.2 has an extra top folder (`android-11`), and
+/// Android CLI keeps it: `build-tools/30.0.2/android-11/aapt2.exe`, which Gradle reports as
+/// "Installed Build Tools revision 30.0.2 is corrupted". When a build-tools folder holds its
+/// tools in a single sub-folder, they are moved up one level. Returns whether it moved them.
+fn flatten_build_tools(package: &str, dir: &Path) -> bool {
+    if !package.starts_with("build-tools") || dir.join("aapt2.exe").is_file() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let subdirs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    let [inner] = subdirs.as_slice() else {
+        return false;
+    };
+    if !inner.join("aapt2.exe").is_file() {
+        return false;
+    }
+    let Ok(items) = std::fs::read_dir(inner) else {
+        return false;
+    };
+    for item in items.flatten() {
+        let to = dir.join(item.file_name());
+        if !to.exists() && std::fs::rename(item.path(), &to).is_err() {
+            return false;
+        }
+    }
+    std::fs::remove_dir(inner).is_ok()
+}
+
 /// Package folder looks installed (Android CLI / sdkmanager write `package.xml`).
 fn package_present(dir: &Path) -> bool {
     dir.join("package.xml").is_file() || dir.join("source.properties").is_file()
@@ -415,6 +449,8 @@ pub fn install_sdk_package(
             .and_then(|p| p.version)
             .unwrap_or_default()
     };
+    // TB-35: also repairs a build-tools folder an earlier install left one level too deep
+    flatten_build_tools(&job.package, &dir);
     if package_present(&dir) {
         lock(db).upsert_component(&record(version_of()))?;
         return Ok(Outcome::AlreadyInstalled);
@@ -452,6 +488,7 @@ pub fn install_sdk_package(
         }
     }
     let result = result.and_then(|()| {
+        flatten_build_tools(&job.package, &dir);
         if package_present(&dir) {
             Ok(())
         } else {
@@ -541,6 +578,30 @@ fn run_android_cli(job: &SdkPackageInstall, cancel: &AtomicBool) -> Result<(), I
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nested_build_tools_are_moved_up() {
+        // TB-35: build-tools/30.0.2/android-11/… as Android CLI left it
+        let d = std::env::temp_dir().join(format!("tumr-bt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let bt = d.join("build-tools").join("30.0.2");
+        std::fs::create_dir_all(bt.join("android-11").join("lib")).unwrap();
+        std::fs::write(bt.join("package.xml"), "x").unwrap();
+        std::fs::write(bt.join("android-11").join("aapt2.exe"), "x").unwrap();
+        std::fs::write(bt.join("android-11").join("lib").join("d8.jar"), "x").unwrap();
+        assert!(
+            !super::flatten_build_tools("platforms/android-30", &bt),
+            "other packages are left alone"
+        );
+        assert!(super::flatten_build_tools("build-tools/30.0.2", &bt));
+        assert!(bt.join("aapt2.exe").is_file() && bt.join("lib").join("d8.jar").is_file());
+        assert!(!bt.join("android-11").exists() && bt.join("package.xml").is_file());
+        assert!(
+            !super::flatten_build_tools("build-tools/30.0.2", &bt),
+            "a correct folder stays"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     use std::collections::HashMap as Map;
 
     use super::*;

@@ -4,7 +4,7 @@
 //! |---|---|
 //! | `gradle/wrapper/gradle-wrapper.properties` | Gradle version (`distributionUrl`) |
 //! | `gradle/libs.versions.toml`, `settings.gradle(.kts)`, `build.gradle(.kts)` | AGP version |
-//! | `app/build.gradle(.kts)` | `compileSdk`, `minSdk`, `targetSdk`, `ndkVersion`, `CMake` use/version |
+//! | `app/build.gradle(.kts)`, else the module applying `com.android.application` (TB-35) | `compileSdk`, `minSdk`, `targetSdk`, `ndkVersion`, `CMake` use/version |
 //! | `pubspec.yaml`, `.fvmrc` | Flutter / Dart constraints |
 //! | `package.json` | `react-native`, `expo` versions, `engines.node` |
 //! | `.nvmrc`, `.node-version` | Node version |
@@ -286,19 +286,19 @@ fn read_android(root: &Path, dir: &Path, notes: &mut Vec<String>) -> AndroidFact
         root.join("node_modules/@react-native/gradle-plugin/gradle/libs.versions.toml"),
     )
     .ok();
+    // TB-35: the app module's build file (`app`, else the module applying the application
+    // plugin, e.g. Google's samples' `Application`); old projects declare AGP there too
+    let app = app_build_file(dir);
     let agp = toml
         .as_deref()
         .and_then(agp_from_version_catalog)
         .or_else(|| build_files.iter().find_map(|t| agp_from_build_script(t)))
+        .or_else(|| agp_from_build_script(&app))
         .or_else(|| rn_catalog.as_deref().and_then(agp_from_version_catalog));
     if agp.is_none() {
         notes.push(agp_missing_note(root));
     }
 
-    let app = ["app/build.gradle.kts", "app/build.gradle"]
-        .iter()
-        .find_map(|f| std::fs::read_to_string(dir.join(f)).ok())
-        .unwrap_or_default();
     let catalog = toml.as_deref().unwrap_or("");
     // `rootProject.ext.<name>` (React Native) → the root build script's `ext { <name> = … }`
     let mut ext = build_files.iter().map(|t| ext_values(t)).fold(
@@ -458,6 +458,32 @@ pub fn agp_from_version_catalog(toml: &str) -> Option<String> {
 }
 
 /// AGP from a build script: `id("com.android.application") version "9.0.1"` or the
+/// TB-35: the build file of the app module: `app/`, else the first sub-folder (by name) whose
+/// build file applies the application plugin; empty when there is none.
+fn app_build_file(dir: &Path) -> String {
+    let read = |d: &Path| {
+        ["build.gradle.kts", "build.gradle"]
+            .iter()
+            .find_map(|f| std::fs::read_to_string(d.join(f)).ok())
+    };
+    if let Some(t) = read(&dir.join("app")) {
+        return t;
+    }
+    let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    dirs.sort();
+    dirs.iter()
+        .filter_map(|d| read(d))
+        .find(|t| t.contains("com.android.application") || t.contains("android.application"))
+        .unwrap_or_default()
+}
+
 /// `com.android.tools.build:gradle:8.1.0` classpath.
 #[must_use]
 pub fn agp_from_build_script(text: &str) -> Option<String> {
@@ -997,6 +1023,42 @@ mod tests {
             (Some("37"), Some("24"), Some("37"))
         );
         assert!(!a.uses_cmake);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn an_app_module_with_another_name_is_read() {
+        // TB-35: Google's connectivity samples: module `Application`, AGP in its own build file
+        let r = tmp("appmodule");
+        write(&r, "settings.gradle", "include 'Application'\n");
+        write(&r, "build.gradle", "\n");
+        write(
+            &r,
+            "gradle/wrapper/gradle-wrapper.properties",
+            "distributionUrl=https\\://services.gradle.org/distributions/gradle-6.7.1-all.zip\n",
+        );
+        write(
+            &r,
+            "Shared/build.gradle",
+            "apply plugin: 'com.android.library'\n",
+        );
+        write(
+            &r,
+            "Application/build.gradle",
+            "buildscript { dependencies { classpath 'com.android.tools.build:gradle:4.2.2' } }\n\
+             apply plugin: 'com.android.application'\n\
+             android {\n    compileSdkVersion 28\n    defaultConfig {\n        minSdkVersion 14\n        targetSdkVersion 28\n    }\n}\n",
+        );
+        let a = read(&r).android.unwrap();
+        assert_eq!(
+            (
+                a.gradle.as_deref(),
+                a.agp.as_deref(),
+                a.compile_sdk.as_deref(),
+                a.min_sdk.as_deref()
+            ),
+            (Some("6.7.1"), Some("4.2.2"), Some("28"), Some("14"))
+        );
         let _ = std::fs::remove_dir_all(&r);
     }
 

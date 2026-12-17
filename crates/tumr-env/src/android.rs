@@ -162,6 +162,14 @@ pub fn list_packages(root: &Path) -> Vec<SdkPackage> {
     }
     for family in FAMILIES {
         for child in children(&root.join(family)) {
+            // TB-35: build-tools whose tools sit one folder too deep (Android CLI kept the
+            // zip's top folder) do not count as installed; installing them again repairs them
+            if *family == "build-tools"
+                && child.join("package.xml").is_file()
+                && !child.join("aapt2.exe").is_file()
+            {
+                continue;
+            }
             let name = child
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
