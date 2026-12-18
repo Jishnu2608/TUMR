@@ -49,7 +49,10 @@
           }
         },
         "last_event": {
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "hint": {
           "type": "string"
@@ -191,7 +194,10 @@
           "type": "integer"
         },
         "context": {
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "code": {
           "type": "object",
@@ -631,7 +637,10 @@
                   }
                 },
                 "error": {
-                  "type": "object"
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 }
               }
             },
@@ -678,7 +687,10 @@
                 }
               },
               "error": {
-                "type": "object"
+                "type": [
+                  "object",
+                  "null"
+                ]
               }
             }
           }

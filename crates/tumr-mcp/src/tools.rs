@@ -325,7 +325,7 @@ pub fn output_schema(name: &str) -> Value {
         o(json!({ "fp": s.clone(), "category": s.clone(), "at": nul("string"), "msg": s.clone() }));
     let op = o(json!({
         "id": s.clone(), "kind": s.clone(), "device": nul("string"), "state": s.clone(),
-        "steps": arr(o(json!({ "step": s.clone(), "ok": nul("boolean") }))), "error": any_obj.clone(),
+        "steps": arr(o(json!({ "step": s.clone(), "ok": nul("boolean") }))), "error": nul("object"),
     }));
     let line = o(
         json!({ "level": s.clone(), "source": s.clone(), "tag": nul("string"), "text": s.clone() }),
@@ -333,7 +333,7 @@ pub fn output_schema(name: &str) -> Value {
     match name {
         "runtime_status" => o(json!({
             "cursor": s.clone(), "state": s.clone(), "device": nul("string"), "app": nul("string"), "alive": nul("boolean"),
-            "counts": any_obj.clone(), "new": arr(any_obj.clone()), "last_event": any_obj.clone(), "hint": s.clone(),
+            "counts": any_obj.clone(), "new": arr(any_obj.clone()), "last_event": nul("object"), "hint": s.clone(),
         })),
         "get_diagnostics" => o(json!({
             "total": i.clone(), "by_category": any_obj.clone(),
@@ -341,7 +341,7 @@ pub fn output_schema(name: &str) -> Value {
         })),
         "get_diagnostic" => o(json!({
             "fp": s.clone(), "category": s.clone(), "origin": s.clone(), "source": s.clone(), "count": i.clone(), "at": nul("string"),
-            "message": s.clone(), "stack": arr(s.clone()), "more_frames": i.clone(), "context": any_obj.clone(),
+            "message": s.clone(), "stack": arr(s.clone()), "more_frames": i.clone(), "context": nul("object"),
             "code": o(json!({ "first": i.clone(), "line": i.clone(), "lines": arr(s.clone()) })),
         })),
         "get_logs" => o(json!({ "lines": arr(line.clone()) })),

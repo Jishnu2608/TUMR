@@ -436,6 +436,23 @@ async fn every_tool_has_an_output_schema_and_structured_results() {
     );
 }
 
+/// TB-39: strict clients (Cursor) reject an answer whose value breaks the schema; these are
+/// `null` while nothing happened yet, so the schema must allow it.
+#[test]
+fn values_that_can_be_empty_allow_null() {
+    let null_ok = |tool: &str, path: &[&str]| {
+        let mut v = crate::tools::output_schema(tool);
+        for p in path {
+            v = v["properties"][*p].clone();
+        }
+        v["type"]
+            .as_array()
+            .is_some_and(|t| t.iter().any(|x| x == "null"))
+    };
+    assert!(null_ok("runtime_status", &["last_event"]));
+    assert!(null_ok("get_diagnostic", &["context"]));
+}
+
 /// CODEMODE-01: a script can tell a refusal by the user from a missing device or a busy runtime.
 #[test]
 fn errors_have_stable_codes() {
