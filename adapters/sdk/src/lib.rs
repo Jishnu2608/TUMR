@@ -179,6 +179,10 @@ pub struct AdapterContext {
     pub supervisor: Supervisor,
     /// Supervisor group of this run (`run:<session id>`): stopped with the session.
     pub group: String,
+    /// TB-40: Supervisor group of the project's build tools (`tools:<project>`), such as the
+    /// Gradle daemon: it outlives a run, so running the same project again builds warm. Ended
+    /// by `tumr run --stop`, a run of another project, or the Core stopping.
+    pub tools_group: String,
     pub log_dir: PathBuf,
     /// TB-02: the app module the user chose (`tumr run --module`); `None`: `app`, else the
     /// first module that applies `com.android.application`.

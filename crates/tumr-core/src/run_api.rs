@@ -485,6 +485,7 @@ fn context(
         },
         supervisor: state.supervisor.clone(),
         group: group.to_string(),
+        tools_group: tools_group_for(project),
         log_dir: state.data_root.join("logs"),
         module: state
             .app_modules
@@ -556,6 +557,9 @@ pub(crate) fn cancel_starting(state: &ApiState) -> bool {
         .run_cancelled
         .store(true, std::sync::atomic::Ordering::SeqCst);
     if !group.is_empty() {
+        // TB-40: the build runs in the project's tools group but is named after the run's
+        // group: `stop_members` ends it and keeps the warm daemon
+        let _ = state.supervisor.stop_members(&group);
         state.supervisor.stop_group(&group);
     }
     true
@@ -567,6 +571,33 @@ pub(crate) fn stop_run(state: &ApiState) -> Option<RunInfo> {
         state.supervisor.stop_group(&i.group);
     }
     info
+}
+
+/// TB-40: the Supervisor group of a project's build tools (the Gradle daemon), one per folder.
+pub(crate) fn tools_group_for(project: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in project.to_lowercase().bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("tools:{h:016x}")
+}
+
+/// TB-40: ends the build tools kept warm for the last project, unless `keep` is that project's
+/// group (the same project runs again).
+pub(crate) fn end_tools(state: &ApiState, keep: Option<&str>) {
+    let mut current = state
+        .tools_group
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(g) = current.take() {
+        if Some(g.as_str()) == keep {
+            *current = Some(g);
+        } else {
+            state.supervisor.stop_group(&g);
+            tracing::info!(group = %g, "build tools of the last project stopped");
+        }
+    }
 }
 
 /// Stops the watcher and the app but keeps the run's background tools (Gradle daemon) warm:
@@ -849,6 +880,13 @@ pub(crate) fn run_inner(
     // #52: marked before the old app stops, so its exit is not taken for a crash
     let _starting = mark_starting(state);
     stop_run(state);
+    // TB-40: the same project keeps its warm Gradle daemon; another project's is ended
+    let tools = tools_group_for(&path);
+    end_tools(state, Some(&tools));
+    *state
+        .tools_group
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(tools);
     state
         .diag
         .lock()
@@ -1243,6 +1281,8 @@ pub(crate) fn reload_kind(state: &ApiState, kind: ReloadKind) -> Result<Value, R
 pub fn stop(state: &ApiState, id: Id) -> Response {
     let cancelled = cancel_starting(state);
     let info = stop_run(state);
+    // TB-40: `tumr run --stop` ends the warm build tools too
+    end_tools(state, None);
     if let (Some(i), Some(mut s)) = (&info, session_api::current(state)) {
         if s.state == tumr_session::State::Running && s.app.as_deref() == Some(i.package.as_str()) {
             let _ = session_api::apply(

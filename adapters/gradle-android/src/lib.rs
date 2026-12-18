@@ -428,7 +428,10 @@ fn gradle_spec(
     spec.env
         .insert("ANDROID_SDK_ROOT".into(), ctx.sdk.display().to_string());
     spec.cwd = Some(ctx.project.clone());
-    spec.group = Some(ctx.group.clone());
+    // TB-40: in the project's tools group, so the Gradle daemon it starts stays warm when the
+    // same project runs again; the process name keeps the run's group, so cancelling the run
+    // (`stop_members`) still ends this build
+    spec.group = Some(ctx.tools_group.clone());
     spec
 }
 

@@ -294,6 +294,7 @@ mod tests {
             },
             supervisor: tumr_supervisor::Supervisor::new(),
             group: "run:test".into(),
+            tools_group: "tools:test".into(),
             log_dir: std::env::temp_dir(),
             module: None,
         }

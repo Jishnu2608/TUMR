@@ -108,6 +108,8 @@ pub struct ApiState {
     /// TB-02: the app module chosen with `tumr run --module`, per project folder; later runs
     /// of the folder (a device switch, the watcher) build it too.
     pub app_modules: Mutex<std::collections::HashMap<String, String>>,
+    /// TB-40: the tools group of the project that ran last (its Gradle daemon stays warm).
+    pub tools_group: Mutex<Option<String>>,
     pub run_events: Arc<Mutex<crate::run_api::EventLog>>,
     /// ADP-006: file watcher of the current run.
     pub run_watch: Mutex<Option<crate::watch::Watch>>,
@@ -183,6 +185,7 @@ impl ApiState {
             fold: Mutex::new(None),
             run_cancelled: std::sync::atomic::AtomicBool::new(false),
             app_modules: Mutex::default(),
+            tools_group: Mutex::default(),
             run_events: Arc::default(),
             run_watch: Mutex::new(None),
             watch_busy: std::sync::atomic::AtomicBool::new(false),
