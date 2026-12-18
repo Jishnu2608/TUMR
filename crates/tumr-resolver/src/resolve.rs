@@ -286,7 +286,14 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
     // UX-AUDIT-01 C-09: one image for every framework on this PC (the pack's newest stable API),
     // so trying a second framework does not download a second 4 GB image; a project that needs
     // a newer API than the pack knows still gets its own.
-    let project_api = preview_api.clone();
+    // TB-06: any installed image the app runs on is good enough, so the lowest one comes from
+    // minSdk (an app with minSdk 24 and targetSdk 37 runs on the API 36 emulator); targetSdk
+    // only decides which image a PC without one downloads
+    let project_api = facts
+        .android
+        .as_ref()
+        .and_then(|a| a.min_sdk.clone())
+        .or_else(|| preview_api.clone());
     let api = match (preview_api, newest_api(pack)) {
         (Some(p), Some(n)) => {
             if Version::parse(&p) > Version::parse(&n) {
@@ -1052,6 +1059,23 @@ mod tests {
             .requirements
             .iter()
             .all(|x| x.component != "node" && x.component != "jdk"));
+    }
+
+    #[test]
+    fn an_installed_image_from_min_sdk_up_is_enough() {
+        // TB-06: `tumr create --framework kotlin` (compileSdk and targetSdk 37, minSdk 24)
+        let mut a = native("9.0.1", "9.1.0", "37");
+        a.min_sdk = Some("24".into());
+        let r = resolve(&facts(Framework::AndroidNative, Some(a)), &pack());
+        let image = req(&r, "android-system-image");
+        assert_eq!(
+            image.min.as_deref(),
+            Some("24"),
+            "an API 36 image is accepted"
+        );
+        assert!(image.reason.contains("API 24 or newer"), "{}", image.reason);
+        // a PC without an image still downloads the newest one
+        assert_eq!(image.version.as_deref(), Some("37.0"));
     }
 
     #[test]
