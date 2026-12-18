@@ -12,6 +12,9 @@
   stable or beta.
 .PARAMETER SkipVscode
   Do not build the VS Code extension (.vsix) into the release.
+.PARAMETER SkipMsix
+  Do not build the Microsoft Store package (STORE-007). It is unsigned (the Store signs it) and
+  not part of releases.json: it goes to Partner Center, not to the website.
 
 .NOTES
   Signing: set TUMR_SIGN_THUMBPRINT to the SHA-1 thumbprint of a code-signing certificate in the
@@ -23,7 +26,8 @@ param(
   [string]$BaseUrl = "https://example.invalid/releases",
   [ValidateSet("stable", "beta")][string]$Channel = "stable",
   [switch]$SkipBuild,
-  [switch]$SkipVscode
+  [switch]$SkipVscode,
+  [switch]$SkipMsix
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -150,6 +154,14 @@ $server.packages[0].fileSha256 = (Get-FileHash $mcpb -Algorithm SHA256).Hash.ToL
 $server.packages[0].version = $version
 [System.IO.File]::WriteAllText((Join-Path $out "server.json"), ($server | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
 
+# Microsoft Store package (STORE-007): uploaded to Partner Center; the Store signs it
+$msix = $null
+if (-not $SkipMsix) {
+  Step "Microsoft Store package (MSIX)"
+  $msix = Join-Path $out "Toolchain-Universal-Mobile-Runtime_$($version)_x64.msix"
+  & (Join-Path $root "scripts\build-msix.ps1") -Version $version -BinDir "target\release" -OutFile $msix
+}
+
 # VS Code extension (.vsix, Windows x64 target): the same file the Marketplace gets
 $vsix = $null
 if (-not $SkipVscode) {
@@ -166,6 +178,10 @@ if (-not $SkipVscode) {
 Step "Checks"
 $files = @(Get-Item $installer, $zip, $cli, $mcpb)
 if ($vsix) { $files += Get-Item $vsix }
+if ($msix) {
+  $m = Get-Item $msix
+  Write-Host ("{0,-50} {1,6} MB (Store only)" -f $m.Name, [math]::Round($m.Length / 1MB, 1))
+}
 foreach ($f in $files) {
   $mb = [math]::Round($f.Length / 1MB, 1)
   Write-Host ("{0,-50} {1,6} MB" -f $f.Name, $mb)

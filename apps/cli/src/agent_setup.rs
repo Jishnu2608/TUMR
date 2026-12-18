@@ -653,8 +653,7 @@ fn stable_exe(
     local_app_data: Option<&std::path::Path>,
     exists: impl Fn(&std::path::Path) -> bool,
 ) -> PathBuf {
-    let text = exe.display().to_string().to_ascii_lowercase();
-    let packaged = text.contains("\\program files\\windowsapps\\");
+    let packaged = tumr_platform::package::in_package(exe);
     let alias = local_app_data.map(|l| l.join("Microsoft").join("WindowsApps").join("tumr.exe"));
     match alias {
         Some(a) if packaged && exists(&a) => a,
@@ -1265,6 +1264,12 @@ fn repoint_plan(
 /// all projects and for the current folder. Clients that are not connected are left alone.
 #[must_use]
 pub fn repoint() -> ExitCode {
+    // STORE-004: the Store copy's entries use its alias already (STORE-003); repointing from it
+    // would also take over the entries of a normal install next to it
+    if tumr_platform::package::store_install() {
+        println!("{} Nothing to repoint.", tumr_platform::package::STORE_NOTE);
+        return ExitCode::SUCCESS;
+    }
     let exe = match current_exe() {
         Ok(e) => e,
         Err(e) => return fail(&e),
@@ -1578,11 +1583,14 @@ async fn check_entry(
         ));
         return (checks, true);
     }
-    let same = Path::new(command)
-        .canonicalize()
-        .ok()
-        .zip(Path::new(exe).canonicalize().ok())
-        .is_some_and(|(a, b)| a == b);
+    // STORE-003: the Store's App Execution Alias cannot be resolved like a file, so equal
+    // paths count as the same program before both are resolved
+    let same = command.eq_ignore_ascii_case(exe)
+        || Path::new(command)
+            .canonicalize()
+            .ok()
+            .zip(Path::new(exe).canonicalize().ok())
+            .is_some_and(|(a, b)| a == b);
     if !same {
         checks.push(check(
             Mark::Warn,

@@ -34,6 +34,7 @@ pub mod identity;
 pub mod job;
 #[cfg(windows)]
 pub mod os;
+pub mod package;
 #[cfg(windows)]
 pub mod process;
 #[cfg(windows)]

@@ -23,6 +23,15 @@ fn install_dir() -> Result<PathBuf, String> {
 }
 
 pub fn run(target: &CoreTarget, action: &str, keep_choice: bool, json_out: bool) -> ExitCode {
+    // STORE-004: the Store's alias is on PATH already; the versioned package folder must never be
+    if tumr_platform::package::store_install() {
+        if json_out {
+            println!("{}", json!({ "on": true, "changed": false, "store": true }));
+        } else {
+            println!("{}", tumr_platform::package::STORE_NOTE);
+        }
+        return ExitCode::SUCCESS;
+    }
     match act(target, action, keep_choice) {
         Ok((on, changed, dir)) => {
             if json_out {
@@ -112,6 +121,10 @@ fn act(
 /// UX-AUDIT-01 C-04: how the user can start this `tumr` from their own terminal: `tumr` when its
 /// folder is on PATH, else this exe's full path in PowerShell form (`& "C:\…\tumr.exe"`).
 pub fn runnable_tumr() -> String {
+    // STORE-004: the Store copy is reached through its alias, on PATH in every terminal
+    if tumr_platform::package::store_install() {
+        return "tumr".into();
+    }
     let Ok(exe) = std::env::current_exe() else {
         return "tumr".into();
     };

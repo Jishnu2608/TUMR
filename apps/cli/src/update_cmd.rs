@@ -80,6 +80,21 @@ pub async fn run(
     relaunch: bool,
     json_out: bool,
 ) -> ExitCode {
+    // STORE-004: the Microsoft Store updates its own copy
+    if tumr_platform::package::store_install() {
+        if json_out {
+            println!(
+                "{}",
+                json!({ "current": VERSION, "configured": false, "store": true })
+            );
+        } else {
+            println!(
+                "Toolchain Universal Mobile Runtime {VERSION}. {}",
+                tumr_platform::package::STORE_NOTE
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
     let (url, channel, require_signed) = match settings(target) {
         Ok(s) => s,
         Err(e) => return fail(&e),

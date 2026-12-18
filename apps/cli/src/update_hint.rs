@@ -68,6 +68,10 @@ pub fn allowed(is_update: bool, is_machine: bool) -> bool {
 
 /// Checks once a day and prints the hint when a newer version is published.
 pub async fn maybe(target: &CoreTarget) {
+    // STORE-004: the Store announces and installs updates of its own copy
+    if tumr_platform::package::store_install() {
+        return;
+    }
     let root = target.paths.root().to_path_buf();
     let file = state_file(&root);
     let at = now();
