@@ -27,13 +27,16 @@ pub mod instance;
 pub mod launcher;
 pub mod logging;
 pub mod manage_api;
+pub mod mate_api;
 pub mod operation;
 pub mod paths;
 pub mod preview_api;
 pub mod project_api;
 pub mod render_log;
 pub mod run_api;
+pub mod serve_api;
 pub mod session_api;
+pub mod source_path;
 pub mod watch;
 
 #[cfg(test)]

@@ -22,9 +22,11 @@
 #[cfg(windows)]
 mod wide;
 
+pub mod authenticode;
 #[cfg(windows)]
 /// Authenticode signatures of executables (INS-009).
-pub mod authenticode;
+#[cfg(windows)]
+pub mod console;
 pub mod elevate;
 #[cfg(windows)]
 pub mod folders;

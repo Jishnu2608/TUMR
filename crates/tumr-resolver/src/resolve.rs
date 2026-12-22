@@ -234,7 +234,10 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
     let mut preview_api: Option<String> = None;
 
     if let Some(a) = &facts.android {
-        preview_api = resolve_android(&mut c, facts, a);
+        preview_api = match react_native_agp(&mut c, facts, a) {
+            Some(known) => resolve_android(&mut c, facts, &known, true),
+            None => resolve_android(&mut c, facts, a, false),
+        };
     } else if facts.framework == Framework::Unknown {
         // UX-AUDIT-01 C-08: no install plan for a folder that is not a project (it proposed
         // ~5.6 GB of Android downloads that nothing would use)
@@ -363,7 +366,14 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
     let no_node_modules = !std::path::Path::new(&facts.root)
         .join("node_modules")
         .is_dir();
-    let from_pack = c.reqs.iter().any(|r| r.reason.contains(EXPO_FROM_PACK));
+    // RES-010: nor when the project names the rest itself, as React Native's template does
+    let from_pack = c.reqs.iter().any(|r| r.reason.contains(EXPO_FROM_PACK))
+        || facts.android.as_ref().is_some_and(|a| {
+            a.compile_sdk.is_some()
+                && a.build_tools.is_some()
+                && a.ndk_version.is_some()
+                && agp_from_pack(facts, pack).is_some()
+        });
     if matches!(facts.framework, Framework::ReactNative | Framework::Expo)
         && facts.android.is_some()
         && no_node_modules
@@ -400,12 +410,59 @@ fn newest_api(pack: &Pack) -> Option<String> {
         .map(|(_, s)| s)
 }
 
-/// Returns the API level the preview image should use.
+/// The `major.minor` line of a version or the lowest one of a range (`^0.88.1` → 0.88).
+fn line_of(text: &str) -> Option<Version> {
+    Range::parse(text)
+        .and_then(|r| r.minimum())
+        .or_else(|| Version::parse(text))
+        .map(|v| Version(v.0.iter().take(2).copied().collect()))
+}
+
+/// RES-010: a React Native or Expo project whose npm packages are not there yet does not name its
+/// AGP; the Knowledge Pack knows it per React Native line. `None` when the project names one.
+#[must_use]
+pub fn agp_from_pack<'p>(
+    facts: &ProjectFacts,
+    pack: &'p Pack,
+) -> Option<&'p crate::pack::ReactNativeAgp> {
+    if !matches!(facts.framework, Framework::ReactNative | Framework::Expo)
+        || facts.android.as_ref()?.agp.is_some()
+    {
+        return None;
+    }
+    let line = line_of(facts.react_native.as_deref()?)?;
+    pack.react_native_agp
+        .iter()
+        .find(|r| Version::parse(&r.react_native).is_some_and(|x| eq(&x, &line)))
+}
+
+/// The Android facts with the AGP of [`agp_from_pack`], and the note that says so.
+fn react_native_agp(
+    c: &mut Ctx<'_>,
+    facts: &ProjectFacts,
+    a: &crate::project::AndroidFacts,
+) -> Option<crate::project::AndroidFacts> {
+    let rule = agp_from_pack(facts, c.pack)?;
+    c.notes
+        .retain(|n| !n.starts_with(crate::project::AGP_UNKNOWN));
+    c.notes.push(format!(
+        "Android Gradle Plugin {} comes with React Native {} (Knowledge Pack); once the npm packages are installed, the project's own version is read",
+        rule.agp, rule.react_native
+    ));
+    Some(crate::project::AndroidFacts {
+        agp: Some(rule.agp.clone()),
+        ..a.clone()
+    })
+}
+
+/// Returns the API level the preview image should use. `agp_from_pack`: the AGP is React Native's
+/// own (RES-010); it names its build-tools and NDK itself, so AGP's defaults do not apply.
 #[allow(clippy::too_many_lines)]
 fn resolve_android(
     c: &mut Ctx<'_>,
     facts: &ProjectFacts,
     a: &crate::project::AndroidFacts,
+    agp_from_pack: bool,
 ) -> Option<String> {
     let pack = c.pack;
     let agp = a.agp.as_deref().and_then(Version::parse);
@@ -545,6 +602,7 @@ fn resolve_android(
         );
     } else if let Some((r, bt)) = agp
         .as_ref()
+        .filter(|_| !agp_from_pack)
         .and_then(|v| agp_default(pack, v, |r| r.default_build_tools.as_ref()))
     {
         c.need(
@@ -586,6 +644,7 @@ fn resolve_android(
     } else if a.uses_cmake || rn {
         if let Some((r, ndk)) = agp
             .as_ref()
+            .filter(|_| !agp_from_pack)
             .and_then(|v| agp_default(pack, v, |r| r.default_ndk.as_ref()))
         {
             let why = if rn {
@@ -729,10 +788,7 @@ fn resolve_node(c: &mut Ctx<'_>, facts: &ProjectFacts) {
         }
     }
     if let Some(rn) = &facts.react_native {
-        let v = Range::parse(rn)
-            .and_then(|r| r.minimum())
-            .or_else(|| Version::parse(rn));
-        let line = v.map(|v| Version(v.0.iter().take(2).copied().collect()));
+        let line = line_of(rn);
         match line.and_then(|l| {
             pack.react_native
                 .iter()
@@ -1089,6 +1145,76 @@ mod tests {
         );
         let why = &req(&r, "android-system-image").reason;
         assert!(why.contains("API 36 or newer"), "{why}");
+    }
+
+    #[test]
+    fn react_native_without_node_modules_gets_its_agp_from_the_pack() {
+        // RES-010: the template names compileSdk, build-tools and NDK, never AGP
+        let mut a = native("0", "9.4.1", "37.0");
+        a.agp = None;
+        a.build_tools = Some("37.0.0".into());
+        a.ndk_version = Some("27.1.12297006".into());
+        let mut f = facts(Framework::ReactNative, Some(a));
+        f.react_native = Some("^0.88.1".into());
+        f.notes = vec![format!("{}comes later", crate::project::AGP_UNKNOWN)];
+        let r = resolve(&f, &pack());
+        let jdk = req(&r, "jdk");
+        assert!(
+            jdk.reason.contains("AGP 9.2.1 needs JDK 17+"),
+            "{}",
+            jdk.reason
+        );
+        assert!(r.conflicts.is_empty(), "{:?}", r.conflicts);
+        assert!(!r.notes.iter().any(|n| n.contains("comes later")));
+        assert!(!r.notes.iter().any(|n| n.contains("cannot be read")));
+        assert!(r
+            .notes
+            .iter()
+            .any(|n| n.contains("comes with React Native 0.88")));
+        // a wrapper too old for that AGP is now found before the first build
+        f.android.as_mut().unwrap().gradle = Some("8.14.3".into());
+        let r = resolve(&f, &pack());
+        assert!(r.conflicts.iter().any(|c| c.id == "gradle-too-old-for-agp"));
+        // AGP's default build-tools and NDK are not React Native's
+        let a = f.android.as_mut().unwrap();
+        a.build_tools = None;
+        a.ndk_version = None;
+        let r = resolve(&f, &pack());
+        for comp in ["android-build-tools", "android-ndk"] {
+            assert!(
+                !r.requirements.iter().any(|x| x.component == comp),
+                "{comp}"
+            );
+        }
+        // the project's own version wins; a line the pack does not know stays unknown
+        f.android.as_mut().unwrap().agp = Some("8.12.0".into());
+        let r = resolve(&f, &pack());
+        assert!(req(&r, "jdk").reason.contains("AGP 8.12.0"));
+        f.android.as_mut().unwrap().agp = None;
+        f.react_native = Some("0.70.0".into());
+        let r = resolve(&f, &pack());
+        assert!(r.notes.iter().any(|n| n.contains("comes later")));
+    }
+
+    #[test]
+    fn every_recorded_react_native_agp_has_an_agp_rule() {
+        let p = pack();
+        for r in &p.react_native_agp {
+            let agp = Version::parse(&r.agp).unwrap();
+            assert!(
+                agp_rule(&p, &agp).1,
+                "AGP {} of RN {}",
+                r.agp,
+                r.react_native
+            );
+        }
+        let expo = p.expo_sdk.iter().map(|e| &e.react_native);
+        for rn in expo {
+            assert!(
+                p.react_native_agp.iter().any(|r| r.react_native == *rn),
+                "{rn}"
+            );
+        }
     }
 
     #[test]

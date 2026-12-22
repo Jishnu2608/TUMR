@@ -1,0 +1,170 @@
+//! TMW-01: `tumr mate …`. Built so far: `status`, and the frame of `start` and `stop`. Hidden in
+//! `tumr --help` until TUMR Mate has its first release.
+//!
+//! Exit codes: 0 done · 1 failed (device, Mate) · 2 wrong use · 3 a choice is needed.
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use serde_json::{json, Value};
+use tumr_api::methods;
+
+use crate::core_process::CoreTarget;
+use crate::fail;
+
+async fn call(target: &CoreTarget, method: &str, params: Value) -> Result<Value, String> {
+    let (mut c, _) = target.connect_or_start().await?;
+    c.call(method, params).await.map_err(|e| e.to_string())
+}
+
+/// `tumr mate status`: 0 when it could look, also without Mate; 1 without a device.
+pub async fn status(target: &CoreTarget, device: Option<String>, as_json: bool) -> ExitCode {
+    let v = match call(target, methods::MATE_STATUS, json!({ "target": device })).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+    } else {
+        print!("{}", status_text(&v));
+    }
+    if v["device"].is_null() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn status_text(v: &Value) -> String {
+    let mut lines = Vec::new();
+    if let Some(d) = v["device"].as_str() {
+        let api = v["api"].as_u64().map(|a| format!(" (API {a})"));
+        lines.push(format!("Device: {d}{}", api.unwrap_or_default()));
+        let mates = v["mates"].as_array().map_or(&[][..], Vec::as_slice);
+        if mates.is_empty() {
+            lines.push("TUMR Mate: not installed".into());
+        }
+        for m in mates {
+            let s = |k: &str| m[k].as_str().unwrap_or("?");
+            let running = if m["running"] == true {
+                ", running"
+            } else {
+                ""
+            };
+            lines.push(format!(
+                "TUMR Mate: {} ({}, {}{running})",
+                s("version"),
+                s("kind"),
+                s("package")
+            ));
+            for (name, version) in m["engines"].as_object().into_iter().flatten() {
+                lines.push(format!("  {name}: {}", version.as_str().unwrap_or("?")));
+            }
+        }
+    } else {
+        let why = v["device_note"].as_str().unwrap_or("none in use");
+        lines.push(format!("Device: {why}"));
+    }
+    let key = v["debug_key_sha256"].as_str();
+    lines.push(format!(
+        "TUMR's debug key (SHA-256): {}",
+        key.unwrap_or("made with the first Android build")
+    ));
+    lines.join("\n") + "\n"
+}
+
+/// `tumr mate start`: checks the folder, the device and Mate. Opening the project follows with
+/// TMW-03; until then every way ends with a code and the command that runs the project today.
+pub async fn start(target: &CoreTarget, path: &Path, device: Option<String>) -> ExitCode {
+    let folder = crate::session_cmd::absolute(path);
+    if !path.is_dir() {
+        eprintln!("tumr: {folder} is not a folder");
+        return ExitCode::from(2);
+    }
+    match call(target, methods::MATE_STATUS, json!({ "target": device })).await {
+        Ok(v) => {
+            let (code, message) = start_outcome(&v, &folder);
+            eprintln!("tumr: {message}");
+            ExitCode::from(code)
+        }
+        Err(e) => fail(&e),
+    }
+}
+
+fn start_outcome(v: &Value, folder: &str) -> (u8, String) {
+    let Some(device) = v["device"].as_str() else {
+        let why = v["device_note"].as_str().unwrap_or("no device is in use");
+        return (1, why.to_string());
+    };
+    let own_app = format!("To run the project as its own app: `tumr run \"{folder}\"`");
+    if v["preview_supported"] == false {
+        return (
+            3,
+            format!("TUMR Mate needs Android 11 or newer on {device}. {own_app}"),
+        );
+    }
+    // a POC or other build is no Mate a project can be opened in
+    let usable = v["mates"]
+        .as_array()
+        .is_some_and(|m| m.iter().any(|m| m["kind"] != "other"));
+    if !usable {
+        return (
+            3,
+            format!("TUMR Mate is not installed on {device}. {own_app}"),
+        );
+    }
+    (
+        1,
+        format!("this TUMR version does not open projects in TUMR Mate yet. {own_app}"),
+    )
+}
+
+/// `tumr mate stop`: nothing can be open before `start` opens projects.
+pub fn stop() -> ExitCode {
+    println!("No project was opened with `tumr mate start`.");
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn on_device(kinds: &[&str]) -> Value {
+        let mates: Vec<Value> = kinds
+            .iter()
+            .map(|k| json!({ "kind": k, "package": "p", "version": "1.0", "engines": { "expo": "58.1.0" } }))
+            .collect();
+        json!({ "device": "emulator-5554", "api": 36, "preview_supported": true, "mates": mates })
+    }
+
+    #[test]
+    fn start_ends_with_the_documented_codes() {
+        let code = |v: &Value| start_outcome(v, "C:/p").0;
+        assert_eq!(code(&json!({ "device": null, "device_note": "none" })), 1);
+        assert_eq!(code(&on_device(&[])), 3);
+        assert_eq!(code(&on_device(&["other"])), 3);
+        assert_eq!(code(&on_device(&["standard"])), 1);
+        let mut old = on_device(&["standard"]);
+        old["preview_supported"] = false.into();
+        assert_eq!(code(&old), 3);
+        let (_, m) = start_outcome(&on_device(&[]), "C:/my app");
+        assert!(m.contains("tumr run \"C:/my app\""), "{m}");
+    }
+
+    #[test]
+    fn status_names_version_engines_device_and_key() {
+        let mut v = on_device(&["standard", "custom"]);
+        v["debug_key_sha256"] = "ab12".into();
+        let t = status_text(&v);
+        for part in [
+            "emulator-5554 (API 36)",
+            "1.0 (standard, p)",
+            "1.0 (custom, p)",
+            "expo: 58.1.0",
+            "ab12",
+        ] {
+            assert!(t.contains(part), "{part} in {t}");
+        }
+        assert!(status_text(&on_device(&[])).contains("not installed"));
+    }
+}

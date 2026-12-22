@@ -25,7 +25,7 @@ The desktop UI alone: `npm --prefix apps/desktop/ui run dev` (sample data in a b
 | `adapters/` | The adapter contract (`sdk`) and the Gradle, Flutter and React Native adapters |
 | `apps/` | `cli` (`tumr`), `desktop` (Tauri app with the React UI), `vscode` (the VS Code extension) |
 | `helpers/` | `elevated-helper` (the two administrator actions) |
-| `knowledge-pack/` | Version compatibility rules |
+| `knowledge-pack/` | Version compatibility rules, signed: the maintainer signs `pack.json` before a release, so a pull request changes only `pack.json` (its signature test passes once the maintainer has signed it) |
 | `sample-app/` | The calculator sample in Kotlin, Java, Dart and React Native |
 | `webapp/frontend/` | The website |
 | `tests/` | Failure corpus and environment matrix |

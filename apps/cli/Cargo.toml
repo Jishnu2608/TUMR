@@ -25,7 +25,8 @@ tumr-storage = { path = "../../crates/tumr-storage" }
 tumr-elevate = { path = "../../helpers/elevated-helper" }
 # Command-line parsing (subcommands, --help, --version).
 clap = { version = "4", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+# float_roundtrip: numbers in other programs' files (~/.claude.json) are written back unchanged.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 tokio = { version = "1", features = ["rt", "time", "signal", "macros", "io-std", "io-util", "sync"] }
 
 [dev-dependencies]

@@ -573,15 +573,16 @@ table.summary td:first-child { width: 120px; color: var(--muted); }
 .modal .row { justify-content: flex-end; gap: 8px; }
 /* AG-01: fix-loop settings under each agent */
 
-/* Agents step: one calm card per agent; actions on the right, settings in their own strip */
+/* Agents step: one calm card per agent. UI-009: name left and actions right, then one row of
+   settings over the whole width; every field the same height, labels above */
 .agents-intro { margin: 0 0 6px; max-width: 64ch; }
 .agents-project { margin: 0 0 16px; }
-.card.agent { padding: 18px 20px; }
-.agent-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
-.agent-id { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.card.agent { padding: 18px 20px; container-type: inline-size; }
+.agent-head { display: flex; gap: 12px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.agent-id { display: flex; flex-direction: column; gap: 8px; flex: 1 1 240px; min-width: 0; }
 .agent-name { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.2; }
 .agent-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.agent-note { margin: 12px 0 0; }
+.card.agent > p, .card.agent > .problem { margin: 12px 0 0; }
 .field { padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--sunken); color: var(--text); font: inherit; font-size: 14px; }
 .field:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .field:disabled { opacity: 0.5; }
@@ -591,19 +592,27 @@ select.field { appearance: none; padding-right: 30px; cursor: pointer;
 input.field.num { width: 8.5em; }
 input.field.num { -moz-appearance: textfield; }
 input.field.num::-webkit-inner-spin-button, input.field.num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.loop-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; margin-top: 16px; padding: 14px 16px; border-radius: 8px; background: transparent; border: 1px solid var(--line); }
-.lc-field { display: flex; flex-direction: column; gap: 6px; margin: 0; font-weight: 400; }
+.loop-controls { display: grid; grid-template-columns: minmax(230px, 1.7fr) minmax(210px, 1.4fr) minmax(90px, 0.7fr) minmax(120px, 0.9fr); gap: 14px 16px; align-items: end; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.lc-field { display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 0; font-weight: 400; }
+.lc-error { grid-column: 1 / -1; }
+.loop-controls .field, .loop-controls .segmented, .agent-connect .field, .agent-connect button, .agent-actions > button { box-sizing: border-box; height: 38px; }
+.loop-controls input.field.num { width: 100%; }
+.loop-controls .segmented { display: flex; }
+.loop-controls .segmented button { flex: 1; padding: 0 8px; white-space: nowrap; }
+.agent-connect { display: flex; gap: 8px; min-width: 0; }
+.loop-controls .agent-connect select.field { flex: 1; min-width: 0; text-overflow: ellipsis; }
+@container (max-width: 690px) { .loop-controls { grid-template-columns: 1fr 1fr; } }
+@container (max-width: 440px) { .loop-controls { grid-template-columns: 1fr; } }
 .lc-label { font-size: 12px; color: var(--muted); }
 .segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--sunken); border: 1px solid var(--line-strong); }
 .segmented button { padding: 5px 14px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 600; font-size: 13.5px; }
 .segmented button:hover:not(.on) { background: transparent; color: var(--text); }
 .segmented button.on { background: var(--signal); color: var(--signal-ink); }
 .segmented button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.lc-saved { align-self: center; font-size: 12px; color: var(--muted); opacity: 0; transition: opacity 0.2s; }
+.lc-saved { margin-left: 8px; color: var(--ok); opacity: 0; transition: opacity 0.2s; }
 .lc-saved.show { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .lc-saved { transition: none; } }
 .tag.plain { background: var(--sunken); color: var(--muted); }
-.agent .agent-actions { margin-left: auto; }
 
 /* DEVP-01: device sizes line up in one column next to the names */
 .pv-select.pv-sizes { max-width: 240px; }

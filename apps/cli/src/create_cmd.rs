@@ -609,8 +609,13 @@ async fn connect_agent(
     }
     if !a.json {
         println!(
-            "\nConnecting {} to TUMR (user scope once, plus this project's instructions):",
-            ag.name
+            "\nConnecting {} to TUMR ({}):",
+            ag.name,
+            if c.local_config().is_some() {
+                "this project only"
+            } else {
+                "user scope once, plus this project's instructions"
+            }
         );
         setup::show(&changes);
     }
@@ -633,7 +638,8 @@ async fn connect_agent(
         &crate::agent_cmd::AGENT_SCOPES.map(String::from),
     )
     .await?;
-    setup::apply_backed(&changes, project)?;
+    // the question may have waited: the files are read again, so nothing newer is overwritten
+    setup::apply_backed(&setup::new_project_plan(c, project, &exe)?, project)?;
     Ok("applied")
 }
 

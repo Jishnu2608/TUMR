@@ -196,8 +196,8 @@ pub fn config_ini(p: &Profile, api: &str, tag: &str, abi: &str) -> String {
     kv("hw.sensors.orientation", "yes");
     kv("hw.sensors.proximity", "yes");
     kv("hw.audioInput", "yes");
-    kv("hw.camera.back", "none");
-    kv("hw.camera.front", "none");
+    kv("hw.camera.back", "emulated"); // TB-19: the emulator's test camera (an animated picture)
+    kv("hw.camera.front", "emulated");
     kv("showDeviceFrame", "no");
     kv("skin.dynamic", "yes");
     kv("fastboot.forceColdBoot", "no");

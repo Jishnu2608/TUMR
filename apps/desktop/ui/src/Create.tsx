@@ -733,7 +733,7 @@ function AgentPanel({ agent, project }: { agent: { id: string; client: string; n
       {usable && plan && !connected && (
         <>
           <p className="small">
-            Connecting writes {plan.changes.length} file(s){plan.user_connected_before ? " in this project" : " (the agent's user settings once, plus this project's instructions)"}. Other servers and
+            Connecting writes {plan.changes.length} file(s){plan.user_connected_before ? " in this project" : plan.scope === "local" ? " for this project only, private to you" : " (the agent's user settings once, plus this project's instructions)"}. Other servers and
             settings are kept; changed files are backed up first.
           </p>
           <ul className="changes">

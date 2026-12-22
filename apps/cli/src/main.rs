@@ -9,7 +9,9 @@
 mod agent_clients;
 mod agent_cmd;
 mod agent_hook;
+mod agent_local;
 mod agent_open;
+mod agent_repair;
 mod agent_setup;
 mod agy_plugin;
 mod core_process;
@@ -19,6 +21,7 @@ mod diag_cmd;
 mod env_print;
 mod install_cmd;
 mod manage_cmd;
+mod mate_cmd;
 mod mcp_cmd;
 mod path_cmd;
 mod person;
@@ -51,6 +54,29 @@ use crate::core_process::CoreTarget;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum MateAction {
+    /// TUMR Mate's version and engines on the device, and the fingerprint of TUMR's debug key.
+    Status {
+        /// Phone id or emulator serial (default: the device in use).
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Open a project in TUMR Mate.
+    Start {
+        /// Project folder.
+        #[arg(default_value = ".")]
+        path: std::path::PathBuf,
+        /// Phone id or emulator serial (default: the device in use).
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Close the project that is open in TUMR Mate.
+    Stop,
 }
 
 #[derive(Debug, Subcommand)]
@@ -184,6 +210,23 @@ enum Command {
     Device {
         #[command(subcommand)]
         action: DeviceAction,
+    },
+    /// TUMR Mate, the app on the phone or emulator that opens projects. Exit codes: 0 done,
+    /// 1 failed, 2 wrong use, 3 a choice is needed.
+    #[command(hide = true)]
+    Mate {
+        #[command(subcommand)]
+        action: MateAction,
+    },
+    /// Start another project's dev server (web, React Native, Expo) next to the running app and
+    /// link it to the same device, without building, installing or opening anything. For
+    /// developing an app that hosts other projects, such as TUMR Mate.
+    Serve {
+        /// Project folder (default: the current one; with --stop: all dev servers).
+        path: Option<std::path::PathBuf>,
+        /// Stop the folder's dev server, or all of them.
+        #[arg(long)]
+        stop: bool,
     },
     /// Build, install and launch a project on the session's device (Kotlin/Java via Gradle,
     /// Flutter, React Native / Expo, web apps in the device's Chrome) and open the preview. The folder must be trusted and its
@@ -333,6 +376,9 @@ enum Command {
         target: Option<String>,
         #[arg(long)]
         json: bool,
+        /// Whole texts (by default a text longer than 40 characters ends with "…").
+        #[arg(long)]
+        full: bool,
         /// On a phone, also when another app is in front (by default TUMR reads and touches only
         /// the app it runs, for privacy).
         #[arg(long)]
@@ -635,8 +681,9 @@ enum AgentAction {
         /// Project folder (project-scope config and instruction files); default: current folder.
         #[arg(long)]
         project: Option<std::path::PathBuf>,
-        /// `project` (this folder) or `user` (all projects). Default: project for Claude Code,
-        /// Cursor and VS Code; user for Codex, Claude Desktop and Antigravity.
+        /// `local` (this project, private to you; Claude Code), `project` (a file in this folder)
+        /// or `user` (all projects). Default for Claude Code: the scope this project is connected
+        /// in already, else local. Project for Cursor and VS Code, user for the others.
         #[arg(long)]
         scope: Option<String>,
         /// Take the runtime out of the agent's files and revoke its token.
@@ -683,8 +730,9 @@ enum AgentAction {
         #[arg(long)]
         json: bool,
     },
-    /// Point every all-projects agent entry that runs another tumr.exe at this one (the
-    /// installer runs it after an install). Changes nothing else and starts nothing.
+    /// Point every all-projects agent entry that runs another tumr.exe at this one, and Claude
+    /// Code's entries for single projects whose tumr.exe is gone (the installer runs it after an
+    /// install). Changes nothing else and starts nothing.
     Repoint,
     /// Connect an agent to a new project: the `tumr` server in the agent's own settings once (if
     /// missing), plus this project's instructions. Without --yes only lists the changes (JSON).
@@ -1123,6 +1171,21 @@ fn run() -> ExitCode {
                     .await
                 }
             },
+            Command::Mate { action } => match action {
+                MateAction::Status { device, json } => mate_cmd::status(&target, device, json).await,
+                MateAction::Start { path, device } => mate_cmd::start(&target, &path, device).await,
+                MateAction::Stop => mate_cmd::stop(),
+            },
+            Command::Serve { path, stop } => {
+                let path = path.map(|p| session_cmd::absolute(&p));
+                let (method, params) = if stop {
+                    (methods::PROJECT_SERVE_STOP, serde_json::json!({ "path": path }))
+                } else {
+                    let path = path.unwrap_or_else(|| session_cmd::absolute(std::path::Path::new(".")));
+                    (methods::PROJECT_SERVE, serde_json::json!({ "path": path }))
+                };
+                session_cmd::call_print(&target, method, params).await
+            }
             Command::Run {
                 stop: true,
                 ..
@@ -1280,7 +1343,7 @@ fn run() -> ExitCode {
             Command::Screenshot { out, target: t, json, any_app } => {
                 session_cmd::screenshot(&target, out, t, json, any_app).await
             }
-            Command::Ui { target: t, json, any_app } => session_cmd::ui(&target, t, json, any_app).await,
+            Command::Ui { target: t, json, any_app, full } => session_cmd::ui(&target, t, json, any_app, full).await,
             Command::Input { action, target: t, any_app } => {
                 let params = match action {
                     InputCmd::Tap { x, y } => serde_json::json!({ "action": "tap", "x": x, "y": y }),
@@ -1389,6 +1452,9 @@ async fn start(target: &CoreTarget) -> ExitCode {
     }
 }
 
+/// TB-28: a running emulator saves its state first (3 to 6 s measured, more on a slow disk).
+const STOP_WAIT: Duration = Duration::from_secs(60);
+
 async fn stop(target: &CoreTarget) -> ExitCode {
     let client = match target.connect().await {
         Ok(c) => c,
@@ -1405,11 +1471,14 @@ async fn stop(target: &CoreTarget) -> ExitCode {
         return fail(&format!("stop request failed: {e}"));
     }
     drop(client);
-    if target.wait_until_stopped(Duration::from_secs(10)).await {
+    if target.wait_until_stopped(STOP_WAIT).await {
         println!("Runtime Core stopped");
         ExitCode::SUCCESS
     } else {
-        fail("the Runtime Core did not stop within 10 s")
+        fail(&format!(
+            "the Runtime Core did not stop within {} s",
+            STOP_WAIT.as_secs()
+        ))
     }
 }
 
@@ -1420,7 +1489,7 @@ pub(crate) async fn stop_quiet(target: &CoreTarget) {
             .call::<ShutdownAccepted>(methods::SHUTDOWN, Value::Null)
             .await;
         drop(client);
-        let _ = target.wait_until_stopped(Duration::from_secs(10)).await;
+        let _ = target.wait_until_stopped(STOP_WAIT).await;
     }
 }
 

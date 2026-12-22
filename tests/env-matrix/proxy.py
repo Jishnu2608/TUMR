@@ -5,6 +5,10 @@ connection to the log: the target host and port. The install step then proves th
 downloads went through the proxy (direct connections never show up here).
 
     python proxy.py --port 3128 --log proxy.log
+    python proxy.py --port 3128 --log proxy.log --refuse-local   # like a company proxy (TB-38)
+
+`--refuse-local` refuses connections to this PC (127.0.0.1, localhost, ::1, the emulator's
+10.0.2.2), as a proxy on another machine would: it cannot reach this PC's Metro or dev server.
 """
 import argparse
 import select
@@ -15,6 +19,7 @@ import time
 from urllib.parse import urlsplit
 
 LOCK = threading.Lock()
+LOCAL = {"127.0.0.1", "localhost", "::1", "10.0.2.2"}
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -36,6 +41,10 @@ class Handler(socketserver.StreamRequestHandler):
             u = urlsplit(target)
             host, port = u.hostname or "", u.port or 80
         self.server.note(f"{method.upper()} {host}:{port}")
+        if self.server.refuse_local and host.strip("[]").lower() in LOCAL:
+            self.wfile.write(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+            self.server.note(f"  refused (this PC) {host}:{port}")
+            return
         try:
             upstream = socket.create_connection((host, port), timeout=30)
         except OSError as e:
@@ -69,9 +78,10 @@ class Proxy(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, port, log):
+    def __init__(self, port, log, refuse_local=False):
         super().__init__(("127.0.0.1", port), Handler)
         self.log = log
+        self.refuse_local = refuse_local
 
     def note(self, text):
         with LOCK, open(self.log, "a", encoding="utf-8") as f:
@@ -82,5 +92,6 @@ if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("--port", type=int, default=3128)
     a.add_argument("--log", default="proxy.log")
+    a.add_argument("--refuse-local", action="store_true")
     o = a.parse_args()
-    Proxy(o.port, o.log).serve_forever()
+    Proxy(o.port, o.log, o.refuse_local).serve_forever()

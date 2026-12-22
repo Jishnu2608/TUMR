@@ -15,6 +15,10 @@ serde_json = "1"
 ed25519-dalek = "2"
 base64 = "0.22"
 getrandom = "0.3"
+# The release key's file, encrypted with the owner's passphrase (locked_key.rs, `kp`).
+aes-gcm = "0.10"
+argon2 = "0.5"
+zeroize = "1"
 tumr-env = { path = "../tumr-env" }
 tumr-platform = { path = "../tumr-platform" }
 

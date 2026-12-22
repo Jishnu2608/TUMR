@@ -180,6 +180,76 @@ fn events_sink(state: &ApiState) -> Sink {
 
 /// EXPO-004: a few seconds after the app (re)starts, checks that the emulator draws it; if not,
 /// a Device problem says so (with the fix). Runs on its own thread: the run does not wait.
+/// TB-31: Android's own "… isn't responding" dialog (`android:id/aerr_wait`), its title and
+/// the centre of its Wait button, if the screen shows one.
+pub(crate) fn anr_dialog(nodes: &[tumr_device::ui::UiNode]) -> Option<(String, [i32; 2])> {
+    let wait = nodes.iter().find(|n| n.id == "android:id/aerr_wait")?;
+    let title = nodes
+        .iter()
+        .find(|n| n.id == "android:id/alertTitle")
+        .map(|n| n.text.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "an app isn't responding".into());
+    Some((title, wait.center))
+}
+
+/// TB-31: for a minute after the app starts, Android sometimes shows "isn't responding" for its
+/// own apps (Digital Wellbeing and others) over the app. On TUMR's emulator the run taps Wait
+/// (the other app keeps running, the dialog goes) and says so in the log; on a phone it never
+/// taps: it names the dialog as a problem and the person answers it.
+fn watch_system_dialogs(state: &ApiState, serial: String) {
+    let Some(weak) = state.self_ref.get().cloned() else {
+        return;
+    };
+    let port = state.adb_port;
+    let emulator = serial.starts_with("emulator-");
+    std::thread::spawn(move || {
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let Some(found) = tumr_device::ui::dump(port, &serial)
+                .ok()
+                .and_then(|n| anr_dialog(&n))
+            else {
+                continue;
+            };
+            let Some(state) = weak.upgrade() else { return };
+            let (title, [x, y]) = found;
+            if emulator && tumr_device::ui::tap(port, &serial, x, y).is_ok() {
+                tracing::info!(dialog = %title, "Android dialog over the app: tapped Wait");
+                state
+                    .diag
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .log(
+                        "tumr",
+                        'W',
+                        None,
+                        None,
+                        &format!(
+                        "Android showed \"{title}\" over the app; TUMR tapped Wait on its emulator"
+                    ),
+                    );
+                continue;
+            }
+            state
+                .diag
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .problem(tumr_diagnostics::from_problem(&tumr_adapter::Problem {
+                    severity: tumr_adapter::Severity::Warning,
+                    message: format!(
+                        "Android shows its own dialog over the app: \"{title}\". Answer it on the phone (Wait or Close app)"
+                    ),
+                    file: None,
+                    line: None,
+                    column: None,
+                    source: "android".into(),
+                }));
+            return;
+        }
+    });
+}
+
 fn check_drawn_later(state: &ApiState, serial: String) {
     // UX-AUDIT-01 C-19: only emulators have a graphics session TUMR can restart. On a USB phone
     // a black screen (screen off, locked, app rebuilding) started an emulator "recovery" that
@@ -306,7 +376,7 @@ fn recover_render(state: &ApiState, serial: &str) -> bool {
         .unwrap_or_else(PoisonError::into_inner)
         .is_some();
     stop_app(state);
-    crate::device_api::stop_avd(state, &session.avd);
+    crate::device_api::stop_broken_avd(state, &session.avd);
     let result = run_inner(
         state,
         &run.project,
@@ -449,6 +519,39 @@ pub(crate) fn normalise(path: &str) -> String {
             s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
         },
     )
+}
+
+/// A line for the developer, in the run's progress and in its log.
+pub(crate) fn say(state: &ApiState, text: &str) {
+    events_sink(state)(tumr_adapter::Event::Phase {
+        phase: tumr_adapter::Phase::Building,
+        message: text.to_string(),
+    });
+}
+
+/// TB-11: the adapter and context of a folder on a device that is in use already, for its dev
+/// server: no session, no device start.
+pub(crate) fn context_for(
+    state: &ApiState,
+    path: &str,
+    serial: &str,
+    group: &str,
+) -> Result<(Box<dyn Adapter>, AdapterContext), RpcError> {
+    let adapter = adapters()
+        .into_iter()
+        .map(|a| (a.detect(Path::new(path)), a))
+        .filter(|(c, _)| *c >= 40)
+        .max_by_key(|(c, _)| *c)
+        .map(|(_, a)| a)
+        .ok_or_else(|| {
+            fail(
+                codes::INVALID_PARAMS,
+                "no project TUMR can serve in this folder (web, React Native or Expo)",
+            )
+        })?;
+    let tools = toolchain(state, path)?;
+    let ctx = context(state, path, serial, group, tools)?;
+    Ok((adapter, ctx))
 }
 
 fn context(
@@ -669,6 +772,35 @@ fn problems_of(e: &AdapterError) -> Vec<Value> {
     }
 }
 
+/// TB-32: subfolders one level down that an adapter runs (name, what it is), by name.
+fn runnable_subfolders(adapters: &[Box<dyn Adapter>], root: &Path) -> Vec<(String, String)> {
+    const SKIP: [&str; 6] = ["node_modules", "build", "dist", "out", "target", "venv"];
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    dirs.sort();
+    dirs.into_iter()
+        .filter_map(|d| {
+            let name = d.file_name()?.to_string_lossy().into_owned();
+            if name.starts_with('.') || SKIP.contains(&name.as_str()) {
+                return None;
+            }
+            let best = adapters
+                .iter()
+                .map(|a| (a.detect(&d), a.display_name()))
+                .filter(|(c, _)| *c >= 40)
+                .max_by_key(|(c, _)| *c)?;
+            Some((name, best.1.to_string()))
+        })
+        .take(5)
+        .collect()
+}
+
 /// Picks the adapter, checks the toolchain, makes sure the device runs; returns the pieces.
 fn prepare(
     state: &ApiState,
@@ -692,10 +824,29 @@ fn prepare(
         .max_by_key(|(_, c)| *c);
     let Some((idx, confidence)) = best else {
         let d = tumr_resolver::detect::detect(Path::new(path));
+        // TB-32: a repository with `frontend/` and `backend/`: name the app folders one level down
+        let inner = runnable_subfolders(&all, Path::new(path));
+        let hint = match inner.as_slice() {
+            [] => String::new(),
+            [(dir, what)] => format!(
+                ". The app is in the subfolder `{dir}` ({what}): run `tumr run \"{}\"`",
+                Path::new(path).join(dir).display()
+            ),
+            many => format!(
+                ". Apps in subfolders: {}",
+                many.iter()
+                    .map(|(dir, what)| format!(
+                        "`{dir}` ({what}): `tumr run \"{}\"`",
+                        Path::new(path).join(dir).display()
+                    ))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        };
         return Err(fail(
             codes::INVALID_PARAMS,
             format!(
-                "no adapter runs this folder yet (detected {:?}, confidence {}); supported: Android (Kotlin/Java, Gradle), Flutter, React Native / Expo, web apps (Chrome on the device)",
+                "no adapter runs this folder yet (detected {:?}, confidence {}); supported: Android (Kotlin/Java, Gradle), Flutter, React Native / Expo, web apps (Chrome on the device){hint}",
                 d.framework, d.confidence
             ),
         ));
@@ -956,6 +1107,9 @@ pub(crate) fn run_inner(
         Ok(app) => {
             let package = app.package().to_string();
             s.app = Some(package.clone());
+            if s.device_id.is_none() {
+                crate::device_api::note_app(state, &s.avd, &package);
+            }
             if let Some(c) = state
                 .diag
                 .lock()
@@ -973,6 +1127,7 @@ pub(crate) fn run_inner(
             );
             let _ = session_api::apply(state, &mut s, SessionEvent::AppForeground, Some(&package));
             check_drawn_later(state, ctx.device.serial.clone());
+            watch_system_dialogs(state, ctx.device.serial.clone());
             let info = RunInfo {
                 adapter: adapter.id().into(),
                 project: path.clone(),
@@ -1372,6 +1527,20 @@ pub fn check(state: &ApiState, id: Id, p: &AdapterCheckParams) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn androids_not_responding_dialog_is_found() {
+        // TB-31: AOSP's AppNotRespondingDialog (ids fixed in every language)
+        let xml = r#"<hierarchy><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="android" bounds="[0,0][1080,2400]"><node index="0" text="Digital Wellbeing isn't responding" resource-id="android:id/alertTitle" class="android.widget.TextView" package="android" bounds="[100,900][980,1000]"/><node index="1" text="Close app" resource-id="android:id/aerr_close" class="android.widget.Button" package="android" clickable="true" bounds="[100,1100][980,1200]"/><node index="2" text="Wait" resource-id="android:id/aerr_wait" class="android.widget.Button" package="android" clickable="true" bounds="[100,1250][980,1350]"/></node></hierarchy>"#;
+        let n = tumr_device::ui::parse_dump(xml);
+        let (title, at) = super::anr_dialog(&n).unwrap();
+        assert_eq!(title, "Digital Wellbeing isn't responding");
+        assert_eq!(at, [540, 1300]);
+        let app = tumr_device::ui::parse_dump(
+            r#"<hierarchy><node index="0" text="0" resource-id="" class="android.widget.TextView" package="com.x" bounds="[0,0][10,10]"/></hierarchy>"#,
+        );
+        assert!(super::anr_dialog(&app).is_none());
+    }
+
     #[test]
     fn a_black_app_is_restarted_once_then_moved_to_software() {
         use super::{recovery, Recovery};

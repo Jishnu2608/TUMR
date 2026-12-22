@@ -222,15 +222,18 @@ pub fn launcher(a: &Agent) -> Option<Launch> {
     }
 }
 
-/// The config file that starts `tumr` for this agent and folder (user scope first).
+/// The config file that starts `tumr` for this agent and folder (local scope, then user).
 #[must_use]
 pub fn configured_in(c: &Client, project: &Path) -> Option<PathBuf> {
     let user = c.user_config.and_then(|p| p.resolve(None));
     let proj = c.project_config.and_then(|p| p.resolve(Some(project)));
-    [user, proj]
-        .into_iter()
-        .flatten()
-        .find(|p| c.configured_in(p))
+    let local = crate::agent_setup::connected(c, crate::agent_setup::Scope::Local, project);
+    local.or_else(|| {
+        [user, proj]
+            .into_iter()
+            .flatten()
+            .find(|p| c.configured_in(p))
+    })
 }
 
 /// The agent's state for a project folder.

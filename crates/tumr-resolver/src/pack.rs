@@ -21,13 +21,24 @@ pub const SCHEMA: u32 = 1;
 
 /// Public keys whose signatures are accepted (base64, 32 bytes each).
 ///
-/// `dev-2026-11` is the development key; its private half lives outside the repository
-/// (`%USERPROFILE%\.tumr-maintainer\keys\knowledge-pack-dev.key`). A release key must replace it before
-/// public release (decision pending: key custody).
-pub const TRUSTED_KEYS: &[(&str, &str)] = &[(
-    "dev-2026-11",
-    include_str!("../../../knowledge-pack/keys/dev-2026-11.pub"),
-)];
+/// DEC-011 (owner, 2026-12-19): the owner holds the release key, encrypted with their passphrase
+/// (`%USERPROFILE%\.tumr-maintainer\keys\knowledge-pack-release.key`, with a backup). Release
+/// builds accept only that key. Debug builds also accept the development key, so a changed pack
+/// can be tested before the owner signs it; `scripts/release.ps1` checks the signature first.
+pub const TRUSTED_KEYS: &[(&str, &str)] = &[
+    RELEASE_KEY,
+    #[cfg(debug_assertions)]
+    (
+        "dev-2026-11",
+        include_str!("../../../knowledge-pack/keys/dev-2026-11.pub"),
+    ),
+];
+
+/// The owner's release key.
+pub const RELEASE_KEY: (&str, &str) = (
+    "release-2026-12",
+    include_str!("../../../knowledge-pack/keys/release-2026-12.pub"),
+);
 
 /// The pack shipped with this build.
 pub const BUNDLED_PACK: &str = include_str!("../../../knowledge-pack/pack.json");
@@ -109,6 +120,17 @@ pub struct ReactNative {
     pub source: String,
 }
 
+/// RES-010: the Android Gradle Plugin a React Native line brings along. The project's own files do
+/// not name it: it is in React Native's Gradle plugin, inside `node_modules`. The source is that
+/// plugin's version catalogue on the line's `<react_native>-stable` branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReactNativeAgp {
+    pub react_native: String,
+    pub agp: String,
+    pub source: String,
+}
+
 /// An installable component: approximate download size and licence, for the install plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -159,6 +181,8 @@ pub struct Pack {
     pub api_min_agp: Vec<ApiMinAgp>,
     pub expo_sdk: Vec<ExpoSdk>,
     pub react_native: Vec<ReactNative>,
+    #[serde(default)]
+    pub react_native_agp: Vec<ReactNativeAgp>,
     pub components: BTreeMap<String, Component>,
     pub licences: BTreeMap<String, Licence>,
     pub defaults: Defaults,
@@ -204,6 +228,7 @@ impl Pack {
 
     /// Semantic checks; returns all problems found.
     #[must_use]
+    #[allow(clippy::too_many_lines)] // one block per table
     pub fn validate(&self) -> Vec<String> {
         let mut e = Vec::new();
         if self.schema != SCHEMA {
@@ -258,6 +283,12 @@ impl Pack {
                 r.min_node.clone(),
             ));
         }
+        for r in &self.react_native_agp {
+            let what = format!("react_native_agp {}", r.react_native);
+            src(&mut e, &what, &r.source);
+            ver.push((what.clone(), r.react_native.clone()));
+            ver.push((what, r.agp.clone()));
+        }
         for (id, c) in &self.components {
             src(&mut e, &format!("component {id}"), &c.source);
             if let Some(l) = &c.licence {
@@ -289,6 +320,14 @@ impl Pack {
             &mut e,
         );
         dup(
+            self.react_native_agp
+                .iter()
+                .map(|r| r.react_native.clone())
+                .collect(),
+            "react_native_agp",
+            &mut e,
+        );
+        dup(
             self.agp.iter().map(|r| r.agp.clone()).collect(),
             "agp",
             &mut e,
@@ -309,19 +348,27 @@ impl Pack {
 
 /// Checks a base64 Ed25519 signature against the trusted keys.
 pub fn verify_signature(data: &[u8], signature_b64: &str) -> Result<(), PackError> {
+    let mut last = PackError::BadSignature("no trusted key matches".into());
+    for (_, key_b64) in TRUSTED_KEYS {
+        match verify_with(data, signature_b64, key_b64) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// Checks a base64 Ed25519 signature against one public key.
+pub fn verify_with(data: &[u8], signature_b64: &str, public_b64: &str) -> Result<(), PackError> {
     let sig_bytes = base64::engine::general_purpose::STANDARD
         .decode(signature_b64.trim())
         .map_err(|e| PackError::BadSignature(format!("signature is not base64: {e}")))?;
     let sig =
         Signature::from_slice(&sig_bytes).map_err(|e| PackError::BadSignature(e.to_string()))?;
-    for (_, key_b64) in TRUSTED_KEYS {
-        if let Some(key) = decode_public_key(key_b64) {
-            if key.verify(data, &sig).is_ok() {
-                return Ok(());
-            }
-        }
-    }
-    Err(PackError::BadSignature("no trusted key matches".into()))
+    decode_public_key(public_b64)
+        .filter(|key| key.verify(data, &sig).is_ok())
+        .map(|_| ())
+        .ok_or_else(|| PackError::BadSignature("no trusted key matches".into()))
 }
 
 fn decode_public_key(b64: &str) -> Option<VerifyingKey> {

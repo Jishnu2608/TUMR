@@ -275,11 +275,24 @@ pub async fn screenshot(
     ExitCode::SUCCESS
 }
 
+/// TB-29: a label as one line of `tumr ui`: whole with `full`, else its first 40 characters, with
+/// "…" in place of the last one when there is more.
+fn ui_label(text: &str, full: bool) -> String {
+    const WIDTH: usize = 40;
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if full || line.chars().count() <= WIDTH {
+        return line;
+    }
+    let cut: String = line.chars().take(WIDTH - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
 pub async fn ui(
     target: &CoreTarget,
     serial: Option<String>,
     json: bool,
     any_app: bool,
+    full: bool,
 ) -> ExitCode {
     let v = match call(
         target,
@@ -296,6 +309,9 @@ pub async fn ui(
         return ExitCode::SUCCESS;
     }
     println!("{} elements ({} ms)", v["count"], v["ms"]);
+    if let Some(n) = v["note"].as_str() {
+        println!("  note: {n}");
+    }
     for n in v["nodes"].as_array().into_iter().flatten() {
         let label = [n["text"].as_str(), n["desc"].as_str(), n["id"].as_str()]
             .into_iter()
@@ -305,7 +321,7 @@ pub async fn ui(
         println!(
             "  {:<14} {:<40} at {},{}{}",
             n["class"].as_str().unwrap_or("?"),
-            label.chars().take(40).collect::<String>(),
+            ui_label(label, full),
             n["center"][0],
             n["center"][1],
             if n["clickable"] == true {
@@ -316,4 +332,20 @@ pub async fn ui(
         );
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_cut_label_says_so() {
+        // TB-29: half a sentence looked like the whole text
+        let long = "Please read the whole sentence before you press the button";
+        let cut = super::ui_label(long, false);
+        assert_eq!(cut, "Please read the whole sentence before y…");
+        assert_eq!(cut.chars().count(), 40);
+        assert_eq!(super::ui_label(long, true), long);
+        let exact = "x".repeat(40);
+        assert_eq!(super::ui_label(&exact, false), exact);
+        assert_eq!(super::ui_label("two\nlines", true), "two lines");
+    }
 }

@@ -718,6 +718,23 @@ fn is_ours(h: &Value) -> bool {
     in_args || runs_hook("command") || runs_hook("powershell")
 }
 
+/// The programs our hooks in this settings file start (exec form: `command` plus `args`).
+#[must_use]
+pub fn programs(v: &Value) -> Vec<String> {
+    match v {
+        Value::Object(o) => {
+            let own = (is_ours(v) && o.contains_key("args"))
+                .then(|| v["command"].as_str().map(String::from))
+                .flatten();
+            own.into_iter()
+                .chain(o.values().flat_map(programs))
+                .collect()
+        }
+        Value::Array(a) => a.iter().flat_map(programs).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn parse(old: Option<&str>, path: &str) -> Result<Value, String> {
     let v: Value = match old {
         Some(t) if !t.trim().is_empty() => {

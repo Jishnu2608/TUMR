@@ -326,6 +326,72 @@ enum Serving {
     Script(DevServer),
 }
 
+/// Installs missing dependencies and starts the project's server (its own dev server, or TUMR's
+/// file server for a static folder); returns it, its port, and whether it updates the page itself.
+fn start_serving(ctx: &AdapterContext, sink: &Sink) -> Result<(Serving, u16, bool), AdapterError> {
+    let root = &ctx.project;
+    if server::has_dependencies(root) && !dependencies_installed(root) {
+        run_tool(ctx, package_manager(root), sink)?;
+    }
+    let port = free_port(8200..=8299, "web app")?;
+    let kind = server::kind(root, port);
+    let (serving, listen) = match &kind {
+        server::Kind::Static => {
+            sink(Event::Phase {
+                phase: Phase::Building,
+                message: format!("serving {} on localhost:{port}", root.display()),
+            });
+            let s = server::StaticServer::start(root, port)
+                .map_err(|e| AdapterError::Failed(format!("cannot serve the folder: {e}")))?;
+            (Serving::Static(s), port)
+        }
+        server::Kind::Script { .. } => {
+            let (d, p) = start_dev_server(ctx, &kind, port, sink)?;
+            (Serving::Script(d), p)
+        }
+    };
+    let hmr = matches!(kind, server::Kind::Script { hmr: true, .. });
+    Ok((serving, listen, hmr))
+}
+
+/// TB-11: the server alone, linked to the device; Chrome is not touched.
+struct WebServed {
+    dev: AdbTarget,
+    port: u16,
+    serving: Serving,
+    supervisor: tumr_supervisor::Supervisor,
+}
+
+impl tumr_adapter::Served for WebServed {
+    fn port(&self) -> u16 {
+        self.port
+    }
+
+    fn alive(&self) -> bool {
+        match &self.serving {
+            Serving::Static(_) => true,
+            Serving::Script(d) => self.supervisor.is_running(&d.name),
+        }
+    }
+
+    fn link(&self) -> Result<(), AdapterError> {
+        let p = format!("tcp:{}", self.port);
+        adb(&self.dev, &["reverse", &p, &p]).map(|_| ())
+    }
+
+    fn stop(self: Box<Self>) {
+        let this = *self;
+        match this.serving {
+            Serving::Script(d) => d.stop(&this.supervisor),
+            Serving::Static(s) => drop(s),
+        }
+        let _ = adb(
+            &this.dev,
+            &["reverse", "--remove", &format!("tcp:{}", this.port)],
+        );
+    }
+}
+
 /// Starts the dev server on `port` and waits until it answers; returns the port it listens on.
 fn start_dev_server(
     ctx: &AdapterContext,
@@ -502,28 +568,7 @@ impl Adapter for Web {
                     .into()
             }));
         }
-        let root = &ctx.project;
-        if server::has_dependencies(root) && !dependencies_installed(root) {
-            run_tool(ctx, package_manager(root), &sink)?;
-        }
-        let port = free_port(8200..=8299, "web app")?;
-        let kind = server::kind(root, port);
-        let (serving, listen) = match &kind {
-            server::Kind::Static => {
-                sink(Event::Phase {
-                    phase: Phase::Building,
-                    message: format!("serving {} on localhost:{port}", root.display()),
-                });
-                let s = server::StaticServer::start(root, port)
-                    .map_err(|e| AdapterError::Failed(format!("cannot serve the folder: {e}")))?;
-                (Serving::Static(s), port)
-            }
-            server::Kind::Script { .. } => {
-                let (d, p) = start_dev_server(ctx, &kind, port, &sink)?;
-                (Serving::Script(d), p)
-            }
-        };
-        let hmr = matches!(kind, server::Kind::Script { hmr: true, .. });
+        let (serving, listen, hmr) = start_serving(ctx, &sink)?;
         let mut app = WebApp {
             dev,
             port: listen,
@@ -578,6 +623,30 @@ impl Adapter for Web {
         });
         watch_for_dialog(&app.dev, &sink);
         Ok(Box::new(app))
+    }
+
+    fn serve(
+        &self,
+        ctx: &AdapterContext,
+        sink: Sink,
+    ) -> Result<Box<dyn tumr_adapter::Served>, AdapterError> {
+        let (serving, port, _) = start_serving(ctx, &sink)?;
+        let served = Box::new(WebServed {
+            dev: AdbTarget {
+                exe: ctx.device.adb.adb_exe.clone(),
+                port: ctx.device.adb.port,
+                serial: ctx.device.serial.clone(),
+                env: ctx.device.adb.env.clone(),
+            },
+            port,
+            serving,
+            supervisor: ctx.supervisor.clone(),
+        });
+        if let Err(e) = tumr_adapter::Served::link(served.as_ref()) {
+            tumr_adapter::Served::stop(served);
+            return Err(e);
+        }
+        Ok(served)
     }
 
     fn change_kind(&self, rel: &str) -> Option<ReloadKind> {

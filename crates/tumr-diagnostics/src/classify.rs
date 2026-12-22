@@ -545,7 +545,27 @@ pub fn from_adapter_error(e: &AdapterError) -> Vec<Diagnostic> {
         AdapterError::BuildFailed { summary, problems } if problems.is_empty() => {
             vec![from_message("gradle", summary, Category::Build)]
         }
-        AdapterError::BuildFailed { problems, .. } => problems.iter().map(from_problem).collect(),
+        AdapterError::BuildFailed { summary, problems } => {
+            // TB-15: errors before warnings; when the tools reported only warnings (a deprecation
+            // note), the failure itself comes first, so the cause is never left out
+            let mut v: Vec<Diagnostic> = Vec::new();
+            if !problems.iter().any(|p| p.severity == Severity::Error) {
+                v.push(from_message("gradle", summary, Category::Build));
+            }
+            v.extend(
+                problems
+                    .iter()
+                    .filter(|p| p.severity == Severity::Error)
+                    .map(from_problem),
+            );
+            v.extend(
+                problems
+                    .iter()
+                    .filter(|p| p.severity != Severity::Error)
+                    .map(from_problem),
+            );
+            v
+        }
         AdapterError::Missing(m)
         | AdapterError::NotApplicable(m)
         | AdapterError::Unsupported(m) => {
@@ -554,5 +574,59 @@ pub fn from_adapter_error(e: &AdapterError) -> Vec<Diagnostic> {
         AdapterError::InstallFailed(m) => vec![from_message("install", m, Category::Device)],
         AdapterError::LaunchFailed(m) => vec![from_message("launch", m, Category::Runtime)],
         AdapterError::Failed(m) => vec![from_message("adapter", m, Category::Environment)],
+    }
+}
+
+#[cfg(test)]
+mod tb15_tests {
+    use super::*;
+
+    fn p(severity: Severity, message: &str) -> Problem {
+        Problem {
+            severity,
+            message: message.into(),
+            file: None,
+            line: None,
+            column: None,
+            source: "gradle".into(),
+        }
+    }
+
+    #[test]
+    fn the_build_failure_comes_before_warnings() {
+        // TB-15 (POC-05): only a deprecation warning was reported, the failed Node task was lost
+        let e = AdapterError::BuildFailed {
+            summary: "Execution failed for task ':app:createBundleReleaseJsAndAssets'".into(),
+            problems: vec![p(
+                Severity::Warning,
+                "'org.jetbrains.kotlin.android' is deprecated",
+            )],
+        };
+        let d = from_adapter_error(&e);
+        assert_eq!(d.len(), 2);
+        assert!(
+            d[0].message.contains("createBundleReleaseJsAndAssets"),
+            "{}",
+            d[0].message
+        );
+        assert!(
+            !e.to_string().contains("first problem"),
+            "a warning is not named as the cause: {e}"
+        );
+        // with an error among them: that error first, warnings after
+        let e = AdapterError::BuildFailed {
+            summary: "Compilation error".into(),
+            problems: vec![
+                p(Severity::Warning, "w"),
+                p(Severity::Error, "Unresolved reference: foo"),
+            ],
+        };
+        let d = from_adapter_error(&e);
+        assert_eq!(d[0].message, "Unresolved reference: foo");
+        assert!(
+            e.to_string()
+                .contains("first problem: Unresolved reference: foo"),
+            "{e}"
+        );
     }
 }

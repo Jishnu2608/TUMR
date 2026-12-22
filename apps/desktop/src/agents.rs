@@ -20,7 +20,7 @@ pub struct AgentRequest {
     pub action: String,
     pub client: Option<String>,
     pub project: Option<String>,
-    /// `project` or `user`.
+    /// `local`, `project` or `user`.
     pub scope: Option<String>,
     /// For `plan` / `apply`: disconnect instead of connect.
     #[serde(default)]
@@ -53,7 +53,7 @@ pub fn arguments(r: &AgentRequest) -> Result<Vec<String>, String> {
         _ => None,
     };
     let scope = match r.scope.as_deref() {
-        Some(s @ ("project" | "user")) => Some(s.to_string()),
+        Some(s @ ("local" | "project" | "user")) => Some(s.to_string()),
         Some(s) => return Err(format!("unknown scope '{s}'")),
         None => None,
     };

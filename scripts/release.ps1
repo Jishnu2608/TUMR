@@ -63,6 +63,13 @@ function Sign([string[]]$files) {
 }
 
 if (-not $SkipBuild) {
+  # DEC-011: release builds accept only the owner's key; find out before the long build
+  Step "Knowledge Pack signature"
+  cargo run --quiet --locked -p tumr-resolver --bin kp -- verify knowledge-pack\pack.json knowledge-pack\keys\release-2026-12.pub
+  if ($LASTEXITCODE -ne 0) {
+    throw "the owner signs the pack first: cargo run -p tumr-resolver --bin kp -- sign knowledge-pack\pack.json %USERPROFILE%\.tumr-maintainer\keys\knowledge-pack-release.key"
+  }
+
   Step "Third-party notices"
   & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\third-party-notices.ps1
   if ($LASTEXITCODE -ne 0) { throw "notices failed" }

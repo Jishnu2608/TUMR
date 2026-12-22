@@ -2,6 +2,8 @@
 //! any device through adb (`input tap|swipe|text|keyevent`). Emulators use gRPC for touch and
 //! text ([`crate::grpc`]); adb is the fallback.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -102,8 +104,41 @@ pub fn parse_dump(xml: &str) -> Vec<UiNode> {
 
 const DUMP_PATH: &str = "/data/local/tmp/tumr_ui.xml";
 
+/// One dump at a time per device: Android runs a single `uiautomator`, and a second one ends with
+/// no file. TUMR's own checks (dialogs over the app, phone health) read the screen too.
+fn turn(serial: &str) -> Arc<Mutex<()>> {
+    static TURNS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    TURNS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(serial.to_string())
+        .or_default()
+        .clone()
+}
+
+/// TB-10: whether a web page on the screen gave no content. A `WebView` fills in its tree only
+/// once something reads the screen, so the first reading after an app started finds it empty.
+#[must_use]
+pub fn has_empty_web_view(xml: &str) -> bool {
+    xml.split("<node ").skip(1).any(|n| {
+        let tag = n.split('>').next().unwrap_or("");
+        tag.ends_with('/')
+            && attr(&format!(" {tag}"), "class") == "android.webkit.WebView"
+            && parse_bounds(attr(&format!(" {tag}"), "bounds"))
+                .is_some_and(|b| b[2] > b[0] && b[3] > b[1])
+    })
+}
+
 /// Dumps the current UI tree (1–3 s; fails while the screen animates, then retried once).
 pub fn dump(port: u16, serial: &str) -> Result<Vec<UiNode>, String> {
+    dump_xml(port, serial).map(|xml| parse_dump(&xml))
+}
+
+/// The current UI tree as Android gives it ([`parse_dump`], [`has_empty_web_view`]).
+pub fn dump_xml(port: u16, serial: &str) -> Result<String, String> {
+    let turn = turn(serial);
+    let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
     let mut last = String::new();
     for _ in 0..2 {
         let out = adb::shell_bytes(
@@ -117,7 +152,7 @@ pub fn dump(port: u16, serial: &str) -> Result<Vec<UiNode>, String> {
         .map_err(|e| e.to_string())?;
         let xml = String::from_utf8_lossy(&out).into_owned();
         if xml.contains("<hierarchy") {
-            return Ok(parse_dump(&xml));
+            return Ok(xml);
         }
         last = xml;
         std::thread::sleep(Duration::from_millis(500));
@@ -214,6 +249,28 @@ mod tests {
     use super::*;
 
     const DUMP: &str = r#"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.x" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2400]"><node index="0" text="Hello &amp; welcome" resource-id="com.x:id/title" class="android.widget.TextView" package="com.x" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[42,200][1038,290]" /><node index="1" text="" resource-id="" class="android.widget.Button" package="com.x" content-desc="Increment" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="true" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[900,2100][1040,2240]" /></node></hierarchy>"#;
+
+    #[test]
+    fn an_empty_web_view_is_seen() {
+        // TB-10: the two readings of one page, shortened (emulator, API 36)
+        let first = r#"<hierarchy rotation="0"><node index="0" class="android.widget.FrameLayout" bounds="[0,0][1080,2400]"><node NAF="true" index="0" text="" class="android.webkit.WebView" clickable="true" bounds="[0,0][1080,2400]" hint="" /></node></hierarchy>"#;
+        let second = r#"<hierarchy rotation="0"><node index="0" class="android.webkit.WebView" bounds="[0,0][1080,2400]"><node index="0" class="android.webkit.WebView" bounds="[0,0][1080,2400]"><node text="PAGE" class="android.widget.TextView" bounds="[20,120][900,200]" /></node></node></hierarchy>"#;
+        assert!(has_empty_web_view(first));
+        assert!(!has_empty_web_view(second));
+        let hidden = first.replace("[0,0][1080,2400]", "[0,0][0,0]");
+        assert!(!has_empty_web_view(&hidden));
+        assert!(!has_empty_web_view("<hierarchy></hierarchy>"));
+    }
+
+    #[test]
+    fn dumps_of_one_device_take_turns() {
+        let first = turn("emulator-1");
+        let held = first.lock().unwrap();
+        assert!(turn("emulator-1").try_lock().is_err());
+        assert!(turn("emulator-2").try_lock().is_ok(), "other devices go on");
+        drop(held);
+        assert!(turn("emulator-1").try_lock().is_ok());
+    }
 
     #[test]
     fn compact_tree_keeps_meaningful_nodes() {

@@ -105,7 +105,20 @@ fn refresh(state: &ApiState) -> Option<Session> {
                 .as_deref()
                 .is_some_and(|serial| device_api::phone_online(state, serial))
         } else {
-            device_api::running(state).iter().any(|r| r.avd == s.avd)
+            let now = device_api::running(state)
+                .into_iter()
+                .find(|r| r.avd == s.avd);
+            // TB-28: stopped and started again (`tumr device stop`, `boot`), it may have another
+            // number, and the app has ended with the old one
+            if let Some(r) = now
+                .as_ref()
+                .filter(|r| s.serial.as_deref().is_some_and(|old| old != r.serial))
+            {
+                tracing::info!(avd = %s.avd, serial = %r.serial, "the session follows its restarted emulator");
+                s.serial = Some(r.serial.clone());
+                publish(state, Some(s.clone()));
+            }
+            now.is_some()
         };
         if !alive {
             let why = if s.is_phone() {

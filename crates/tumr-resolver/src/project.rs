@@ -235,9 +235,13 @@ fn first_line(p: &Path) -> Option<String> {
         .filter(|l| !l.is_empty())
 }
 
+/// How every note of [`agp_missing_note`] starts.
+pub(crate) const AGP_UNKNOWN: &str = "Android Gradle Plugin version ";
+
 /// Why the AGP version is unknown. React Native keeps it in its Gradle plugin inside
 /// `node_modules`, which does not exist before `npm install` (RES-009).
 fn agp_missing_note(root: &Path) -> String {
+    // starts with AGP_UNKNOWN: the resolver drops it when the Knowledge Pack knows the version
     let rn_without_modules = std::fs::read_to_string(root.join("package.json"))
         .is_ok_and(|t| t.contains("\"react-native\""))
         && !root.join("node_modules").is_dir();

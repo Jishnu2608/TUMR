@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::agent_setup::Scope;
+
 /// How a client's config file holds its MCP servers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -26,6 +28,10 @@ pub enum Place {
     Project(&'static str),
     /// Relative to `%USERPROFILE%`.
     Home(&'static str),
+    /// `.claude.json`: in `%CLAUDE_CONFIG_DIR%` when that is set (TB-43), else in `%USERPROFILE%`.
+    ClaudeJson,
+    /// Relative to `%CLAUDE_CONFIG_DIR%` (default `%USERPROFILE%\.claude`).
+    ClaudeHome(&'static str),
     /// Relative to `%APPDATA%`.
     AppData(&'static str),
     /// Relative to `%CODEX_HOME%` (default `%USERPROFILE%\.codex`).
@@ -74,13 +80,13 @@ pub const CLIENTS: [Client; 6] = [
         name: "Claude Code",
         format: Format::Json { key: "mcpServers", typed: true },
         project_config: Some(Place::Project(".mcp.json")),
-        user_config: Some(Place::Home(".claude.json")),
+        user_config: Some(Place::ClaudeJson),
         instructions: Instructions::File(".claude/skills/tumr-runtime/SKILL.md"),
         detect_commands: &["claude"],
-        detect_places: &[Place::Home(".claude")],
+        detect_places: &[Place::ClaudeHome("")],
         setup: true,
         verified: "2026-11-14",
-        notes: "Project scope is shared through the repository and asks once for approval; user scope lives in ~/.claude.json. When a name exists in several scopes, local beats project beats user.",
+        notes: "Local scope (one project, private) and user scope (all projects) live in ~/.claude.json; project scope is shared through the repository and asks once for approval. When a name exists in several scopes, local beats project beats user.",
     },
     Client {
         id: "codex",
@@ -244,6 +250,12 @@ impl Place {
         match self {
             Place::Project(rel) => project.map(|p| join(p.to_path_buf(), rel)),
             Place::Home(rel) => home().map(|h| join(h, rel)),
+            Place::ClaudeJson => env_dir("CLAUDE_CONFIG_DIR")
+                .or_else(home)
+                .map(|d| d.join(".claude.json")),
+            Place::ClaudeHome(rel) => env_dir("CLAUDE_CONFIG_DIR")
+                .or_else(|| home().map(|h| h.join(".claude")))
+                .map(|c| join(c, rel)),
             Place::AppData(rel) => env_dir("APPDATA").map(|a| join(a, rel)),
             Place::CodexHome(rel) => env_dir("CODEX_HOME")
                 .or_else(|| home().map(|h| h.join(".codex")))
@@ -277,6 +289,13 @@ impl Client {
                 .filter_map(|p| p.resolve(None))
                 .any(|p| p.exists())
             || (self.id == "claude-desktop" && claude_desktop_package().is_some())
+    }
+
+    /// DEC-031: the file of a private entry for one project (see [`crate::agent_local`]); only
+    /// Claude Code has such a scope.
+    #[must_use]
+    pub fn local_config(&self) -> Option<Place> {
+        (self.id == "claude-code").then_some(Place::ClaudeJson)
     }
 
     /// The MCP server entry this client gets for the runtime (JSON clients).
@@ -322,6 +341,9 @@ pub fn list(project: &Path, json_out: bool) -> std::process::ExitCode {
                 "setup": if c.setup { format!("tumr agent setup {}", c.id) } else { "manual".to_string() },
                 "user_config": user.as_ref().map(|p| p.display().to_string()),
                 "user_connected": user.as_deref().is_some_and(|p| c.configured_in(p)),
+                "local_config": c.local_config().and_then(|p| p.resolve(None)).map(|p| p.display().to_string()),
+                "local_connected": crate::agent_setup::connected(c, Scope::Local, project).is_some(),
+                "default_scope": crate::agent_setup::setup_scope(c, None, project, false).map_or("user", Scope::word),
                 "project_config": proj.as_ref().map(|p| p.display().to_string()),
                 "project_connected": proj.as_deref().is_some_and(|p| c.configured_in(p)),
                 "server_entry": match c.format {

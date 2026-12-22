@@ -5,6 +5,16 @@ section whose heading is the version in `Cargo.toml` (`## 0.1.34`) as the notes 
 release it drafts, so add that section before you run it. Changes not released yet go under
 `## Unreleased` until then.
 
+## Unreleased
+
+### Emulator
+
+- **Your apps and their data stay on the emulator:** TUMR saves the emulator's state when it stops, so the next start is quick and everything is still there.
+
+### Agents
+
+- **Claude Code is connected privately by default:** `tumr agent setup claude-code` uses Claude Code's local scope, so the project's `.mcp.json` stays free of this PC's paths. `--scope project` and `--scope user` remain, existing connections stay as they are, and an update repairs outdated `tumr.exe` paths in all three scopes.
+
 ## 0.1.39
 
 ### Web apps in the mobile preview (new)

@@ -638,9 +638,15 @@ impl Poll {
             self.crashes = 0; // the buffer was cleared
         }
         for c in &crashes[self.crashes..] {
+            let mut d = tumr_diagnostics::from_crash(c);
+            // TB-07: after the fingerprint, so a crash known from before stays the same problem
+            if let Some((file, line)) = crate::source_path::of_stack(&self.project, &c.stack) {
+                d.file = Some(file);
+                d.line = Some(line);
+            }
             let mut s = lock(store);
             s.log("logcat", 'F', Some("crash".into()), c.pid, &c.message);
-            s.problem(tumr_diagnostics::from_crash(c));
+            s.problem(d);
         }
         self.crashes = crashes.len();
         // ANR reports

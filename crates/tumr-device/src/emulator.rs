@@ -26,6 +26,8 @@ use crate::health::{self, Health};
 pub const SNAPSHOT: &str = "tumr_warm";
 /// Sidecar file in the AVD folder: how the snapshot was taken.
 pub const RECORD_FILE: &str = "tumr-snapshot.json";
+/// TB-28: the developer's apps that should be on the emulator at the next start.
+pub const APPS_FILE: &str = "tumr-apps.json";
 /// GPU modes the product boots with: hardware (DEC-006) and the software fallbacks.
 pub const GPU_MODES: [&str; 2] = ["host", "swiftshader"];
 
@@ -211,6 +213,10 @@ pub struct BootReport {
     pub boot_completed_seconds: f64,
     pub health: Health,
     pub snapshot_saved: bool,
+    /// TB-28: apps that were on this emulator and are not any more (it was ended without saving,
+    /// or had to start cold).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps_gone: Vec<String>,
     /// Launches needed (2 when a warm boot had to be redone cold).
     pub attempts: u32,
     pub log: String,
@@ -225,6 +231,8 @@ pub struct BootOptions {
     pub avd_dir: PathBuf,
     /// Isolated child environment (incl. `ANDROID_ADB_SERVER_PORT` of the product's server).
     pub env: HashMap<String, String>,
+    /// TB-38: variables taken out of the emulator's inherited environment.
+    pub env_remove: Vec<String>,
     pub adb_port: u16,
     pub log_dir: PathBuf,
     pub discovery_dirs: Vec<PathBuf>,
@@ -250,6 +258,7 @@ impl BootOptions {
             avd: avd.to_string(),
             avd_dir: avd_dir.to_path_buf(),
             env: HashMap::new(),
+            env_remove: Vec::new(),
             adb_port,
             log_dir: std::env::temp_dir(),
             discovery_dirs: Vec::new(),
@@ -309,7 +318,18 @@ pub struct Instance {
     supervisor: Supervisor,
     name: String,
     _leases: Vec<Lease>,
+    /// TB-28: how to save the state at a stop; `None` for emulators that never start from one.
+    keep: Option<Keep>,
     pub report: BootReport,
+}
+
+/// What [`Instance::stop_keeping`] needs to save the emulator's state.
+#[derive(Debug, Clone)]
+struct Keep {
+    avd_dir: PathBuf,
+    adb_port: u16,
+    gpu_driver: Option<String>,
+    emulator: String,
 }
 
 impl Instance {
@@ -321,6 +341,44 @@ impl Instance {
     #[must_use]
     pub fn is_running(&self) -> bool {
         self.supervisor.is_running(&self.name)
+    }
+
+    /// TB-28: saves the emulator's state, then stops it. A warm start puts the whole disk back to
+    /// the saved state, so without this every app and its data since then would be gone. Nothing
+    /// is saved when the screen does not draw, or when none of the developer's apps is (or was)
+    /// on it. Returns whether the state was saved.
+    #[allow(clippy::must_use_candidate)] // stopping is the point; the answer is for the log
+    pub fn stop_keeping(mut self) -> bool {
+        let saved = self.save_state().unwrap_or(false);
+        self.stop();
+        saved
+    }
+
+    fn save_state(&mut self) -> Result<bool, String> {
+        let Some(keep) = self.keep.clone() else {
+            return Ok(false);
+        };
+        if !self.is_running() || !self.report.health.ok {
+            return Ok(false);
+        }
+        let serial = self.report.serial.clone();
+        let apps = own_apps(keep.adb_port, &serial)?;
+        if apps.is_empty() && read_apps(&keep.avd_dir).is_empty() {
+            return Ok(false);
+        }
+        // a quiet state: no app in front or in the background, everything written to the disk
+        let _ = adb::shell(keep.adb_port, &serial, "input keyevent KEYCODE_HOME");
+        let _ = adb::shell(keep.adb_port, &serial, "am kill-all; sync");
+        let grpc = self
+            .report
+            .grpc_port
+            .map(|p| crate::grpc::Emulator::new(p, self.report.grpc_token.clone()));
+        if !check_render(keep.adb_port, &serial, grpc.as_ref()).ok {
+            return Ok(false);
+        }
+        save_snapshot(&keep, &mut self.report)?;
+        write_apps(&keep.avd_dir, &apps);
+        Ok(true)
     }
 
     /// Asks the emulator to quit (console `kill`), then ends the process tree if it does not.
@@ -336,6 +394,68 @@ impl Instance {
         // ends qemu and any other member of the job, then forgets the process
         self.supervisor.remove(&self.name);
     }
+}
+
+/// The apps somebody installed (not the system image's own).
+fn own_apps(adb_port: u16, serial: &str) -> Result<Vec<String>, String> {
+    adb::shell(adb_port, serial, "pm list packages -3")
+        .map(|t| packages(&t))
+        .map_err(|e| e.to_string())
+}
+
+fn packages(listed: &str) -> Vec<String> {
+    let mut v: Vec<String> = listed
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("package:"))
+        .map(str::to_string)
+        .collect();
+    v.sort();
+    v
+}
+
+fn read_apps(avd_dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(avd_dir.join(APPS_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn write_apps(avd_dir: &Path, apps: &[String]) {
+    if let Ok(t) = serde_json::to_string_pretty(apps) {
+        let _ = std::fs::write(avd_dir.join(APPS_FILE), t);
+    }
+}
+
+/// TB-28: an app was put on this emulator; when it is gone at the next start, TUMR says so.
+pub fn note_app(avd_dir: &Path, package: &str) {
+    let mut apps = read_apps(avd_dir);
+    if avd_dir.is_dir() && !apps.iter().any(|a| a == package) {
+        apps.push(package.to_string());
+        write_apps(avd_dir, &apps);
+    }
+}
+
+/// The noted apps that are not on the started emulator; the note then says what is there.
+fn check_apps(avd_dir: &Path, adb_port: u16, serial: &str) -> Vec<String> {
+    let noted = read_apps(avd_dir);
+    if noted.is_empty() {
+        return noted;
+    }
+    // without an answer nothing is claimed, and the note stays for the next start
+    let Ok(all) = adb::shell(adb_port, serial, "pm list packages") else {
+        return Vec::new();
+    };
+    let all = packages(&all);
+    if all.is_empty() {
+        return Vec::new();
+    }
+    let (here, gone): (Vec<String>, Vec<String>) = noted
+        .into_iter()
+        .partition(|a| all.binary_search(a).is_ok());
+    if !gone.is_empty() {
+        write_apps(avd_dir, &here);
+    }
+    gone
 }
 
 fn log_tail(path: &Path, lines: usize) -> String {
@@ -401,6 +521,7 @@ fn launch(opts: &BootOptions, warm: bool) -> Result<Instance, String> {
     let mut spec =
         ProcessSpec::new(&owner, &opts.emulator_exe, &log).args(opts.args(console, grpc, warm));
     spec.env.clone_from(&opts.env);
+    spec.env_remove.clone_from(&opts.env_remove);
     spec.restart = RestartPolicy::Never;
     let start = Instant::now();
     opts.supervisor
@@ -411,6 +532,7 @@ fn launch(opts: &BootOptions, warm: bool) -> Result<Instance, String> {
         supervisor: opts.supervisor.clone(),
         name: owner.clone(),
         _leases: vec![console_lease, grpc_lease],
+        keep: None,
         report: BootReport {
             avd: opts.avd.clone(),
             serial: serial.clone(),
@@ -424,6 +546,7 @@ fn launch(opts: &BootOptions, warm: bool) -> Result<Instance, String> {
             boot_completed_seconds: 0.0,
             health: Health::default(),
             snapshot_saved: false,
+            apps_gone: Vec::new(),
             attempts: 1,
             log: log.display().to_string(),
         },
@@ -518,34 +641,46 @@ fn dir_size(dir: &Path) -> u64 {
     })
 }
 
-/// Saves the warm snapshot of a healthy cold boot and records how it was taken.
-fn save_snapshot(opts: &BootOptions, inst: &mut Instance, emulator: &str) -> Result<(), String> {
-    let mut c = Console::connect(inst.report.console_port, Duration::from_secs(5))?;
+/// Saves the warm snapshot of a healthy emulator and records how it was taken.
+fn save_snapshot(keep: &Keep, report: &mut BootReport) -> Result<(), String> {
+    let mut c = Console::connect(report.console_port, Duration::from_secs(5))?;
     c.set_timeout(Duration::from_secs(180));
     c.command(&format!("avd snapshot save {SNAPSHOT}"))?;
-    let _ = prune_quickboot(&opts.avd_dir);
+    let _ = prune_quickboot(&keep.avd_dir);
     write_record(
-        &opts.avd_dir,
+        &keep.avd_dir,
         &SnapshotRecord {
             name: SNAPSHOT.into(),
-            gpu: opts.gpu.clone(),
-            emulator: emulator.to_string(),
+            gpu: report.gpu.clone(),
+            emulator: keep.emulator.clone(),
             saved_unix: now_unix(),
-            gpu_driver: opts.gpu_driver.clone(),
+            gpu_driver: keep.gpu_driver.clone(),
         },
     )
     .map_err(|e| e.to_string())?;
-    inst.report.snapshot_saved = true;
+    report.snapshot_saved = true;
     Ok(())
 }
 
 /// Boots the AVD: warm when the recorded snapshot matches, cold otherwise; always health-checked.
 pub fn boot(opts: &BootOptions) -> Result<Instance, String> {
+    let mut inst = boot_checked(opts)?;
+    inst.report.apps_gone = check_apps(&opts.avd_dir, opts.adb_port, &inst.report.serial);
+    Ok(inst)
+}
+
+fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
     let emu_dir = opts
         .emulator_exe
         .parent()
         .ok_or("emulator path has no folder")?;
     let version = emulator_version(emu_dir).unwrap_or_else(|| "unknown".into());
+    let keep = Keep {
+        avd_dir: opts.avd_dir.clone(),
+        adb_port: opts.adb_port,
+        gpu_driver: opts.gpu_driver.clone(),
+        emulator: version.clone(),
+    };
     // SNAP-001: an earlier boot (or an older version of the product) may have left one
     let _ = prune_quickboot(&opts.avd_dir);
     let warm = if opts.force_cold {
@@ -564,6 +699,7 @@ pub fn boot(opts: &BootOptions) -> Result<Instance, String> {
         match launch(opts, true) {
             Ok(mut inst) if inst.report.health.ok => {
                 inst.report.attempts = attempts;
+                inst.keep = opts.save_snapshot.then(|| keep.clone());
                 let log = std::fs::read_to_string(&inst.report.log).unwrap_or_default();
                 if !snapshot_load_failed(&log) {
                     return Ok(inst);
@@ -575,7 +711,7 @@ pub fn boot(opts: &BootOptions) -> Result<Instance, String> {
                     Some("the emulator could not load the snapshot and booted cold".into());
                 forget_record(&opts.avd_dir);
                 if opts.save_snapshot {
-                    if let Err(e) = save_snapshot(opts, &mut inst, &version) {
+                    if let Err(e) = save_snapshot(&keep, &mut inst.report) {
                         inst.report.cold_reason = Some(format!(
                             "the emulator could not load the snapshot and booted cold; saving a new one failed: {e}"
                         ));
@@ -604,7 +740,8 @@ pub fn boot(opts: &BootOptions) -> Result<Instance, String> {
         return Err(format!("{RENDER_FAILED}: {problem}"));
     }
     if opts.save_snapshot {
-        if let Err(e) = save_snapshot(opts, &mut inst, &version) {
+        inst.keep = Some(keep.clone());
+        if let Err(e) = save_snapshot(&keep, &mut inst.report) {
             inst.report.cold_reason = Some(format!(
                 "{}; saving the warm snapshot failed: {e}",
                 inst.report.cold_reason.clone().unwrap_or_default()
@@ -691,6 +828,24 @@ mod tests {
         let log = "INFO | Graphics backend: gfxstream\nINFO | emuglConfig_init: vulkan_mode_selected:lavapipe gles_mode_selected:swiftshader\n";
         assert_eq!(renderer_in_log(log).as_deref(), Some("swiftshader"));
         assert_eq!(renderer_in_log("nothing here"), None);
+    }
+
+    #[test]
+    fn the_note_of_the_developers_apps() {
+        // TB-28
+        let d = tmp("apps");
+        assert_eq!(read_apps(&d), Vec::<String>::new());
+        note_app(&d, "com.x.b");
+        note_app(&d, "com.x.a");
+        note_app(&d, "com.x.b");
+        assert_eq!(read_apps(&d), ["com.x.b", "com.x.a"]);
+        note_app(&d.join("no-such-avd"), "com.x.c");
+        assert!(!d.join("no-such-avd").exists());
+        assert_eq!(
+            packages("package:com.z\r\npackage:com.a\nError: x\n"),
+            ["com.a", "com.z"]
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

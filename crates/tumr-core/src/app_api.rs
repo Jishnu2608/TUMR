@@ -290,23 +290,35 @@ pub fn ui(state: &ApiState, id: Id, p: &TargetParams) -> Response {
         Ok(t) => t,
         Err(e) => return Response::err(Some(id), e),
     };
-    // USB-601, TB-21: a phone screen showing another app is never read, unless a person asks
-    if own_app_check(&t.serial, p.own_app_only, p.any_app, None) {
-        if let Err(e) = own_screen(state, &t.serial) {
-            return Response::err(Some(id), e);
-        }
-    }
     let start = std::time::Instant::now();
-    match tumr_device::ui::dump(state.adb_port, &t.serial) {
-        Ok(nodes) => ok(
-            id,
-            &serde_json::json!({
-                "serial": t.shown, "count": nodes.len(), "nodes": nodes,
-                "ms": u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
-            }),
-        ),
-        Err(e) => Response::err(Some(id), failed(e)),
+    let read = || {
+        // USB-601, TB-21: a phone screen showing another app is never read, unless a person asks
+        if own_app_check(&t.serial, p.own_app_only, p.any_app, None) {
+            own_screen(state, &t.serial)?;
+        }
+        tumr_device::ui::dump_xml(state.adb_port, &t.serial).map_err(failed)
+    };
+    // TB-10: the first reading only wakes a web page's tree; the next one has its content
+    let xml = read().and_then(|xml| {
+        if !tumr_device::ui::has_empty_web_view(&xml) {
+            return Ok(xml);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        read()
+    });
+    let xml = match xml {
+        Ok(x) => x,
+        Err(e) => return Response::err(Some(id), e),
+    };
+    let nodes = tumr_device::ui::parse_dump(&xml);
+    let mut v = serde_json::json!({
+        "serial": t.shown, "count": nodes.len(), "nodes": nodes,
+        "ms": u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
+    });
+    if tumr_device::ui::has_empty_web_view(&xml) {
+        v["note"] = "a web page on the screen gave no content to read: compare with a screenshot, or read again in a moment".into();
     }
+    ok(id, &v)
 }
 
 fn need<T: Copy>(v: Option<T>, name: &str) -> Result<T, RpcError> {

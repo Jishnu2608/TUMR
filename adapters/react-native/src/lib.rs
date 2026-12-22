@@ -305,7 +305,48 @@ struct Metro {
     port: u16,
 }
 
-fn start_metro(ctx: &AdapterContext, mode: Mode, sink: &Sink) -> Result<Metro, AdapterError> {
+/// TB-11: Metro alone, linked to the device; no app is built, installed or opened.
+struct MetroServed {
+    ctx: AdapterContext,
+    name: String,
+    port: u16,
+}
+
+impl tumr_adapter::Served for MetroServed {
+    fn port(&self) -> u16 {
+        self.port
+    }
+
+    fn alive(&self) -> bool {
+        self.ctx.supervisor.is_running(&self.name)
+    }
+
+    fn link(&self) -> Result<(), AdapterError> {
+        let p = format!("tcp:{}", self.port);
+        adb(&self.ctx, &["reverse", &p, &p])
+    }
+
+    fn stop(self: Box<Self>) {
+        self.ctx.supervisor.stop(&self.name);
+        let _ = self
+            .ctx
+            .supervisor
+            .wait_exit(&self.name, Duration::from_secs(5));
+        let _ = adb(
+            &self.ctx,
+            &["reverse", "--remove", &format!("tcp:{}", self.port)],
+        );
+    }
+}
+
+/// Starts Metro and links it to the device. `open`: also open (or install) Expo Go for an Expo
+/// Go project, as a run does; `tumr serve` leaves the device's screen alone.
+fn start_metro(
+    ctx: &AdapterContext,
+    mode: Mode,
+    open: bool,
+    sink: &Sink,
+) -> Result<Metro, AdapterError> {
     let port = metro_port()?;
     // ADP-007: the device reaches Metro on localhost through adb
     adb(
@@ -319,12 +360,13 @@ fn start_metro(ctx: &AdapterContext, mode: Mode, sink: &Sink) -> Result<Metro, A
     let _ = std::fs::write(&log, b"");
     let follower = LogFollower::from_end(&log);
     let (aport, serial) = (ctx.device.adb.port, ctx.device.serial.clone());
-    let have_go = mode == Mode::ExpoGo && tumr_device::app::is_installed(aport, &serial, EXPO_GO);
+    let have_go =
+        open && mode == Mode::ExpoGo && tumr_device::app::is_installed(aport, &serial, EXPO_GO);
     let mut spec = ProcessSpec::new(&name, "cmd.exe", &log).args(metro_args(
         &ctx.project,
         mode,
         port,
-        mode == Mode::ExpoGo && !have_go,
+        open && mode == Mode::ExpoGo && !have_go,
     ));
     spec.env = env_for(ctx);
     if mode == Mode::Native && !uses_expo(&ctx.project) {
@@ -571,11 +613,80 @@ fn native_build(ctx: &AdapterContext, port: u16, sink: &Sink) -> Result<String, 
     let package = tumr_adapter_gradle::install(&g, &apk, sink)?;
     // the app checks Metro once at start; launched before Metro listens, it never loads
     wait_for_metro(ctx, port, sink);
-    match dev_client_scheme(&ctx.project) {
-        Some(scheme) => open_dev_client(ctx, &scheme, port, &package, sink)?,
-        None => tumr_adapter_gradle::launch(&g, &package, sink)?,
+    if let Some(scheme) = dev_client_scheme(&ctx.project) {
+        open_dev_client(ctx, &scheme, port, &package, sink)?;
+    } else {
+        // TB-42: on TUMR's emulator a bare React Native app asks `10.0.2.2` for Metro, which
+        // goes through the emulator's proxy; `localhost` goes through `adb reverse` instead
+        if ctx.device.serial.starts_with("emulator-") {
+            point_at_localhost(ctx, &package, port, sink);
+        }
+        tumr_adapter_gradle::launch(&g, &package, sink)?;
     }
     Ok(package)
+}
+
+/// TB-42: React Native's "debug server host" setting (`debug_http_host`) in the app's default
+/// shared preferences, the same one its developer menu writes. Merged into that file: the app's
+/// other settings stay. Only for a debuggable app (`run-as`); a failure only leaves the default.
+fn point_at_localhost(ctx: &AdapterContext, package: &str, port: u16, sink: &Sink) {
+    let (adb_port, serial) = (ctx.device.adb.port, ctx.device.serial.as_str());
+    let file = format!("shared_prefs/{package}_preferences.xml");
+    let old = tumr_device::adb::shell(adb_port, serial, &format!("run-as {package} cat {file}"))
+        .unwrap_or_default();
+    let new = with_debug_host(&old, &format!("localhost:{port}"));
+    let b64 = base64_encode(new.as_bytes());
+    let cmd = format!(
+        "run-as {package} sh -c 'mkdir -p shared_prefs && echo {b64} | base64 -d > {file}'"
+    );
+    match tumr_device::adb::shell(adb_port, serial, &cmd) {
+        Ok(out) if out.trim().is_empty() => sink(Event::Log {
+            line: format!(
+                "{package}: asks Metro at localhost:{port} (adb reverse) on the emulator"
+            ),
+        }),
+        _ => {}
+    }
+}
+
+/// TB-42: the preferences XML with `debug_http_host` set to `host`, other entries kept.
+fn with_debug_host(xml: &str, host: &str) -> String {
+    let entry = format!("<string name=\"debug_http_host\">{host}</string>");
+    if let (Some(a), Some(close)) = (
+        xml.find("<string name=\"debug_http_host\">"),
+        xml.find("</map>"),
+    ) {
+        if let Some(end) = xml[a..].find("</string>") {
+            let end = a + end + "</string>".len();
+            if end <= close {
+                return format!("{}{entry}{}", &xml[..a], &xml[end..]);
+            }
+        }
+    }
+    match xml.find("</map>") {
+        Some(close) if xml.contains("<map") => {
+            format!("{}    {entry}\n{}", &xml[..close], &xml[close..])
+        }
+        _ => format!("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    {entry}\n</map>\n"),
+    }
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(T[(n >> (18 - 6 * i)) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// EXPO-001: the `exp+<slug>` URL scheme an Expo dev build (`expo-dev-client`) registers in the
@@ -735,6 +846,33 @@ impl Adapter for ReactNative {
         (config || rel.starts_with("android/")).then_some(ReloadKind::Full)
     }
 
+    fn serve(
+        &self,
+        ctx: &AdapterContext,
+        sink: Sink,
+    ) -> Result<Box<dyn tumr_adapter::Served>, AdapterError> {
+        let root = &ctx.project;
+        if !dependencies_installed(root) {
+            let pm = package_manager(root);
+            run_tool(ctx, pm, &[pm, "install"], &sink)?;
+        }
+        let m = start_metro(ctx, mode(root), false, &sink)?;
+        let served = Box::new(MetroServed {
+            ctx: ctx.clone(),
+            name: m.name,
+            port: m.port,
+        });
+        wait_for_metro(ctx, m.port, &sink);
+        if !metro_ready(m.port) {
+            let text = std::fs::read_to_string(&m.log).unwrap_or_default();
+            let last = text.lines().rev().find(|l| !l.trim().is_empty());
+            let why = last.unwrap_or("no output").trim().to_string();
+            tumr_adapter::Served::stop(served);
+            return Err(AdapterError::Failed(format!("Metro did not start: {why}")));
+        }
+        Ok(served)
+    }
+
     fn start(&self, ctx: &AdapterContext, sink: Sink) -> Result<Box<dyn RunningApp>, AdapterError> {
         if let Some(i) = self.validate(ctx).into_iter().next() {
             return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
@@ -748,7 +886,7 @@ impl Adapter for ReactNative {
         if mode == Mode::ExpoGo {
             expo_go_checks(ctx, &sink)?;
         }
-        let mut metro = start_metro(ctx, mode, &sink)?;
+        let mut metro = start_metro(ctx, mode, true, &sink)?;
         // a failed build or start ends Metro and its adb reverse, so the next run can start
         // them again (USB-204: seen as "metro:… is already running" after a failed build)
         let end_metro = |m: &Metro| {
@@ -982,7 +1120,7 @@ impl RunningApp for RnApp {
                     &self.package,
                 );
                 self.stop_metro();
-                let mut m = start_metro(&self.ctx, self.mode, sink)?;
+                let mut m = start_metro(&self.ctx, self.mode, true, sink)?;
                 if self.mode == Mode::Native {
                     // UX-AUDIT-01 C-18: keep the Metro just started when the build fails, so the
                     // next reload stops and restarts it instead of failing with "already running"
@@ -1044,6 +1182,25 @@ pub fn runtime_problem(message: &str) -> Problem {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_debug_host_is_merged_into_the_apps_preferences() {
+        // TB-42: other settings of the app stay; an old value is replaced
+        let fresh = super::with_debug_host("", "localhost:8081");
+        assert!(fresh.contains("<string name=\"debug_http_host\">localhost:8081</string>"));
+        assert!(fresh.contains("<map>") && fresh.contains("</map>"));
+        let mine = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <boolean name=\"dark\" value=\"true\" />\n</map>\n";
+        let merged = super::with_debug_host(mine, "localhost:8081");
+        assert!(
+            merged.contains("<boolean name=\"dark\" value=\"true\" />"),
+            "{merged}"
+        );
+        assert!(merged.contains("localhost:8081"));
+        let again = super::with_debug_host(&merged, "localhost:8090");
+        assert_eq!(again.matches("debug_http_host").count(), 1, "{again}");
+        assert!(again.contains("localhost:8090") && !again.contains("localhost:8081"));
+        assert_eq!(super::base64_encode(b"hello!?"), "aGVsbG8hPw==");
+    }
+
     use super::*;
 
     fn expo_dev_build(tag: &str, manifest: &str) -> PathBuf {

@@ -642,6 +642,18 @@ pub async fn boot(
     if let Some(r) = v["cold_reason"].as_str() {
         println!("  cold boot because: {r}");
     }
+    let gone: Vec<&str> = v["apps_gone"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !gone.is_empty() {
+        println!(
+            "  not on it any more, with their data: {} (the last state was not saved)",
+            gone.join(", ")
+        );
+    }
     println!(
         "  screen check: {} ({}x{}, {:.0} % lit)",
         if v["health"]["ok"] == true {

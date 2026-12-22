@@ -109,7 +109,14 @@ fn key_note(
 
 /// Whether TUMR needs its adb server now (an emulator, a session device or a run).
 fn adb_in_use(state: &ApiState) -> bool {
-    !running(state).is_empty()
+    // TB-28: an emulator that is being stopped left `running` but still saves its state
+    let emulator = tumr_device::emulator::process_name("");
+    state
+        .supervisor
+        .list()
+        .iter()
+        .any(|p| p.name.starts_with(&emulator) && state.supervisor.is_running(&p.name))
+        || !running(state).is_empty()
         || state
             .session
             .lock()
@@ -661,10 +668,26 @@ pub fn wait(state: &ApiState, id: Id, since: u64, timeout_ms: u64) -> Response {
     }
 }
 
+/// TB-22: `--device emulator-5554` or `--device standard` names an emulator; TUMR chooses those
+/// by size, so the answer names `--profile` (it said "plug it in (USB debugging on)").
+fn emulator_named_as_phone(device: &str) -> Option<String> {
+    let size = tumr_device::catalog::find(device).map(|p| p.id);
+    if size.is_none() && !device.starts_with("emulator-") {
+        return None;
+    }
+    Some(format!(
+        "{device} is an emulator, and `--device` is for phones; choose an emulator by its size: `--profile {}` (all sizes: `tumr device profiles`)",
+        size.unwrap_or("standard")
+    ))
+}
+
 /// USB-106: the adb serial of an authorised phone, or why it cannot be used now
 /// (`Err((code, message))`; `UNAVAILABLE` = temporarily, e.g. unplugged or unauthorized).
 pub(crate) fn phone_serial(state: &ApiState, device: &str) -> Result<String, RpcError> {
     use tumr_device::device_model::{DeviceKind, DeviceStatus};
+    if let Some(m) = emulator_named_as_phone(device) {
+        return Err(RpcError::new(codes::INVALID_PARAMS, m));
+    }
     ensure_tracker(state)?;
     // USB-701: a freshly started adb server reports its first device list before it has found
     // the USB phone (1–2 s); look again for a few seconds before calling the phone missing
@@ -1495,18 +1518,45 @@ pub fn boot(state: &ApiState, id: Id, p: &BootDeviceParams) -> Response {
     }
 }
 
-/// The emulator's environment: TUMR's recipe without a proxy of its own (TB-37). The emulator
-/// routes all its guest traffic through a proxy it is given, so TUMR adds none from Windows'
-/// setting; only the user's own variables reach it, as before.
+/// The emulator's environment: TUMR's recipe, with the proxy (TB-42). Behind a company proxy
+/// the emulator sends its guest traffic through it, so the app reaches the internet. Its
+/// connections to this PC do not depend on it: Expo and web apps use `127.0.0.1` / `localhost`
+/// through `adb reverse`, and a bare React Native app is pointed at `localhost` too (it would
+/// ask `10.0.2.2`, which goes through the proxy: TB-38). Never set a proxy variable empty: an
+/// empty `HTTP_PROXY` cuts the emulator off from this PC.
 fn emulator_env(
     ctx: &tumr_env::ScanContext,
     sel: &tumr_env::recipe::Selection,
 ) -> std::collections::HashMap<String, String> {
-    let mut env = tumr_env::recipe::child_env(ctx, sel);
-    for k in ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"] {
-        env.remove(k);
+    tumr_env::recipe::child_env(ctx, sel)
+}
+
+/// TB-28: the app of a run is on this emulator.
+pub(crate) fn note_app(state: &ApiState, avd: &str, package: &str) {
+    let dir = avd_home(state).join(format!("{avd}.avd"));
+    tumr_device::emulator::note_app(&dir, package);
+}
+
+/// TB-28: an emulator that a device switch is stopping in the background may still save its
+/// state; its next start waits for that.
+fn wait_for_stop(state: &ApiState, name: &str) {
+    let process = tumr_device::emulator::process_name(name);
+    let start = std::time::Instant::now();
+    while state.supervisor.is_running(&process)
+        && start.elapsed() < std::time::Duration::from_secs(60)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    env
+}
+
+/// TB-28: what a start tells the developer about apps that are gone.
+fn apps_gone_note(apps: &[String]) -> Option<String> {
+    (!apps.is_empty()).then(|| {
+        format!(
+            "the emulator started without {} and its data, because its last state was not saved (PC or emulator switched off, or a cold start); run the project again to install it",
+            apps.join(", ")
+        )
+    })
 }
 
 /// Boots an AVD (or returns the running report); shared by `device.boot` and `session.start`.
@@ -1544,6 +1594,7 @@ pub(crate) fn boot_avd(
         name: avd.name.clone(),
     };
     ensure_tracker(state)?;
+    wait_for_stop(state, &avd.name);
     let sdk = state.toolchains.join("android-sdk");
     let emulator = sdk.join("emulator").join("emulator.exe");
     if !emulator.is_file() {
@@ -1625,6 +1676,9 @@ pub(crate) fn boot_avd(
 
 /// HW-09: a successful boot in the render-check history.
 fn record_boot(state: &ApiState, r: &tumr_device::emulator::BootReport) {
+    if let Some(note) = apps_gone_note(&r.apps_gone) {
+        crate::run_api::say(state, &note);
+    }
     // HW-12: what the emulator really used; `host` silently ending up in software means an
     // emulator update or a driver problem changed the rules
     let renderer = std::fs::read_to_string(&r.log)
@@ -1686,8 +1740,29 @@ fn boot_with_fallback(
     again
 }
 
-/// Stops the emulator of an AVD the product started; returns whether it was running.
+/// Saves the state of an AVD's emulator (TB-28: apps and data stay) and stops it; returns whether
+/// it was running.
 pub(crate) fn stop_avd(state: &ApiState, name: &str) -> bool {
+    stop_avd_as(state, name, true)
+}
+
+/// Stops an emulator that no longer draws: its state is not worth keeping.
+pub(crate) fn stop_broken_avd(state: &ApiState, name: &str) -> bool {
+    stop_avd_as(state, name, false)
+}
+
+fn stop_instance(inst: tumr_device::emulator::Instance, name: &str, keep: bool) {
+    let start = std::time::Instant::now();
+    let saved = if keep {
+        inst.stop_keeping()
+    } else {
+        inst.stop();
+        false
+    };
+    tracing::info!(avd = %name, saved, seconds = start.elapsed().as_secs_f32(), "emulator stopped");
+}
+
+fn stop_avd_as(state: &ApiState, name: &str, keep: bool) -> bool {
     let inst = state
         .emulators
         .lock()
@@ -1695,8 +1770,7 @@ pub(crate) fn stop_avd(state: &ApiState, name: &str) -> bool {
         .remove(name);
     let stopped = inst.is_some();
     if let Some(i) = inst {
-        i.stop();
-        tracing::info!(avd = %name, "emulator stopped");
+        stop_instance(i, name, keep);
         drop_exact_snapshot(state, name);
     }
     stopped
@@ -1735,8 +1809,7 @@ pub(crate) fn stop_avd_background(state: &ApiState, name: &str) {
         let dir = avd_home(state).join(format!("{name}.avd"));
         let exact = name.starts_with(&format!("tumr_{}_", crate::custom_sizes::EXACT_AVD));
         std::thread::spawn(move || {
-            i.stop();
-            tracing::info!(avd = %name, "emulator stopped");
+            stop_instance(i, &name, true);
             if exact {
                 let freed = tumr_device::emulator::prune_quickboot(&dir);
                 tracing::info!(avd = %name, freed, "exact emulator: quick-start snapshot deleted");
@@ -1753,15 +1826,42 @@ pub fn stop_all(state: &ApiState) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .drain()
         .collect();
-    for (name, inst) in all {
-        inst.stop();
-        tracing::info!(avd = %name, "emulator stopped");
-        drop_exact_snapshot(state, &name);
-    }
+    // side by side: each may take some seconds to save
+    std::thread::scope(|s| {
+        for (name, inst) in all {
+            s.spawn(move || {
+                stop_instance(inst, &name, true);
+                drop_exact_snapshot(state, &name);
+            });
+        }
+    });
 }
 
 #[cfg(test)]
 mod usb_tests {
+    #[test]
+    fn gone_apps_are_named() {
+        assert_eq!(super::apps_gone_note(&[]), None);
+        let n = super::apps_gone_note(&["com.x.a".into(), "com.x.b".into()]).unwrap();
+        assert!(
+            n.contains("com.x.a, com.x.b") && n.contains("its data"),
+            "{n}"
+        );
+    }
+
+    #[test]
+    fn an_emulator_given_as_a_phone_names_profile() {
+        // TB-22: it said "plug it in (USB debugging on)"
+        let m = super::emulator_named_as_phone("emulator-5554").unwrap();
+        assert!(
+            m.contains("--profile standard") && !m.contains("plug"),
+            "{m}"
+        );
+        let m = super::emulator_named_as_phone("tablet").unwrap();
+        assert!(m.contains("--profile tablet"), "{m}");
+        assert_eq!(super::emulator_named_as_phone("d-0123456789ab"), None);
+    }
+
     use super::{held_usb_phones, key_note, usb_notes};
     use tumr_device::adb::Device;
     use tumr_device::auth::KeyState;

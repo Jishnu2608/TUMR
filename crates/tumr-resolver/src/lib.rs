@@ -12,6 +12,7 @@
 //! installed or changed, and the user's project files are only read.
 
 pub mod detect;
+pub mod locked_key;
 pub mod pack;
 pub mod plan;
 pub mod project;

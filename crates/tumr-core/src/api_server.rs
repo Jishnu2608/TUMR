@@ -110,6 +110,8 @@ pub struct ApiState {
     pub app_modules: Mutex<std::collections::HashMap<String, String>>,
     /// TB-40: the tools group of the project that ran last (its Gradle daemon stays warm).
     pub tools_group: Mutex<Option<String>>,
+    /// TB-11: dev servers of other projects next to the run (`tumr serve`).
+    pub served: Mutex<crate::serve_api::Servers>,
     pub run_events: Arc<Mutex<crate::run_api::EventLog>>,
     /// ADP-006: file watcher of the current run.
     pub run_watch: Mutex<Option<crate::watch::Watch>>,
@@ -186,6 +188,7 @@ impl ApiState {
             run_cancelled: std::sync::atomic::AtomicBool::new(false),
             app_modules: Mutex::default(),
             tools_group: Mutex::default(),
+            served: Mutex::default(),
             run_events: Arc::default(),
             run_watch: Mutex::new(None),
             watch_busy: std::sync::atomic::AtomicBool::new(false),
@@ -248,6 +251,8 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::PROJECT_RUN
         | methods::PROJECT_RELOAD
         | methods::PROJECT_STOP
+        | methods::PROJECT_SERVE
+        | methods::PROJECT_SERVE_STOP
         | methods::ADAPTER_CHECK
         | methods::DEVICE_SIZE_ADD
         | methods::DEVICE_SIZE_REMOVE
@@ -306,6 +311,7 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::DEVICE_UI
         | methods::DEVICE_AUTH_STATE
         | methods::APP_INFO
+        | methods::MATE_STATUS
         | methods::APP_PERF
         | methods::APP_PERMISSIONS
         | methods::SESSION_STATUS
@@ -396,6 +402,7 @@ fn is_slow(method: &str) -> bool {
             | methods::APP_FORCE_STOP
             | methods::APP_RESTART
             | methods::APP_INFO
+            | methods::MATE_STATUS
             | methods::APP_PERF
             | methods::APP_PERMISSIONS
             | methods::APP_CLEAR_DATA
@@ -409,6 +416,8 @@ fn is_slow(method: &str) -> bool {
             | methods::PROJECT_RUN
             | methods::PROJECT_RELOAD
             | methods::PROJECT_STOP
+            | methods::PROJECT_SERVE
+            | methods::PROJECT_SERVE_STOP
             | methods::PROJECT_STATUS
             | methods::ADAPTER_CHECK
             | methods::PREVIEW_OPEN
@@ -696,6 +705,11 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
         methods::APP_INFO => with_params(id, &req.params, |id, p: AppParams| {
             crate::app_api::info(state, id, &p)
         }),
+        methods::MATE_STATUS => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::MateStatusParams| crate::mate_api::status(state, id, &p),
+        ),
         methods::APP_PERMISSIONS => with_params(id, &req.params, |id, p: AppParams| {
             crate::app_api::permissions(state, id, &p)
         }),
@@ -721,6 +735,16 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             crate::run_api::reload(state, id, &p)
         }),
         methods::PROJECT_STOP => crate::run_api::stop(state, id),
+        methods::PROJECT_SERVE => {
+            with_params(id, &req.params, |id, p: tumr_api::methods::ServeParams| {
+                crate::serve_api::serve(state, id, &p)
+            })
+        }
+        methods::PROJECT_SERVE_STOP => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::ServeStopParams| crate::serve_api::stop(state, id, &p),
+        ),
         methods::PREVIEW_OPEN => with_target(id, &req.params, |id, p: PreviewOpenParams| {
             crate::preview_api::open(state, id, &p)
         }),
@@ -1028,6 +1052,14 @@ pub(crate) fn build_plan(
     }
     let mut resolution = tumr_resolver::resolve::resolve(&facts, &pack);
     tumr_resolver::resolve::for_target(&mut resolution, run_on(state, p.target.as_deref()));
+    // RES-010: shown with the plan; only after resolving, which treats the pack's value and the
+    // project's own differently
+    if let Some(rule) = tumr_resolver::resolve::agp_from_pack(&facts, &pack) {
+        let agp = Some(rule.agp.clone());
+        if let Some(a) = facts.android.as_mut() {
+            a.agp = agp;
+        }
+    }
     let managed_sdk = state.toolchains.join("android-sdk").display().to_string();
     let plan = tumr_resolver::plan::build(&p.path, &resolution, &env, &pack, &managed_sdk);
     tracing::info!(
@@ -1359,6 +1391,7 @@ mod tests {
             methods::DEVICE_LOGS,
             methods::PROJECT_STATUS,
             methods::APP_PERF,
+            methods::MATE_STATUS,
             methods::APP_PERMISSIONS,
             methods::DEVICE_SCREENSHOT,
         ] {
@@ -1372,6 +1405,8 @@ mod tests {
             methods::APP_UNINSTALL,
             methods::PROJECT_RUN,
             methods::PROJECT_STOP,
+            methods::PROJECT_SERVE,
+            methods::PROJECT_SERVE_STOP,
             methods::PROJECT_RELOAD,
             methods::DEVICE_LOGS_DELETE,
         ] {

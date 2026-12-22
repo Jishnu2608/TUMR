@@ -84,6 +84,21 @@ impl Drop for InstanceLock {
     }
 }
 
+/// TB-28: whether a Core still holds this home, also while it ends and no longer answers (it
+/// saves its emulators then). Never creates or keeps the lock.
+#[must_use]
+pub fn is_held(paths: &CorePaths) -> bool {
+    // a Core writes the pid file after it has the lock and removes it before letting go
+    if !paths.pid_file().is_file() {
+        return false;
+    }
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(paths.lock_file())
+        .is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
 /// Reads the pid recorded in `run/core.pid`, if any.
 ///
 /// Only trustworthy while the lock is held by another process: after a crash the file
@@ -111,7 +126,9 @@ mod tests {
             Err(LockError::AlreadyRunning { pid }) => assert_eq!(pid, Some(std::process::id())),
             other => panic!("expected AlreadyRunning, got {other:?}"),
         }
+        assert!(is_held(&paths));
         drop(first);
+        assert!(!is_held(&paths));
     }
 
     #[test]

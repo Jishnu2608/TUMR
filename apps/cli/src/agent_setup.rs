@@ -1,6 +1,6 @@
 //! Connecting coding agents to the runtime (Phase 6 MCP-004/005, Phase 10 CON-002…004).
 //!
-//! * `tumr agent setup <client> [--scope project|user] [--remove] [--print]`: writes (or removes)
+//! * `tumr agent setup <client> [--scope local|project|user] [--remove] [--print]`: writes (or removes)
 //!   the client's `tumr` MCP server entry and its agent instructions, after showing exactly what
 //!   changes and asking. Other servers and settings in those files are kept; a re-run changes
 //!   nothing; `--remove` takes out only what setup added and revokes the client's token.
@@ -26,9 +26,11 @@ use crate::mcp_cmd::token_path;
 
 // ---- scopes ------------------------------------------------------------------------------------
 
-/// Where the server entry goes: the project's config or the user's (all projects).
+/// Where the server entry goes: the project's config, the user's (all projects), or, for Claude
+/// Code, the user's for this one project (DEC-031).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
+    Local,
     Project,
     User,
 }
@@ -36,22 +38,29 @@ pub enum Scope {
 impl Scope {
     pub fn parse(s: &str) -> Result<Self, String> {
         match s {
+            "local" => Ok(Self::Local),
             "project" => Ok(Self::Project),
             "user" => Ok(Self::User),
-            other => Err(format!("unknown scope '{other}': project or user")),
+            other => Err(format!("unknown scope '{other}': local, project or user")),
         }
     }
-    fn word(self) -> &'static str {
+    #[must_use]
+    pub fn word(self) -> &'static str {
         match self {
+            Self::Local => "local",
             Self::Project => "project",
             Self::User => "user",
         }
     }
 }
 
-/// The scope used when none is given: what each client's setup wrote before scopes existed.
+/// The scope a first setup uses when none is given. DEC-031 (owner, 2026-12-19): local for Claude
+/// Code, so no path of this PC goes into the project; the others as before scopes existed.
 #[must_use]
 pub fn default_scope(c: &Client) -> Scope {
+    if c.local_config().is_some() {
+        return Scope::Local;
+    }
     // Antigravity: the App reads only the user file (the workspace file is for its CLI and IDE)
     if c.project_config.is_some() && c.id != "codex" && c.id != "antigravity" {
         Scope::Project
@@ -60,8 +69,46 @@ pub fn default_scope(c: &Client) -> Scope {
     }
 }
 
+/// The scope `setup` works in: the one asked for; else, for Claude Code, the one this project is
+/// connected in already, so a re-run updates that entry and never adds a second one (DEC-031).
+/// `remove` never picks the all-projects entry by itself.
+pub fn setup_scope(
+    c: &Client,
+    asked: Option<&str>,
+    project: &Path,
+    remove: bool,
+) -> Result<Scope, String> {
+    if let Some(s) = asked {
+        return Scope::parse(s);
+    }
+    if c.local_config().is_none() || connected(c, Scope::Local, project).is_some() {
+        return Ok(default_scope(c));
+    }
+    // a shared `.mcp.json` with a colleague's path connects nothing on this PC
+    let in_project = config_place(c, Scope::Project)
+        .ok()
+        .and_then(|p| p.resolve(Some(project)))
+        .and_then(|p| entry_in(c, Scope::Project, &p, project))
+        .is_some_and(|(command, _)| remove || Path::new(&command).is_file());
+    Ok(if in_project {
+        Scope::Project
+    } else if !remove && user_connected(c) {
+        Scope::User
+    } else {
+        Scope::Local
+    })
+}
+
+/// The config file that starts `tumr` for this client in exactly this scope.
+#[must_use]
+pub fn connected(c: &Client, scope: Scope, project: &Path) -> Option<PathBuf> {
+    let path = config_place(c, scope).ok()?.resolve(Some(project))?;
+    entry_in(c, scope, &path, project).map(|_| path)
+}
+
 fn config_place(c: &Client, scope: Scope) -> Result<Place, String> {
     match scope {
+        Scope::Local => c.local_config(),
         Scope::Project => c.project_config,
         Scope::User => c.user_config,
     }
@@ -79,11 +126,11 @@ enum InstrTarget {
 
 fn instructions_target(c: &Client, scope: Scope) -> Option<InstrTarget> {
     match (c.id, scope) {
-        ("claude-code", Scope::Project) => Some(InstrTarget::Own(Place::Project(
+        ("claude-code", Scope::Local | Scope::Project) => Some(InstrTarget::Own(Place::Project(
             ".claude/skills/tumr-runtime/SKILL.md",
         ))),
-        ("claude-code", Scope::User) => Some(InstrTarget::Own(Place::Home(
-            ".claude/skills/tumr-runtime/SKILL.md",
+        ("claude-code", Scope::User) => Some(InstrTarget::Own(Place::ClaudeHome(
+            "skills/tumr-runtime/SKILL.md",
         ))),
         ("codex", _) => Some(InstrTarget::Section(Place::Project("AGENTS.md"))),
         ("cursor", Scope::Project) => Some(InstrTarget::Own(Place::Project(
@@ -105,12 +152,14 @@ fn instructions_target(c: &Client, scope: Scope) -> Option<InstrTarget> {
 }
 
 /// Where the stop hook (HOOK-001) goes for this client and scope. Claude Code's project hook
-/// goes to `settings.local.json`: it holds this PC's `tumr.exe` path, and Claude Code keeps that
-/// file out of git.
+/// (project and local scope) goes to `settings.local.json`: it holds this PC's `tumr.exe` path,
+/// and that file is for personal settings; setup warns when git would share it.
 fn hook_place(c: &Client, scope: Scope) -> Option<Place> {
     match (c.id, scope) {
-        ("claude-code", Scope::Project) => Some(Place::Project(".claude/settings.local.json")),
-        ("claude-code", Scope::User) => Some(Place::Home(".claude/settings.json")),
+        ("claude-code", Scope::Local | Scope::Project) => {
+            Some(Place::Project(".claude/settings.local.json"))
+        }
+        ("claude-code", Scope::User) => Some(Place::ClaudeHome("settings.json")),
         ("codex", Scope::Project) => Some(Place::Project(".codex/hooks.json")),
         ("codex", Scope::User) => Some(Place::CodexHome("hooks.json")),
         ("cursor", Scope::Project) => Some(Place::Project(".cursor/hooks.json")),
@@ -191,7 +240,8 @@ fn parse_json(old: Option<&str>, path: &str) -> Result<Value, String> {
     }
 }
 
-fn pretty(v: &Value) -> String {
+#[must_use]
+pub fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default() + "\n"
 }
 
@@ -211,10 +261,10 @@ pub fn json_remove(old: &str, path: &str, key: &str) -> Result<Option<String>, S
     let Some(servers) = v.get_mut(key).and_then(Value::as_object_mut) else {
         return Ok(Some(old.to_string()));
     };
-    servers.remove("tumr");
+    servers.shift_remove("tumr");
     if servers.is_empty() {
         if let Some(o) = v.as_object_mut() {
-            o.remove(key);
+            o.shift_remove(key);
         }
     }
     Ok(if v.as_object().is_some_and(Map::is_empty) {
@@ -334,6 +384,29 @@ fn resolve(place: Place, project: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| "cannot find the home or AppData folder".into())
 }
 
+/// `~/.claude.json` with this project's `tumr` entry set or taken out; text that needs no change
+/// comes back as it is, since the file belongs to Claude Code.
+fn local_text(
+    old: Option<&str>,
+    shown: &str,
+    project: &Path,
+    entry: &Value,
+    remove: bool,
+) -> Result<Option<String>, String> {
+    let mut v = parse_json(old, shown)?;
+    let change = if remove {
+        crate::agent_local::remove(&mut v, project)
+    } else {
+        let before = v.clone();
+        crate::agent_local::set(&mut v, project, entry);
+        before != v
+    };
+    if !change {
+        return Ok(old.map(String::from));
+    }
+    Ok((!v.as_object().is_some_and(Map::is_empty)).then(|| pretty(&v)))
+}
+
 /// Everything `setup` (or `setup --remove`) would change for one client and scope.
 pub fn plan(
     c: &Client,
@@ -347,6 +420,13 @@ pub fn plan(
     let shown = path.display().to_string();
     let old = read(&path);
     let new = match (c.format, remove) {
+        (Format::Json { .. }, _) if scope == Scope::Local => local_text(
+            old.as_deref(),
+            &shown,
+            project,
+            &c.server_entry(exe),
+            remove,
+        )?,
         (Format::Json { key, .. }, false) => {
             Some(json_set(old.as_deref(), &shown, key, &c.server_entry(exe))?)
         }
@@ -363,6 +443,17 @@ pub fn plan(
         (Format::CodexToml, true) => old.as_deref().and_then(codex_toml_remove),
     };
     out.push(Change { path, old, new });
+    // Claude Code's local and project entries share the skill and the hook in the project: they
+    // stay until the last of the two is removed
+    let sibling = match scope {
+        Scope::Local => Some(Scope::Project),
+        Scope::Project => Some(Scope::Local),
+        Scope::User => None,
+    };
+    if remove && sibling.is_some_and(|s| connected(c, s, project).is_some()) {
+        out.retain(|ch| ch.old != ch.new);
+        return Ok(out);
+    }
 
     match instructions_target(c, scope) {
         Some(InstrTarget::Own(place)) => {
@@ -420,10 +511,16 @@ pub fn backup_to(changes: &[Change], root: &Path) -> Result<Option<PathBuf>, Str
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let dir = root
-        .join("backups")
-        .join("agent-config")
-        .join(format!("{stamp}-{}", std::process::id()));
+    // `repoint` backs up once per agent, several times in one second: each gets its own folder
+    let base = root.join("backups").join("agent-config");
+    let name = format!("{stamp}-{}", std::process::id());
+    let dir = (1..1000)
+        .map(|n| match n {
+            1 => base.join(&name),
+            n => base.join(format!("{name}-{n}")),
+        })
+        .find(|d| !d.exists())
+        .unwrap_or_else(|| base.join(&name));
     std::fs::create_dir_all(&dir).map_err(|e| format!("backup {}: {e}", dir.display()))?;
     let mut index = String::new();
     for (i, c) in existing.iter().enumerate() {
@@ -491,11 +588,17 @@ pub fn project_instructions_plan(c: &Client, project: &Path) -> Result<Vec<Chang
 
 /// CRT-D5, for a new project: the user-scope entry (with its instructions and hook) only when
 /// no user config starts `tumr` yet, plus the project's instructions. One change per file.
+/// DEC-031: for Claude Code the entry is local; all projects only when the user chose that.
 pub fn new_project_plan(c: &Client, project: &Path, exe: &str) -> Result<Vec<Change>, String> {
+    let scope = if c.local_config().is_some() {
+        Scope::Local
+    } else {
+        Scope::User
+    };
     let mut changes = if user_connected(c) {
         Vec::new()
     } else {
-        plan(c, Scope::User, project, exe, false)?
+        plan(c, scope, project, exe, false)?
     };
     for ch in project_instructions_plan(c, project)? {
         if !changes.iter().any(|x| x.path == ch.path) {
@@ -524,6 +627,7 @@ pub async fn connect(
         let exe = current_exe()?;
         let project = project_dir(project)?;
         let changes = new_project_plan(c, &project, &exe)?;
+        let connected_before = user_connected(c);
         let has_token = token_path(target, c.id).is_file();
         let listed: Vec<Value> = changes
             .iter()
@@ -547,13 +651,15 @@ pub async fn connect(
             if let Ok(paths) = tumr_core::paths::CorePaths::resolve() {
                 backup = backup_to(&changes, paths.root())?;
             }
-            apply(&changes, &project)?;
+            // read again: the files may have changed since
+            apply(&new_project_plan(c, &project, &exe)?, &project)?;
         }
         Ok::<Value, String>(json!({
             "client": c.id,
             "name": c.name,
             "project": project.display().to_string(),
-            "user_connected_before": user_connected(c),
+            "user_connected_before": connected_before,
+            "scope": if c.local_config().is_some() { "local" } else { "user" },
             "client_exists": has_token,
             "changes": listed,
             "up_to_date": up_to_date,
@@ -579,6 +685,22 @@ pub fn user_connected(c: &Client) -> bool {
         .is_some_and(|p| c.configured_in(&p))
 }
 
+/// Writes a file in one step, so a program that reads it at the same moment (Claude Code reads
+/// `~/.claude.json` all the time) never sees half of it.
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    // a linked settings file stays a link: its target is replaced
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".tumr-{}", std::process::id()));
+    let temp = path.with_file_name(name);
+    std::fs::write(&temp, text)?;
+    if std::fs::rename(&temp, &path).is_ok() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&temp);
+    std::fs::write(&path, text) // another program holds the file open
+}
+
 /// Writes the changes. Deleting a file inside `project` also removes the folders that are left
 /// empty, up to the project folder (setup created them); outside the project only our own
 /// `tumr-runtime` folder is removed.
@@ -588,7 +710,7 @@ pub fn apply(changes: &[Change], project: &Path) -> Result<(), String> {
             if let Some(dir) = c.path.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             }
-            std::fs::write(&c.path, text).map_err(|e| format!("{}: {e}", c.path.display()))?;
+            write_whole(&c.path, text).map_err(|e| format!("{}: {e}", c.path.display()))?;
         } else {
             std::fs::remove_file(&c.path).map_err(|e| format!("{}: {e}", c.path.display()))?;
             let mut dir = c.path.parent();
@@ -717,33 +839,37 @@ pub async fn setup(target: &CoreTarget, agent: &str, o: SetupOptions) -> ExitCod
         Ok(p) => p,
         Err(e) => return fail(&e),
     };
-    let scope = match o
-        .scope
-        .as_deref()
-        .map_or(Ok(default_scope(c)), Scope::parse)
-    {
+    let scope = match setup_scope(c, o.scope.as_deref(), &project, o.remove) {
         Ok(s) => s,
-        Err(e) => return fail(&e),
-    };
-    let mut changes = match plan(c, scope, &project, &exe, o.remove) {
-        Ok(ch) => ch,
         Err(e) => return fail(&e),
     };
     // P-02: with the agent's plugin installed, its MCP server stays the one in use (a setup
     // entry of the same name would hide it); only the stop hook is written
-    if o.hook_only {
-        let Some(hook) = hook_place(c, scope).and_then(|p| resolve(p, &project).ok()) else {
-            return fail(&format!("{} has no stop hook", c.name));
-        };
-        changes.retain(|ch| ch.path == hook);
+    let hook = hook_place(c, scope).and_then(|p| resolve(p, &project).ok());
+    if o.hook_only && hook.is_none() {
+        return fail(&format!("{} has no stop hook", c.name));
     }
+    // made again right before writing: the agent may change its file while the question waits
+    let make = || {
+        plan(c, scope, &project, &exe, o.remove).map(|mut ch| {
+            if o.hook_only {
+                ch.retain(|x| Some(&x.path) == hook.as_ref());
+            }
+            ch
+        })
+    };
+    let changes = match make() {
+        Ok(ch) => ch,
+        Err(e) => return fail(&e),
+    };
     if o.json {
         return match setup_json(
             target,
             c,
             scope,
             &project,
-            &changes,
+            &make,
+            &exe,
             o.remove,
             o.yes && !o.dry_run,
         )
@@ -757,7 +883,7 @@ pub async fn setup(target: &CoreTarget, agent: &str, o: SetupOptions) -> ExitCod
         };
     }
     if o.remove {
-        return remove(target, c, &project, scope, &changes, o.yes, o.dry_run).await;
+        return remove(target, c, &project, scope, &make, o.yes, o.dry_run).await;
     }
 
     let has_client = token_path(target, c.id).is_file();
@@ -777,6 +903,14 @@ pub async fn setup(target: &CoreTarget, agent: &str, o: SetupOptions) -> ExitCod
         println!("  • its files are already up to date");
     }
     show(&changes);
+    let mut notes: Vec<String> = changes
+        .iter()
+        .filter_map(|ch| crate::agent_repair::share_warning(ch, &project, &exe))
+        .collect();
+    notes.extend(other_scope_note(c, scope, &project));
+    for n in &notes {
+        println!("\nNote: {n}.");
+    }
     if o.dry_run {
         println!("\n(dry run: nothing written)");
         return ExitCode::SUCCESS;
@@ -789,7 +923,7 @@ pub async fn setup(target: &CoreTarget, agent: &str, o: SetupOptions) -> ExitCod
         if let Err(e) = ensure_client(target, c.id, &AGENT_SCOPES.map(String::from)).await {
             return fail(&e);
         }
-        if let Err(e) = apply_backed(&changes, &project) {
+        if let Err(e) = make().and_then(|ch| apply_backed(&ch, &project)) {
             return fail(&e);
         }
     }
@@ -799,27 +933,65 @@ pub async fn setup(target: &CoreTarget, agent: &str, o: SetupOptions) -> ExitCod
 }
 
 /// Live test 2026-11-19: disconnecting Codex from one project revoked its token and broke its
-/// connection for all projects. The token stays while the other scope (the user file, or this
-/// project's file) still starts the runtime as this client. Returns that file.
+/// connection for all projects. The token stays while another scope here, or another project,
+/// still starts the runtime as this client. Returns that file or project.
 fn still_connected(c: &Client, scope: Scope, project: &Path) -> Option<PathBuf> {
-    let other = match scope {
-        Scope::Project => c.user_config,
-        Scope::User => c.project_config,
-    }?;
-    other.resolve(Some(project)).filter(|p| c.configured_in(p))
+    other_scope(c, scope, project)
+        .map(|(_, p)| p)
+        .or_else(|| crate::agent_repair::used_elsewhere(c, project))
+}
+
+/// Another scope that starts `tumr` in this project, the winning one first (Claude Code: local
+/// beats project beats user).
+fn other_scope(c: &Client, scope: Scope, project: &Path) -> Option<(Scope, PathBuf)> {
+    BY_PRECEDENCE
+        .into_iter()
+        .filter(|s| *s != scope)
+        .find_map(|s| Some((s, connected(c, s, project)?)))
+}
+
+const BY_PRECEDENCE: [Scope; 3] = [Scope::Local, Scope::Project, Scope::User];
+
+/// DEC-031: an entry in another scope is never moved or removed by itself; setup says which one
+/// the agent uses and how to take the other out.
+fn other_scope_note(c: &Client, scope: Scope, project: &Path) -> Option<String> {
+    c.local_config()?;
+    let (other, path) = other_scope(c, scope, project)?;
+    let (used, unused) =
+        if BY_PRECEDENCE.iter().find(|s| **s == scope || **s == other) == Some(&other) {
+            (other, scope)
+        } else {
+            (scope, other)
+        };
+    Some(format!(
+        "{} is also connected in the {} scope ({}); here it uses the {} entry. To take the {} one out: tumr agent setup {} --remove --scope {}",
+        c.name,
+        other.word(),
+        path.display(),
+        used.word(),
+        unused.word(),
+        c.id,
+        unused.word()
+    ))
 }
 
 /// `--json`: the plan (and, with `apply`, the result) for the desktop app's agent page.
+#[allow(clippy::too_many_arguments)]
 async fn setup_json(
     target: &CoreTarget,
     c: &Client,
     scope: Scope,
     project: &Path,
-    changes: &[Change],
+    make: &dyn Fn() -> Result<Vec<Change>, String>,
+    exe: &str,
     remove: bool,
     apply_now: bool,
 ) -> Result<Value, String> {
     let client_exists = token_path(target, c.id).is_file();
+    let changes = make()?;
+    let note = (!remove)
+        .then(|| other_scope_note(c, scope, project))
+        .flatten();
     let listed: Vec<Value> = changes
         .iter()
         .map(|ch| {
@@ -832,12 +1004,13 @@ async fn setup_json(
                 "path": ch.path.display().to_string(),
                 "action": action,
                 "diff": diff(ch.old.as_deref().unwrap_or(""), ch.new.as_deref().unwrap_or("")),
+                "warning": crate::agent_repair::share_warning(ch, project, exe),
             })
         })
         .collect();
     if apply_now {
         if remove {
-            apply_backed(changes, project)?;
+            apply_backed(&changes, project)?;
             let keep = still_connected(c, scope, project).is_some();
             if keep {
                 // the other scope still uses this client's token
@@ -855,7 +1028,7 @@ async fn setup_json(
             }
         } else {
             ensure_client(target, c.id, &AGENT_SCOPES.map(String::from)).await?;
-            apply_backed(changes, project)?;
+            apply_backed(&make()?, project)?;
         }
     }
     Ok(json!({
@@ -867,6 +1040,7 @@ async fn setup_json(
         "client_exists": client_exists,
         "changes": listed,
         "applied": apply_now,
+        "note": note,
         "next_step": if remove {
             format!("{} is disconnected; restart it if it is open.", c.name)
         } else {
@@ -965,6 +1139,7 @@ fn next_step(c: &Client, scope: Scope, project: &Path) -> String {
     let p = project.display();
     match (c.id, scope) {
         ("claude-code", Scope::Project) => format!("Start Claude Code in {p} and approve the project MCP server `tumr` when it asks (`/mcp` shows it)."),
+        ("claude-code", Scope::Local) => format!("Start Claude Code in {p}; `/mcp` lists the `tumr` server."),
         ("claude-code", Scope::User) => "Start Claude Code in any project; `/mcp` lists the `tumr` server.".into(),
         ("codex", _) => format!("Start Codex in {p}; `/mcp` lists the `tumr` server."),
         ("cursor", _) => "Open Cursor Settings → MCP and make sure `tumr` is switched on (Cursor may ask to enable a new server).".into(),
@@ -981,10 +1156,14 @@ async fn remove(
     c: &Client,
     project: &Path,
     scope: Scope,
-    changes: &[Change],
+    make: &dyn Fn() -> Result<Vec<Change>, String>,
     yes: bool,
     dry_run: bool,
 ) -> ExitCode {
+    let changes = match make() {
+        Ok(ch) => ch,
+        Err(e) => return fail(&e),
+    };
     let keep = still_connected(c, scope, project);
     let has_client = keep.is_none()
         && (matches!(find_client(target, c.id).await, Ok(Some(_)))
@@ -1009,7 +1188,7 @@ async fn remove(
             p.display()
         );
     }
-    show(changes);
+    show(&changes);
     if dry_run {
         println!("\n(dry run: nothing changed)");
         return ExitCode::SUCCESS;
@@ -1021,7 +1200,7 @@ async fn remove(
         println!("Nothing changed.");
         return ExitCode::SUCCESS;
     }
-    if let Err(e) = apply_backed(changes, project) {
+    if let Err(e) = make().and_then(|ch| apply_backed(&ch, project)) {
         return fail(&e);
     }
     if has_client {
@@ -1039,15 +1218,11 @@ async fn remove(
         let _ = std::fs::remove_file(token_path(target, c.id));
         let _ = std::fs::write(crate::mcp_cmd::off_path(target, c.id), b"disconnected\n");
     }
-    let what = if keep.is_some() {
+    let what = if let Some(p) = &keep {
         format!(
-            "{} is disconnected here; its {} connection stays",
+            "{} is disconnected here; its connection in {} stays",
             c.name,
-            if scope == Scope::Project {
-                "all-projects"
-            } else {
-                "project"
-            }
+            p.display()
         )
     } else {
         format!("{} is disconnected", c.name)
@@ -1111,12 +1286,22 @@ fn check(mark: Mark, what: impl Into<String>, fix: Option<String>) -> Check {
 }
 
 /// The `tumr` server entry in a config file: (command, args).
-fn entry_in(c: &Client, path: &Path) -> Option<(String, Vec<String>)> {
+#[must_use]
+pub fn entry_in(
+    c: &Client,
+    scope: Scope,
+    path: &Path,
+    project: &Path,
+) -> Option<(String, Vec<String>)> {
     let text = read(path)?;
     match c.format {
         Format::Json { key, .. } => {
             let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
-            let e = v.get(key)?.get("tumr")?;
+            let e = if scope == Scope::Local {
+                crate::agent_local::entry(&v, project)?
+            } else {
+                v.get(key)?.get("tumr")?.clone()
+            };
             let args = e["args"]
                 .as_array()
                 .into_iter()
@@ -1302,7 +1487,7 @@ pub fn repoint() -> ExitCode {
         let Some(path) = place.resolve(Some(&project)) else {
             continue;
         };
-        let Some((command, _)) = entry_in(c, &path) else {
+        let Some((command, _)) = entry_in(c, Scope::User, &path, &project) else {
             continue; // not connected for all projects
         };
         if command.eq_ignore_ascii_case(&exe) {
@@ -1318,7 +1503,27 @@ pub fn repoint() -> ExitCode {
             Err(e) => eprintln!("{}: {e}", c.name),
         }
     }
-    if changed == 0 {
+    // DEC-031: entries for single projects
+    let repair = crate::agent_repair::plan_here(&exe);
+    match apply_backed(&repair.changes, &project) {
+        Ok(()) => {
+            changed += repair.changes.len();
+            for ch in &repair.changes {
+                println!(
+                    "{}: now runs {exe} (its tumr.exe was gone)",
+                    ch.path.display()
+                );
+            }
+        }
+        Err(e) => eprintln!("{e}"),
+    }
+    for p in &repair.shared {
+        println!(
+            "{} starts a tumr.exe that is not on this PC; git shares the file, so it was left as it is. Connect this PC privately: tumr agent setup claude-code --scope local",
+            p.display()
+        );
+    }
+    if changed == 0 && repair.shared.is_empty() {
         println!("Every connected agent already runs {exe}.");
     }
     ExitCode::SUCCESS
@@ -1456,6 +1661,17 @@ fn after_edit_check(c: &Client, stop_hook: bool, hook: &Path) -> Option<Check> {
     })
 }
 
+/// DEC-031: which entry counts when Claude Code has the server in several scopes.
+fn scopes_check(c: &Client, used: Scope, scopes: usize) -> Option<Check> {
+    c.local_config()?;
+    let what = format!(
+        "connected in {scopes} scopes; {} uses the {} entry",
+        c.name,
+        used.word()
+    );
+    Some(check(Mark::Ok, what, None))
+}
+
 /// Checks for one client. `None` when it is not connected anywhere and was not asked for.
 async fn doctor_client(
     target: &CoreTarget,
@@ -1467,7 +1683,7 @@ async fn doctor_client(
 ) -> Option<(Vec<Check>, Vec<Scope>)> {
     let mut found = Vec::new();
     let mut broken = Vec::new();
-    for scope in [Scope::Project, Scope::User] {
+    for scope in BY_PRECEDENCE {
         let Ok(place) = config_place(c, scope) else {
             continue;
         };
@@ -1475,8 +1691,11 @@ async fn doctor_client(
             continue;
         };
         if let Some(problem) = config_problem(c, &path) {
-            broken.push(problem);
-        } else if let Some(entry) = entry_in(c, &path) {
+            // Claude Code's local and user entries are in one file
+            if !broken.contains(&problem) {
+                broken.push(problem);
+            }
+        } else if let Some(entry) = entry_in(c, scope, &path, project) {
             found.push((scope, path, entry));
         }
     }
@@ -1510,6 +1729,9 @@ async fn doctor_client(
             Some(format!("tumr agent setup {}", c.id)),
         ));
         return Some((checks, Vec::new()));
+    }
+    if let Some((used, ..)) = found.first().filter(|_| found.len() > 1) {
+        checks.extend(scopes_check(c, *used, found.len()));
     }
     let mut stale = Vec::new();
     for (scope, path, (command, args)) in &found {
@@ -1790,12 +2012,9 @@ pub async fn doctor(
     } else if report.is_empty()
         && agent.is_none()
         && !CLIENTS.iter().any(|c| {
-            [Scope::Project, Scope::User].iter().any(|s| {
-                config_place(c, *s)
-                    .ok()
-                    .and_then(|p| resolve(p, &project).ok())
-                    .is_some_and(|p| entry_in(c, &p).is_some())
-            })
+            BY_PRECEDENCE
+                .iter()
+                .any(|s| connected(c, *s, &project).is_some())
         })
     {
         println!("\nNo agent is connected yet. See the agents on this PC: tumr agent clients");
@@ -2073,7 +2292,10 @@ mod tests {
             }
             apply(&plan1, &dir).unwrap();
             let cfg = &plan1[0].path;
-            assert_eq!(entry_in(c, cfg).unwrap().1, vec!["mcp", "--client", id]);
+            assert_eq!(
+                entry_in(c, Scope::Project, cfg, &dir).unwrap().1,
+                vec!["mcp", "--client", id]
+            );
             assert!(
                 plan(c, Scope::Project, &dir, r"C:\tumr\tumr.exe", false)
                     .unwrap()
@@ -2164,7 +2386,7 @@ mod tests {
         let dir = temp("keep");
         let c = agent_clients::find("cursor").unwrap();
         assert_eq!(
-            still_connected(c, Scope::User, &dir),
+            other_scope(c, Scope::User, &dir).map(|x| x.1),
             None,
             "nothing in the project"
         );
@@ -2174,12 +2396,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            still_connected(c, Scope::User, &dir),
+            other_scope(c, Scope::User, &dir).map(|x| x.1),
             Some(dir.join(".cursor").join("mcp.json")),
             "removing the user entry keeps the token this project still uses"
         );
         assert_eq!(
-            still_connected(
+            other_scope(
                 agent_clients::find("claude-desktop").unwrap(),
                 Scope::User,
                 &dir
@@ -2233,10 +2455,10 @@ mod tests {
     }
 
     #[test]
-    fn scopes_default_to_what_setup_always_wrote() {
+    fn scopes_have_their_defaults() {
         assert_eq!(
             default_scope(agent_clients::find("claude-code").unwrap()),
-            Scope::Project
+            Scope::Local
         );
         assert_eq!(
             default_scope(agent_clients::find("codex").unwrap()),
@@ -2267,7 +2489,13 @@ mod tests {
             codex_toml(Some("model = \"x\"\n"), r"C:\a b\tumr.exe", "codex"),
         )
         .unwrap();
-        let (cmd, args) = entry_in(agent_clients::find("codex").unwrap(), &p).unwrap();
+        let (cmd, args) = entry_in(
+            agent_clients::find("codex").unwrap(),
+            Scope::User,
+            &p,
+            Path::new("."),
+        )
+        .unwrap();
         assert_eq!(cmd, r"C:\a b\tumr.exe");
         assert_eq!(client_name_in(&args).as_deref(), Some("codex"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2349,6 +2577,29 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(!dir.join("data2").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backups_of_one_second_do_not_overwrite_each_other() {
+        let dir = temp("backups-twice");
+        let file = dir.join("mcp.json");
+        let mut made = Vec::new();
+        for text in ["one", "two", "three"] {
+            std::fs::write(&file, text).unwrap();
+            let ch = Change {
+                path: file.clone(),
+                old: Some(text.into()),
+                new: None,
+            };
+            let d = backup_to(&[ch], &dir).unwrap().unwrap();
+            made.push(std::fs::read_to_string(d.join("1-mcp.json")).unwrap());
+            made.push(d.display().to_string());
+        }
+        assert_eq!([&made[0], &made[2], &made[4]], ["one", "two", "three"]);
+        assert!(made[1] != made[3] && made[3] != made[5]);
+        let first = std::fs::read_to_string(Path::new(&made[1]).join("1-mcp.json")).unwrap();
+        assert_eq!(first, "one");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

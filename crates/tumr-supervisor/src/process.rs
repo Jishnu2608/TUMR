@@ -68,6 +68,9 @@ pub struct ProcessSpec {
     pub args: Vec<String>,
     /// Added to the inherited environment (tumr-env recipe output).
     pub env: HashMap<String, String>,
+    /// TB-38: taken out of the inherited environment (names compare case-insensitively on
+    /// Windows). An empty value is not the same: an empty `HTTP_PROXY` cuts the emulator off.
+    pub env_remove: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub log: PathBuf,
     pub restart: RestartPolicy,
@@ -83,6 +86,7 @@ impl ProcessSpec {
             program: program.into(),
             args: Vec::new(),
             env: HashMap::new(),
+            env_remove: Vec::new(),
             cwd: None,
             log: log.into(),
             restart: RestartPolicy::Never,
@@ -176,6 +180,9 @@ fn launch(spec: &ProcessSpec, append: bool, piped: bool) -> Result<Child, String
     }
     let err = out.try_clone().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(&spec.program);
+    for k in &spec.env_remove {
+        cmd.env_remove(k);
+    }
     cmd.args(&spec.args).envs(&spec.env).stderr(err);
     if piped {
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped());

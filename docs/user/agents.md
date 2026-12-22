@@ -22,7 +22,7 @@ To disconnect a plugin, remove the agent on the runtime's Agents page (or `tumr 
 ## Connect an agent without a plugin
 | Agent | Command | What is written |
 |---|---|---|
-| Claude Code | `tumr agent setup claude-code` | `<project>\.mcp.json`, the skill `<project>\.claude\skills\tumr-runtime\SKILL.md` and the stop hook in `<project>\.claude\settings.local.json`. With `--scope user`: `%USERPROFILE%\.claude.json`, `%USERPROFILE%\.claude\skills\tumr-runtime\SKILL.md` and `%USERPROFILE%\.claude\settings.json` (all projects) |
+| Claude Code | `tumr agent setup claude-code` | Claude Code's **local** scope: a private entry for this project in `%USERPROFILE%\.claude.json`, the skill `<project>\.claude\skills\tumr-runtime\SKILL.md` and the stop hook in `<project>\.claude\settings.local.json`. With `--scope project`: `<project>\.mcp.json` in place of the private entry. With `--scope user`: `%USERPROFILE%\.claude.json`, `%USERPROFILE%\.claude\skills\tumr-runtime\SKILL.md` and `%USERPROFILE%\.claude\settings.json` (all projects) |
 | Codex | `tumr agent setup codex` | `%CODEX_HOME%\config.toml` (`[mcp_servers.tumr]`), the stop hook in `%CODEX_HOME%\hooks.json` and a marked section in `<project>\AGENTS.md`. With `--scope project`: `<project>\.codex\config.toml` and `<project>\.codex\hooks.json` (Codex reads them in trusted projects) |
 | Cursor | `tumr agent setup cursor` | `<project>\.cursor\mcp.json`, the rule `<project>\.cursor\rules\tumr-runtime.mdc` and the stop hook in `<project>\.cursor\hooks.json`. With `--scope user`: `%USERPROFILE%\.cursor\mcp.json` and `%USERPROFILE%\.cursor\hooks.json` |
 | Claude Desktop | `tumr agent setup claude-desktop` | Claude Desktop's `claude_desktop_config.json` (all chats); then quit Claude Desktop completely and start it again |
@@ -32,6 +32,9 @@ To disconnect a plugin, remove the agent on the runtime's Agents page (or `tumr 
 
 - `<project>` is the current folder, or `--project <folder>`.
 - Setup shows every change as a diff and asks first (`--yes` skips the question, `--dry-run` only shows). Other servers and settings in those files are kept, in their order. Running setup again changes nothing if the files are current.
+- **Claude Code has three scopes.** `local` (the default) is for you and this project only; inside a git repository it covers the whole repository. `user` makes TUMR's tools available in all your projects. `project` writes a `.mcp.json` for teams that want a shared file; the entry holds this PC's path to `tumr.exe`, and setup tells you when git would share it.
+- **Claude Code with its own settings folder:** when `CLAUDE_CONFIG_DIR` is set, TUMR uses that folder too.
+- **Your existing connections stay as they are.** Setup without `--scope` updates the scope a project is connected in already. To change it, set up the new scope and take out the old one, for example `tumr agent setup claude-code --scope local`, then `tumr agent setup claude-code --remove --scope project`. When several scopes exist, Claude Code uses local before project before user.
 - `--remove` disconnects an agent: it takes out only the `tumr` entry and the runtime's instructions (files setup created are deleted, a shared file goes back to how it was) and revokes the agent's token.
 - `--print` prints the entry without writing anything, for setting a client up by hand.
 - No secret goes into any agent's files: each agent's token stays in `%USERPROFILE%\.tumr\agents\`.

@@ -139,7 +139,12 @@ impl std::fmt::Display for AdapterError {
             Self::Missing(m) => write!(f, "missing: {m}"),
             Self::BuildFailed { summary, problems } => {
                 write!(f, "build failed: {summary}")?;
-                if let Some(p) = problems.first() {
+                // TB-15: the first error, not a warning the tools printed before it
+                let first = problems
+                    .iter()
+                    .find(|p| p.severity == Severity::Error)
+                    .or_else(|| problems.first());
+                if let Some(p) = first.filter(|p| p.severity == Severity::Error) {
                     write!(f, " (first problem: {}", p.message)?;
                     if let (Some(file), Some(line)) = (&p.file, p.line) {
                         write!(f, " at {file}:{line}")?;
@@ -209,12 +214,38 @@ pub trait Adapter: Send + Sync {
     fn validate(&self, ctx: &AdapterContext) -> Vec<Issue>;
     /// Builds, installs and launches the app.
     fn start(&self, ctx: &AdapterContext, sink: Sink) -> Result<Box<dyn RunningApp>, AdapterError>;
+    /// TB-11: starts only the project's dev server and links it to the device (`adb reverse`),
+    /// next to whatever runs there; installs and opens nothing on the device.
+    ///
+    /// # Errors
+    /// The project has no dev server of its own, or it did not start.
+    fn serve(&self, _ctx: &AdapterContext, _sink: Sink) -> Result<Box<dyn Served>, AdapterError> {
+        Err(AdapterError::Unsupported(format!(
+            "{} projects have no dev server that runs on its own; use `tumr run`",
+            self.display_name()
+        )))
+    }
     /// ADP-006: what a saved file needs (`rel` is relative to the project, `/`-separated).
     /// `None`: nothing (not a source file, or the framework applies it by itself).
     /// Generated folders are filtered out before (see [`ignored`]).
     fn change_kind(&self, _rel: &str) -> Option<ReloadKind> {
         None
     }
+}
+
+/// TB-11: a dev server started by [`Adapter::serve`].
+pub trait Served: Send {
+    /// The port, the same on this PC and on the device.
+    fn port(&self) -> u16;
+    /// Whether the server still runs.
+    fn alive(&self) -> bool;
+    /// Sets the device link again (a restarted device or a replugged phone forgets it).
+    ///
+    /// # Errors
+    /// adb could not reach the device.
+    fn link(&self) -> Result<(), AdapterError>;
+    /// Stops the server and removes the link.
+    fn stop(self: Box<Self>);
 }
 
 /// Folders tools generate or own; changes there never trigger a reload.

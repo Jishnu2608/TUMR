@@ -427,6 +427,12 @@ fn gradle_spec(
         .insert("ANDROID_HOME".into(), ctx.sdk.display().to_string());
     spec.env
         .insert("ANDROID_SDK_ROOT".into(), ctx.sdk.display().to_string());
+    // TB-41: the Android Gradle plugin before 7.0 ignores ANDROID_USER_HOME and used the user's
+    // own `%USERPROFILE%\.android` (its debug key signed the APK, checked 2026-12-19)
+    if let Some(home) = legacy_sdk_home(ctx) {
+        spec.env
+            .insert("ANDROID_SDK_HOME".into(), home.display().to_string());
+    }
     spec.cwd = Some(ctx.project.clone());
     // TB-40: in the project's tools group, so the Gradle daemon it starts stays warm when the
     // same project runs again; the process name keeps the run's group, so cancelling the run
@@ -435,8 +441,85 @@ fn gradle_spec(
     spec
 }
 
+/// TB-41: the major version of the Android Gradle plugin a project declares in a build script
+/// (`com.android.tools.build:gradle:4.2.2`), the form old projects use.
+#[must_use]
+pub fn agp_major(project: &Path) -> Option<u32> {
+    let mut files = vec![
+        project.join("build.gradle"),
+        project.join("build.gradle.kts"),
+    ];
+    files.extend(app_module(project).into_iter().flat_map(|m| {
+        [
+            project.join(&m).join("build.gradle"),
+            project.join(&m).join("build.gradle.kts"),
+        ]
+    }));
+    files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .find_map(|t| {
+            let at = t.find("com.android.tools.build:gradle:")?
+                + "com.android.tools.build:gradle:".len();
+            t[at..].split(['.', '\'', '"']).next()?.trim().parse().ok()
+        })
+}
+
+/// TB-41: for plugins before 7.0, `ANDROID_SDK_HOME` points at a folder whose `.android` is a
+/// junction to TUMR's own `ANDROID_USER_HOME`, so old and new plugins use the same, isolated
+/// debug key. Newer plugins never get it: with both set they stop on differing paths.
+fn legacy_sdk_home(ctx: &AdapterContext) -> Option<PathBuf> {
+    if agp_major(&ctx.project)? >= 7 {
+        return None;
+    }
+    let user_home = PathBuf::from(ctx.env.get("ANDROID_USER_HOME")?);
+    let home = user_home.parent()?.join("agp-legacy-home");
+    let link = home.join(".android");
+    let points_here = std::fs::canonicalize(&link)
+        .ok()
+        .zip(std::fs::canonicalize(&user_home).ok())
+        .is_some_and(|(a, b)| a == b);
+    if !points_here {
+        std::fs::create_dir_all(&home).ok()?;
+        let _ = std::fs::remove_dir(&link); // an old link only, never files
+        let ok = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&user_home)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !ok {
+            return None;
+        }
+    }
+    Some(home)
+}
+
 /// EXPO-007: shown before a project's first native build.
 pub const FIRST_BUILD_NOTE: &str = "First native build of this project: it takes several minutes once (Gradle downloads the dependencies and compiles the native libraries); later builds take seconds.";
+
+/// TB-08: the same for a project without C/C++ code of its own.
+pub const FIRST_BUILD_NOTE_PLAIN: &str = "First build of this project: it takes longer once (Gradle downloads the dependencies); later builds take seconds.";
+
+/// TB-08: the note that fits the project: native libraries are named only when the build
+/// compiles some (React Native and Expo, or the app module's own `CMake` or `ndk-build`).
+#[must_use]
+pub fn first_build_note(root: &Path, module: &str) -> &'static str {
+    let dir = root.join(module);
+    let own_native = dir.join("src").join("main").join("cpp").is_dir()
+        || ["build.gradle.kts", "build.gradle"].iter().any(|f| {
+            std::fs::read_to_string(dir.join(f)).is_ok_and(|t| t.contains("externalNativeBuild"))
+        });
+    let react_native = root.join("node_modules").is_dir()
+        || root
+            .parent()
+            .is_some_and(|p| p.join("node_modules").is_dir());
+    if own_native || react_native {
+        FIRST_BUILD_NOTE
+    } else {
+        FIRST_BUILD_NOTE_PLAIN
+    }
+}
 
 /// EXPO-007: has this module never been built here (no `<module>/build` folder)?
 #[must_use]
@@ -743,7 +826,7 @@ fn build_once(
         // a phase, not a log line: `tumr run`, the app and VS Code show phases
         sink(Event::Phase {
             phase: Phase::Building,
-            message: FIRST_BUILD_NOTE.into(),
+            message: first_build_note(root, module).into(),
         });
     }
     // TB-14: a build of this project already runs (the watcher's, after a save): wait for it
@@ -1173,6 +1256,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn the_first_build_note_fits_the_project() {
+        // TB-08: "compiles the native libraries" for a Kotlin app without native code
+        let d = tmp("note").join("android");
+        std::fs::create_dir_all(d.join("app")).unwrap();
+        assert_eq!(first_build_note(&d, "app"), FIRST_BUILD_NOTE_PLAIN);
+        std::fs::write(
+            d.join("app").join("build.gradle.kts"),
+            "android { externalNativeBuild { cmake { } } }",
+        )
+        .unwrap();
+        assert_eq!(first_build_note(&d, "app"), FIRST_BUILD_NOTE, "own C++");
+        std::fs::write(d.join("app").join("build.gradle.kts"), "android { }").unwrap();
+        std::fs::create_dir_all(d.parent().unwrap().join("node_modules")).unwrap();
+        assert_eq!(
+            first_build_note(&d, "app"),
+            FIRST_BUILD_NOTE,
+            "React Native"
+        );
+        let _ = std::fs::remove_dir_all(d.parent().unwrap());
+    }
+
+    #[test]
+    fn the_plugin_version_of_old_projects_is_read() {
+        // TB-41: Google's connectivity samples declare AGP in the buildscript block
+        let d = tmp("agp");
+        std::fs::write(
+            d.join("build.gradle"),
+            "buildscript { dependencies { classpath 'com.android.tools.build:gradle:4.2.2' } }",
+        )
+        .unwrap();
+        assert_eq!(agp_major(&d), Some(4));
+        std::fs::write(
+            d.join("build.gradle"),
+            "plugins { id 'com.android.application' version '8.13.1' apply false }",
+        )
+        .unwrap();
+        assert_eq!(agp_major(&d), None, "the plugins form: a current plugin");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

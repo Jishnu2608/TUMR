@@ -630,8 +630,13 @@ pub async fn run<C: Core>(
                     e
                 })
                 .collect();
+            // TB-10: the runtime says when a web page gave no content
+            let note = v["note"].as_str().map_or_else(
+                || "centre in device pixels".to_string(),
+                |n| format!("centre in device pixels; {n}"),
+            );
             Ok(vec![text(&compact(
-                &json!({ "count": v["count"], "elements": elements, "note": "centre in device pixels" }),
+                &json!({ "count": v["count"], "elements": elements, "note": note }),
             ))])
         }
         "list_device_profiles" => {

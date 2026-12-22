@@ -73,6 +73,7 @@ impl CoreTarget {
         if let Some(c) = self.connect_inner(Some(token)).await? {
             return Ok(c);
         }
+        self.wait_for_ending_core().await;
         spawn_core(&self.paths)?;
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
@@ -95,6 +96,7 @@ impl CoreTarget {
         if let Some(c) = self.connect().await? {
             return Ok((c, false));
         }
+        self.wait_for_ending_core().await;
         spawn_core(&self.paths)?;
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
@@ -113,14 +115,27 @@ impl CoreTarget {
         }
     }
 
-    /// Waits until the Core no longer answers.
+    /// TB-28: a Core that was told to stop may still save its emulators; a new one cannot start
+    /// before it is gone. Ends early when a Core answers (another command started it).
+    async fn wait_for_ending_core(&self) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < deadline && crate::instance::is_held(&self.paths) {
+            if Client::connect(&self.pipe).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Waits until the Core has ended: it no longer answers and has let go of its home.
     pub async fn wait_until_stopped(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if matches!(
                 Client::connect(&self.pipe).await,
                 Err(ClientError::NotRunning)
-            ) {
+            ) && !crate::instance::is_held(&self.paths)
+            {
                 return true;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;

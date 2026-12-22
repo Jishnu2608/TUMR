@@ -114,7 +114,8 @@ pub const DEVICE_STOP: &str = "device.stop";
 /// `device.screenshot` [`TargetParams`] → `{ serial, path, width, height, bytes, source }`
 /// (PNG saved under `<home>/screenshots`; gRPC on emulators, `screencap` otherwise). Scope: observe.
 pub const DEVICE_SCREENSHOT: &str = "device.screenshot";
-/// `device.ui` [`TargetParams`] → `{ serial, count, nodes: [UiNode] }`: compact UI tree. Scope: observe.
+/// `device.ui` [`TargetParams`] → `{ serial, count, nodes: [UiNode], note? }`: compact UI tree;
+/// `note` when a web page on the screen gave no content (TB-10). Scope: observe.
 pub const DEVICE_UI: &str = "device.ui";
 /// `device.input` [`InputParams`] → `{ serial, via }`: tap, swipe, text or key. Scope: interact.
 pub const DEVICE_INPUT: &str = "device.input";
@@ -151,6 +152,10 @@ pub const APP_RESTART: &str = "app.restart";
 /// `app.info` [`AppParams`] → `{ serial, info }` (version, minSdk/targetSdk, debuggable,
 /// install times, installer) from `dumpsys package`. Scope: observe.
 pub const APP_INFO: &str = "app.info";
+/// TMW-01: `mate.status` [`MateStatusParams`] → `{ device, api, preview_supported, mates,
+/// debug_key_sha256 }`: the TUMR Mate apps on the device with version and engines. `device` is
+/// null with a `device_note` when there is none. Starts and installs nothing. Scope: observe.
+pub const MATE_STATUS: &str = "mate.status";
 /// `app.perf` [`AppParams`] → `{ serial, perf, startup_ms, limits }` (USB-404): a basic snapshot
 /// of an app (the session's app when `package` is empty): memory (PSS/RSS, heaps) from `dumpsys
 /// meminfo`, CPU from one `top` sample, the last start-up time Android logged. Not a profiler.
@@ -200,6 +205,11 @@ pub const PROJECT_RELOAD: &str = "project.reload";
 /// `project.stop` → `{ stopped }`: stops the app and its tools (Gradle daemon, Flutter tool).
 /// Scope: control.
 pub const PROJECT_STOP: &str = "project.stop";
+/// TB-11: `project.serve` [`ServeParams`] → `{ served, started }`: starts another project's dev
+/// server next to the running app and links it to the same device. Scope: control.
+pub const PROJECT_SERVE: &str = "project.serve";
+/// TB-11: `project.serve_stop` [`ServeStopParams`] → `{ stopped, running }`. Scope: control.
+pub const PROJECT_SERVE_STOP: &str = "project.serve_stop";
 /// `project.status` [`RunStatusParams`] → `{ run, alive, events, cursor }`: adapter events
 /// (progress, problems with file and line, reloads) after `since`. Scope: observe.
 pub const PROJECT_STATUS: &str = "project.status";
@@ -409,6 +419,19 @@ pub struct SizeAddParams {
     /// `false`: fast, on the standard emulator.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exact: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServeParams {
+    /// Absolute path of the project folder.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServeStopParams {
+    /// Project folder; all dev servers without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -637,6 +660,13 @@ pub struct AppParams {
     /// USB-207: `app.clear_data` / `app.uninstall` only: the user confirmed (data is deleted).
     #[serde(default)]
     pub confirm: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateStatusParams {
+    /// A phone's id or an emulator's serial; the device in use without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 /// Parameters of [`AGENT_CHECK`].
