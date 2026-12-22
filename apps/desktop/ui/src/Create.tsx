@@ -58,7 +58,7 @@ interface Choice {
 const AGENTS: { id: string; client: string; name: string }[] = [
   { id: "claude-code", client: "claude-code", name: "Claude Code" },
   { id: "codex", client: "codex", name: "Codex" },
-  { id: "cursor", client: "cursor", name: "Cursor" },
+  { id: "cursor", client: "cursor", name: "Grok Build" },
   { id: "antigravity", client: "antigravity", name: "Google Antigravity" },
   { id: "copilot", client: "vscode", name: "GitHub Copilot (VS Code)" },
 ];

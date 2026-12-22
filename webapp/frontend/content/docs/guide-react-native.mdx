@@ -2,7 +2,7 @@ React Native and Expo projects run through Metro. Which path the runtime takes d
 
 | Project | Path |
 |---|---|
-| Expo without an `android/` folder | **Expo Go**: Metro serves the app to Expo Go on the emulator; no native build |
+| Expo without an `android/` folder | **Expo Go**: Metro serves the app to Expo Go on the device; no native build |
 | Expo with an `android/` folder (dev build) | **Native build** of the device's ABI, then Metro |
 | Bare React Native | **Native build** through Gradle, then Metro |
 
@@ -19,7 +19,7 @@ The Node.js version follows `engines.node` in `package.json`.
 ```powershell
 tumr run
 ```
-Metro runs on `localhost` and the runtime forwards its port to the emulator with `adb reverse`.
+Metro runs on `localhost` and the runtime forwards its port to the device with `adb reverse`.
 </Step>
 <Step title="Edit and save">
 Fast Refresh applies saved JavaScript and TypeScript by itself. After native changes:
@@ -29,8 +29,8 @@ tumr reload full
 </Step>
 </Steps>
 
-<Callout type="warning" title="Long project paths">
-Native builds of some React Native modules fail when the project path is long (the C++ build hits the Windows path limit). The runtime refuses such paths up front; move the project closer to the drive root or turn on long paths.
+<Callout type="note" title="Projects in deep folders">
+Native C++ builds of some React Native modules hit Windows' 260-character path limit in deep folders. The runtime then builds the project through a short link to the same folder: nothing is copied or moved.
 </Callout>
 
 Babel and Metro syntax errors appear with their file and line; JavaScript runtime errors that Metro reports appear as runtime problems.

@@ -20,7 +20,7 @@ export const site = {
   platform: "Windows 11 (x64)",
   frameworks: ["Kotlin", "Java", "Flutter", "React Native", "Expo"] as const,
   /** DEC-054 (owner, 2026-11-19): every client `tumr agent setup` writes is supported in v1. */
-  agents: ["Claude Code", "Codex", "Cursor", "Antigravity", "Claude Desktop", "VS Code"] as const,
+  agents: ["Claude Code", "Codex", "Grok Build", "Antigravity", "Claude Desktop", "VS Code"] as const,
   /** The VS Code extension: set `published: true` once each store listing is live. */
   vscode: {
     id: "tumr.tumr-vscode",

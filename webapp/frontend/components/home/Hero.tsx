@@ -54,8 +54,8 @@ export function Hero({ hasRelease, showcase }: { hasRelease: boolean; showcase: 
             Your agent writes the code. TUMR brings it to life.
           </h1>
           <p className="t-lead mt-6 max-w-[34rem]">
-            A persistent Android development runtime that connects your coding agent to Android emulators, build tools and
-            application diagnostics.
+            A persistent Android development runtime that connects your coding agent to Android emulators and real
+            devices, build tools and application diagnostics.
           </p>
           <div className="mt-9 flex flex-wrap items-center gap-3">
             <Link href="/download/" className="btn btn-primary btn-lg">

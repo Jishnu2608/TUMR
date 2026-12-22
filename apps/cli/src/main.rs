@@ -88,6 +88,22 @@ enum MateAction {
         #[arg(long)]
         json: bool,
     },
+    /// What of a project will not work in TUMR Mate, before anything is built: each feature, the
+    /// file it is in and what it means. Reads files only. Exit codes: 0 it opens in TUMR Mate,
+    /// 1 failed, 2 wrong use, 3 it needs another way (its own app, a custom Mate, its packages).
+    Check {
+        /// Project folder.
+        #[arg(default_value = ".")]
+        path: std::path::PathBuf,
+        /// Phone id or emulator serial (default: the device in use; none is needed).
+        #[arg(long)]
+        device: Option<String>,
+        /// Another Mate's package (default: the standard Mate).
+        #[arg(long)]
+        mate: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Open a project in TUMR Mate.
     Start {
         /// Project folder.
@@ -148,8 +164,8 @@ enum Command {
         /// current folder).
         #[arg(long)]
         parent: Option<std::path::PathBuf>,
-        /// claude-code, codex, cursor, antigravity, copilot or none.
-        #[arg(long)]
+        /// claude-code, codex, grok-build, antigravity, copilot or none.
+        #[arg(long, value_parser = agent_clients::argument)]
         agent: Option<String>,
         /// Do not trust the new folder (its build scripts then need `tumr trust` first).
         #[arg(long)]
@@ -388,7 +404,7 @@ enum Command {
     /// `tumr agent setup`).
     Mcp {
         /// The agent client whose token and permissions to use.
-        #[arg(long, default_value = "claude-code")]
+        #[arg(long, default_value = "claude-code", value_parser = agent_clients::argument)]
         client: String,
         /// Print the tool catalogue as JSON and exit (no Core needed; used for the docs).
         #[arg(long)]
@@ -747,14 +763,15 @@ enum AgentAction {
     /// client, writes its MCP server entry and agent instructions (shows the changes and asks
     /// first). `--remove` disconnects it again.
     Setup {
-        /// claude-code, codex, cursor, claude-desktop, vscode or antigravity.
+        /// claude-code, codex, grok-build, claude-desktop, vscode or antigravity.
+        #[arg(value_parser = agent_clients::argument)]
         agent: String,
         /// Project folder (project-scope config and instruction files); default: current folder.
         #[arg(long)]
         project: Option<std::path::PathBuf>,
         /// `local` (this project, private to you; Claude Code), `project` (a file in this folder)
         /// or `user` (all projects). Default for Claude Code: the scope this project is connected
-        /// in already, else local. Project for Cursor and VS Code, user for the others.
+        /// in already, else local. Project for Grok Build and VS Code, user for the others.
         #[arg(long)]
         scope: Option<String>,
         /// Take the runtime out of the agent's files and revoke its token.
@@ -786,17 +803,19 @@ enum AgentAction {
     /// working while the app has a build error, a new runtime error or a crash. Never blocks
     /// when nothing of this folder runs.
     Hook {
-        /// claude-code, codex, cursor or antigravity.
+        /// claude-code, codex, grok-build or antigravity.
+        #[arg(value_parser = agent_clients::argument)]
         agent: String,
         /// AUD-P1-32: run after a file edit inside the agent's turn (Claude Code `PostToolUse`):
         /// report problems the app already shows, without waiting for a build.
         #[arg(long)]
         after_edit: bool,
     },
-    /// One-click install link for Cursor or VS Code, made for this PC's tumr.exe (creates the
+    /// One-click install link for Grok Build or VS Code, made for this PC's tumr.exe (creates the
     /// agent client if needed).
     Link {
-        /// cursor or vscode.
+        /// grok-build or vscode.
+        #[arg(value_parser = agent_clients::argument)]
         agent: String,
         #[arg(long)]
         json: bool,
@@ -808,7 +827,8 @@ enum AgentAction {
     /// Connect an agent to a new project: the `tumr` server in the agent's own settings once (if
     /// missing), plus this project's instructions. Without --yes only lists the changes (JSON).
     Connect {
-        /// claude-code, codex, cursor, claude-desktop, vscode or antigravity.
+        /// claude-code, codex, grok-build, claude-desktop, vscode or antigravity.
+        #[arg(value_parser = agent_clients::argument)]
         agent: String,
         /// Project folder; default: current folder.
         #[arg(long)]
@@ -823,7 +843,8 @@ enum AgentAction {
     /// Start a coding agent in a project folder and report what TUMR could see: app launched,
     /// workspace opened, MCP config written, MCP connected, session ready.
     Open {
-        /// claude-code, codex, cursor, antigravity or copilot.
+        /// claude-code, codex, grok-build, antigravity or copilot.
+        #[arg(value_parser = agent_clients::argument)]
         agent: String,
         /// Project folder; default: current folder.
         folder: Option<std::path::PathBuf>,
@@ -838,6 +859,7 @@ enum AgentAction {
     /// handshake and its last call. `--fix` repoints entries at this tumr.exe.
     Doctor {
         /// Only this agent.
+        #[arg(value_parser = agent_clients::argument)]
         agent: Option<String>,
         /// Project folder whose project-scope configs are checked; default: current folder.
         #[arg(long)]
@@ -855,7 +877,7 @@ enum AgentAction {
         #[arg(long)]
         scopes: Option<String>,
     },
-    /// Coding agents on this PC (Claude Code, Codex, Cursor, Claude Desktop, VS Code, Antigravity): installed,
+    /// Coding agents on this PC (Claude Code, Codex, Grok Build, Claude Desktop, VS Code, Antigravity): installed,
     /// connected, and how to connect each one. Does not need the Core.
     Clients {
         /// Project folder whose config files are checked; default: current folder.
@@ -881,7 +903,8 @@ enum AgentAction {
     /// tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you
     /// are asked whether to continue.
     Loop {
-        /// claude-code, codex, cursor, antigravity or vscode
+        /// claude-code, codex, grok-build, antigravity or vscode
+        #[arg(value_parser = agent_clients::argument)]
         agent: String,
         #[arg(long, value_parser = ["auto", "ask", "off"])]
         mode: Option<String>,
@@ -1244,6 +1267,9 @@ fn run() -> ExitCode {
             },
             Command::Mate { action } => match action {
                 MateAction::Status { device, json } => mate_cmd::status(&target, device, json).await,
+                MateAction::Check { path, device, mate, json } => {
+                    mate_cmd::check(&target, &path, device, mate, json).await
+                }
                 MateAction::Start { path, device } => mate_cmd::start(&target, &path, device).await,
                 MateAction::Stop => mate_cmd::stop(),
                 MateAction::Send { path, engine, file, url, component, mate, device } => {

@@ -206,7 +206,7 @@ function VsCodeExtension() {
           VS Code extension
         </h2>
         <p className="t-desc mt-3">
-          Run on Emulator, the phone in a Mobile Preview panel, runtime problems in the Problems panel, and Copilot agent mode. For
+          Run on the emulator or your phone, its screen in a Mobile Preview panel, runtime problems in the Problems panel, and Copilot agent mode. For
           Kotlin, Java, Flutter and React Native. Needs the runtime installed (above).
         </p>
         <p className="mt-4">
@@ -240,7 +240,7 @@ function VsCodeExtension() {
             </CodeBlock>
             <p className="t-desc mt-3">
               Then open your app&apos;s folder and click <strong>Mobile</strong> in the status bar. VS Code updates the extension by itself.
-              Cursor, Windsurf and VSCodium install it the same way from Open VSX.
+              Grok Build, Windsurf and VSCodium install it the same way from Open VSX.
             </p>
           </>
         ) : (

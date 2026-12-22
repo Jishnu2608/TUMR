@@ -29,8 +29,8 @@ export const stages: Stage[] = [
   },
   {
     id: "emulator",
-    title: "Start the emulator",
-    body: "A phone of the size you pick boots headless from a saved snapshot, on the runtime's own adb server, so Android Studio keeps working.",
+    title: "Choose the device",
+    body: "A phone of the size you pick boots headless from a saved snapshot, on the runtime's own adb server. Or run on your Android phone, connected by USB.",
     command: "tumr device use standard",
     who: "you",
     parts: ["core", "emulator"],

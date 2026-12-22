@@ -16,6 +16,7 @@ release it drafts, so add that section before you run it. Changes not released y
 
 - **Fast Refresh keeps your app's state:** when an installed React Native version (0.81 to 0.89.0) would reset the screen at each saved change, TUMR says so once and names the fix.
 - A saved `babel.config.js` or `metro.config.js` applies to the whole app: Metro starts again with an empty cache.
+- **A syntax error in a saved file is reported at once, with file and line,** in Expo and React Native projects, to you and to your agent.
 
 ### Phones
 
@@ -31,6 +32,8 @@ release it drafts, so add that section before you run it. Changes not released y
 
 ### Agents
 
+- **Cursor is Grok Build now, and TUMR says so:** existing connections go on working, and `tumr agent setup grok-build` connects the desktop app and `grok` in the terminal.
+- **`runtime_status` works in every agent:** agents that check answers strictly, such as Grok Build, get it at any time, also right after a reload.
 - **Claude Code is connected privately by default:** `tumr agent setup claude-code` uses Claude Code's local scope, so the project's `.mcp.json` stays free of this PC's paths. `--scope project` and `--scope user` remain, existing connections stay as they are, and an update repairs outdated `tumr.exe` paths in all three scopes.
 
 ## 0.1.39

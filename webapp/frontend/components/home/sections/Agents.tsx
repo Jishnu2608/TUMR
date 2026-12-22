@@ -21,7 +21,7 @@ export function Agents({ tools }: { tools: ToolLite[] }) {
             The agent is not the runtime
           </h2>
           <p className="t-lead min-w-0 lg:col-span-5 lg:col-start-8" data-reveal>
-            Your coding agent drives the runtime over MCP. Agents come and go; the emulator and your app keep running.
+            Your coding agent drives the runtime over MCP. Agents come and go; the device and your app keep running.
           </p>
         </div>
         <div className="mt-12" data-reveal>
@@ -33,11 +33,11 @@ export function Agents({ tools }: { tools: ToolLite[] }) {
             Your coding agent, connected over MCP
           </h3>
           <p className="t-lead mt-5" data-reveal>
-            One command writes the agent&apos;s MCP entry and its instructions, for Claude Code, Codex, Cursor, Antigravity, Claude Desktop or VS
+            One command writes the agent&apos;s MCP entry and its instructions, for Claude Code, Codex, Grok Build, Antigravity, Claude Desktop or VS
             Code. It shows you the exact change first, keeps your other servers, and undoes itself with --remove.
           </p>
           <div className="mt-8 grid gap-2" data-reveal>
-            {["tumr agent setup claude-code", "tumr agent setup cursor", "tumr agent doctor"].map((c) => (
+            {["tumr agent setup claude-code", "tumr agent setup grok-build", "tumr agent doctor"].map((c) => (
               <pre key={c} className="overflow-x-auto rounded-md border border-band-line bg-band-sunken px-4 py-3 font-mono text-sm text-band-ink">
                 {c}
               </pre>

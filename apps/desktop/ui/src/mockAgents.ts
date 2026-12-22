@@ -8,7 +8,7 @@ const project = String.raw`D:\Work\my-app`;
 const clients: [string, string, boolean][] = [
   ["claude-code", "Claude Code", true],
   ["codex", "Codex", false],
-  ["cursor", "Cursor", true],
+  ["cursor", "Grok Build", true],
   ["claude-desktop", "Claude Desktop", true],
   ["vscode", "VS Code (agent mode)", true],
   ["antigravity", "Antigravity", true],
@@ -75,11 +75,11 @@ export async function mockAgent(req: { action: string; client?: string; remove?:
       launched: true,
       steps: [
         { step: "mcp-config", label: "MCP config written", status: "verified", detail: String.raw`C:\Users\you\.cursor\mcp.json starts tumr` },
-        { step: "app-launched", label: "app launched", status: "verified", detail: codex ? "the Codex app runs (ChatGPT.exe)" : "Cursor runs (Cursor.exe)" },
+        { step: "app-launched", label: "app launched", status: "verified", detail: codex ? "the Codex app runs (ChatGPT.exe)" : "Grok Build runs (Cursor.exe)" },
         codex
           ? { step: "workspace-opened", label: "workspace opened", status: "manual", detail: "the Codex app has no supported way to be given a folder: in the app, open the project" }
-          : { step: "workspace-opened", label: "workspace opened", status: "verified", detail: 'its window shows the folder: "My App - Cursor"' },
-        { step: "mcp-connected", label: "MCP connected", status: "not-verified", detail: "not seen within 20 s: make sure tumr is switched on in Cursor Settings → MCP" },
+          : { step: "workspace-opened", label: "workspace opened", status: "verified", detail: 'its window shows the folder: "My App - Grok Build"' },
+        { step: "mcp-connected", label: "MCP connected", status: "not-verified", detail: "not seen within 20 s: make sure tumr is switched on under Customize → MCP in Grok Build" },
         { step: "session-ready", label: "session ready", status: "not-verified", detail: "TUMR sees this when the agent first uses a TUMR tool (give it a task)" },
       ],
     };

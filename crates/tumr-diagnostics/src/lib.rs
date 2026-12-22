@@ -41,7 +41,7 @@ pub use sanitize::{privacy_mask, sanitize, sanitize_diagnostic};
 
 pub use js::{
     bundle_frames, group_js_errors, metro_port, parse_js_error, parse_symbolicated,
-    symbolicate_body, JsError, JsFrame,
+    symbolicate_body, transform_error, JsError, JsFrame,
 };
 
 pub use crash::{

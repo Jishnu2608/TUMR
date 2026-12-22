@@ -10,10 +10,10 @@ const clients = [
 ];
 const modules = [
   { name: "Environment and installer", note: "scan, plan, verified downloads" },
-  { name: "Devices and sessions", note: "own adb server, emulator, snapshots" },
+  { name: "Devices and sessions", note: "own adb server, emulators, USB phones" },
   { name: "Framework adapters", note: "Gradle, Flutter, React Native / Expo" },
   { name: "Diagnostics", note: "six categories, dedupe, sanitiser" },
-  { name: "Preview stream", note: "emulator frames to the window" },
+  { name: "Preview stream", note: "device screen to the window" },
   { name: "Agent permissions", note: "scopes, approvals, audit log" },
 ];
 const tools = ["JDK", "Android SDK and emulator", "Flutter SDK", "Node.js and Metro", "Gradle (project wrapper)"];

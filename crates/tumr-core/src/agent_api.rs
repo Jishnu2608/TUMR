@@ -164,7 +164,7 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
     match method {
         // USB-702 known limit, closed: reading a folder's project files (framework, versions) is
         // also limited to folders the user trusted or granted; any other folder asks first
-        methods::PROJECT_DETECT | methods::PROJECT_PLAN => {
+        methods::PROJECT_DETECT | methods::PROJECT_PLAN | methods::MATE_CHECK => {
             let raw = params["path"].as_str().unwrap_or("");
             let path = crate::run_api::normalise(raw);
             Some((
@@ -260,7 +260,7 @@ pub(crate) fn gate_with(
     // a folder the user trusted (workspace trust) may be read without asking again
     if matches!(
         req.method.as_str(),
-        methods::PROJECT_DETECT | methods::PROJECT_PLAN
+        methods::PROJECT_DETECT | methods::PROJECT_PLAN | methods::MATE_CHECK
     ) && crate::project_api::require_trusted(state, req.params["path"].as_str().unwrap_or(""))
         .is_ok()
     {
@@ -923,7 +923,12 @@ mod tests {
             grant.starts_with("project:") && grant.ends_with("secret"),
             "{grant} {detail}"
         );
-        assert!(needs_consent(methods::PROJECT_PLAN, &json!({ "path": "D:/p" })).is_some());
+        for m in [methods::PROJECT_PLAN, methods::MATE_CHECK] {
+            assert!(
+                needs_consent(m, &json!({ "path": "D:/p" })).is_some(),
+                "{m}"
+            );
+        }
         // a grant for the folder (or a parent) covers it
         assert!(covered(
             &["project:d:/p".into()],

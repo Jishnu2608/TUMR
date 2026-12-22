@@ -18,7 +18,7 @@ TUMR (Toolchain Universal Mobile Runtime) puts your Android app on screen while 
 
 Open a project and run it. TUMR installs exactly the tools the project needs, starts an Android emulator or uses your phone over USB, builds and launches the app, and shows it live in a phone frame beside your editor. Saved changes reload by themselves.
 
-Your coding agent gets the same view you have: the screen, the errors with file and line, and the controls to tap, reload and check its own work. TUMR connects to Claude Code, Codex, Cursor, VS Code, Antigravity and Claude Desktop through the Model Context Protocol (MCP), with one click in the app.
+Your coding agent gets the same view you have: the screen, the errors with file and line, and the controls to tap, reload and check its own work. TUMR connects to Claude Code, Codex, Grok Build, VS Code, Antigravity and Claude Desktop through the Model Context Protocol (MCP), with one click in the app.
 
 What TUMR runs:
 • Kotlin and Java apps (Gradle)
@@ -41,7 +41,7 @@ Live phone, foldable and tablet preview beside your code
 Your Android phone over USB, next to the emulator
 Saved changes reload the app by themselves
 Build errors, crashes and runtime errors with file and line
-Connects to Claude Code, Codex, Cursor, VS Code, Antigravity and Claude Desktop
+Connects to Claude Code, Codex, Grok Build, VS Code, Antigravity and Claude Desktop
 Gives coding agents the screen, the errors and the controls
 Downloads only from official publishers, checked before use
 Runs locally on your PC

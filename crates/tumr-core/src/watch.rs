@@ -203,6 +203,7 @@ fn spawn(
                     // code reports its own errors again, the old ones are gone (AUD-P0-2)
                     if fast_refreshed(&files) {
                         fast_refresh_check(&state);
+                        crate::run_api::check_saved(&state, &files);
                     }
                     state.watch_busy.store(false, Ordering::SeqCst);
                     continue;

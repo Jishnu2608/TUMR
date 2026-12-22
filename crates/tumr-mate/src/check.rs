@@ -1,0 +1,950 @@
+//! TMW-02: what of a project will not work in Preview? Reads files; builds and runs nothing.
+//!
+//! Prototype and measured answers: POC-14 (31 projects) and POC-18 (real ones). "Ready" means
+//! that nothing was found, not that nothing can be missing: TMW-09 watches while a project runs.
+//! What the check cannot read never counts as "Ready".
+
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const ANDROID: &str = "http://schemas.android.com/apk/res/android";
+/// Preview needs Android 11.
+const PREVIEW_API: u32 = 30;
+/// Folders that are tools' output, tests, or another platform.
+const SKIP: &[&str] = &[
+    "node_modules",
+    "build",
+    "dist",
+    ".gradle",
+    ".dart_tool",
+    ".expo",
+    ".git",
+    ".cxx",
+    ".kotlin",
+    "ios",
+    "test",
+    "androidTest",
+    "__tests__",
+];
+/// Larger source files are bundles, not code somebody wrote.
+const LARGEST: u64 = 2 << 20;
+
+#[derive(Debug, Deserialize)]
+struct Rules {
+    features: BTreeMap<String, Feature>,
+    dependencies: BTreeMap<String, String>,
+    web: BTreeMap<String, String>,
+    parts_of_a_whole_app: BTreeSet<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Feature {
+    route: Route,
+    text: String,
+    proven: bool,
+}
+
+/// Where a feature leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Route {
+    /// Opens in Preview; this one thing does not work there.
+    Limited,
+    /// A custom Mate that contains the project's modules.
+    Custom,
+    /// Only as its own app.
+    Full,
+    /// Not on this device at all.
+    None,
+    /// The files do not say.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Answer {
+    Ready,
+    Limited,
+    CustomMate,
+    FullOnly,
+    NotOnThisDevice,
+    NotKnownYet,
+}
+
+impl Answer {
+    /// Whether the project opens in the Mate it was checked against.
+    #[must_use]
+    pub fn opens(self) -> bool {
+        matches!(self, Self::Ready | Self::Limited)
+    }
+}
+
+/// One thing the check found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Reason {
+    pub feature: String,
+    pub route: Route,
+    pub what: Vec<String>,
+    pub text: String,
+    /// Relative to the project, `/`-separated.
+    pub file: String,
+    /// Whether a test has shown this limit; the others are known from documentation.
+    pub proven: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Report {
+    /// `android`, `flutter`, `react-native`, `expo` or `web`.
+    pub kind: &'static str,
+    pub answer: Answer,
+    pub reasons: Vec<Reason>,
+}
+
+/// What a Mate contains.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Contents {
+    #[serde(rename = "react-native")]
+    pub react_native: String,
+    pub flutter: String,
+    pub modules: BTreeMap<String, String>,
+    pub permissions: BTreeSet<String>,
+}
+
+static RULES: LazyLock<Rules> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../data/rules.json")).expect("rules.json is tested")
+});
+static STANDARD: LazyLock<Contents> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../data/standard.json")).expect("standard.json is tested")
+});
+
+impl Contents {
+    /// The standard Mate this TUMR belongs to.
+    #[must_use]
+    pub fn standard() -> Self {
+        STANDARD.clone()
+    }
+
+    /// An installed Mate: its `assets/native-modules.json`, and the permissions Android lists for
+    /// it. What it does not name comes from the standard one.
+    #[must_use]
+    pub fn installed(modules: &str, permissions: BTreeSet<String>) -> Option<Self> {
+        let mut modules: BTreeMap<String, String> = serde_json::from_str(modules).ok()?;
+        Some(Self {
+            react_native: modules.remove("react-native")?,
+            flutter: modules
+                .remove("flutter")
+                .unwrap_or_else(|| STANDARD.flutter.clone()),
+            modules,
+            permissions: if permissions.is_empty() {
+                STANDARD.permissions.clone()
+            } else {
+                permissions
+            },
+        })
+    }
+}
+
+/// What the check needs besides the project.
+#[derive(Debug, Clone)]
+pub struct Against {
+    pub mate: Contents,
+    /// The Android version (API level) of the device, when there is one.
+    pub api: Option<u32>,
+    /// Where Dart keeps downloaded packages.
+    pub pub_caches: Vec<PathBuf>,
+}
+
+/// A regular expression that is compiled once.
+macro_rules! re {
+    ($s:literal) => {{
+        static R: LazyLock<Regex> = LazyLock::new(|| Regex::new($s).expect("a fixed expression"));
+        &*R
+    }};
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read(path).map_or_else(
+        |_| String::new(),
+        |b| String::from_utf8_lossy(&b).replace("\r\n", "\n"),
+    )
+}
+
+fn json(path: &Path) -> Value {
+    serde_json::from_str(read(path).trim_start_matches('\u{feff}')).unwrap_or(Value::Null)
+}
+
+type Version = (u32, u32, u32);
+
+/// The first version named in a range such as `~58.1.0` or `>=1.2`.
+fn version(v: &str) -> Option<Version> {
+    let m = re!(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?").captures(v)?;
+    let n = |i| m.get(i).map_or(Some(0), |x| x.as_str().parse().ok());
+    Some((n(1)?, n(2)?, n(3)?))
+}
+
+/// MATE-019: same main version and Mate's not older; below 1.0 the second number counts as the
+/// main one.
+fn fits(needed: &str, has: &str) -> bool {
+    match (version(needed), version(has)) {
+        (Some(n), Some(h)) => n.0 == h.0 && (n.0 != 0 || n.1 == h.1) && h >= n,
+        _ => false,
+    }
+}
+
+/// A Dart or npm range: `>=3.0.0 <4.0.0`, `^3.1.0`, `~3.1.0`, `3.50.0`, `any`.
+fn allows(range: &str, has: &str) -> bool {
+    let Some(h) = version(has) else { return true };
+    re!(r"(>=|<=|>|<|\^|~)?\s*(\d+(?:\.\d+){0,2})")
+        .captures_iter(range)
+        .all(|c| {
+            let Some(v) = version(&c[2]) else { return true };
+            let next = if v.0 > 0 {
+                (v.0 + 1, 0, 0)
+            } else {
+                (0, v.1 + 1, 0)
+            };
+            match c.get(1).map_or("", |o| o.as_str()) {
+                ">=" => h >= v,
+                "<=" => h <= v,
+                ">" => h > v,
+                "<" => h < v,
+                "^" => h >= v && h < next,
+                "~" => h >= v && (h.0, h.1) == (v.0, v.1),
+                _ => h == v,
+            }
+        })
+}
+
+/// Code without its comments: templates carry examples in them.
+fn code(text: &str) -> String {
+    re!(r"(?s)/\*.*?\*/|//[^\n]*")
+        .replace_all(text, "")
+        .into_owned()
+}
+
+/// Files under `dir` for which `wanted` says yes, in a stable order.
+fn sources(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(d) = open.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let (name, Ok(kind)) = (e.file_name().to_string_lossy().into_owned(), e.file_type())
+            else {
+                continue;
+            };
+            // links are not followed: they could lead out of the project or in a circle
+            if kind.is_dir() {
+                if !SKIP.contains(&name.as_str()) {
+                    open.push(e.path());
+                }
+            } else if kind.is_file()
+                && wanted(&name)
+                && e.metadata().is_ok_and(|m| m.len() <= LARGEST)
+            {
+                found.push(e.path());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+struct Check<'a> {
+    folder: &'a Path,
+    with: &'a Against,
+    found: Vec<(String, Vec<String>, PathBuf)>,
+}
+
+impl Check<'_> {
+    fn add(&mut self, feature: &str, what: impl Into<String>, file: &Path) {
+        let what = what.into();
+        if let Some(f) = self.found.iter_mut().find(|f| f.0 == feature) {
+            if !f.1.contains(&what) {
+                f.1.push(what);
+            }
+        } else {
+            self.found
+                .push((feature.into(), vec![what], file.to_path_buf()));
+        }
+    }
+
+    fn has(&self, feature: &str) -> bool {
+        self.found.iter().any(|f| f.0 == feature)
+    }
+
+    fn report(self, kind: &'static str) -> Report {
+        let reasons: Vec<Reason> = self
+            .found
+            .into_iter()
+            .filter_map(|(feature, what, file)| {
+                let rule = RULES.features.get(&feature)?;
+                let file = file.strip_prefix(self.folder).unwrap_or(&file);
+                Some(Reason {
+                    route: rule.route,
+                    text: rule.text.replace("{what}", &what.join(", ")),
+                    proven: rule.proven,
+                    file: file.display().to_string().replace('\\', "/"),
+                    feature,
+                    what,
+                })
+            })
+            .collect();
+        let any = |r: Route| reasons.iter().any(|x| x.route == r);
+        let answer = if any(Route::None) {
+            Answer::NotOnThisDevice
+        } else if any(Route::Full) {
+            Answer::FullOnly
+        } else if any(Route::Unknown) {
+            Answer::NotKnownYet
+        } else if any(Route::Custom) {
+            Answer::CustomMate
+        } else if any(Route::Limited) {
+            Answer::Limited
+        } else {
+            Answer::Ready
+        };
+        Report {
+            kind,
+            answer,
+            reasons,
+        }
+    }
+
+    // ---- the Android part ---------------------------------------------------------------------
+
+    /// The app's own Android part. `hosted`: Kotlin and Java, whose code runs in Preview. For
+    /// React Native and Flutter the Android part stays outside: only what the developer added to
+    /// it matters.
+    fn android(&mut self, app: &Path, hosted: bool) {
+        let main = app.join("src").join("main");
+        let path = main.join("AndroidManifest.xml");
+        let text = read(&path);
+        if let Ok(doc) = roxmltree::Document::parse(text.trim_start_matches('\u{feff}')) {
+            self.manifest(&doc, &path, &main, hosted);
+        } else if hosted || path.is_file() {
+            self.add("unreadable", "AndroidManifest.xml", &path);
+        }
+        if !hosted {
+            self.own_native(&main);
+        }
+        for g in ["build.gradle.kts", "build.gradle"] {
+            let file = app.join(g);
+            let text = with_catalog(app, &code(&read(&file)));
+            for (library, feature) in &RULES.dependencies {
+                if text.contains(library.as_str()) {
+                    self.add(feature, library, &file);
+                }
+            }
+        }
+    }
+
+    fn manifest(&mut self, doc: &roxmltree::Document, path: &Path, main: &Path, hosted: bool) {
+        let all = |tag: &'static str| {
+            doc.descendants()
+                .filter(move |n| n.has_tag_name(tag))
+                .collect::<Vec<_>>()
+        };
+        let mut launcher = None;
+        for e in all("activity").into_iter().chain(all("activity-alias")) {
+            let starts = e.descendants().any(|c| {
+                c.has_tag_name("category") && name_of(&c) == "android.intent.category.LAUNCHER"
+            });
+            if starts {
+                // an alias only gives another activity a second icon
+                let target = e
+                    .attribute((ANDROID, "targetActivity"))
+                    .map_or_else(|| name_of(&e), str::to_string);
+                launcher = Some(short(&target));
+            } else if hosted {
+                self.add("activities", short(&name_of(&e)), path);
+            }
+            for d in e.descendants().filter(|d| d.has_tag_name("data")) {
+                if let Some(s) = d.attribute((ANDROID, "scheme")) {
+                    self.add("links", format!("{s}://"), path);
+                }
+            }
+        }
+        for (tag, feature) in [
+            ("service", "services"),
+            ("receiver", "receivers"),
+            ("provider", "providers"),
+        ] {
+            for e in all(tag) {
+                self.add(feature, short(&name_of(&e)), path);
+            }
+        }
+        for e in all("uses-permission") {
+            let p = name_of(&e);
+            // a service's own permission says nothing beside the service
+            let of_service = p.contains(".FOREGROUND_SERVICE") && self.has("services");
+            // meant for older Android versions only; Android leaves it out here, also for Mate
+            let old = e
+                .attribute((ANDROID, "maxSdkVersion"))
+                .and_then(|m| m.parse::<u32>().ok())
+                .zip(self.with.api)
+                .is_some_and(|(max, api)| max < api);
+            if !p.is_empty() && !self.with.mate.permissions.contains(&p) && !of_service && !old {
+                self.add("permissions", short(&p), path);
+            }
+        }
+        let own = re!(r"^(flutterEmbedding|io\.flutter|expo\.modules|com\.facebook)");
+        for e in all("meta-data") {
+            let in_app = e.parent().is_some_and(|p| p.has_tag_name("application"));
+            let n = name_of(&e);
+            if in_app && !own.is_match(&n) {
+                self.add("manifest-values", n, path);
+            }
+        }
+        if let Some(l) = launcher.filter(|_| hosted) {
+            // an icon through an alias: the activity behind it is the first screen, not one more
+            for f in &mut self.found {
+                if f.0 == "activities" {
+                    f.1.retain(|w| *w != l);
+                }
+            }
+            self.found.retain(|f| !f.1.is_empty());
+            self.start_screen(main, &l);
+        }
+    }
+
+    /// A first screen that opens another activity and ends itself: a start screen, no feature.
+    fn start_screen(&mut self, main: &Path, launcher: &str) {
+        let (kt, java) = (format!("{launcher}.kt"), format!("{launcher}.java"));
+        for f in sources(main, &|n| n == kt || n == java) {
+            let text = code(&read(&f));
+            if text.contains("startActivity(") && re!(r"\bfinish\(\)").is_match(&text) {
+                self.found.retain(|f| f.0 != "activities");
+                self.add("start", launcher, &f);
+            }
+        }
+    }
+
+    /// Android code the developer added to a React Native or Flutter project.
+    fn own_native(&mut self, main: &Path) {
+        let native = |n: &str| {
+            [".kt", ".java", ".cpp"].iter().any(|e| n.ends_with(e))
+                // written by Flutter
+                && n != "GeneratedPluginRegistrant.java"
+        };
+        for f in sources(main, &native) {
+            let name = short_file(&f);
+            let template = re!(r"^Main(Activity|Application)\.").is_match(&name);
+            let adds = re!(r"MethodChannel|EventChannel|addPackage|\badd\(\s*\w+Package\(");
+            if !template || adds.is_match(&code(&read(&f))) {
+                self.add("own-native", name, &f);
+            }
+        }
+    }
+
+    // ---- React Native and Expo ----------------------------------------------------------------
+
+    fn javascript(&mut self, deps: &BTreeMap<String, String>, expo: bool) {
+        let file = self.folder.join("package.json");
+        // the installed version runs, unless package.json asks for another one: then the next
+        // `npm install` brings that one
+        let real = |name: &str| {
+            let wanted = deps.get(name).cloned().unwrap_or_default();
+            let plain = !wanted.contains(['|', '*', 'x', ' ']) && version(&wanted).is_some();
+            installed(self.folder, name)
+                .map(|p| package_version(&p))
+                .filter(|has| !plain || allows(&wanted, has))
+                .unwrap_or(wanted)
+        };
+        let (rn, sdk) = (real("react-native"), real("expo"));
+        let mate = self.with.mate.clone();
+        let same_minor =
+            version(&rn).map(|v| (v.0, v.1)) == version(&mate.react_native).map(|v| (v.0, v.1));
+        let mut unclear = Vec::new();
+        if version(&rn).is_none() {
+            unclear.push("react-native");
+        } else if !same_minor || !fits(&rn, &mate.react_native) {
+            let what = format!("React Native {rn}, Mate has {}", mate.react_native);
+            self.add("engine-version", what, &file);
+        }
+        if expo {
+            let has = mate.modules.get("expo").map_or("none", String::as_str);
+            if version(&sdk).is_none() {
+                unclear.push("expo");
+            } else if version(&sdk).map(|v| v.0) != version(has).map(|v| v.0) {
+                self.add(
+                    "engine-version",
+                    format!("Expo {sdk}, Mate has {has}"),
+                    &file,
+                );
+            }
+        }
+        let missing: Vec<&String> = deps
+            .keys()
+            .filter(|d| installed(self.folder, d).is_none())
+            .collect();
+        if let Some(first) = missing.first() {
+            let what = format!("{} of {}, for example {first}", missing.len(), deps.len());
+            self.add("packages-missing", what, &file);
+            return;
+        }
+        for u in unclear {
+            self.add("unreadable", format!("the version of {u}"), &file);
+        }
+        self.modules(deps, expo, &file);
+        for d in deps.keys() {
+            if let Some(feature) = RULES.dependencies.get(d) {
+                self.add(feature, d, &file);
+            }
+        }
+        let app = self.folder.join("app.json");
+        let config = &json(&app)["expo"];
+        if let Some(s) = first_text(&config["scheme"]) {
+            self.add("links", format!("{s}://"), &app);
+        }
+        for p in config["android"]["permissions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let p = p.as_str().unwrap_or_default();
+            let full = if p.contains('.') {
+                p.to_string()
+            } else {
+                format!("android.permission.{p}")
+            };
+            if !p.is_empty() && !mate.permissions.contains(&full) {
+                self.add("permissions", short(p), &app);
+            }
+        }
+        // Expo writes app.json into the Android folder itself: do not report that twice
+        if !expo {
+            self.android(&self.folder.join("android").join("app"), false);
+        }
+    }
+
+    /// The project's native modules against Mate's.
+    fn modules(&mut self, deps: &BTreeMap<String, String>, expo: bool, file: &Path) {
+        let mut native = if expo {
+            expo_modules(self.folder, deps)
+        } else {
+            configured_libraries(self.folder)
+        };
+        for d in deps.keys() {
+            let Some(home) = installed(self.folder, d) else {
+                continue;
+            };
+            let gradle = |g: &str| home.join("android").join(g).is_file();
+            if !matches!(d.as_str(), "react-native" | "expo")
+                && (gradle("build.gradle") || gradle("build.gradle.kts"))
+            {
+                native
+                    .entry(d.clone())
+                    .or_insert_with(|| package_version(&home));
+            }
+        }
+        for (name, has) in native {
+            if RULES.parts_of_a_whole_app.contains(&name) {
+                continue;
+            }
+            match self.with.mate.modules.get(&name).cloned() {
+                None => self.add("module-missing", format!("{name} {has}"), file),
+                Some(m) if !fits(&has, &m) => {
+                    self.add(
+                        "module-version",
+                        format!("{name} {has}, Mate has {m}"),
+                        file,
+                    );
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    // ---- Flutter ------------------------------------------------------------------------------
+
+    fn flutter(&mut self) {
+        let file = self.folder.join("pubspec.yaml");
+        let text = read(&file);
+        let has = self.with.mate.flutter.clone();
+        let fvm = self.folder.join(".fvmrc");
+        let pinned = re!(r#""flutter(?:SdkVersion)?"\s*:\s*"([\d.]+)""#)
+            .captures(&read(&fvm))
+            .map(|c| c[1].to_string());
+        let wanted = re!(r"(?m)^environment:[^\n]*\n((?:[ \t]+[^\n]*\n|\n)*)")
+            .captures(&format!("{text}\n"))
+            .and_then(|c| {
+                re!(r"(?m)^\s+flutter:\s*([^\n#]+)")
+                    .captures(&c[1])
+                    .map(|f| f[1].trim().trim_matches(['"', '\'']).to_string())
+            });
+        match (pinned, wanted) {
+            (Some(p), _) if version(&p) != version(&has) => {
+                self.add(
+                    "engine-version",
+                    format!("Flutter {p}, Mate has {has}"),
+                    &fvm,
+                );
+            }
+            (None, Some(w)) if !allows(&w, &has) => {
+                self.add(
+                    "engine-version",
+                    format!("Flutter {w}, Mate has {has}"),
+                    &file,
+                );
+            }
+            _ => {}
+        }
+        let lock = read(&self.folder.join("pubspec.lock"));
+        if lock.is_empty() {
+            self.add("packages-missing", "no pubspec.lock", &file);
+        }
+        let mut gone = Vec::new();
+        for (name, home) in dart_packages(self.folder, &text, &lock, &self.with.pub_caches) {
+            let Some(home) = home else {
+                gone.push(name);
+                continue;
+            };
+            let plugin = read(&home.join("pubspec.yaml"));
+            let on_android = re!(
+                r"(?ms)^flutter:.*?^\s+plugin:.*?^\s+android:.*?(pluginClass|ffiPlugin|dartPluginClass)"
+            );
+            if on_android.is_match(&plugin) {
+                self.add("module-missing", &name, &file);
+            }
+            if let Some(feature) = RULES.dependencies.get(&name) {
+                self.add(feature, &name, &file);
+            }
+        }
+        if let Some(first) = gone.first() {
+            let what = format!("{} not downloaded, for example {first}", gone.len());
+            self.add("packages-missing", what, &file);
+        }
+        self.android(&self.folder.join("android").join("app"), false);
+    }
+
+    // ---- web ----------------------------------------------------------------------------------
+
+    fn web(&mut self) {
+        let rules: Vec<(Regex, &String)> = RULES
+            .web
+            .iter()
+            .filter_map(|(p, f)| Some((Regex::new(p).ok()?, f)))
+            .collect();
+        let page = |n: &str| {
+            [
+                ".js", ".mjs", ".ts", ".tsx", ".jsx", ".html", ".vue", ".svelte",
+            ]
+            .iter()
+            .any(|e| n.ends_with(e))
+        };
+        for f in sources(self.folder, &page) {
+            let text = read(&f);
+            for (pattern, feature) in &rules {
+                if let Some(m) = pattern.find(&text) {
+                    self.add(feature, m.as_str(), &f);
+                }
+            }
+        }
+    }
+}
+
+fn name_of(n: &roxmltree::Node) -> String {
+    n.attribute((ANDROID, "name"))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// `com.x.MainActivity$Notes` → `Notes`.
+fn short(name: &str) -> String {
+    name.rsplit(['.', '$']).next().unwrap_or(name).to_string()
+}
+
+fn short_file(p: &Path) -> String {
+    p.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+fn first_text(v: &Value) -> Option<&str> {
+    v.as_str().or_else(|| v.as_array()?.first()?.as_str())
+}
+
+/// The build file, with the names from the version catalog (`libs.androidx.work.runtime`)
+/// written out.
+fn with_catalog(app: &Path, text: &str) -> String {
+    let mut out = text.to_string();
+    for up in [Some(app), app.parent()].into_iter().flatten() {
+        let toml = read(&up.join("gradle").join("libs.versions.toml"));
+        let one = re!(r#"(?m)^([\w.-]+)\s*=\s*\{[^}\n]*?module\s*=\s*"([^"]+)""#);
+        let two = re!(
+            r#"(?m)^([\w.-]+)\s*=\s*\{[^}\n]*?group\s*=\s*"([^"]+)"[^}\n]*?name\s*=\s*"([^"]+)""#
+        );
+        let named = one
+            .captures_iter(&toml)
+            .map(|c| (c[1].to_string(), c[2].to_string()))
+            .chain(
+                two.captures_iter(&toml)
+                    .map(|c| (c[1].to_string(), format!("{}:{}", &c[2], &c[3]))),
+            );
+        for (alias, module) in named {
+            let used = format!("libs.{}", alias.replace(['-', '_'], "."));
+            // `libs.a.b` is not `libs.a.b.c`
+            let whole = text.match_indices(&used).any(|(i, _)| {
+                !text[i + used.len()..]
+                    .starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.'))
+            });
+            if whole {
+                out.push('\n');
+                out.push_str(&module);
+            }
+        }
+    }
+    out
+}
+
+/// Where Node.js would find a package: `node_modules` here or in a folder above.
+fn installed(from: &Path, name: &str) -> Option<PathBuf> {
+    from.ancestors()
+        .map(|d| d.join("node_modules").join(name))
+        .find(|p| p.join("package.json").is_file())
+}
+
+fn package_version(home: &Path) -> String {
+    json(&home.join("package.json"))["version"]
+        .as_str()
+        .unwrap_or("?")
+        .to_string()
+}
+
+fn names(v: &Value) -> BTreeMap<String, String> {
+    v.as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
+        .collect()
+}
+
+/// Expo links its modules also when only another package needs them: every package that can be
+/// reached and has an `expo-module.config.json` for Android.
+fn expo_modules(folder: &Path, deps: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let mut seen = HashSet::new();
+    let mut open: VecDeque<(PathBuf, String)> = deps
+        .keys()
+        .map(|d| (folder.to_path_buf(), d.clone()))
+        .collect();
+    while let Some((from, name)) = open.pop_front() {
+        let Some(home) = installed(&from, &name) else {
+            continue;
+        };
+        let real = std::fs::canonicalize(&home).unwrap_or(home);
+        if !seen.insert(real.clone()) {
+            continue;
+        }
+        let config = json(&real.join("expo-module.config.json"));
+        let android = config["platforms"]
+            .as_array()
+            .is_some_and(|p| p.iter().any(|x| x == "android"));
+        if android {
+            // the package nearest to the project wins, as in Expo
+            found
+                .entry(name.clone())
+                .or_insert_with(|| package_version(&real));
+        }
+        let package = json(&real.join("package.json"));
+        for list in ["dependencies", "peerDependencies"] {
+            for d in names(&package[list]).into_keys() {
+                open.push_back((real.clone(), d));
+            }
+        }
+    }
+    found
+}
+
+/// Libraries named in `react-native.config.js`: the example app inside a library's repository
+/// links the library itself that way (POC-18). The file is code, so only its usual form is read:
+/// `root: path.join(__dirname, '..')`.
+fn configured_libraries(folder: &Path) -> BTreeMap<String, String> {
+    let text = code(&read(&folder.join("react-native.config.js")));
+    re!(r"root:\s*(?:path\.)?(?:join|resolve)\(\s*__dirname\s*((?:,\s*['\x22][^'\x22]*['\x22]\s*)*),?\s*\)")
+        .captures_iter(&text)
+        .filter_map(|c| {
+            let mut root = folder.to_path_buf();
+            for p in re!(r"['\x22]([^'\x22]*)['\x22]").captures_iter(&c[1]) {
+                root.push(&p[1]);
+            }
+            root.join("android").is_dir().then_some(())?;
+            let name = json(&root.join("package.json"))["name"].as_str()?.to_string();
+            Some((name, package_version(&root)))
+        })
+        .collect()
+}
+
+/// Every package of a Flutter project and its folder; `None`: not downloaded.
+fn dart_packages(
+    folder: &Path,
+    pubspec: &str,
+    lock: &str,
+    caches: &[PathBuf],
+) -> Vec<(String, Option<PathBuf>)> {
+    if lock.is_empty() {
+        // only what the project keeps beside itself
+        return re!(r"(?m)^  (\w+):\n\s+path:\s*(\S+)")
+            .captures_iter(pubspec)
+            .map(|c| {
+                let p = folder.join(c[2].trim_matches(['"', '\'']));
+                (c[1].to_string(), p.is_dir().then_some(p))
+            })
+            .collect();
+    }
+    let field = |body: &str, r: &Regex| r.captures(body).map(|c| c[1].to_string());
+    re!(r"(?m)^  (\w+):\n((?:    [^\n]*\n)+)")
+        .captures_iter(lock)
+        .filter_map(|c| {
+            let (name, body) = (c[1].to_string(), &c[2]);
+            if body.contains("source: hosted") {
+                let v = field(body, re!(r#"version: "([^"]+)""#))?;
+                let leaf = format!("{name}-{v}");
+                // `hosted/pub.dev/…`; a mirror has a folder of its own
+                let home = caches.iter().find_map(|cache| {
+                    std::fs::read_dir(cache.join("hosted"))
+                        .ok()?
+                        .flatten()
+                        .map(|host| host.path().join(&leaf))
+                        .find(|p| p.is_dir())
+                });
+                Some((name, home))
+            } else if body.contains("source: path") {
+                let p = field(body, re!(r#"path: "?([^"\n]+)"?"#))?;
+                let p = folder.join(p.replace("\\\\", "\\"));
+                Some((name, p.is_dir().then_some(p)))
+            } else {
+                // the SDK's own packages; one from git cannot be looked into
+                body.contains("source: git").then_some((name, None))
+            }
+        })
+        .collect()
+}
+
+/// The app modules of a Gradle project, from its settings: they need not be called `app`.
+fn app_modules(folder: &Path) -> Vec<PathBuf> {
+    if folder.join("src").join("main").is_dir() {
+        return vec![folder.to_path_buf()];
+    }
+    let settings = code(&read(&folder.join("settings.gradle")))
+        + &code(&read(&folder.join("settings.gradle.kts")));
+    let apps: Vec<PathBuf> = re!(r"['\x22](:[\w:.-]+)['\x22]")
+        .captures_iter(&settings)
+        .map(|c| folder.join(c[1].trim_matches(':').replace(':', "/")))
+        .filter(|m| {
+            let build = read(&m.join("build.gradle")) + &read(&m.join("build.gradle.kts"));
+            re!(r"com\.android\.application|libs\.plugins\.android\.app").is_match(&build)
+        })
+        .collect();
+    if apps.is_empty() {
+        vec![folder.join("app")]
+    } else {
+        apps
+    }
+}
+
+/// Checks a project folder.
+#[must_use]
+pub fn check(folder: &Path, with: &Against) -> Report {
+    let mut c = Check {
+        folder,
+        with,
+        found: Vec::new(),
+    };
+    let package = json(&folder.join("package.json"));
+    let (deps, dev) = (
+        names(&package["dependencies"]),
+        names(&package["devDependencies"]),
+    );
+    let kind = if folder.join("pubspec.yaml").is_file() {
+        c.flutter();
+        "flutter"
+    } else if deps.contains_key("react-native")
+        // a library with its example app names React Native only among its development tools
+        || (dev.contains_key("react-native") && folder.join("android").is_dir())
+    {
+        let expo = deps.contains_key("expo");
+        let mut all = dev;
+        all.extend(deps);
+        c.javascript(&all, expo);
+        if expo {
+            "expo"
+        } else {
+            "react-native"
+        }
+    } else if package.is_object() || folder.join("index.html").is_file() {
+        c.web();
+        "web"
+    } else {
+        for m in app_modules(folder) {
+            c.android(&m, true);
+        }
+        "android"
+    };
+    if let Some(api) = with.api {
+        let facts = tumr_resolver::project::read(folder);
+        let min = facts
+            .android
+            .and_then(|a| a.min_sdk)
+            .and_then(|m| m.trim().parse::<u32>().ok());
+        if min.is_some_and(|m| m > api) {
+            c.add("android-version", min.unwrap_or(0).to_string(), folder);
+        } else if api < PREVIEW_API {
+            c.add("preview-android", api.to_string(), folder);
+        }
+    }
+    c.report(kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_versions_follow_the_rule() {
+        let f = |a, b| fits(a, b);
+        assert!(f("1.0.0", "1.2.0") && f("0.5.0", "0.5.2") && f("~58.0.2", "58.0.16"));
+        assert!(!f("1.3.0", "1.2.0") && !f("2.0.0", "1.2.0") && !f("0.4.1", "0.5.0"));
+        assert!(!f("workspace:*", "1.0.0"), "unknown is not a fit");
+    }
+
+    #[test]
+    fn flutter_ranges() {
+        let a = |r| allows(r, "3.50.0");
+        assert!(a(">=3.0.0 <4.0.0") && a("^3.50.0") && a("any"));
+        assert!(!a("3.44.0") && !a(">=3.51.0") && !a(">=3.0.0 <3.50.0"));
+    }
+
+    #[test]
+    fn an_installed_mate_names_its_own_contents() {
+        let c = Contents::installed(
+            r#"{"react-native":"0.89.0","expo":"59.0.0","flutter":"3.60.0"}"#,
+            BTreeSet::from(["android.permission.CAMERA".to_string()]),
+        )
+        .unwrap();
+        assert_eq!(
+            (c.react_native.as_str(), c.flutter.as_str()),
+            ("0.89.0", "3.60.0")
+        );
+        assert_eq!(c.modules.len(), 1, "engines are no modules");
+        assert_eq!(c.permissions.len(), 1);
+        assert_eq!(Contents::installed("no json", BTreeSet::new()), None);
+    }
+
+    #[test]
+    fn every_feature_the_code_names_has_a_rule() {
+        for f in RULES.dependencies.values().chain(RULES.web.values()) {
+            assert!(RULES.features.contains_key(f), "{f}");
+        }
+        for p in RULES.web.keys() {
+            assert!(Regex::new(p).is_ok(), "{p}");
+        }
+        for (k, f) in &RULES.features {
+            assert!(f.text.contains("{what}"), "{k}");
+        }
+    }
+}

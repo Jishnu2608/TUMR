@@ -156,6 +156,12 @@ pub const APP_INFO: &str = "app.info";
 /// debug_key_sha256 }`: the TUMR Mate apps on the device with version and engines. `device` is
 /// null with a `device_note` when there is none. Starts and installs nothing. Scope: observe.
 pub const MATE_STATUS: &str = "mate.status";
+/// TMW-02: `mate.check` [`MateCheckParams`] → `{ project, kind, answer, opens, reasons, mate }`:
+/// what of a project will not work in Preview, before anything is built. Answers: `ready`,
+/// `limited`, `custom-mate`, `full-only`, `not-on-this-device`, `not-known-yet`. Reads files,
+/// runs nothing of the project. Without a device or Mate it is checked against the standard Mate
+/// of this TUMR (`mate.package` is null). Scope: observe; agents only in folders they may read.
+pub const MATE_CHECK: &str = "mate.check";
 /// TB-13: `mate.send` [`MateSendParams`] → `{ device, package, project, bytes, seconds }`: hands a
 /// project (and its built file) to TUMR Mate, which opens it. Scope: admin (it reads a file of
 /// this PC; agents get projects opened by `project.run` instead).
@@ -704,6 +710,18 @@ pub struct MateStatusParams {
     /// A phone's id or an emulator's serial; the device in use without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateCheckParams {
+    /// Absolute path of the project folder.
+    pub path: String,
+    /// A phone's id or an emulator's serial; the device in use without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Another Mate's package (default: the standard Mate).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

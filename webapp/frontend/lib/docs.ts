@@ -58,7 +58,7 @@ export const docs: DocPage[] = [
   {
     slug: ["guides", "flutter"],
     title: "Flutter",
-    description: "Hot reload, hot restart and full rebuilds on the emulator.",
+    description: "Hot reload, hot restart and full rebuilds on the emulator or your phone.",
     group: "Guides",
     source: { kind: "site", file: "guide-flutter.mdx", format: "mdx" },
   },
@@ -79,7 +79,7 @@ export const docs: DocPage[] = [
   {
     slug: ["guides", "vscode"],
     title: "VS Code",
-    description: "The extension: run on the emulator, the phone preview in a panel, problems, Copilot agent mode.",
+    description: "The extension: run on the emulator or your phone, the preview in a panel, problems, Copilot agent mode.",
     group: "Guides",
     source: { kind: "generated", file: "vscode.md", format: "md" },
   },
@@ -128,7 +128,7 @@ export const docs: DocPage[] = [
   {
     slug: ["reference", "agent-clients"],
     title: "Agent client reference",
-    description: "Where Claude Code, Codex, Cursor, Claude Desktop and VS Code read their MCP servers, and what tumr writes for each.",
+    description: "Where Claude Code, Codex, Grok Build, Claude Desktop and VS Code read their MCP servers, and what tumr writes for each.",
     group: "Reference",
     source: { kind: "generated", file: "agent-clients.md", format: "md" },
   },

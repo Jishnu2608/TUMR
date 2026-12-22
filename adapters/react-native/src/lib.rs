@@ -16,6 +16,7 @@
 //! restarts Metro (Expo Go) or rebuilds and reinstalls the native app.
 
 pub mod bundler;
+mod saved;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -1107,6 +1108,17 @@ impl RunningApp for RnApp {
         // the app's connection to Metro (Fast Refresh) does not come back by itself after a
         // drop (seen on a phone): restart the JavaScript so it connects again
         self.reload(ReloadKind::Restart, sink).map(|_| ())
+    }
+
+    fn check_saved(&mut self, files: &[String], sink: &Sink) {
+        let Some(port) = self.metro.as_ref().map(|m| m.port) else {
+            return;
+        };
+        for f in files {
+            if let Some(p) = saved::error_in(port, f, &self.ctx.project) {
+                sink(Event::Problem(p));
+            }
+        }
     }
 
     fn reload(&mut self, kind: ReloadKind, sink: &Sink) -> Result<Duration, AdapterError> {

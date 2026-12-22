@@ -19,7 +19,7 @@ The extension is published as `tumr.tumr-vscode` (the `publisher` and `name` fie
      `vsce publish --oidc` (vsce 4.1.0 or later, pinned in `package.json`) exchanges it for a
      Marketplace credential that lasts 15 minutes. Nothing is stored in the repository.
    - If the repository is ever made private, run the workflow within 48 hours of creating the policy.
-3. **Open VSX** (used by VSCodium, Cursor, Windsurf and others)
+3. **Open VSX** (used by VSCodium, Grok Build, Windsurf and others)
    - Sign in at https://open-vsx.org with GitHub and sign the Eclipse publisher agreement.
    - Create the namespace once: *Settings › Namespaces › Create namespace* › `tumr` (no access
      token needed).

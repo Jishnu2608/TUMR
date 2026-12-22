@@ -12,7 +12,7 @@ const parts: Record<Part, { x: number; y: number; w: number; label: string }> = 
   toolchain: { x: 16, y: 112, w: 120, label: "Toolchain" },
   agent: { x: 16, y: 210, w: 120, label: "Coding agent" },
   core: { x: 168, y: 112, w: 120, label: "Runtime Core" },
-  emulator: { x: 232, y: 20, w: 112, label: "Emulator" },
+  emulator: { x: 232, y: 20, w: 112, label: "Device" },
   preview: { x: 232, y: 210, w: 112, label: "Preview" },
   problems: { x: 168, y: 260, w: 120, label: "Problems" },
 };

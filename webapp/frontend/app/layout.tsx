@@ -26,7 +26,7 @@ const geistMono = localFont({
 export const metadata: Metadata = {
   title: { default: `${site.name} — Android runtime for AI coding agents`, template: `%s · ${site.name}` },
   description:
-    "A local Windows runtime that prepares the Android toolchain, runs the emulator, shows your app beside Claude Code or Codex, and gives the agent the screen, the errors and the controls.",
+    "A local Windows runtime that prepares the Android toolchain, runs your app on an emulator or your phone over USB, shows it beside Claude Code or Codex, and gives the agent the screen, the errors and the controls.",
   applicationName: site.name,
   robots: { index: false, follow: false }, // until the site has its public name and domain
 };

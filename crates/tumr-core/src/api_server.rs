@@ -312,6 +312,7 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::DEVICE_AUTH_STATE
         | methods::APP_INFO
         | methods::MATE_STATUS
+        | methods::MATE_CHECK
         | methods::APP_PERF
         | methods::APP_PERMISSIONS
         | methods::SESSION_STATUS
@@ -403,6 +404,7 @@ fn is_slow(method: &str) -> bool {
             | methods::APP_RESTART
             | methods::APP_INFO
             | methods::MATE_STATUS
+            | methods::MATE_CHECK
             | methods::MATE_SEND
             | methods::APP_PERF
             | methods::APP_PERMISSIONS
@@ -712,6 +714,11 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             id,
             &req.params,
             |id, p: tumr_api::methods::MateStatusParams| crate::mate_api::status(state, id, &p),
+        ),
+        methods::MATE_CHECK => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::MateCheckParams| crate::mate_api::check(state, id, &p),
         ),
         methods::MATE_SEND => with_params(
             id,
@@ -1410,6 +1417,7 @@ mod tests {
             methods::PROJECT_STATUS,
             methods::APP_PERF,
             methods::MATE_STATUS,
+            methods::MATE_CHECK,
             methods::APP_PERMISSIONS,
             methods::DEVICE_SCREENSHOT,
         ] {

@@ -18,7 +18,7 @@ TUMR is a developer tool for Android app development on Windows. Notes for the r
    it) and long paths. Each one is a separate Windows prompt the user can decline.
 
 4. Agent connections: with the user's click, TUMR writes its MCP server entry into the settings
-   of coding agents the user has (Claude Code, Codex, Cursor, VS Code, Antigravity, Claude
+   of coding agents the user has (Claude Code, Codex, Grok Build, VS Code, Antigravity, Claude
    Desktop), pointing at the App Execution Alias `tumr`.
 
 5. Updates: the Store copy is updated only by the Store; TUMR's own updater is off in it.

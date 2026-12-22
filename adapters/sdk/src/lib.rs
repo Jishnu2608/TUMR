@@ -335,6 +335,9 @@ pub trait RunningApp: Send + std::fmt::Debug {
     fn reload(&mut self, kind: ReloadKind, sink: &Sink) -> Result<Duration, AdapterError>;
     /// Whether the app (and the adapter's tool, if it needs one) still runs.
     fn is_alive(&mut self) -> bool;
+    /// TB-47: files were saved that the framework applies by itself (`change_kind` said `None`);
+    /// reports errors in them that the framework tells only the app's screen. Default: nothing.
+    fn check_saved(&mut self, _files: &[String], _sink: &Sink) {}
     /// USB-204: the phone came back after an unplug, reboot or adb restart; restores what lives
     /// on the device side of adb (port reverses). Default: nothing to restore.
     ///

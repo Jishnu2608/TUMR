@@ -1,4 +1,5 @@
-//! TUMR Mate, PC side. For now the link (TB-13); the checker and Preview join it with TMW-02 and
-//! TMW-03.
+//! TUMR Mate, PC side: the check before opening (TMW-02) and the link that hands a project over
+//! (TB-13). Preview joins them with TMW-03.
 
+pub mod check;
 pub mod link;

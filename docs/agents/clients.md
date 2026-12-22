@@ -20,7 +20,7 @@ The config entry holds no secret. The client's token stays in `%USERPROFILE%\.tu
 |---|---|---|---|---|---|
 | Claude Code (`claude-code`) | `<project>\.mcp.json` | `%USERPROFILE%\.claude.json` | `mcpServers`, `"type": "stdio"` | `.claude\skills\tumr-runtime\SKILL.md` | `tumr agent setup claude-code` |
 | Codex (`codex`) | `<project>\.codex\config.toml` (trusted projects only) | `%CODEX_HOME%\config.toml` (default `%USERPROFILE%\.codex`) | `[mcp_servers.tumr]` with `command` | marked section in `<project>\AGENTS.md` | `tumr agent setup codex` |
-| Cursor (`cursor`) | `<project>\.cursor\mcp.json` | `%USERPROFILE%\.cursor\mcp.json` | `mcpServers`, `"type": "stdio"` | `.cursor\rules\tumr-runtime.mdc` | `tumr agent setup cursor` |
+| Grok Build (`cursor`) | `<project>\.cursor\mcp.json` | `%USERPROFILE%\.cursor\mcp.json` | `mcpServers`, `"type": "stdio"` | `.cursor\rules\tumr-runtime.mdc` | `tumr agent setup grok-build` |
 | Claude Desktop (`claude-desktop`) | — | `%LOCALAPPDATA%\Claude-Data\<package>\claude_desktop_config.json` on current builds (below) | `mcpServers` | MCP `instructions` only | `tumr agent setup claude-desktop` |
 | VS Code agent mode (`vscode`) | `<project>\.vscode\mcp.json` | `%APPDATA%\Code\User\mcp.json` | `servers`, `"type"` required | `.github\instructions\tumr-runtime.instructions.md` | `tumr agent setup vscode` |
 | Antigravity (`antigravity`) | `<project>\.agents\mcp_config.json` (CLI and IDE) | `%USERPROFILE%\.gemini\config\mcp_config.json` (App, CLI, IDE) | `mcpServers`, no `type` (`command` = stdio) | `.agents\rules\tumr-runtime.md` / `~\.gemini\config\rules\tumr-runtime.md` (front matter `trigger: always_on`) | `tumr agent setup antigravity` |
@@ -42,12 +42,14 @@ The config entry holds no secret. The client's token stays in `%USERPROFILE%\.tu
 - `codex mcp add <name> -- <command>` does the same from the command line.
 - Source: [Codex MCP docs](https://developers.openai.com/codex/mcp).
 
-### Cursor
-- `.cursor/mcp.json` in the project, `~/.cursor/mcp.json` for all projects; top-level `mcpServers`.
+### Grok Build (called Cursor until 2026-11-30)
+- Same product, new name ([announcement](https://forum.cursor.com/t/cursor-is-now-grok-build/179623)): the desktop app (its documentation says "Agents Window") and `grok`, the terminal version. Files, install links and the Windows program keep the old name: 3.35.4 is installed as `Programs\cursor\Cursor.exe` with the command `cursor`. The id in TUMR stays `cursor`, so existing connections go on working; `grok-build` means the same on the command line.
+- `.cursor/mcp.json` in the project, `~/.cursor/mcp.json` for all projects; top-level `mcpServers`. The terminal version reads them too, below its own `~/.grok/config.toml`.
 - Stdio entry: `type: "stdio"`, `command` (on `PATH` or a full path), optional `args`, `env`, `envFile`. Variables `${env:NAME}`, `${userHome}`, `${workspaceFolder}` are expanded.
-- Rules: `.mdc` files in `.cursor/rules` with front matter (`description`, `globs`, `alwaysApply`); `alwaysApply: true` loads the rule in every chat. A plain `.md` file there is ignored.
-- One-click install links exist (`cursor://anysphere.cursor-deeplink/mcp/install?name=…&config=<base64>`); `tumr agent link cursor` makes one for your PC, because it carries the full path of your `tumr.exe`.
-- Sources: [Cursor MCP docs](https://cursor.com/docs/mcp), [Cursor rules](https://cursor.com/docs/rules), [install links](https://cursor.com/docs/context/mcp/install-links).
+- Rules: `.mdc` files in `.cursor/rules` with front matter (`description`, `globs`, `alwaysApply`); `alwaysApply: true` loads the rule in every chat, in the terminal version too. A plain `.md` file there is ignored by the desktop app.
+- One-click install links exist (`cursor://anysphere.cursor-deeplink/mcp/install?name=…&config=<base64>`); `tumr agent link grok-build` makes one for your PC, because it carries the full path of your `tumr.exe`.
+- Hooks: `.cursor/hooks.json`, see below. The terminal version reads that file as well; its documentation names no way for a stop hook to continue the agent (not tested, CON-014).
+- Sources, read 2026-12-23: [MCP](https://docs.grok.com/build/agents-window/mcp), [rules](https://docs.grok.com/build/agents-window/rules), [hooks](https://docs.grok.com/build/agents-window/hooks), [install links](https://docs.grok.com/build/agents-window/mcp/install-links), terminal: [MCP](https://docs.grok.com/build/features/mcp-servers), [hooks](https://docs.grok.com/build/features/hooks).
 
 ### Claude Desktop
 - Local servers go in `claude_desktop_config.json` under `mcpServers` (Settings → Developer → Edit Config). Restart the app after a change. Remote servers in this file are ignored; they are added as connectors in the app instead.
@@ -74,7 +76,7 @@ The config entry holds no secret. The client's token stays in `%USERPROFILE%\.tu
 claude.ai web and mobile connectors: they connect from Anthropic's cloud to a public HTTPS endpoint and cannot reach a program on your PC.
 
 ## Setup, removal and checks
-`tumr agent setup <id> [--scope local|project|user] [--remove] [--print]` and `tumr agent doctor [id] [--fix]` work for all six clients. Every entry holds the absolute path of `tumr.exe`; after each install the installer runs `tumr agent repoint`, which points all-projects entries that start another `tumr.exe` at the new one. It also repairs Claude Code's entries for single projects (local scope, `.mcp.json` and the hooks in `.claude/settings.local.json`) when the `tumr.exe` they start is gone; a file git tracks is reported and left as it is. `tumr agent doctor --fix` repoints the entries of one project, in every scope. Default scope: local for Claude Code; project for Cursor and VS Code; user for Codex, Claude Desktop and Antigravity.
+`tumr agent setup <id> [--scope local|project|user] [--remove] [--print]` and `tumr agent doctor [id] [--fix]` work for all six clients. Every entry holds the absolute path of `tumr.exe`; after each install the installer runs `tumr agent repoint`, which points all-projects entries that start another `tumr.exe` at the new one. It also repairs Claude Code's entries for single projects (local scope, `.mcp.json` and the hooks in `.claude/settings.local.json`) when the `tumr.exe` they start is gone; a file git tracks is reported and left as it is. `tumr agent doctor --fix` repoints the entries of one project, in every scope. Default scope: local for Claude Code; project for Grok Build and VS Code; user for Codex, Claude Desktop and Antigravity.
 
 ## Stop hooks
 `tumr agent setup` also registers `tumr agent hook <client>` as the agent's stop hook, so build errors and crashes left after the agent's turn go back to it (user guide: `docs/user/agents.md`, *Problems go back to the agent*). Formats checked against each client's documentation on 2026-11-15:
@@ -83,16 +85,16 @@ claude.ai web and mobile connectors: they connect from Anthropic's cloud to a pu
 |---|---|---|---|
 | Claude Code | `.claude/settings.local.json` / `~/.claude/settings.json` | `hooks.Stop[].hooks[]`: `{type: "command", command: <tumr.exe>, args: ["agent","hook","claude-code"], timeout: 150}` (exec form, no shell) | stdout `{"decision":"block","reason":…}` |
 | Codex | `.codex/hooks.json` / `%CODEX_HOME%\hooks.json` | `hooks.Stop[].hooks[]`: `{type: "command", command: "\"<tumr.exe>\" agent hook codex", timeout: 150}`; new hooks must be trusted once (`/hooks`) | stdout `{"decision":"block","reason":…}` (the reason becomes the next prompt) |
-| Cursor | `.cursor/hooks.json` / `~/.cursor/hooks.json` | `{version: 1, hooks: {stop: [{command: "& '<tumr.exe>' agent hook cursor", timeout: 150, loop_limit: 3}]}}` (PowerShell on Windows) | stdout `{"followup_message":…}` |
+| Grok Build | `.cursor/hooks.json` / `~/.cursor/hooks.json` | `{version: 1, hooks: {stop: [{command: "& '<tumr.exe>' agent hook cursor", timeout: 150, loop_limit: 3}]}}` (PowerShell on Windows) | stdout `{"followup_message":…}` |
 | Antigravity | `.agents/hooks.json` / `~/.gemini/config/hooks.json` | a named entry `tumr: {Stop: [{type: "command", command: "\"<tumr.exe>\" agent hook antigravity", timeout: 150}]}` (checked 2026-11-19) | stdout `{"decision":"continue","reason":…}` (the reason is added as a system message); `{"decision":"stop"}` lets it stop |
 
 **Codex app (ChatGPT desktop) on Windows:** with its Windows sandbox on (`[windows] sandbox = "elevated"` in `~/.codex/config.toml`), Codex runs hooks as its own sandbox account (`CodexSandboxOnline`). The runtime only lets your own Windows account in, so that hook cannot report and Codex stops as usual. This is on purpose: an agent's sandbox account does not get into your runtime. Codex's `tumr` tools work as normal (Codex starts them as you), so ask it to check the app's problems (`runtime_status`) after a change, or use **Send to agent** in the preview.
 
-Some Cursor versions on Windows are reported to ignore `followup_message`; there the agent stops as usual and the problems stay in `tumr problems`. A forum report says Antigravity IDE 1.107 on Windows did not run Stop hooks from `.agents/hooks.json`; the same fallback applies.
+Some Grok Build versions on Windows are reported to ignore `followup_message`; there the agent stops as usual and the problems stay in `tumr problems`. A forum report says Antigravity IDE 1.107 on Windows did not run Stop hooks from `.agents/hooks.json`; the same fallback applies.
 
 ## Install links
-`tumr agent link cursor|vscode [--json]` prints a link made on the PC, because it carries that PC's `tumr.exe` path (which is why the website has no install buttons):
-- Cursor: `cursor://anysphere.cursor-deeplink/mcp/install?name=tumr&config=<URL-encoded base64 of the server entry>` ([docs](https://cursor.com/docs/mcp/install-links)).
+`tumr agent link grok-build|vscode [--json]` prints a link made on the PC, because it carries that PC's `tumr.exe` path (which is why the website has no install buttons):
+- Grok Build: `cursor://anysphere.cursor-deeplink/mcp/install?name=tumr&config=<URL-encoded base64 of the server entry>` ([docs](https://docs.grok.com/build/agents-window/mcp/install-links)).
 - VS Code: `vscode:mcp/install?<URL-encoded JSON entry with "name": "tumr">` ([docs](https://code.visualstudio.com/api/extension-guides/ai/mcp)).
 The link creates the agent's client first; it adds only the server entry, not the instructions file. Claude Code, Codex and Claude Desktop have no install links;
 

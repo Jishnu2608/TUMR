@@ -113,6 +113,17 @@ fn headline(text: &str) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
+/// TB-47: Fast Refresh could not translate a saved file, as the app logs it:
+/// `Error: TransformError SyntaxError: C:\p\App.tsx: Unexpected token (101:15)`. The same
+/// problem as Metro's own words for it, so both are one entry with file and line.
+#[must_use]
+pub fn transform_error(text: &str, root: &std::path::Path) -> Option<tumr_adapter::Problem> {
+    let first = text.lines().next()?;
+    let at = first.find("TransformError ")? + "TransformError ".len();
+    let words = first[at..].trim_end_matches([']', '\'', ',']);
+    tumr_adapter::problems::parse_line(words, root).filter(|p| p.file.is_some())
+}
+
 /// Parses one `ReactNativeJS` error-level message (its logcat entries joined with newlines).
 #[must_use]
 pub fn parse_js_error(text: &str) -> Option<JsError> {
@@ -243,6 +254,18 @@ mod tests {
     /// Captured live on React Native 0.88 (Hermes, bridgeless) during the 2026-11-16 audit:
     /// `throw new Error(...)` in `App()`. The real log repeats the bundle URL arguments.
     const LIVE_RENDER_ERROR: &str = "{ [Error: audit: runtime error in render]\n  componentStack: '\\n    at App (http://10.0.2.2:8081/App.bundle//&platform=android&dev=true&lazy=true&minify=false&app=com.tumr.samples.rncalc&modulesOnly=true&runModule=true&sourcePaths=url-server&shallow=true:92:40)\\n    at RCTView (<anonymous>)\\n    at View_withRef (address at http://10.0.2.2:8081/index.bundle?platform=android:1:302458)\\n    at RCTView (<anonymous>)\\n    at AppContainer (http://10.0.2.2:8081/index.bundle//&platform=android:53073:22)\\n    at CalculatorRN(RootComponent) (http://10.0.2.2:8081/index.bundle//&platform=android:69474:34)',\n  isComponentError: true }";
+
+    #[test]
+    fn a_failed_translation_is_metros_own_problem() {
+        let root = std::path::Path::new(r"D:\p\my app");
+        let l =
+            r"Error: TransformError SyntaxError: D:\p\my app\App.tsx: Unexpected token (101:15)";
+        let p = transform_error(l, root).unwrap();
+        assert_eq!(p.message, "SyntaxError: Unexpected token");
+        assert_eq!(p.file.as_deref(), Some("App.tsx"));
+        assert_eq!((p.line, p.column), (Some(101), Some(15)));
+        assert!(transform_error("TypeError: x is not a function", root).is_none());
+    }
 
     #[test]
     fn live_render_error_is_parsed() {

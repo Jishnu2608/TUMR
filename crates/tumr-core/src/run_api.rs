@@ -521,6 +521,16 @@ pub(crate) fn normalise(path: &str) -> String {
     )
 }
 
+/// TB-47: errors in saved files that the framework shows only on the app's screen.
+pub(crate) fn check_saved(state: &ApiState, files: &std::collections::BTreeSet<String>) {
+    let files: Vec<String> = files.iter().cloned().collect();
+    let sink = events_sink(state);
+    let mut slot = state.run_app.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(app) = slot.as_mut() {
+        app.check_saved(&files, &sink);
+    }
+}
+
 /// A line for the developer, in the run's progress and in its log.
 pub(crate) fn say(state: &ApiState, text: &str) {
     events_sink(state)(tumr_adapter::Event::Phase {

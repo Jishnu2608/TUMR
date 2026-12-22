@@ -50,7 +50,7 @@
         },
         "last_event": {
           "type": [
-            "object",
+            "string",
             "null"
           ]
         },

@@ -710,7 +710,10 @@ impl Poll {
         // through Metro, so they are read from the app's device log and mapped to their source
         // line through Metro (outside the store's lock: that asks Metro over HTTP)
         for text in tumr_diagnostics::group_js_errors(&fresh) {
-            if let Some(mut e) = tumr_diagnostics::parse_js_error(&text) {
+            if let Some(p) = tumr_diagnostics::transform_error(&text, &self.project) {
+                // Metro was asked about the saved file already (TB-47)
+                lock(store).problem_once(tumr_diagnostics::from_problem(&p));
+            } else if let Some(mut e) = tumr_diagnostics::parse_js_error(&text) {
                 self.locate_js(&mut e);
                 lock(store).problem(tumr_diagnostics::from_js_error(&e));
             }
@@ -1248,7 +1251,7 @@ mod tests {
             "connected",
             "Claude Code connected itself through its plugin".into(),
         );
-        s.note("gave_up", "Stopped sending Cursor back".into());
+        s.note("gave_up", "Stopped sending Grok Build back".into());
         let kinds: Vec<_> = s.feed.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, ["connected", "gave_up"]);
         // a new run keeps the feed

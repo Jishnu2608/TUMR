@@ -6,14 +6,14 @@ import { site } from "@/lib/site";
 /* The VS Code extension on the home page. */
 
 const features = [
-  { title: "Run on Emulator", body: "From the Command Palette or the status bar: checks the toolchain, boots the emulator, builds, installs and launches the open folder." },
+  { title: "Run on Emulator or Phone", body: "From the Command Palette: checks the toolchain, boots the emulator or uses your phone over USB, then builds, installs and launches the open folder." },
   { title: "Mobile Preview panel", body: "The live phone beside your code: click and type, rotate, screenshot, device sizes, and the in-display fingerprint sensor." },
   { title: "Saved files apply themselves", body: "Flutter hot reload, React Native Fast Refresh, an incremental Gradle rebuild for Kotlin and Java." },
   { title: "Problems panel", body: "Build errors, runtime errors and crashes of the running app, with file and line, next to your compiler's own." },
   { title: "Copilot agent mode", body: "Connect Copilot gives VS Code's agent the runtime's tools: status, problems, screenshot, tap, reload, fingerprint." },
 ];
 
-/** R10: the second store (Cursor, Windsurf and VSCodium install from Open VSX). */
+/** R10: the second store (Grok Build, Windsurf and VSCodium install from Open VSX). */
 function OpenVsxButton() {
   const o = site.vscode.openVsx;
   if (!o.published) return null;
@@ -55,7 +55,7 @@ export function VsCode() {
               Your Android app inside VS Code
             </h2>
             <p className="t-lead mt-5">
-              One extension for Kotlin, Java, Flutter and React Native: run the app on the emulator, see the phone in a panel beside your
+              One extension for Kotlin, Java, Flutter and React Native: run the app on the emulator or your phone, see it in a panel beside your
               code, and get its errors where your compiler&apos;s already are.
             </p>
           </header>

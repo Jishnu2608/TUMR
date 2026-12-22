@@ -10,7 +10,12 @@
 </p>
 
 <p align="center">
-  Windows 11 · Kotlin · Java · Flutter · React Native · Expo · Web apps · Claude Code · Codex · Cursor · Antigravity · VS Code
+  Windows 11 · Kotlin · Java · Flutter · React Native · Expo · Web apps · Claude Code · Codex · Grok Build · Antigravity · VS Code
+</p>
+
+<p align="center">
+  <a href="docs/media/tumr.mp4"><img src="docs/media/tumr.webp" width="840" alt="Your agent changes the code, TUMR builds it and runs it on the phone over USB, an error comes back with file and line and is fixed. Then the agent's tool calls to TUMR, and the same app in the desktop window and on the phone." /></a><br />
+  <sub>From your agent's code to a real device. <a href="docs/media/tumr.mp4">Watch with sound</a></sub>
 </p>
 
 ---
@@ -19,7 +24,7 @@
 
 AI coding agents write mobile code quickly, but they cannot see the app they are building, and setting up Android tooling by hand takes hours. Toolchain Universal Mobile Runtime closes that gap.
 
-Open a project and run it. The runtime installs exactly what the project needs, boots an Android emulator, builds and launches your app, and shows it live in a phone frame beside your editor. Your coding agent gets the same view you have: the screen, the errors with file and line, and the controls to tap, reload and check its own work.
+Open a project and run it. The runtime installs exactly what the project needs, boots an Android emulator or uses your phone over USB, builds and launches your app, and shows it live in a phone frame beside your editor. Your coding agent gets the same view you have: the screen, the errors with file and line, and the controls to tap, reload and check its own work.
 
 
 ## Use TUMR with your coding agent
@@ -30,7 +35,7 @@ Install the runtime first and open it once. Then:
 |---|---|
 | Claude Code | `/plugin marketplace add Jishnu2608/TUMR`, then `/plugin install tumr@tumr` |
 | Codex | `codex plugin marketplace add Jishnu2608/TUMR`, then install **tumr** in the app's Plugins directory |
-| Cursor | `cursor-agent plugin marketplace add https://github.com/Jishnu2608/TUMR`, then install **tumr** on the Customize page |
+| Grok Build | `cursor-agent plugin marketplace add https://github.com/Jishnu2608/TUMR`, then install **tumr** on the Customize page |
 | Antigravity | `tumr agent setup antigravity --plugin` |
 | VS Code (Copilot) | Extension `tumr.tumr-vscode` (VS Code Marketplace or Open VSX), then **Connect Copilot (agent mode)** |
 | Claude Desktop | The `.mcpb` file from the release page |
@@ -46,7 +51,7 @@ Details: [docs/user/agents.md](docs/user/agents.md).
 - **Every framework, one workflow.** Kotlin, Java, Flutter, React Native / Expo, and web apps in the device's Chrome, each built with its own tools. Saved files apply themselves: hot reload for Flutter, Fast Refresh for React Native, a quick rebuild for Kotlin and Java.
 - **Web apps too, as a phone shows them.** Vite, Next.js, any Node dev server or a plain HTML folder, opened in Chrome on the emulator or your phone, with JavaScript errors and failed requests as problems ([guide](docs/user/web-apps.md)).
 - **Problems your agent can act on.** Build errors, runtime errors and crashes are classified, de-duplicated and located at file and line — and marked as your code or the environment.
-- **Agents that check their own work.** Claude Code, Codex, Cursor, Antigravity, Claude Desktop and VS Code connect in one command. When an agent finishes, the runtime hands back any error it left, so it fixes it before stopping.
+- **Agents that check their own work.** Claude Code, Codex, Grok Build, Antigravity, Claude Desktop and VS Code connect in one command. When an agent finishes, the runtime hands back any error it left, so it fixes it before stopping.
 - **Built for VS Code too.** Run on the emulator or your phone from the Command Palette, see the phone in a panel beside your code, and find runtime problems in the Problems panel.
 - **Private by design.** Everything runs on your computer. No account, no cloud service, no telemetry.
 
@@ -85,7 +90,7 @@ The app tells you if anything is missing and turns on Windows Hypervisor Platfor
 |---|---|
 | [Which path is for you](docs/user/which-path.md) | Desktop app, VS Code, your agent or a terminal: what to install |
 | [Getting started](docs/user/getting-started.md) | Install, set up, run your first app and connect an agent |
-| [Coding agents](docs/user/agents.md) | Connecting Claude Code, Codex, Cursor, Antigravity and other MCP clients; tools and permissions |
+| [Coding agents](docs/user/agents.md) | Connecting Claude Code, Codex, Grok Build, Antigravity and other MCP clients; tools and permissions |
 | [VS Code](docs/user/vscode.md) | The extension: run on the emulator, phone preview panel, Problems panel, Copilot |
 | [Troubleshooting](docs/user/troubleshooting.md) | Common problems and how to fix them |
 | [Privacy and security](docs/user/privacy-and-security.md) | What the runtime does on your computer, and what it never does |

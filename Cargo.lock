@@ -6280,10 +6280,13 @@ dependencies = [
 name = "tumr-mate"
 version = "0.1.39"
 dependencies = [
+ "regex",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha2",
  "tumr-device",
+ "tumr-resolver",
 ]
 
 [[package]]

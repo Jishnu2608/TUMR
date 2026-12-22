@@ -1,0 +1,513 @@
+//! TMW-02: the test set of POC-14. Every project was opened in Mate on the emulator on
+//! 2026-12-13 and tried its feature by itself; `answer` is what the check has to say, and
+//! `finds` the features it has to name. Two answers are known false alarms (`k-unused`,
+//! `r-unused`): a feature that is there but never used. Nothing may be missed.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use tumr_mate::check::{check, Against, Answer, Contents, Report};
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let d = std::env::temp_dir().join(format!("tumr-check-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Self(d)
+    }
+    fn file(&self, path: &str, text: &str) -> &Self {
+        let p = self.0.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+        self
+    }
+    fn package(&self, name: &str, version: &str) -> &Self {
+        self.file(
+            &format!("node_modules/{name}/package.json"),
+            &format!(r#"{{"name":"{name}","version":"{version}"}}"#),
+        )
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The Mate of the test: the standard one and the modules the POC host carried.
+fn with() -> Against {
+    let mut mate = Contents::standard();
+    for (m, v) in [("battery-lite", "1.0.0"), ("stepper", "2.0.0")] {
+        mate.modules.insert(m.into(), v.into());
+    }
+    Against {
+        mate,
+        api: Some(36),
+        pub_caches: Vec::new(),
+    }
+}
+
+fn expect(name: &str, r: &Report, kind: &str, answer: Answer, finds: &[&str]) {
+    let found: BTreeSet<&str> = r.reasons.iter().map(|x| x.feature.as_str()).collect();
+    assert_eq!(r.kind, kind, "{name}");
+    assert_eq!(r.answer, answer, "{name}: {:?}", r.reasons);
+    assert_eq!(found, finds.iter().copied().collect(), "{name}");
+}
+
+const LAUNCHER: &str = r#"<intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>"#;
+
+fn manifest(launcher: &str, permissions: &str, more: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+{permissions}<application>
+<activity android:name=".{launcher}" android:exported="true">{LAUNCHER}</activity>{more}
+</application></manifest>"#
+    )
+}
+
+#[test]
+#[allow(clippy::type_complexity)] // one table, read by eye
+fn kotlin_and_java() {
+    let no = "";
+    let use_ = |p: &str| format!(r#"<uses-permission android:name="android.permission.{p}" />"#);
+    let sync = use_("FOREGROUND_SERVICE") + &use_("FOREGROUND_SERVICE_DATA_SYNC");
+    let contacts = use_("READ_CONTACTS");
+    let camera = use_("CAMERA");
+    let old = use_("BLUETOOTH_X").replace(" />", r#" android:maxSdkVersion="30" />"#);
+    let link = r#"<activity android:name=".MainActivity$LinkActivity"><intent-filter><action android:name="android.intent.action.VIEW" /><data android:scheme="jlink" /></intent-filter></activity>"#;
+    let main = "class MainActivity : Activity()";
+    let splash = "class SplashActivity : Activity() { fun onCreate() { startActivity(Intent(this, MainActivity::class.java)); finish() } }";
+    let library = "dependencies { implementation(libs.androidx.lifecycle.process) }";
+    // name, launcher, permissions, more of the manifest, code, build file, answer, features
+    #[rustfmt::skip]
+    let projects: [(&str, &str, &str, &str, &str, &str, Answer, &[&str]); 16] = [
+        ("k-clean", "MainActivity", no, no, main, no, Answer::Ready, &[]),
+        ("k-screens", "MainActivity", no, r#"<activity android:name=".DetailActivity" />"#, main, no, Answer::Limited, &["activities"]),
+        ("k-service", "MainActivity", &sync, r#"<service android:name=".Sync" />"#, main, no, Answer::Limited, &["services"]),
+        ("k-splash", "SplashActivity", no, r#"<activity android:name=".MainActivity" />"#, splash, no, Answer::FullOnly, &["start"]),
+        ("k-key", "MainActivity", no, r#"<meta-data android:name="com.example.API_KEY" android:value="abc" />"#, main, no, Answer::Limited, &["manifest-values"]),
+        ("k-library", "MainActivity", no, no, main, library, Answer::Limited, &["self-starting"]),
+        ("k-unused", "MainActivity", no, r#"<activity android:name=".OldActivity" />"#, main, no, Answer::Limited, &["activities"]),
+        ("j-clean", "MainActivity", no, no, main, no, Answer::Ready, &[]),
+        ("j-provider", "MainActivity", no, r#"<provider android:name=".MainActivity$Notes" android:authorities="x" />"#, main, no, Answer::Limited, &["providers"]),
+        ("j-reminder", "MainActivity", no, r#"<receiver android:name=".MainActivity$Remind" />"#, main, no, Answer::Limited, &["receivers"]),
+        ("j-permission", "MainActivity", &contacts, no, main, no, Answer::Limited, &["permissions"]),
+        ("j-link", "MainActivity", no, link, main, no, Answer::Limited, &["activities", "links"]),
+        ("j-splash", "SplashActivity", no, r#"<activity android:name=".SplashActivity$Home" />"#, splash, no, Answer::FullOnly, &["start"]),
+        ("camera, which Mate has", "MainActivity", &camera, no, main, no, Answer::Ready, &[]),
+        ("a permission for older Android versions", "MainActivity", &old, no, main, no, Answer::Ready, &[]),
+        ("a start screen only in a comment", "MainActivity", no, no, "class MainActivity { /* startActivity(x); finish() */ }", no, Answer::Ready, &[]),
+    ];
+    for (name, launcher, permissions, more, source, build, answer, finds) in projects {
+        let f = Folder::new("android");
+        // the module is not called `app` (POC-18)
+        f.file("settings.gradle.kts", r#"include(":calculator")"#)
+            .file("gradle/libs.versions.toml", "[libraries]\nandroidx-lifecycle-process = { module = \"androidx.lifecycle:lifecycle-process\", version = \"2.10.0\" }\n")
+            .file("calculator/build.gradle.kts", &format!("plugins {{ alias(libs.plugins.android.application) }}\n{build}"))
+            .file("calculator/src/main/AndroidManifest.xml", &manifest(launcher, permissions, more))
+            .file(&format!("calculator/src/main/kotlin/x/{launcher}.kt"), source);
+        expect(name, &check(&f.0, &with()), "android", answer, finds);
+    }
+}
+
+#[test]
+fn libraries_are_found_in_every_form_of_a_build_file() {
+    let toml = "[libraries]\nplay-billing = { group = \"com.android.billingclient\", name = \"billing\", version = \"8.0.0\" }\nandroidx-work-runtime-ktx = { module = \"androidx.work:work-runtime-ktx\", version = \"2.10.0\" }\ngoogle-auth = { module = \"com.google.android.gms:play-services-auth\", version.ref = \"x\" }\n";
+    let cases: [(&str, &[&str]); 6] = [
+        ("implementation(libs.play.billing)", &["payments"]),
+        (
+            r#"implementation "com.google.android.gms:play-services-maps:19.0.0""#,
+            &["maps"],
+        ),
+        (
+            "implementation(libs.androidx.work.runtime.ktx)",
+            &["self-starting"],
+        ),
+        ("implementation(libs.google.auth)", &["google-sign-in"]),
+        ("// implementation(libs.play.billing)", &[]),
+        ("implementation(libs.play.billing.other)", &[]),
+    ];
+    for (build, finds) in cases {
+        let f = Folder::new("build-file");
+        f.file("gradle/libs.versions.toml", toml)
+            .file("app/build.gradle.kts", build)
+            .file(
+                "app/src/main/AndroidManifest.xml",
+                &manifest("Main", "", ""),
+            );
+        let answer = if finds.is_empty() {
+            Answer::Ready
+        } else {
+            Answer::Limited
+        };
+        expect(build, &check(&f.0, &with()), "android", answer, finds);
+    }
+}
+
+fn react_native(f: &Folder, version: &str, more: &str) {
+    f.file(
+        "package.json",
+        &format!(r#"{{"dependencies":{{"react-native":"{version}"{more}}}}}"#),
+    )
+    .package("react-native", version)
+    .file(
+        "android/app/src/main/AndroidManifest.xml",
+        &manifest("MainActivity", "", ""),
+    )
+    .file(
+        "android/app/src/main/java/x/MainActivity.kt",
+        "class MainActivity",
+    )
+    .file(
+        "android/app/src/main/java/x/MainApplication.kt",
+        "val x = PackageList(this).packages.apply { // add(MyPackage())\n }",
+    );
+}
+
+#[test]
+fn react_native_projects() {
+    let f = Folder::new("rn");
+    react_native(&f, "0.88.1", "");
+    expect(
+        "r-clean",
+        &check(&f.0, &with()),
+        "react-native",
+        Answer::Ready,
+        &[],
+    );
+    f.file(
+        "android/app/src/main/java/x/OwnThingModule.kt",
+        "class OwnThingModule",
+    );
+    expect(
+        "r-own",
+        &check(&f.0, &with()),
+        "react-native",
+        Answer::Limited,
+        &["own-native"],
+    );
+
+    let f = Folder::new("rn-missing");
+    react_native(&f, "0.88.1", r#","tap-lite":"1.0.0""#);
+    let r = check(&f.0, &with());
+    expect(
+        "packages not installed",
+        &r,
+        "react-native",
+        Answer::NotKnownYet,
+        &["packages-missing"],
+    );
+    f.package("tap-lite", "1.0.0")
+        .file("node_modules/tap-lite/android/build.gradle", "");
+    // r-missing and r-unused: the check cannot see whether the code uses it
+    let r = check(&f.0, &with());
+    expect(
+        "r-missing",
+        &r,
+        "react-native",
+        Answer::CustomMate,
+        &["module-missing"],
+    );
+    assert_eq!(r.reasons[0].what, ["tap-lite 1.0.0"]);
+
+    let f = Folder::new("rn-version");
+    react_native(&f, "0.85.2", "");
+    expect(
+        "r-version",
+        &check(&f.0, &with()),
+        "react-native",
+        Answer::FullOnly,
+        &["engine-version"],
+    );
+    // the installed version counts, as long as package.json allows it
+    react_native(&f, "0.88.1", "");
+    for (range, answer, finds) in [
+        (">=0.85.0", Answer::Ready, None),
+        ("^0.85.0", Answer::FullOnly, Some("engine-version")),
+    ] {
+        f.file(
+            "package.json",
+            &format!(r#"{{"dependencies":{{"react-native":"{range}"}}}}"#),
+        );
+        let r = check(&f.0, &with());
+        expect(range, &r, "react-native", answer, finds.as_slice());
+    }
+}
+
+/// POC-18: the example app inside a library's repository.
+#[test]
+fn a_library_with_its_example() {
+    let f = Folder::new("library");
+    f.file("package.json", r#"{"name":"pager","version":"10.0.3"}"#)
+        .file("android/build.gradle", "")
+        .file(
+            "example/package.json",
+            r#"{"devDependencies":{"react-native":"0.88.1"}}"#,
+        )
+        .file(
+            "example/android/app/src/main/AndroidManifest.xml",
+            &manifest("MainActivity", "", ""),
+        )
+        .file("example/react-native.config.js", "const path = require('path');\nmodule.exports = { dependencies: { [pkg.name]: { root: path.join(__dirname, '..') } } };")
+        .package("react-native", "0.88.1");
+    let r = check(&f.0.join("example"), &with());
+    expect(
+        "example",
+        &r,
+        "react-native",
+        Answer::CustomMate,
+        &["module-missing"],
+    );
+    assert_eq!(r.reasons[0].what, ["pager 10.0.3"]);
+}
+
+fn expo(f: &Folder, more: &str, app: &str) {
+    f.file("package.json", &format!(r#"{{"dependencies":{{"expo":"~58.1.0","react-native":"0.88.1"{more}}}}}"#))
+        .file("app.json", app)
+        .package("react-native", "0.88.1")
+        .file("node_modules/expo/package.json", r#"{"version":"58.1.0","dependencies":{"expo-asset":"~58.0.21","expo-dev-client":"1.0.0"}}"#)
+        .file("node_modules/expo/node_modules/expo-asset/package.json", r#"{"version":"58.0.21","dependencies":{"expo":"*"}}"#)
+        .file("node_modules/expo/node_modules/expo-asset/expo-module.config.json", r#"{"platforms":["android"]}"#)
+        // part of a whole app: Mate is that app
+        .package("expo-dev-client", "1.0.0")
+        .file("node_modules/expo-dev-client/expo-module.config.json", r#"{"platforms":["android"]}"#);
+}
+
+#[test]
+fn expo_projects() {
+    let plain = r#"{"expo":{"name":"x"}}"#;
+    let module = |f: &Folder, name: &str, version: &str, platforms: &str| {
+        f.package(name, version).file(
+            &format!("node_modules/{name}/expo-module.config.json"),
+            &format!(r#"{{"platforms":[{platforms}]}}"#),
+        );
+    };
+    let f = Folder::new("expo");
+    expo(&f, "", plain);
+    expect("e-clean", &check(&f.0, &with()), "expo", Answer::Ready, &[]);
+    expo(&f, "", r#"{"expo":{"scheme":"elink"}}"#);
+    expect(
+        "e-link",
+        &check(&f.0, &with()),
+        "expo",
+        Answer::Limited,
+        &["links"],
+    );
+
+    for (name, version, platforms, answer, finds) in [
+        ("battery-lite", "1.0.0", r#""android""#, Answer::Ready, None),
+        (
+            "pulse-lite",
+            "1.0.0",
+            r#""ios","android""#,
+            Answer::CustomMate,
+            Some("module-missing"),
+        ),
+        ("apple-only", "1.0.0", r#""ios""#, Answer::Ready, None),
+        (
+            "stepper",
+            "1.0.0",
+            r#""android""#,
+            Answer::FullOnly,
+            Some("module-version"),
+        ),
+    ] {
+        let f = Folder::new("expo-module");
+        expo(&f, &format!(r#","{name}":"{version}""#), plain);
+        module(&f, name, version, platforms);
+        expect(
+            name,
+            &check(&f.0, &with()),
+            "expo",
+            answer,
+            finds.as_slice(),
+        );
+    }
+
+    // a module that only another package needs is linked too
+    let f = Folder::new("expo-deep");
+    expo(&f, r#","router":"1.0.0""#, plain);
+    f.file(
+        "node_modules/router/package.json",
+        r#"{"version":"1.0.0","dependencies":{"deep-native":"3.0.0"}}"#,
+    );
+    module(&f, "deep-native", "3.0.0", r#""android""#);
+    expect(
+        "deep",
+        &check(&f.0, &with()),
+        "expo",
+        Answer::CustomMate,
+        &["module-missing"],
+    );
+}
+
+fn dart(f: &Folder, flutter: &str, lock: &str) {
+    f.file("app/pubspec.yaml", &format!("name: x\r\nenvironment:\r\n  sdk: ^3.14.0\r\n{flutter}dependencies:\r\n  flutter:\r\n    sdk: flutter\r\n"))
+        .file("app/pubspec.lock", &format!("packages:\n  flutter:\n    dependency: \"direct main\"\n    source: sdk\n    version: \"0.0.0\"\n{lock}sdks:\n"))
+        .file("app/android/app/src/main/AndroidManifest.xml", &manifest("MainActivity", "", r#"<meta-data android:name="flutterEmbedding" android:value="2" />"#))
+        .file("app/android/app/src/main/kotlin/x/MainActivity.kt", "class MainActivity : FlutterActivity()")
+        .file("app/android/app/src/main/java/io/GeneratedPluginRegistrant.java", "class GeneratedPluginRegistrant {}");
+}
+
+#[test]
+fn flutter_projects() {
+    let run = |f: &Folder| {
+        let mut w = with();
+        w.pub_caches = vec![f.0.join("cache")];
+        check(&f.0.join("app"), &w)
+    };
+    let f = Folder::new("flutter");
+    dart(&f, "", "");
+    expect("f-clean", &run(&f), "flutter", Answer::Ready, &[]);
+    dart(&f, "  flutter: '>=3.51.0'\r\n", "");
+    expect(
+        "f-version",
+        &run(&f),
+        "flutter",
+        Answer::FullOnly,
+        &["engine-version"],
+    );
+    dart(&f, "", "");
+    f.file(
+        "app/android/app/src/main/kotlin/x/MainActivity.kt",
+        "class MainActivity { fun x() { MethodChannel(m, \"own\") } }",
+    );
+    expect(
+        "f-own",
+        &run(&f),
+        "flutter",
+        Answer::Limited,
+        &["own-native"],
+    );
+
+    let plugin = "name: beep_lite\nflutter:\n  plugin:\n    platforms:\n      android:\n        package: x\n        pluginClass: BeepPlugin\n";
+    let f = Folder::new("flutter-path");
+    dart(&f, "", "  beep_lite:\n    dependency: \"direct main\"\n    description:\n      path: \"../beep_lite\"\n      relative: true\n    source: path\n    version: \"1.0.0\"\n");
+    f.file("beep_lite/pubspec.yaml", plugin);
+    expect(
+        "f-plugin",
+        &run(&f),
+        "flutter",
+        Answer::CustomMate,
+        &["module-missing"],
+    );
+
+    // the prototype said "Ready" here: a downloaded plugin whose folder is not there
+    let f = Folder::new("flutter-hosted");
+    dart(&f, "", "  beep_lite:\n    dependency: \"direct main\"\n    source: hosted\n    version: \"1.0.0\"\n");
+    expect(
+        "not downloaded",
+        &run(&f),
+        "flutter",
+        Answer::NotKnownYet,
+        &["packages-missing"],
+    );
+    f.file("cache/hosted/pub.dev/beep_lite-1.0.0/pubspec.yaml", plugin);
+    expect(
+        "downloaded",
+        &run(&f),
+        "flutter",
+        Answer::CustomMate,
+        &["module-missing"],
+    );
+}
+
+#[test]
+fn web_projects() {
+    for (name, js, finds) in [
+        ("w-clean", "localStorage.setItem('a', '1')", None),
+        (
+            "w-camera",
+            "navigator.mediaDevices.getUserMedia({ audio: true })",
+            Some("web-camera"),
+        ),
+        (
+            "w-push",
+            "need(window.PushManager)",
+            Some("web-notifications"),
+        ),
+        (
+            "w-bluetooth",
+            "need(navigator.bluetooth)",
+            Some("web-bluetooth"),
+        ),
+    ] {
+        let f = Folder::new("web");
+        f.file("package.json", r#"{"name":"w"}"#)
+            .file("app.js", js)
+            // other people's code does not count
+            .file(
+                "node_modules/x/index.js",
+                "navigator.bluetooth; getUserMedia()",
+            );
+        let answer = finds.map_or(Answer::Ready, |_| Answer::Limited);
+        expect(name, &check(&f.0, &with()), "web", answer, finds.as_slice());
+    }
+}
+
+#[test]
+fn what_cannot_be_read_is_never_ready() {
+    let f = Folder::new("broken");
+    f.file(
+        "app/src/main/AndroidManifest.xml",
+        "<manifest><application>",
+    );
+    expect(
+        "broken manifest",
+        &check(&f.0, &with()),
+        "android",
+        Answer::NotKnownYet,
+        &["unreadable"],
+    );
+    let f = Folder::new("empty");
+    expect(
+        "empty folder",
+        &check(&f.0, &with()),
+        "android",
+        Answer::NotKnownYet,
+        &["unreadable"],
+    );
+}
+
+#[test]
+fn the_device_decides_too() {
+    let f = Folder::new("device");
+    f.file(
+        "app/build.gradle.kts",
+        "plugins { id(\"com.android.application\") }\nandroid {\n  defaultConfig {\n    minSdk = 33\n  }\n}\n",
+    )
+    .file("settings.gradle.kts", "include(\":app\")")
+    .file(
+        "app/src/main/AndroidManifest.xml",
+        &manifest("MainActivity", "", ""),
+    );
+    let on = |api| {
+        let mut w = with();
+        w.api = api;
+        check(&f.0, &w).answer
+    };
+    assert_eq!(on(None), Answer::Ready);
+    assert_eq!(on(Some(33)), Answer::Ready);
+    assert_eq!(on(Some(31)), Answer::NotOnThisDevice);
+    f.file("app/build.gradle.kts", "");
+    assert_eq!(on(Some(29)), Answer::FullOnly, "Preview needs Android 11");
+}
+
+/// TUMR's own samples worked in Mate; these need no installed packages.
+#[test]
+fn the_samples_are_ready() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample-app");
+    for s in [
+        "sample-kotlin",
+        "sample-java",
+        "sample-web",
+        "sample-hardware",
+    ] {
+        let r = check(&samples.join(s), &with());
+        assert_eq!(r.answer, Answer::Ready, "{s}: {:?}", r.reasons);
+    }
+}

@@ -13,7 +13,7 @@ export function ArchitectureSection() {
             label="Architecture"
             layout="split"
             title="A Runtime Core that outlives every window"
-            lead="The command line, the desktop app and the agent are clients of one Core per Windows user. Close the app or restart the agent, and the emulator and the app keep running."
+            lead="The command line, the desktop app and the agent are clients of one Core per Windows user. Close the app or restart the agent, and the device and the app keep running."
           />
         </Reveal>
         <div className="mt-14">

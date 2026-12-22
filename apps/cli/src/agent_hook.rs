@@ -8,7 +8,7 @@
 //! (`file:line`, message, how to get details); if not, the agent stops as usual.
 //!
 //! * Claude Code and Codex: stdout `{"decision":"block","reason":…}` keeps the agent working with
-//!   `reason` as its next instruction. Cursor: `{"followup_message":…}` is sent as the next user
+//!   `reason` as its next instruction. Grok Build: `{"followup_message":…}` is sent as the next user
 //!   message. Antigravity: `{"decision":"continue","reason":…}` re-enters its loop with `reason`
 //!   as a system message.
 //! * The loop (PLUG-003, owner decision 2026-11-20 "until fixed, safety cap"): the agent is sent
@@ -47,7 +47,7 @@ pub const HOOK_CLIENTS: [&str; 5] = ["claude-code", "codex", "cursor", "antigrav
 // ---- what the agent sent ------------------------------------------------------------------
 
 /// The project folder of the agent's session: `cwd` (Claude Code, Codex), the first
-/// `workspace_roots` entry (Cursor, which may write `/c:/path`) or the first `workspacePaths`
+/// `workspace_roots` entry (Grok Build, which may write `/c:/path`) or the first `workspacePaths`
 /// entry (Antigravity; a `file:///` URI is accepted too).
 #[must_use]
 pub fn project_from_input(input: &Value) -> Option<PathBuf> {
@@ -687,7 +687,7 @@ pub fn codex_handler(exe: &str) -> Value {
             "timeout": HOOK_TIMEOUT_S })
 }
 
-/// The hook entry for Cursor (run through PowerShell on Windows: `&` calls a quoted path).
+/// The hook entry for Grok Build (run through PowerShell on Windows: `&` calls a quoted path).
 #[must_use]
 pub fn cursor_entry(exe: &str) -> Value {
     json!({ "command": format!("& '{}' agent hook cursor", exe.replace('\'', "''")),
@@ -763,7 +763,7 @@ fn hooks_of(v: &mut Value) -> &mut Map<String, Value> {
 }
 
 /// Removes our handlers from `hooks.<event>`; drops what is left empty. Returns whether the
-/// whole file is now empty (only `version` left for Cursor).
+/// whole file is now empty (only `version` left for Grok Build).
 fn strip(v: &mut Value, event: &str, grouped: bool) -> bool {
     let hooks = hooks_of(v);
     if let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) {
@@ -803,7 +803,7 @@ pub fn hooks_set(client: &str, old: Option<&str>, path: &str, exe: &str) -> Resu
         strip(&mut v, event, false);
         if v.get("version").is_none() {
             if let Some(o) = v.as_object_mut() {
-                // `version` first, as in Cursor's own examples
+                // `version` first, as in Grok Build's own examples
                 let mut n = Map::new();
                 n.insert("version".into(), json!(1));
                 n.extend(std::mem::take(o));
@@ -932,7 +932,7 @@ pub fn has_hook(text: &str) -> bool {
                     .is_some_and(|hs| hs.iter().any(is_ours))
             })
         });
-    // Cursor (`stop`) and GitHub Copilot (`Stop`): flat lists of entries
+    // Grok Build (`stop`) and GitHub Copilot (`Stop`): flat lists of entries
     grouped
         || ["stop", "Stop"]
             .iter()
@@ -1204,16 +1204,16 @@ mod loop_limit_tests {
         }
         // send-back budget for agents without token counts: the 9th of 10 asks
         assert_eq!(
-            govern(&s("auto", 20, 0, 10), "Cursor", 7, None, "x"),
+            govern(&s("auto", 20, 0, 10), "Grok Build", 7, None, "x"),
             Govern::Send
         );
         assert!(matches!(
-            govern(&s("auto", 20, 0, 10), "Cursor", 8, None, "x"),
+            govern(&s("auto", 20, 0, 10), "Grok Build", 8, None, "x"),
             Govern::Ask(..)
         ));
         // a token budget with no token count falls back to the send-back budget
         assert!(matches!(
-            govern(&s("auto", 20, 200_000, 10), "Cursor", 8, None, "x"),
+            govern(&s("auto", 20, 200_000, 10), "Grok Build", 8, None, "x"),
             Govern::Ask(..)
         ));
     }

@@ -11,6 +11,7 @@
 //! Generic over [`Core`] so the protocol and the tools are tested without a running Core.
 
 pub mod instructions;
+pub mod schema;
 pub mod tools;
 
 use std::future::Future;
@@ -121,7 +122,15 @@ impl<C: Core> Server<C> {
                             .find_map(|c| serde_json::from_str::<Value>(c["text"].as_str()?).ok())
                             .filter(Value::is_object);
                         let mut r = json!({ "content": content, "isError": false });
-                        if let Some(v) = structured.filter(|_| self.structured()) {
+                        if let Some(mut v) = structured.filter(|_| self.structured()) {
+                            let left_out = schema::fit(&mut v, &tools::output_schema(name));
+                            if !left_out.is_empty() {
+                                // stdout is the protocol; clients show stderr in their MCP log
+                                eprintln!(
+                                    "tumr: {name}: left out of the structured answer: {}",
+                                    left_out.join(", ")
+                                );
+                            }
                             r["structuredContent"] = v;
                         }
                         r

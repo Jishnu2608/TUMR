@@ -21,10 +21,10 @@ at your own pace and send the results as a GitHub issue. Any subset of the check
 
 ### Apps and features
 
-| Phone | Kotlin | Java | Flutter | React Native | Expo Go | Expo dev build | Live preview | Input (taps, typing) | Device log and crashes | Reconnect after unplug / reboot |
-|---|---|---|---|---|---|---|---|---|---|---|
-| OnePlus 15 | Passed | Passed | Passed | Passed | Not tested | Passed | Passed | Passed | Passed | Passed |
-| Xiaomi 12 Pro | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Blocked by maker | Not tested | Partial |
+| Phone | Kotlin | Java | Flutter | React Native | Expo Go | Expo dev build | Web app | Live preview | Input (taps, typing) | Device log and crashes | Reconnect after unplug / reboot |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| OnePlus 15 | Passed | Passed | Passed | Passed | Not tested | Passed | Passed | Passed | Passed | Passed | Passed |
+| Xiaomi 12 Pro | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Blocked by maker | Not tested | Partial |
 
 ### Hardware (with TUMR's hardware test app)
 
@@ -42,7 +42,7 @@ at your own pace and send the results as a GitHub issue. Any subset of the check
 - An Android phone with **Android 10 or newer** and a USB cable that carries data.
 - **USB debugging** turned on: Settings → About phone → tap *Build number* 7 times, then
   Settings → System → Developer options → *USB debugging*. When you plug in, accept **Allow USB debugging?**
-- About 20–40 minutes for the core checks.
+- About 30 minutes for the core checks.
 
 TUMR does not change any setting on your phone, never grants permissions and never installs anything
 without you running a command. Every check below installs a small test app; remove it at the end
@@ -80,9 +80,18 @@ tumr create --framework kotlin --name phonetest --agent none
 tumr run phonetest --device <id>
 ```
 
+Some phones ask before each install; tap **Install** there.
+
 Frameworks: `kotlin`, `java`, `flutter`, `react-native`, `expo`. Record for each: did the app open
 on the phone, and how long the first run took. Then change a visible text in the app's code, save,
 and record whether the phone showed the change (and how long it took).
+
+**All sample apps in one go:** with a clone of the repository, `tumr trust sample-app` and Python, this runs every sample
+on your phone, changes and breaks its code, checks what arrives, and puts the files back:
+
+```powershell
+python scripts/phone-check.py --device <id>
+```
 
 ### 4. Live preview and input
 

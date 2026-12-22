@@ -14,7 +14,7 @@
 //!
 //! How each agent is started (checked on this PC, 2026-11-28):
 //! * Claude Code, Codex CLI: a new PowerShell window in the project folder runs the CLI;
-//! * Cursor, GitHub Copilot (VS Code), Antigravity: the editor's own launcher with the folder;
+//! * Grok Build, GitHub Copilot (VS Code), Antigravity: the editor's own launcher with the folder;
 //! * Codex app (no CLI on `PATH`): the app starts, but it has no supported way to open a folder
 //!   from outside (its `codex://` links open threads, not folders), so the folder is a manual step.
 
@@ -56,7 +56,7 @@ pub const AGENTS: [Agent; 5] = [
     },
     Agent {
         id: "cursor",
-        name: "Cursor",
+        name: "Grok Build",
         client: "cursor",
     },
     Agent {
@@ -76,6 +76,7 @@ pub const AGENTS: [Agent; 5] = [
 pub fn find(id: &str) -> Option<&'static Agent> {
     let id = match id.trim().to_ascii_lowercase().as_str() {
         "vscode" | "github-copilot" | "copilot" => "copilot",
+        "grok-build" | "grok" => "cursor",
         other => return AGENTS.iter().find(|a| a.id == other),
     };
     AGENTS.iter().find(|a| a.id == id)
@@ -306,7 +307,11 @@ fn running(process: &str) -> Vec<u32> {
     tumr_platform::process::list_processes()
         .unwrap_or_default()
         .into_iter()
-        .filter(|p| p.exe_name.eq_ignore_ascii_case(process))
+        .filter(|p| {
+            p.exe_name.eq_ignore_ascii_case(process)
+                // version 3.35 is still `Cursor.exe`; the app itself is called Grok Build now
+                || (process == "Cursor.exe" && p.exe_name.eq_ignore_ascii_case("Grok Build.exe"))
+        })
         .map(|p| p.pid)
         .collect()
 }
@@ -588,7 +593,7 @@ fn connect_hint(agent: &Agent) -> &'static str {
     match agent.id {
         "claude-code" => "Claude Code starts `tumr` after you accept its trust prompt for the folder (and approve the project server if it asks); `/mcp` shows it",
         "codex" => "Codex starts `tumr` when a session starts; `/mcp` (CLI) or the app's MCP settings show it",
-        "cursor" => "make sure `tumr` is switched on in Cursor Settings → MCP",
+        "cursor" => "make sure `tumr` is switched on under Customize → MCP in Grok Build",
         "antigravity" => "refresh or restart `tumr` under MCP Servers in Antigravity",
         "copilot" => "VS Code starts `tumr` when Chat in agent mode needs it (MCP: List Servers)",
         _ => "start the agent's MCP servers",
@@ -638,7 +643,8 @@ pub async fn open_steps(
             "not-verified",
             format!(
                 "no config of {} starts `tumr`; run `tumr agent setup {}`",
-                agent.name, client.id
+                agent.name,
+                client.argument()
             ),
         ),
     });

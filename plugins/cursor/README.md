@@ -1,11 +1,13 @@
-# Toolchain Universal Mobile Runtime for Cursor
+# Toolchain Universal Mobile Runtime for Grok Build
+
+Grok Build was called Cursor until November 2026; its folders and commands keep that name.
 
 Install: add this repository as a plugin marketplace (`cursor-agent plugin marketplace add
 https://github.com/Jishnu2608/TUMR`, or **Import from Repo** for a team marketplace), then install
-**tumr** on Cursor's Customize page. Or copy this folder to
+**tumr** on Grok Build's Customize page. Or copy this folder to
 `%USERPROFILE%\.cursor\plugins\local\tumr` and run **Developer: Reload Window**.
 
-Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator next to Cursor:
+Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator next to Grok Build:
 
 - The phone opens in its own window on the right of the screen and updates live as the agent edits
   the code (Flutter hot reload, React Native Fast Refresh, an incremental Gradle rebuild for
@@ -31,7 +33,7 @@ their licences, which the agent cannot do for you; until then the agent's `run_p
 `tools_missing`. Without TUMR installed at all, the agent sees one tool, `tumr_not_installed`, that
 says how to install it.
 
-On first use the plugin connects Cursor to the runtime by itself; the runtime's home screen shows
-"Cursor connected itself through its plugin". Disconnect it on the runtime's Agents page.
+On first use the plugin connects Grok Build to the runtime by itself; the runtime's home screen shows
+"Grok Build connected itself through its plugin". Disconnect it on the runtime's Agents page.
 
 Licence: Apache-2.0. Name and logo: see TRADEMARKS.md in the repository.

@@ -1,4 +1,4 @@
-//! TMW-01: `tumr mate …`. Built so far: `status`, and the frame of `start` and `stop`. Hidden in
+//! TMW-01: `tumr mate …`. Built so far: `status`, `check` (TMW-02), and the frame of `start` and `stop`. Hidden in
 //! `tumr --help` until TUMR Mate has its first release.
 //!
 //! Exit codes: 0 done · 1 failed (device, Mate) · 2 wrong use · 3 a choice is needed.
@@ -70,6 +70,69 @@ fn status_text(v: &Value) -> String {
         "TUMR's debug key (SHA-256): {}",
         key.unwrap_or("made with the first Android build")
     ));
+    lines.join("\n") + "\n"
+}
+
+/// `tumr mate check`.
+pub async fn check(
+    target: &CoreTarget,
+    path: &Path,
+    device: Option<String>,
+    mate: Option<String>,
+    as_json: bool,
+) -> ExitCode {
+    let folder = crate::session_cmd::absolute(path);
+    if !path.is_dir() {
+        eprintln!("tumr: {folder} is not a folder");
+        return ExitCode::from(2);
+    }
+    let params = json!({ "path": folder, "target": device, "package": mate });
+    let v = match call(target, methods::MATE_CHECK, params).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+    } else {
+        print!("{}", check_text(&v));
+    }
+    if v["opens"] == true {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(3)
+    }
+}
+
+fn check_text(v: &Value) -> String {
+    let project = v["project"].as_str().unwrap_or("The project");
+    let run = format!("`tumr run \"{project}\"`");
+    let (answer, meaning) = match v["answer"].as_str().unwrap_or_default() {
+        "ready" => ("Ready", "nothing was found that TUMR Mate cannot do".into()),
+        "limited" => (
+            "Limited",
+            format!("it opens in TUMR Mate; the parts below work in the app itself: {run}"),
+        ),
+        "custom-mate" => (
+            "Needs a custom Mate",
+            format!("TUMR Mate does not contain all of its modules. As its own app: {run}"),
+        ),
+        "full-only" => ("Full only", format!("it runs as its own app: {run}")),
+        "not-on-this-device" => ("Not on this device", "it needs a newer Android".into()),
+        _ => ("Not known yet", "not everything could be read".into()),
+    };
+    let mut lines = vec![format!("{project}: {answer} — {meaning}")];
+    for r in v["reasons"].as_array().into_iter().flatten() {
+        let s = |k: &str| r[k].as_str().unwrap_or_default();
+        let note = if r["proven"] == false {
+            " (from the documentation, not tested)"
+        } else {
+            ""
+        };
+        lines.push(format!("  - {}{note}  [{}]", s("text"), s("file")));
+    }
+    if v["mate"]["package"].is_null() {
+        lines.push("Checked against the standard TUMR Mate; none is installed on a device.".into());
+    }
     lines.join("\n") + "\n"
 }
 

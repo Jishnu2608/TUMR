@@ -103,7 +103,7 @@ pub const CLIENTS: [Client; 6] = [
     },
     Client {
         id: "cursor",
-        name: "Cursor",
+        name: "Grok Build",
         format: Format::Json { key: "mcpServers", typed: true },
         project_config: Some(Place::Project(".cursor/mcp.json")),
         user_config: Some(Place::Home(".cursor/mcp.json")),
@@ -111,8 +111,8 @@ pub const CLIENTS: [Client; 6] = [
         detect_commands: &["cursor"],
         detect_places: &[Place::Home(".cursor")],
         setup: true,
-        verified: "2026-11-14",
-        notes: "The command must be on PATH or a full path. Rules are .mdc files with front matter; `alwaysApply: true` loads them in every chat.",
+        verified: "2026-12-23",
+        notes: "Cursor until 2026-11-30: its files, links and program keep that name, and so does this id. The terminal version (`grok`) reads the same MCP file, .mdc rules and hooks. The command must be on PATH or a full path. Rules are .mdc files with front matter; `alwaysApply: true` loads them in every chat.",
     },
     Client {
         id: "claude-desktop",
@@ -157,7 +157,27 @@ pub const CLIENTS: [Client; 6] = [
 
 #[must_use]
 pub fn find(id: &str) -> Option<&'static Client> {
+    let id = canonical(id);
     CLIENTS.iter().find(|c| c.id == id)
+}
+
+/// CON-013: Cursor is called Grok Build since 2026-11-30. Connections, tokens and settings made
+/// before carry the id `cursor`, so it stays the one id; the new name means the same.
+#[must_use]
+pub fn canonical(id: &str) -> &str {
+    match id {
+        "grok-build" | "grok" => "cursor",
+        other => other,
+    }
+}
+
+/// [`canonical`] for command-line arguments.
+///
+/// # Errors
+/// Never; the form is clap's.
+#[allow(clippy::unnecessary_wraps)]
+pub fn argument(id: &str) -> Result<String, std::convert::Infallible> {
+    Ok(canonical(id.trim()).to_string())
 }
 
 /// Ids for error messages.
@@ -166,7 +186,10 @@ pub fn ids(setup_only: bool) -> String {
     CLIENTS
         .iter()
         .filter(|c| !setup_only || c.setup)
-        .map(|c| c.id)
+        .map(|c| match c.id {
+            "cursor" => "grok-build (or cursor)",
+            id => id,
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -279,6 +302,15 @@ fn on_path(command: &str) -> bool {
 }
 
 impl Client {
+    /// The agent's name in the commands TUMR suggests ([`canonical`] leads back to the id).
+    #[must_use]
+    pub fn argument(&self) -> &'static str {
+        match self.id {
+            "cursor" => "grok-build",
+            id => id,
+        }
+    }
+
     /// Installed on this PC, as far as its command or its folders show.
     #[must_use]
     pub fn installed(&self) -> bool {
@@ -338,7 +370,7 @@ pub fn list(project: &Path, json_out: bool) -> std::process::ExitCode {
                 "state": state.word(),
                 "state_label": state.label(),
                 "launch": launch,
-                "setup": if c.setup { format!("tumr agent setup {}", c.id) } else { "manual".to_string() },
+                "setup": if c.setup { format!("tumr agent setup {}", c.argument()) } else { "manual".to_string() },
                 "user_config": user.as_ref().map(|p| p.display().to_string()),
                 "user_connected": user.as_deref().is_some_and(|p| c.configured_in(p)),
                 "local_config": c.local_config().and_then(|p| p.resolve(None)).map(|p| p.display().to_string()),
@@ -381,7 +413,7 @@ args = [\"mcp\", \"--client\", \"{}\"]",
             c.name,
             r["state"].as_str().unwrap_or("?"),
             if c.setup {
-                format!("tumr agent setup {}", c.id)
+                format!("tumr agent setup {}", c.argument())
             } else {
                 "manual setup (see docs)".into()
             }
@@ -409,6 +441,13 @@ mod tests {
     #[test]
     fn server_entry_follows_the_format() {
         let exe = r"C:\Programs\tumr.exe";
+        // the new name finds the same agent and never writes another id (CON-013)
+        assert_eq!(find("grok-build").unwrap().id, "cursor");
+        for c in CLIENTS {
+            assert_eq!(canonical(c.argument()), c.id);
+        }
+        assert_eq!(argument(" grok-build ").unwrap(), "cursor");
+        assert_eq!(argument("codex").unwrap(), "codex");
         let cursor = find("cursor").unwrap().server_entry(exe);
         assert_eq!(cursor["type"], "stdio");
         assert_eq!(cursor["args"], json!(["mcp", "--client", "cursor"]));

@@ -333,7 +333,7 @@ pub fn output_schema(name: &str) -> Value {
     match name {
         "runtime_status" => o(json!({
             "cursor": s.clone(), "state": s.clone(), "device": nul("string"), "app": nul("string"), "alive": nul("boolean"),
-            "counts": any_obj.clone(), "new": arr(any_obj.clone()), "last_event": nul("object"), "hint": s.clone(),
+            "counts": any_obj.clone(), "new": arr(any_obj.clone()), "last_event": nul("string"), "hint": s.clone(),
         })),
         "get_diagnostics" => o(json!({
             "total": i.clone(), "by_category": any_obj.clone(),

@@ -145,7 +145,7 @@ fn instructions_target(c: &Client, scope: Scope) -> Option<InstrTarget> {
         ("antigravity", Scope::User) => Some(InstrTarget::Own(Place::Home(
             ".gemini/config/rules/tumr-runtime.md",
         ))),
-        // Claude Desktop, and Cursor / VS Code at user scope, have no instructions file:
+        // Claude Desktop, and Grok Build / VS Code at user scope, have no instructions file:
         // the agent gets the MCP `instructions` sent at start-up.
         _ => None,
     }
@@ -181,7 +181,7 @@ fn instructions_text(c: &Client) -> String {
     let body = tumr_mcp::instructions::skill_markdown(false);
     match c.id {
         "claude-code" => tumr_mcp::instructions::skill_markdown(true),
-        // Cursor project rule: .mdc with front matter; always loaded
+        // Grok Build project rule: .mdc with front matter; always loaded
         "cursor" => {
             format!("---\ndescription: {SKILL_DESCRIPTION}\nalwaysApply: true\n---\n\n{body}")
         }
@@ -928,7 +928,10 @@ pub async fn setup(target: &CoreTarget, agent: &str, o: SetupOptions) -> ExitCod
         }
     }
     println!("\nDone. {}", next_step(c, scope, &project));
-    println!("Check the connection any time: tumr agent doctor {}", c.id);
+    println!(
+        "Check the connection any time: tumr agent doctor {}",
+        c.argument()
+    );
     ExitCode::SUCCESS
 }
 
@@ -970,7 +973,7 @@ fn other_scope_note(c: &Client, scope: Scope, project: &Path) -> Option<String> 
         path.display(),
         used.word(),
         unused.word(),
-        c.id,
+        c.argument(),
         unused.word()
     ))
 }
@@ -1120,7 +1123,8 @@ pub async fn link(target: &CoreTarget, agent: &str, json_out: bool) -> ExitCode 
     let Some(url) = install_link(c, &exe) else {
         return fail(&format!(
             "{} has no install link; use `tumr agent setup {}`",
-            c.name, c.id
+            c.name,
+            c.argument()
         ));
     };
     if let Err(e) = ensure_client(target, c.id, &AGENT_SCOPES.map(String::from)).await {
@@ -1130,7 +1134,7 @@ pub async fn link(target: &CoreTarget, agent: &str, json_out: bool) -> ExitCode 
         println!("{}", json!({ "client": c.id, "link": url }));
     } else {
         println!("Install link for {} (open it on this PC; {} shows the server and asks before adding it):\n\n{url}\n", c.name, c.name);
-        println!("The link only adds the MCP server. For the agent instructions as well, use: tumr agent setup {}", c.id);
+        println!("The link only adds the MCP server. For the agent instructions as well, use: tumr agent setup {}", c.argument());
     }
     ExitCode::SUCCESS
 }
@@ -1142,7 +1146,7 @@ fn next_step(c: &Client, scope: Scope, project: &Path) -> String {
         ("claude-code", Scope::Local) => format!("Start Claude Code in {p}; `/mcp` lists the `tumr` server."),
         ("claude-code", Scope::User) => "Start Claude Code in any project; `/mcp` lists the `tumr` server.".into(),
         ("codex", _) => format!("Start Codex in {p}; `/mcp` lists the `tumr` server."),
-        ("cursor", _) => "Open Cursor Settings → MCP and make sure `tumr` is switched on (Cursor may ask to enable a new server).".into(),
+        ("cursor", _) => "Open Customize → MCP in Grok Build and make sure `tumr` is switched on (it may ask to enable a new server).".into(),
         // live test 2026-11-19: a running Claude Desktop rewrote this file minutes later and dropped `tumr`
         ("claude-desktop", _) => "Quit Claude Desktop completely now (also from the tray) and start it again; the `tumr` tools appear under the tools menu. If it was running while you connected, it may have written its settings back without `tumr`: check with `tumr agent doctor claude-desktop` after the restart and connect again while it is closed.".into(),
         ("vscode", _) => "In VS Code, open the Chat view in agent mode; start the `tumr` server when VS Code offers it (MCP: List Servers).".into(),
@@ -1656,7 +1660,7 @@ fn after_edit_check(c: &Client, stop_hook: bool, hook: &Path) -> Option<Check> {
         check(
             Mark::Warn,
             "no after-edit hook: Claude Code hears about problems only at the end of its turn",
-            Some(format!("tumr agent setup {}", c.id)),
+            Some(format!("tumr agent setup {}", c.argument())),
         )
     })
 }
@@ -1726,7 +1730,7 @@ async fn doctor_client(
                     "not found on this PC"
                 }
             ),
-            Some(format!("tumr agent setup {}", c.id)),
+            Some(format!("tumr agent setup {}", c.argument())),
         ));
         return Some((checks, Vec::new()));
     }
@@ -1754,7 +1758,7 @@ async fn doctor_client(
                         "no stop hook in {} (problems are not reported back by themselves)",
                         hook.display()
                     ),
-                    Some(format!("tumr agent setup {}", c.id)),
+                    Some(format!("tumr agent setup {}", c.argument())),
                 )
             });
             // AUD-P1-14: a real round trip, as the hook makes it at the end of a task
@@ -1801,7 +1805,7 @@ async fn check_entry(
         checks.push(check(
             Mark::Fail,
             format!("program not found: {command}"),
-            Some(format!("tumr agent doctor {} --fix", c.id)),
+            Some(format!("tumr agent doctor {} --fix", c.argument())),
         ));
         return (checks, true);
     }
@@ -1817,7 +1821,7 @@ async fn check_entry(
         checks.push(check(
             Mark::Warn,
             format!("points at another tumr.exe: {command}"),
-            Some(format!("tumr agent doctor {} --fix", c.id)),
+            Some(format!("tumr agent doctor {} --fix", c.argument())),
         ));
     }
     let Some(name) = client_name_in(args) else {
@@ -1826,7 +1830,7 @@ async fn check_entry(
             "entry has no `--client <name>` argument",
             Some(format!(
                 "tumr agent setup {} --scope {}",
-                c.id,
+                c.argument(),
                 scope.word()
             )),
         ));

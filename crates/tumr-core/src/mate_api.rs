@@ -1,5 +1,6 @@
 //! TMW-01: `mate.status`: which TUMR Mate apps are on the device, the engines they carry, and the
 //! debug key TUMR signs builds with. Reads only: it starts no device, no app and installs nothing.
+//! TMW-02: `mate.check`: what of a project will not work in Preview (`tumr_mate::check`).
 //! TB-13: `mate.send`: hands a project to Mate through the link (`tumr_mate::link`).
 //!
 //! The engine versions come from `assets/native-modules.json` inside Mate's APK. Mate's build
@@ -9,8 +10,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde_json::{json, Value};
-use tumr_api::methods::{MateSendParams, MateStatusParams};
+use tumr_api::methods::{MateCheckParams, MateSendParams, MateStatusParams};
 use tumr_api::rpc::{codes, Id, Response, RpcError};
+use tumr_mate::check::{Against, Contents};
 use tumr_mate::link::{Link, LinkError, Project};
 
 use crate::api_server::{ok, ApiState};
@@ -54,10 +56,7 @@ pub fn status(state: &ApiState, id: Id, p: &MateStatusParams) -> Response {
         .iter()
         .map(|package| {
             let info = tumr_device::app::package_info(port, &t.serial, package);
-            let modules = sh(&format!(
-                "unzip -p \"$(pm path {package} | grep base.apk | cut -d: -f2)\" assets/native-modules.json 2>/dev/null"
-            ))
-            .unwrap_or_default();
+            let modules = sh(&module_list(package)).unwrap_or_default();
             json!({
                 "package": package, "kind": kind(package), "engines": engines(&modules),
                 "version": info.as_ref().and_then(|i| i.version_name.clone()),
@@ -74,6 +73,97 @@ pub fn status(state: &ApiState, id: Id, p: &MateStatusParams) -> Response {
             "mates": mates, "debug_key_sha256": debug_key,
         }),
     )
+}
+
+/// `mate.check`: what will not work in Preview. A device is not needed.
+pub fn check(state: &ApiState, id: Id, p: &MateCheckParams) -> Response {
+    match check_inner(state, p) {
+        Ok(v) => ok(id, &v),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
+fn check_inner(state: &ApiState, p: &MateCheckParams) -> Result<Value, RpcError> {
+    let path = crate::run_api::normalise(&p.path);
+    let folder = Path::new(&path);
+    if !folder.is_dir() {
+        return Err(RpcError::new(
+            codes::INVALID_PARAMS,
+            format!("{path} is not a folder"),
+        ));
+    }
+    let device = match crate::app_api::target(state, p.target.as_deref()) {
+        Ok(t) => Some(t),
+        // a device or a Mate asked for by name has to be there
+        Err(e) if p.target.is_some() || p.package.is_some() => return Err(e),
+        Err(_) => None,
+    };
+    let sh = |cmd: &str| {
+        let serial = &device.as_ref()?.serial;
+        tumr_device::adb::shell(state.adb_port, serial, cmd).ok()
+    };
+    let mates = sh(&format!("pm list packages {MATE}")).map(|l| mate_packages(&l));
+    let package = match &p.package {
+        Some(w) => Some(
+            mates
+                .iter()
+                .flatten()
+                .find(|m| *m == w)
+                .cloned()
+                .ok_or_else(|| {
+                    RpcError::new(codes::UNAVAILABLE, format!("{w} is not on the device"))
+                })?,
+        ),
+        None => mates.into_iter().flatten().find(|m| kind(m) == "standard"),
+    };
+    let installed = package.as_deref().and_then(|m| {
+        let dump = sh(&format!("dumpsys package {m}"))?;
+        Contents::installed(
+            &sh(&module_list(m))?,
+            tumr_device::permissions::parse_package(&dump)
+                .requested
+                .into_iter()
+                .collect(),
+        )
+    });
+    let known = installed.is_some();
+    let with = Against {
+        mate: installed.unwrap_or_else(Contents::standard),
+        api: sh("getprop ro.build.version.sdk").and_then(|s| s.trim().parse().ok()),
+        pub_caches: pub_caches(&state.toolchains),
+    };
+    let r = tumr_mate::check::check(folder, &with);
+    Ok(json!({
+        "project": path, "kind": r.kind, "answer": r.answer, "opens": r.answer.opens(),
+        "reasons": r.reasons, "device": device.map(|d| d.shown),
+        "mate": {
+            // null: compared with the standard Mate of this TUMR, not with an installed one
+            "package": package.filter(|_| known),
+            "react-native": with.mate.react_native, "flutter": with.mate.flutter,
+            "expo": with.mate.modules.get("expo"),
+        },
+    }))
+}
+
+/// Prints the module list inside an installed Mate's APK.
+fn module_list(package: &str) -> String {
+    format!(
+        "unzip -p \"$(pm path {package} | grep base.apk | cut -d: -f2)\" assets/native-modules.json 2>/dev/null"
+    )
+}
+
+/// Dart's package folders: TUMR's own, and the one of a Flutter installed by the user.
+fn pub_caches(toolchains: &Path) -> Vec<std::path::PathBuf> {
+    let own = tumr_env::recipe::IsolationDirs::under(toolchains).pub_cache;
+    let var = |v: &str| std::env::var_os(v).map(std::path::PathBuf::from);
+    [
+        Some(own),
+        var("PUB_CACHE"),
+        var("LOCALAPPDATA").map(|p| p.join("Pub").join("Cache")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// `mate.send`: brings Mate to the front, hands it the project and its file.

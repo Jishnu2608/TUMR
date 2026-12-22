@@ -62,7 +62,7 @@ Options:
       --package-id <PACKAGE_ID>  Android application id; default com.example.<name>
       --path <PATH>              An existing, empty folder that becomes the project
       --parent <PARENT>          A folder in which TUMR creates a new folder named after the project (default: the current folder)
-      --agent <AGENT>            claude-code, codex, cursor, antigravity, copilot or none
+      --agent <AGENT>            claude-code, codex, grok-build, antigravity, copilot or none
       --no-trust                 Do not trust the new folder (its build scripts then need `tumr trust` first)
       --install                  Install a missing creation tool without asking first (licences are still shown)
       --open                     Open the agent in the project afterwards
@@ -751,13 +751,13 @@ Usage: tumr agent <COMMAND>
 Commands:
   setup         Connect a coding agent (claude-code, codex, cursor, claude-desktop, vscode, antigravity): creates its client, writes its MCP server entry and agent instructions (shows the changes and asks first). `--remove` disconnects it again
   hook          The agent's stop hook (written by `setup` for claude-code, codex, cursor and antigravity): reads the hook input on stdin, waits for the rebuild the agent's saves started, and keeps the agent working while the app has a build error, a new runtime error or a crash. Never blocks when nothing of this folder runs
-  link          One-click install link for Cursor or VS Code, made for this PC's tumr (creates the agent client if needed)
+  link          One-click install link for Grok Build or VS Code, made for this PC's tumr (creates the agent client if needed)
   repoint       Point every all-projects agent entry that runs another tumr at this one, and Claude Code's entries for single projects whose tumr is gone (the installer runs it after an install). Changes nothing else and starts nothing
   connect       Connect an agent to a new project: the `tumr` server in the agent's own settings once (if missing), plus this project's instructions. Without --yes only lists the changes (JSON)
   open          Start a coding agent in a project folder and report what TUMR could see: app launched, workspace opened, MCP config written, MCP connected, session ready
   doctor        Check each connected agent end to end: config entry, program path, token, a real MCP handshake and its last call. `--fix` repoints entries at this tumr
   add           Create an agent client with its own token (default scopes: observe, interact, control)
-  clients       Coding agents on this PC (Claude Code, Codex, Cursor, Claude Desktop, VS Code, Antigravity): installed, connected, and how to connect each one. Does not need the Core
+  clients       Coding agents on this PC (Claude Code, Codex, Grok Build, Claude Desktop, VS Code, Antigravity): installed, connected, and how to connect each one. Does not need the Core
   list          Agent clients, their scopes and grants
   remove        Remove an agent client (its token stops working)
   grant         Let an agent run a project folder (or `device:switch`) without asking each time
@@ -779,11 +779,11 @@ Connect a coding agent (claude-code, codex, cursor, claude-desktop, vscode, anti
 Usage: tumr agent setup [OPTIONS] <AGENT>
 
 Arguments:
-  <AGENT>  claude-code, codex, cursor, claude-desktop, vscode or antigravity
+  <AGENT>  claude-code, codex, grok-build, claude-desktop, vscode or antigravity
 
 Options:
       --project <PROJECT>  Project folder (project-scope config and instruction files); default: current folder
-      --scope <SCOPE>      `local` (this project, private to you; Claude Code), `project` (a file in this folder) or `user` (all projects). Default for Claude Code: the scope this project is connected in already, else local. Project for Cursor and VS Code, user for the others
+      --scope <SCOPE>      `local` (this project, private to you; Claude Code), `project` (a file in this folder) or `user` (all projects). Default for Claude Code: the scope this project is connected in already, else local. Project for Grok Build and VS Code, user for the others
       --remove             Take the runtime out of the agent's files and revoke its token
       --print              Only print the server entry to add by hand; write nothing
       --yes                Do not ask
@@ -802,7 +802,7 @@ The agent's stop hook (written by `setup` for claude-code, codex, cursor and ant
 Usage: tumr agent hook [OPTIONS] <AGENT>
 
 Arguments:
-  <AGENT>  claude-code, codex, cursor or antigravity
+  <AGENT>  claude-code, codex, grok-build or antigravity
 
 Options:
       --after-edit  AUD-P1-32: run after a file edit inside the agent's turn (Claude Code `PostToolUse`): report problems the app already shows, without waiting for a build
@@ -812,12 +812,12 @@ Options:
 ### tumr agent link
 
 ```text
-One-click install link for Cursor or VS Code, made for this PC's tumr (creates the agent client if needed)
+One-click install link for Grok Build or VS Code, made for this PC's tumr (creates the agent client if needed)
 
 Usage: tumr agent link [OPTIONS] <AGENT>
 
 Arguments:
-  <AGENT>  cursor or vscode
+  <AGENT>  grok-build or vscode
 
 Options:
       --json  
@@ -843,7 +843,7 @@ Connect an agent to a new project: the `tumr` server in the agent's own settings
 Usage: tumr agent connect [OPTIONS] <AGENT>
 
 Arguments:
-  <AGENT>  claude-code, codex, cursor, claude-desktop, vscode or antigravity
+  <AGENT>  claude-code, codex, grok-build, claude-desktop, vscode or antigravity
 
 Options:
       --project <PROJECT>  Project folder; default: current folder
@@ -860,7 +860,7 @@ Start a coding agent in a project folder and report what TUMR could see: app lau
 Usage: tumr agent open [OPTIONS] <AGENT> [FOLDER]
 
 Arguments:
-  <AGENT>   claude-code, codex, cursor, antigravity or copilot
+  <AGENT>   claude-code, codex, grok-build, antigravity or copilot
   [FOLDER]  Project folder; default: current folder
 
 Options:
@@ -904,7 +904,7 @@ Options:
 ### tumr agent clients
 
 ```text
-Coding agents on this PC (Claude Code, Codex, Cursor, Claude Desktop, VS Code, Antigravity): installed, connected, and how to connect each one. Does not need the Core
+Coding agents on this PC (Claude Code, Codex, Grok Build, Claude Desktop, VS Code, Antigravity): installed, connected, and how to connect each one. Does not need the Core
 
 Usage: tumr agent clients [OPTIONS]
 
@@ -978,7 +978,7 @@ How the stop hook may send an agent back to fix the app. Without options it show
 Usage: tumr agent loop [OPTIONS] <AGENT>
 
 Arguments:
-  <AGENT>  claude-code, codex, cursor, antigravity or vscode
+  <AGENT>  claude-code, codex, grok-build, antigravity or vscode
 
 Options:
       --mode <MODE>      [possible values: auto, ask, off]

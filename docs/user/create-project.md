@@ -80,7 +80,7 @@ A question mark means TUMR could not see it, or not yet. **MCP connected** often
 |---|---|---|
 | Claude Code | A new PowerShell window in the project runs `claude` | MCP connects after you accept the folder trust prompt |
 | Codex | A `codex` CLI on `PATH` runs like Claude Code; otherwise the Codex app starts | The Codex app has no supported way to be given a folder: open the project in the app yourself, or right-click the folder in File Explorer and choose its Codex entry |
-| Cursor | `cursor <folder>` | Recent Cursor versions open an **Agents** window; TUMR may not see the folder open |
+| Grok Build | `cursor <folder>` | Recent Grok Build versions open an **Agents** window; TUMR may not see the folder open |
 | Google Antigravity | `Antigravity.exe <folder>` | TUMR cannot see which folder the app opened |
 | GitHub Copilot | `code <folder>` (VS Code with Copilot agent mode) | VS Code starts `tumr` when Chat in agent mode needs it |
 
@@ -140,7 +140,7 @@ tumr create --framework flutter --name "My App" --parent "D:\Work" --agent curso
 | "the project path is … characters long" | A note for Expo and React Native: TUMR builds such a project through a short link; move it to a short folder such as `C:\dev` to build it directly |
 | "Not trusted yet … files TUMR did not expect" | Look at the listed files. If you know them, **Trust it anyway** (or `tumr trust <folder>`) |
 | "the Gradle wrapper shipped with TUMR is damaged" | Reinstall TUMR; the Java template's wrapper did not match its checksum |
-| The agent opened but **MCP connected** shows a question mark | Do what the step says for your agent (accept Claude Code's trust prompt, switch `tumr` on in Cursor's MCP settings, open Chat in VS Code), then check with `tumr agent doctor <agent>` |
+| The agent opened but **MCP connected** shows a question mark | Do what the step says for your agent (accept Claude Code's trust prompt, switch `tumr` on in Grok Build's MCP settings, open Chat in VS Code), then check with `tumr agent doctor <agent>` |
 | The Codex app opened but not your project | Expected: open the folder in the app yourself |
 
 Problems while building or running the new project are covered in [Troubleshooting](troubleshooting.md).
@@ -150,4 +150,4 @@ Problems while building or running the new project are covered in [Troubleshooti
 - The template versions above are the ones TUMR was tested with. The official tools may change their templates in later releases; TUMR's check after each creation reports files it did not expect.
 - A full build is not part of creation. The first **Run** builds the app, which takes several minutes for native projects.
 - The Java template's Android Gradle plugin and compile SDK versions are fixed in this release.
-- TUMR can start the Codex app but not open a folder in it. Whether Cursor and Antigravity opened the folder is not always visible to TUMR.
+- TUMR can start the Codex app but not open a folder in it. Whether Grok Build and Antigravity opened the folder is not always visible to TUMR.

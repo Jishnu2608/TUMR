@@ -436,7 +436,7 @@ async fn every_tool_has_an_output_schema_and_structured_results() {
     );
 }
 
-/// TB-39: strict clients (Cursor) reject an answer whose value breaks the schema; these are
+/// TB-39: strict clients (Grok Build) reject an answer whose value breaks the schema; these are
 /// `null` while nothing happened yet, so the schema must allow it.
 #[test]
 fn values_that_can_be_empty_allow_null() {

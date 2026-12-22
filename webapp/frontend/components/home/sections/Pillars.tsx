@@ -14,8 +14,8 @@ const pillars = [
   },
   {
     icon: MonitorSmartphone,
-    title: "An emulator that stays out of the way",
-    body: "Emulators boot headless from a snapshot on the runtime's own adb server, so Android Studio and your existing SDKs keep working. Six phone and tablet profiles, from compact to tablet.",
+    title: "An emulator, or your own phone",
+    body: "Six emulator profiles, from compact phone to tablet, boot headless from a snapshot. Or connect an Android phone by USB: the app runs there, live in the same window. Your existing SDKs stay as they are.",
     fact: "Global PATH, JAVA_HOME and ANDROID_HOME untouched",
     Motif: ProfilesMotif,
   },
