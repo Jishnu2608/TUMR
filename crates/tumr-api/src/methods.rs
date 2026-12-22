@@ -156,6 +156,10 @@ pub const APP_INFO: &str = "app.info";
 /// debug_key_sha256 }`: the TUMR Mate apps on the device with version and engines. `device` is
 /// null with a `device_note` when there is none. Starts and installs nothing. Scope: observe.
 pub const MATE_STATUS: &str = "mate.status";
+/// TB-13: `mate.send` [`MateSendParams`] → `{ device, package, project, bytes, seconds }`: hands a
+/// project (and its built file) to TUMR Mate, which opens it. Scope: admin (it reads a file of
+/// this PC; agents get projects opened by `project.run` instead).
+pub const MATE_SEND: &str = "mate.send";
 /// `app.perf` [`AppParams`] → `{ serial, perf, startup_ms, limits }` (USB-404): a basic snapshot
 /// of an app (the session's app when `package` is empty): memory (PSS/RSS, heaps) from `dumpsys
 /// meminfo`, CPU from one `top` sample, the last start-up time Android logged. Not a profiler.
@@ -205,6 +209,15 @@ pub const PROJECT_RELOAD: &str = "project.reload";
 /// `project.stop` → `{ stopped }`: stops the app and its tools (Gradle daemon, Flutter tool).
 /// Scope: control.
 pub const PROJECT_STOP: &str = "project.stop";
+/// TB-18: `project.build` [`BuildParams`] → `{ status: built|build_failed, apk, package, bytes,
+/// sha1, reused, seconds, problems }`: builds the debug APK (Kotlin, Java) and touches no device;
+/// with `release` `{ status, files: [{ file, bytes, signed: own|debug|no }], … }` (TB-01).
+/// Scope: admin.
+pub const PROJECT_BUILD: &str = "project.build";
+/// TB-25: `project.debug_key` [`DebugKeyParams`] → `{ project, uses, keys, last_build }`: the
+/// debug keys on this PC with their fingerprints, and the choice for a project. Scope: admin
+/// (it decides what signs the user's builds).
+pub const PROJECT_DEBUG_KEY: &str = "project.debug_key";
 /// TB-11: `project.serve` [`ServeParams`] → `{ served, started }`: starts another project's dev
 /// server next to the running app and links it to the same device. Scope: control.
 pub const PROJECT_SERVE: &str = "project.serve";
@@ -419,6 +432,30 @@ pub struct SizeAddParams {
     /// `false`: fast, on the standard emulator.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exact: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildParams {
+    /// Absolute path of the project folder.
+    pub path: String,
+    /// App module (missing: the one `tumr run` takes).
+    #[serde(default)]
+    pub module: Option<String>,
+    /// TB-01: the release APK and AAB instead of the debug APK, for every framework.
+    #[serde(default)]
+    pub release: bool,
+    /// With `release`: sign with the debug key, to try the release build on a device.
+    #[serde(default)]
+    pub debug_key: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugKeyParams {
+    /// Absolute path of the project folder.
+    pub path: String,
+    /// `tumr`, `studio` or a keystore's absolute path; missing: only show.
+    #[serde(default)]
+    pub use_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -667,6 +704,20 @@ pub struct MateStatusParams {
     /// A phone's id or an emulator's serial; the device in use without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateSendParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Mate's package; default: the standard Mate, else the custom one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    /// `tumr_mate::link::Project`: id, name, engine, url, component.
+    pub project: serde_json::Value,
+    /// The built file (Kotlin / Java APK, Flutter assets as ZIP).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// Parameters of [`AGENT_CHECK`].

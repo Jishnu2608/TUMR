@@ -403,6 +403,7 @@ fn is_slow(method: &str) -> bool {
             | methods::APP_RESTART
             | methods::APP_INFO
             | methods::MATE_STATUS
+            | methods::MATE_SEND
             | methods::APP_PERF
             | methods::APP_PERMISSIONS
             | methods::APP_CLEAR_DATA
@@ -416,6 +417,8 @@ fn is_slow(method: &str) -> bool {
             | methods::PROJECT_RUN
             | methods::PROJECT_RELOAD
             | methods::PROJECT_STOP
+            | methods::PROJECT_BUILD
+            | methods::PROJECT_DEBUG_KEY
             | methods::PROJECT_SERVE
             | methods::PROJECT_SERVE_STOP
             | methods::PROJECT_STATUS
@@ -710,6 +713,11 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             &req.params,
             |id, p: tumr_api::methods::MateStatusParams| crate::mate_api::status(state, id, &p),
         ),
+        methods::MATE_SEND => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::MateSendParams| crate::mate_api::send(state, id, &p),
+        ),
         methods::APP_PERMISSIONS => with_params(id, &req.params, |id, p: AppParams| {
             crate::app_api::permissions(state, id, &p)
         }),
@@ -735,6 +743,16 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             crate::run_api::reload(state, id, &p)
         }),
         methods::PROJECT_STOP => crate::run_api::stop(state, id),
+        methods::PROJECT_BUILD => {
+            with_params(id, &req.params, |id, p: tumr_api::methods::BuildParams| {
+                crate::build_api::build(state, id, &p)
+            })
+        }
+        methods::PROJECT_DEBUG_KEY => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::DebugKeyParams| crate::key_api::debug_key(state, id, &p),
+        ),
         methods::PROJECT_SERVE => {
             with_params(id, &req.params, |id, p: tumr_api::methods::ServeParams| {
                 crate::serve_api::serve(state, id, &p)

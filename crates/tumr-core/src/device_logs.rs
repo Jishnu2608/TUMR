@@ -117,6 +117,8 @@ pub struct Buffer {
     next: u64,
     /// Lines up to this sequence number were cleared from the view.
     cleared_at: u64,
+    /// Device time of the newest line when the view was cleared.
+    cleared_ms: u64,
     /// USB-403: text bytes held now.
     bytes: usize,
     /// USB-403: lines dropped to stay under the limits (count since start).
@@ -163,6 +165,7 @@ impl Buffer {
     /// USB-D6 (1): Clear = the visible buffer only.
     pub fn clear(&mut self) {
         self.cleared_at = self.next;
+        self.cleared_ms = self.lines.iter().map(|l| l.at_ms).max().unwrap_or(0);
     }
 
     /// Lines after the filter's cursor (at most `limit`, the newest) and the next cursor.
@@ -174,6 +177,8 @@ impl Buffer {
             .filter(|l| l.seq > self.cleared_at && f.matches(l))
             .cloned()
             .collect();
+        // TB-23: a line that came late stands where it belongs
+        v.sort_by_key(|l| l.at_ms);
         let skip = v.len().saturating_sub(limit);
         v.drain(..skip);
         (v, self.next)
@@ -292,7 +297,7 @@ pub fn export_text(device_id: &str, files: &[RunFile]) -> String {
     for r in files {
         let _ = write!(out, "\n# run started {} (Unix ms)\n", r.started_ms);
         if let Ok(f) = std::fs::File::open(&r.path) {
-            for line in std::io::BufReader::new(f).lines().map_while(Result::ok) {
+            for line in log_lines(std::io::BufReader::new(f)) {
                 out.push_str(&tumr_diagnostics::sanitize(&line));
                 out.push('\n');
             }
@@ -313,6 +318,8 @@ pub struct Stream {
     child: Arc<Mutex<Option<std::process::Child>>>,
     /// Set when the stream ends, so the reader does not restart it.
     stopped: Arc<std::sync::atomic::AtomicBool>,
+    /// TB-23: brings lines the live reader missed.
+    pub catch_up: Arc<CatchUp>,
 }
 
 impl Drop for Stream {
@@ -357,6 +364,22 @@ pub fn core_children() -> Option<&'static tumr_platform::job::KillOnCloseJob> {
         std::sync::OnceLock::new();
     JOB.get_or_init(|| tumr_platform::job::KillOnCloseJob::new().ok())
         .as_ref()
+}
+
+/// TB-23: the lines of a log, whatever bytes apps wrote. `BufRead::lines` ends at the first line
+/// that is not valid UTF-8; the reader then started again at that line, over and over, and every
+/// later line was lost until the phone had dropped it.
+fn log_lines(mut reader: impl BufRead) -> impl Iterator<Item = String> {
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(n) if n > 0 => {
+                let text = String::from_utf8_lossy(&line);
+                Some(text.trim_end_matches(['\r', '\n']).to_string())
+            }
+            _ => None,
+        }
+    })
 }
 
 /// `adb logcat` for one device: new lines only, or from `since` (`-v epoch` time) after a restart.
@@ -433,6 +456,20 @@ pub fn start(
     let child = Arc::new(Mutex::new(Some(child)));
     let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let buffer = Arc::new(Mutex::new(Buffer::default()));
+    let out = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+        .map_err(|e| e.to_string())?;
+    let intake = Arc::new(Mutex::new(Intake::new(
+        home, &file, cap_bytes, out, &buffer,
+    )));
+    let catch_up = Arc::new(CatchUp {
+        intake: intake.clone(),
+        port: adb.1,
+        serial: serial.to_string(),
+        last: Mutex::default(),
+    });
     // USB-502-Q1: measured in the background (reads the phone's buffer once, read only)
     let note = Arc::new(Mutex::new(None));
     {
@@ -456,6 +493,7 @@ pub fn start(
                 note,
                 child: child.clone(),
                 stopped: stopped.clone(),
+                catch_up: catch_up.clone(),
             },
         );
         let active = g.active();
@@ -474,21 +512,27 @@ pub fn start(
             );
         }
     }
-    let home = home.to_path_buf();
     let (adb_path, adb_port, serial) = (adb.0.to_path_buf(), adb.1, serial.to_string());
+    if serial.starts_with("emulator-") {
+        // TB-23: TUMR's own emulator keeps minutes of log instead of seconds. A phone's buffer is
+        // a setting of the phone and stays as it is.
+        let _ = tumr_device::adb::shell(adb_port, &serial, "logcat -G 4M");
+    }
+    {
+        let catch_up = catch_up.clone();
+        let stopped = stopped.clone();
+        let _ = std::thread::Builder::new()
+            .name("tumr-device-log-catch-up".into())
+            .spawn(move || {
+                while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(CATCH_UP);
+                    catch_up.run(false);
+                }
+            });
+    }
     let _ = std::thread::Builder::new()
         .name("tumr-device-log".into())
         .spawn(move || {
-            let Ok(f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&file)
-            else {
-                return;
-            };
-            let mut out = std::io::BufWriter::new(f);
-            let mut written: u64 = 0;
-            let mut since_prune: u64 = 0;
             let mut stdout = Some(stdout);
             let mut last_time: Option<String> = None;
             let mut restarts: u32 = 0;
@@ -497,47 +541,16 @@ pub fn start(
             loop {
                 let Some(reader) = stdout.take() else { break };
                 let mut got_any = false;
-                for line in std::io::BufReader::new(reader)
-                    .lines()
-                    .map_while(Result::ok)
-                {
+                for line in log_lines(std::io::BufReader::new(reader)) {
                     got_any = true;
                     if let Some(t) = line.split_whitespace().next() {
                         if t.contains('.') && t.starts_with(|c: char| c.is_ascii_digit()) {
                             last_time = Some(t.to_string());
                         }
                     }
-                    // USB-506: file contents, places and nearby devices never reach the disk
-                    let line = tumr_diagnostics::privacy_mask(&line);
-                    // the run's own file never grows past the whole cap
-                    if written + (line.len() as u64) < cap_bytes {
-                        let _ = writeln!(out, "{line}");
-                        written += line.len() as u64 + 1;
-                        since_prune += line.len() as u64 + 1;
-                    }
-                    if let Some((ms, pid, level, tag, text)) =
-                        crate::diag_api::parse_epoch_line(&line)
-                    {
-                        buffer
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .push(ms, pid, level, &tag, &text);
-                    }
-                    // the cap over all devices, now and then while writing
-                    if since_prune > 4 * 1024 * 1024 {
-                        since_prune = 0;
-                        let _ = out.flush();
-                        let _ = prune(
-                            &root(&home),
-                            std::slice::from_ref(&file),
-                            KEEP_RUNS,
-                            MAX_AGE,
-                            cap_bytes,
-                            SystemTime::now(),
-                        );
-                    }
+                    lock(&intake).live(&line);
                 }
-                let _ = out.flush();
+                lock(&intake).flush();
                 if stopped.load(std::sync::atomic::Ordering::SeqCst) {
                     break;
                 }
@@ -572,16 +585,275 @@ pub fn start(
                 *child.lock().unwrap_or_else(PoisonError::into_inner) = Some(c);
                 if got_any {
                     tracing::warn!("device log: the phone's log reader stopped; restarted");
-                    let at = crate::diag_api::now_ms();
-                    let _ = writeln!(out, "# {GAP_MARKER}");
-                    buffer
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(at, 0, 'W', "TUMR", GAP_MARKER);
+                    lock(&intake).restarted();
                 }
             }
         });
     Ok(())
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How often the catch-up reads the device's log buffer (busy phones keep about 10 s).
+const CATCH_UP: Duration = Duration::from_secs(4);
+/// The live reader gets this long to deliver a line before the catch-up adds it.
+const LATE_MS: u64 = 1000;
+
+/// TB-23: the newest `limit` matching lines of a run's file. A busy phone writes thousands of
+/// lines in a second, so the lines in memory may cover less than a minute; the file has them all.
+/// `after_ms`: the view was cleared at that time.
+#[must_use]
+pub fn read_file(file: &Path, f: &Filter, limit: usize, after_ms: u64) -> Vec<DevLine> {
+    let Ok(file) = std::fs::File::open(file) else {
+        return Vec::new();
+    };
+    let mut found: VecDeque<DevLine> = VecDeque::new();
+    for line in log_lines(std::io::BufReader::new(file)) {
+        let Some((at_ms, pid, level, tag, text)) = crate::diag_api::parse_epoch_line(&line) else {
+            continue;
+        };
+        let l = DevLine {
+            seq: u64::MAX, // not in memory; the cursor of the answer is the memory's
+            at_ms,
+            pid,
+            level,
+            tag: clip(&tag, MAX_TAG),
+            text: clip(&text, MAX_LINE),
+        };
+        if at_ms > after_ms && f.matches(&l) {
+            found.push_back(l);
+            if found.len() > limit.saturating_mul(2).max(1000) {
+                // caught-up lines stand a little later in the file than their time
+                found.make_contiguous().sort_by_key(|l| l.at_ms);
+                let skip = found.len() - limit.min(found.len());
+                found.drain(..skip);
+            }
+        }
+    }
+    let mut v: Vec<DevLine> = found.into();
+    v.sort_by_key(|l| l.at_ms);
+    let skip = v.len().saturating_sub(limit);
+    v.drain(..skip);
+    v
+}
+
+/// TB-23: puts the lines of the live reader and of the catch-up into the buffer and the file,
+/// each line once.
+struct Intake {
+    home: PathBuf,
+    file: PathBuf,
+    cap_bytes: u64,
+    out: std::io::BufWriter<std::fs::File>,
+    written: u64,
+    since_prune: u64,
+    buffer: Arc<Mutex<Buffer>>,
+    /// Per line (its text with time and thread): when, how often the live reader brought it, and
+    /// how often it was taken in.
+    seen: HashMap<u64, (u64, u32, u32)>,
+    newest_ms: u64,
+    /// The catch-up has compared everything before this time.
+    checked_ms: u64,
+}
+
+impl Intake {
+    fn new(
+        home: &Path,
+        file: &Path,
+        cap_bytes: u64,
+        out: std::fs::File,
+        buffer: &Arc<Mutex<Buffer>>,
+    ) -> Self {
+        Self {
+            home: home.to_path_buf(),
+            file: file.to_path_buf(),
+            cap_bytes,
+            out: std::io::BufWriter::new(out),
+            written: 0,
+            since_prune: 0,
+            buffer: buffer.clone(),
+            seen: HashMap::new(),
+            newest_ms: 0,
+            checked_ms: 0,
+        }
+    }
+
+    fn key(line: &str) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        line.hash(&mut h);
+        h.finish()
+    }
+
+    /// A line of the live reader; it may have come through the catch-up already.
+    fn live(&mut self, line: &str) {
+        let Some(parsed) = crate::diag_api::parse_epoch_line(line) else {
+            self.keep(line, None); // `--------- beginning of main`
+            return;
+        };
+        let ms = parsed.0;
+        if self.checked_ms == 0 {
+            self.checked_ms = ms;
+        }
+        self.newest_ms = self.newest_ms.max(ms);
+        let e = self.seen.entry(Self::key(line)).or_insert((ms, 0, 0));
+        e.1 += 1;
+        if e.1 > e.2 {
+            e.2 += 1;
+            self.keep(line, Some(parsed));
+        }
+        if self.seen.len() > 50_000 {
+            self.forget();
+        }
+    }
+
+    /// The device's own log buffer: takes in what the live reader did not bring, for lines before
+    /// `until`. Returns how many those were.
+    fn dump(&mut self, lines: impl Iterator<Item = String>, until_newest: bool) -> usize {
+        type Parsed = (u64, u32, char, String, String);
+        let mut all: Vec<(String, Parsed)> = lines
+            .filter_map(|l| crate::diag_api::parse_epoch_line(&l).map(|p| (l, p)))
+            .collect();
+        let Some(newest) = all.iter().map(|(_, p)| p.0).max() else {
+            return 0;
+        };
+        let settled = newest.saturating_sub(LATE_MS);
+        let until = if until_newest { newest + 1 } else { settled };
+        let from = self.checked_ms;
+        all.retain(|(_, p)| p.0 >= from && p.0 < until);
+        let mut times: HashMap<u64, u32> = HashMap::new();
+        let mut added = 0;
+        for (line, parsed) in all {
+            let key = Self::key(&line);
+            let n = times.entry(key).or_insert(0);
+            *n += 1;
+            let e = self.seen.entry(key).or_insert((parsed.0, 0, 0));
+            if *n > e.2 {
+                e.2 += 1;
+                added += 1;
+                self.keep(&line, Some(parsed));
+            }
+        }
+        // also after the device's clock went back
+        self.checked_ms = settled.max(if newest < from { 0 } else { from });
+        self.newest_ms = newest.max(if newest < from { 0 } else { self.newest_ms });
+        self.forget();
+        self.flush();
+        added
+    }
+
+    /// Lines too old to come again.
+    fn forget(&mut self) {
+        let oldest = self.checked_ms.min(self.newest_ms).saturating_sub(30_000);
+        self.seen.retain(|_, (ms, _, _)| *ms >= oldest);
+    }
+
+    /// The live reader starts again at the last line it had: the same lines come once more.
+    fn restarted(&mut self) {
+        for (_, live, _) in self.seen.values_mut() {
+            *live = 0;
+        }
+        let at = crate::diag_api::now_ms();
+        let _ = writeln!(self.out, "# {GAP_MARKER}");
+        lock(&self.buffer).push(at, 0, 'W', "TUMR", GAP_MARKER);
+    }
+
+    fn keep(&mut self, line: &str, parsed: Option<(u64, u32, char, String, String)>) {
+        // USB-506: file contents, places and nearby devices never reach the disk
+        let masked = tumr_diagnostics::privacy_mask(line);
+        // the run's own file never grows past the whole cap
+        if self.written + (masked.len() as u64) < self.cap_bytes {
+            let _ = writeln!(self.out, "{masked}");
+            self.written += masked.len() as u64 + 1;
+            self.since_prune += masked.len() as u64 + 1;
+        }
+        let parsed = if masked == line {
+            parsed
+        } else {
+            crate::diag_api::parse_epoch_line(&masked)
+        };
+        if let Some((ms, pid, level, tag, text)) = parsed {
+            lock(&self.buffer).push(ms, pid, level, &tag, &text);
+        }
+        // the cap over all devices, now and then while writing
+        if self.since_prune > 4 * 1024 * 1024 {
+            self.since_prune = 0;
+            self.flush();
+            let _ = prune(
+                &root(&self.home),
+                std::slice::from_ref(&self.file),
+                KEEP_RUNS,
+                MAX_AGE,
+                self.cap_bytes,
+                SystemTime::now(),
+            );
+        }
+    }
+
+    fn flush(&mut self) {
+        let _ = self.out.flush();
+    }
+}
+
+/// TB-23: Android skips lines for a live reader now and then (its log buffer is small and moves
+/// on); a short read of the buffer brings them.
+pub struct CatchUp {
+    intake: Arc<Mutex<Intake>>,
+    port: u16,
+    serial: String,
+    last: Mutex<Option<std::time::Instant>>,
+}
+
+impl std::fmt::Debug for CatchUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CatchUp").finish_non_exhaustive() // the serial stays out of logs
+    }
+}
+
+impl CatchUp {
+    /// A first request's lines: from memory, or from the run's file when memory no longer has
+    /// enough of them. Also the next cursor.
+    #[must_use]
+    pub fn read(&self, f: &Filter, limit: usize) -> (Vec<DevLine>, u64) {
+        let (buffer, file) = {
+            let mut i = lock(&self.intake);
+            i.flush();
+            (i.buffer.clone(), i.file.clone())
+        };
+        let (lines, next, incomplete, cleared) = {
+            let b = lock(&buffer);
+            let (lines, next) = b.read(f, limit);
+            (lines, next, b.dropped > 0, b.cleared_ms)
+        };
+        if f.since == 0 && incomplete && lines.len() < limit {
+            return (read_file(&file, f, limit, cleared), next);
+        }
+        (lines, next)
+    }
+
+    /// `now`: somebody reads the log, so everything up to this moment counts.
+    pub fn run(&self, now: bool) {
+        // one at a time; a reader that asks again at once gets what is there
+        let mut last = lock(&self.last);
+        if now && last.is_some_and(|t| t.elapsed() < Duration::from_millis(600)) {
+            return;
+        }
+        let from = lock(&self.intake).checked_ms;
+        if from == 0 {
+            return; // no line yet
+        }
+        let cmd = format!("logcat -d -v epoch -T {}.{:03}", from / 1000, from % 1000);
+        let dump =
+            tumr_device::adb::shell_bytes(self.port, &self.serial, &cmd, Duration::from_secs(15));
+        if let Ok(bytes) = dump {
+            let added = lock(&self.intake).dump(log_lines(bytes.as_slice()), now);
+            if added > 0 {
+                tracing::debug!(lines = added, "device log: caught up");
+            }
+        }
+        *last = Some(std::time::Instant::now());
+    }
 }
 
 /// Ends a device's stream (its file stays as a retained run).
@@ -789,6 +1061,111 @@ mod tests {
         assert!(v.iter().all(|l| l.text.len() <= MAX_LINE));
     }
 
+    /// TB-23: lines the live reader missed are taken in once, in either order of arrival.
+    #[test]
+    fn the_catch_up_brings_missed_lines_once() {
+        let dir = tmp("catch-up");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("1.log");
+        let buffer = Arc::new(Mutex::new(Buffer::default()));
+        let out = std::fs::File::create(&file).unwrap();
+        let mut i = Intake::new(&dir, &file, 1 << 20, out, &buffer);
+        let line = |ms: u32, n: &str| format!("  100.{ms:03}  7  8 I App : {n}");
+        let texts = || -> Vec<String> {
+            let (v, _) = lock(&buffer).read(&Filter::default(), 100);
+            v.into_iter().map(|l| l.text).collect()
+        };
+        i.live(&line(1, "one"));
+        i.live(&line(4, "four"));
+        i.live(&line(4, "four")); // twice in the same millisecond, on purpose
+        let dump: Vec<String> = [
+            (1, "one"),
+            (2, "two"),
+            (3, "three"),
+            (4, "four"),
+            (4, "four"),
+        ]
+        .map(|(ms, n)| line(ms, n))
+        .into();
+        // the newest second is left to the live reader, unless somebody asks
+        assert_eq!(i.dump(dump.clone().into_iter(), false), 0);
+        assert_eq!(i.dump(dump.clone().into_iter(), true), 2);
+        assert_eq!(texts(), ["one", "two", "three", "four", "four"]);
+        // the live reader brings one of them late, and the next dump has them all again
+        i.live(&line(3, "three"));
+        assert_eq!(i.dump(dump.clone().into_iter(), true), 0);
+        // after a restart the live reader repeats its last lines
+        i.restarted();
+        i.live(&line(4, "four"));
+        i.live(&line(4, "four"));
+        i.live(&line(5, "five"));
+        let all = texts();
+        assert_eq!(all.iter().filter(|t| *t == "four").count(), 2);
+        assert_eq!(all.iter().filter(|t| *t == "three").count(), 1);
+        assert!(all.contains(&"five".to_string()));
+        i.flush();
+        let on_disk = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(on_disk.matches("App : two").count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// TB-23: a chatty phone pushes an app's lines out of memory, not out of the answer.
+    #[test]
+    fn lines_pushed_out_of_memory_come_from_the_file() {
+        let dir = tmp("from-file");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("1.log");
+        let out = std::fs::File::create(&file).unwrap();
+        let buffer = Arc::new(Mutex::new(Buffer::default()));
+        let c = CatchUp {
+            intake: Arc::new(Mutex::new(Intake::new(&dir, &file, 1 << 30, out, &buffer))),
+            port: 1,
+            serial: String::new(),
+            last: Mutex::default(),
+        };
+        let push = |sec: usize, tag: &str, text: &str| {
+            lock(&c.intake).live(&format!("  {sec}.000  7  8 I {tag} : {text}"));
+        };
+        push(100, "App", "mine 1");
+        push(101, "App", "mine 2");
+        for n in 0..BUFFER_LINES {
+            push(200 + n / 100, "Noise", &format!("n{n}"));
+        }
+        let mine = Filter {
+            tag: Some("App".into()),
+            ..Filter::default()
+        };
+        assert!(lock(&buffer).read(&mine, 100).0.is_empty(), "not in memory");
+        let texts =
+            |limit| -> Vec<String> { c.read(&mine, limit).0.into_iter().map(|l| l.text).collect() };
+        assert_eq!(texts(100), ["mine 1", "mine 2"]);
+        assert_eq!(texts(1), ["mine 2"], "the newest");
+        // a follower asks only for what is new
+        let (_, next) = c.read(&mine, 100);
+        let later = Filter {
+            since: next,
+            ..mine.clone()
+        };
+        assert_eq!(c.read(&later, 100).0, Vec::<DevLine>::new());
+        // cleared stays cleared
+        lock(&buffer).clear();
+        assert_eq!(texts(100), Vec::<String>::new());
+        push(9000, "App", "mine 3");
+        assert_eq!(texts(100), ["mine 3"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_with_broken_bytes_does_not_end_the_log() {
+        let log: &[u8] =
+            b"1.1 1 1 I A: one\r\n1.2 1 1 I A: bad \xff\xfe byte\n\n1.3 1 1 I A: three";
+        let lines: Vec<String> = log_lines(log).collect();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert_eq!(lines[0], "1.1 1 1 I A: one");
+        assert!(lines[1].starts_with("1.2 1 1 I A: bad ") && lines[1].ends_with(" byte"));
+        assert_eq!(lines[3], "1.3 1 1 I A: three");
+    }
+
     #[test]
     fn long_lines_are_cut_at_a_character_boundary() {
         let s = "é".repeat(5000);
@@ -861,6 +1238,18 @@ mod tests {
                 note: Arc::default(),
                 child: Arc::default(),
                 stopped: Arc::default(),
+                catch_up: Arc::new(CatchUp {
+                    intake: Arc::new(Mutex::new(Intake::new(
+                        &home,
+                        &home.join("x.log"),
+                        1,
+                        std::fs::File::create(home.join("x.log")).unwrap(),
+                        &Arc::default(),
+                    ))),
+                    port: 1,
+                    serial: String::new(),
+                    last: Mutex::default(),
+                }),
             },
         );
         assert_eq!(delete_retained(&logs, &home, Some("d-0123456789ab")), 2);

@@ -29,15 +29,19 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tumr_adapter::problems::{flutter_exception, parse_line};
+use tumr_adapter::signing;
 use tumr_adapter::{
     Adapter, AdapterContext, AdapterError, Capabilities, Event, Framework, Issue, Phase, Problem,
     ReloadKind, RunningApp, Severity, Sink,
 };
-use tumr_supervisor::ProcessSpec;
+use tumr_supervisor::{ProcessSpec, RunState};
 
 /// Longest first run (Gradle build of the Android shell, pub get).
 pub const START_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 pub const RELOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Where Flutter leaves the debug APK.
+const APK: &str = "build/app/outputs/flutter-apk/app-debug.apk";
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Flutter;
@@ -138,7 +142,7 @@ fn newest(dir: &Path, depth: usize) -> Option<std::time::SystemTime> {
 /// The last debug APK, if nothing native changed after it was built (pubspec, `android/`).
 #[must_use]
 pub fn reusable_apk(root: &Path) -> Option<PathBuf> {
-    let apk = root.join("build/app/outputs/flutter-apk/app-debug.apk");
+    let apk = root.join(APK);
     let built = std::fs::metadata(&apk).and_then(|m| m.modified()).ok()?;
     let inputs = [
         std::fs::metadata(root.join("pubspec.yaml"))
@@ -150,6 +154,27 @@ pub fn reusable_apk(root: &Path) -> Option<PathBuf> {
         newest(&root.join("android"), 6),
     ];
     inputs.iter().flatten().all(|t| *t <= built).then_some(apk)
+}
+
+/// TB-25: [`reusable_apk`], unless another signing key was chosen since it was built.
+fn current_apk(ctx: &AdapterContext) -> Option<PathBuf> {
+    let apk = reusable_apk(&ctx.project)?;
+    let built = std::fs::read_to_string(key_note(&apk)).unwrap_or_default();
+    (built == signing::chosen_key(&ctx.env).unwrap_or_default()).then_some(apk)
+}
+
+/// The file next to the APK that names the signing key chosen for it.
+fn key_note(apk: &Path) -> PathBuf {
+    apk.with_file_name(".tumr-key")
+}
+
+fn note_key(ctx: &AdapterContext) {
+    let apk = ctx.project.join(APK);
+    let key = signing::chosen_key(&ctx.env).unwrap_or_default();
+    // no note means no chosen key
+    if apk.is_file() && (!key.is_empty() || key_note(&apk).is_file()) {
+        let _ = std::fs::write(key_note(&apk), key);
+    }
 }
 
 /// Whether the Dart sources (`lib/`) changed after `apk` was built: then an attached app runs
@@ -480,11 +505,42 @@ pub fn direct_tool(root: &Path) -> Option<(PathBuf, Vec<String>)> {
     })
 }
 
-fn launch_tool(
+/// TB-25: the Gradle project properties of the environment (`ORG_GRADLE_PROJECT_…`: the signing
+/// key, no SDK downloads) as the tool's own arguments. Dart writes every variable name in
+/// capitals on Windows, so Gradle, started by the tool, does not know them any more.
+fn gradle_properties(ctx: &AdapterContext) -> Vec<String> {
+    let knows = ctx.flutter_root.as_ref().is_some_and(|r| {
+        std::fs::read_to_string(
+            r.join("packages/flutter_tools/lib/src/runner/flutter_command.dart"),
+        )
+        .is_ok_and(|t| t.contains("android-project-arg"))
+    });
+    if knows {
+        project_args(&ctx.env)
+    } else {
+        Vec::new()
+    }
+}
+
+fn project_args(env: &HashMap<String, String>) -> Vec<String> {
+    let mut v: Vec<String> = env
+        .iter()
+        .filter_map(|(k, v)| {
+            let name = k.strip_prefix("ORG_GRADLE_PROJECT_")?;
+            Some(format!("--android-project-arg={name}={v}"))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// A call of the Flutter tool in the project's isolated environment.
+fn tool_spec(
     ctx: &AdapterContext,
-    sink: &Sink,
-    attach: Option<(&str, &str)>,
-) -> Result<Session, AdapterError> {
+    name: &str,
+    log: &Path,
+    args: Vec<String>,
+) -> Result<ProcessSpec, AdapterError> {
     let flutter = ctx
         .flutter_root
         .as_ref()
@@ -493,6 +549,35 @@ fn launch_tool(
         .ok_or_else(|| {
             AdapterError::Missing("Flutter SDK (run `tumr install` for this project)".into())
         })?;
+    // the prepared tool snapshot starts ~1.5 s faster than flutter.bat (which first checks
+    // whether the snapshot is stale); the batch file stays the path when it is not prepared
+    let (program, args) = match ctx.flutter_root.as_deref().and_then(direct_tool) {
+        Some((dart, mut pre)) => {
+            pre.extend(args);
+            (dart, pre)
+        }
+        None => (flutter, args),
+    };
+    let mut spec = ProcessSpec::new(name, program, log).args(args);
+    spec.env.clone_from(&ctx.env);
+    if let Some(j) = &ctx.jdk_home {
+        spec.env.insert("JAVA_HOME".into(), j.display().to_string());
+    }
+    spec.env
+        .insert("ANDROID_HOME".into(), ctx.sdk.display().to_string());
+    spec.env
+        .insert("ANDROID_SDK_ROOT".into(), ctx.sdk.display().to_string());
+    spec.cwd = Some(ctx.project.clone());
+    spec.group = Some(ctx.group.clone());
+    Ok(spec)
+}
+
+fn launch_tool(
+    ctx: &AdapterContext,
+    sink: &Sink,
+    attach: Option<(&str, &str)>,
+    apk: Option<&Path>,
+) -> Result<Session, AdapterError> {
     let name = format!("flutter:{}", ctx.group);
     let log = ctx
         .log_dir
@@ -528,13 +613,14 @@ fn launch_tool(
         // `Flutter.Error` events); then Flutter prints no errors at all, and a red error screen
         // reaches nobody. Printed errors are what the runtime reads.
         args.push("--dart-define=flutter.inspector.structuredErrors=false".into());
+        args.extend(gradle_properties(ctx));
     }
     if attach.is_none() && pub_resolved(&ctx.project) {
         args.push("--no-pub".into());
     }
     // AC-CLI-01: no native change since the last build → install that APK and sync the current
     // Dart code into it, instead of a Gradle build on every start
-    if let Some(apk) = reusable_apk(&ctx.project).filter(|_| attach.is_none()) {
+    if let Some(apk) = apk.filter(|_| attach.is_none()) {
         sink(Event::Phase {
             phase: Phase::Building,
             message: format!(
@@ -545,26 +631,7 @@ fn launch_tool(
         args.push("--use-application-binary".into());
         args.push(apk.display().to_string());
     }
-    // the prepared tool snapshot starts ~1.5 s faster than flutter.bat (which first checks
-    // whether the snapshot is stale); the batch file stays the path when it is not prepared
-    let (program, args) = match ctx.flutter_root.as_deref().and_then(direct_tool) {
-        Some((dart, mut pre)) => {
-            pre.extend(args);
-            (dart, pre)
-        }
-        None => (flutter, args),
-    };
-    let mut spec = ProcessSpec::new(&name, program, &log).args(args);
-    spec.env.clone_from(&ctx.env);
-    if let Some(j) = &ctx.jdk_home {
-        spec.env.insert("JAVA_HOME".into(), j.display().to_string());
-    }
-    spec.env
-        .insert("ANDROID_HOME".into(), ctx.sdk.display().to_string());
-    spec.env
-        .insert("ANDROID_SDK_ROOT".into(), ctx.sdk.display().to_string());
-    spec.cwd = Some(ctx.project.clone());
-    spec.group = Some(ctx.group.clone());
+    let spec = tool_spec(ctx, &name, &log, args)?;
     sink(Event::Phase {
         phase: Phase::Building,
         message: format!(
@@ -610,7 +677,7 @@ pub fn vm_service(line: &str) -> Option<(u16, String)> {
 /// Fast path: the device has the exact APK → launch it, find its VM service in the log and attach
 /// the tool to that address (no install, no discovery race).
 fn attach_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Option<Session> {
-    let apk = reusable_apk(&ctx.project)?;
+    let apk = current_apk(ctx)?;
     if !tumr_device::app::installed_same(ctx.device.adb.port, &ctx.device.serial, package, &apk) {
         return None;
     }
@@ -661,7 +728,7 @@ fn attach_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Option<Sessio
     };
     // the device-side address: `flutter attach` forwards the port itself
     let url = format!("http://127.0.0.1:{dev_port}{path}");
-    let mut s = launch_tool(ctx, sink, Some((package, &url))).ok()?;
+    let mut s = launch_tool(ctx, sink, Some((package, &url)), None).ok()?;
     s.attached = true;
     if wait(&s.state, Duration::from_secs(60), |st| {
         st.started.then_some(())
@@ -684,10 +751,19 @@ fn run_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Result<Session, 
     if let Some(s) = attach_app(ctx, sink, package) {
         return Ok(s);
     }
-    let s = launch_tool(ctx, sink, None)?;
+    let (apk, installed) = put_in_place(ctx, sink, package)?;
+    if let Some(id) = installed {
+        // never `flutter run` here: it installs again, and uninstalls when that fails
+        return attach_app(ctx, sink, &id).ok_or_else(|| {
+            AdapterError::LaunchFailed(format!(
+                "{id} is installed but did not answer after its start; run it again"
+            ))
+        });
+    }
+    let s = launch_tool(ctx, sink, None, apk.as_deref())?;
     let r = wait(&s.state, START_TIMEOUT, |st| st.started.then_some(()));
     if let Err(why) = r {
-        let mut problems = s
+        let problems = s
             .state
             .0
             .lock()
@@ -697,26 +773,177 @@ fn run_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Result<Session, 
         ctx.supervisor.stop(&s.name);
         // the Android build writes to stderr (the tool's log): its summary and compiler lines
         let _ = ctx.supervisor.wait_exit(&s.name, Duration::from_secs(5));
-        let text = std::fs::read_to_string(&s.log).unwrap_or_default();
-        for p in text.lines().filter_map(|l| parse_line(l, &ctx.project)) {
-            if !problems.contains(&p) {
-                problems.push(p);
-            }
-        }
-        let summary = tumr_adapter::problems::gradle_failure(&text).unwrap_or(why);
-        if problems.is_empty() {
-            problems.push(Problem {
-                severity: Severity::Error,
-                message: summary.clone(),
-                file: None,
-                line: None,
-                column: None,
-                source: "gradle".into(),
-            });
-        }
-        return Err(AdapterError::BuildFailed { summary, problems });
+        return Err(build_error(ctx, &s.log, problems, why));
+    }
+    if apk.is_none() {
+        note_key(ctx);
     }
     Ok(s)
+}
+
+/// A failed Android build: the problems so far and the compiler's in the tool's log.
+fn build_error(
+    ctx: &AdapterContext,
+    log: &Path,
+    mut problems: Vec<Problem>,
+    why: String,
+) -> AdapterError {
+    let text = std::fs::read(log).map_or_else(
+        |_| String::new(),
+        |b| String::from_utf8_lossy(&b).into_owned(),
+    );
+    for p in text.lines().filter_map(|l| parse_line(l, &ctx.project)) {
+        if !problems.contains(&p) {
+            problems.push(p);
+        }
+    }
+    let summary = tumr_adapter::problems::gradle_failure(&text).unwrap_or(why);
+    if problems.is_empty() {
+        problems.push(Problem {
+            severity: Severity::Error,
+            message: summary.clone(),
+            file: None,
+            line: None,
+            column: None,
+            source: "gradle".into(),
+        });
+    }
+    AdapterError::BuildFailed { summary, problems }
+}
+
+/// TB-25: when Android refuses an update (another signing key, an older version, no space), the
+/// Flutter tool uninstalls the app, with its data, and installs again. TUMR never does that. So
+/// an app that is on the device already is built and installed here, and the tool only attaches.
+/// Returns the current APK, if there is one, and the app's id when it is on the device now. If not,
+/// the tool installs by itself: nothing is there that could be lost.
+fn put_in_place(
+    ctx: &AdapterContext,
+    sink: &Sink,
+    package: &str,
+) -> Result<(Option<PathBuf>, Option<String>), AdapterError> {
+    let (port, serial) = (ctx.device.adb.port, ctx.device.serial.as_str());
+    // the APK's own id: a debug build may add a suffix to the one in the build script
+    let id_of = |apk: &Path| {
+        tumr_device::app::find_aapt2(&ctx.sdk)
+            .and_then(|a| tumr_device::app::apk_package(&a, apk).ok())
+            .unwrap_or_else(|| package.to_string())
+    };
+    // an APK built for another CPU (the emulator's) does not run here
+    let cpus = tumr_device::target_check::device_abis(port, serial);
+    let ready = current_apk(ctx).filter(|apk| {
+        tumr_device::target_check::apk_abis(apk)
+            .is_ok_and(|a| tumr_device::target_check::abi_refusal(&a, &cpus).is_none())
+    });
+    let known = ready.is_some() || !renames_debug_builds(&ctx.project);
+    let id = ready.as_deref().map_or_else(|| package.to_string(), id_of);
+    // no answer counts as "installed": the careful way costs a few seconds only
+    let there = tumr_device::adb::shell(port, serial, &format!("pm list packages {id}")).map_or(
+        true,
+        |o| {
+            o.lines()
+                .any(|l| l.trim().strip_prefix("package:") == Some(id.as_str()))
+        },
+    );
+    if known && !there {
+        return Ok((ready, None));
+    }
+    let apk = match ready {
+        Some(a) => a,
+        None => build_apk(ctx, sink, &cpus)?,
+    };
+    let id = id_of(&apk);
+    if !tumr_device::app::installed_same(port, serial, &id, &apk) {
+        sink(Event::Phase {
+            phase: Phase::Installing,
+            message: apk.display().to_string(),
+        });
+        signing::install(ctx, &id, &apk)?;
+    }
+    Ok((Some(apk), Some(id)))
+}
+
+/// Whether the build script may give debug builds another package id.
+fn renames_debug_builds(root: &Path) -> bool {
+    ["build.gradle.kts", "build.gradle"].iter().any(|f| {
+        std::fs::read_to_string(root.join("android").join("app").join(f))
+            .is_ok_and(|t| t.contains("applicationIdSuffix") || t.contains("productFlavors"))
+    })
+}
+
+/// `flutter build apk --debug` for the device's CPU; the same build `flutter run` makes.
+fn build_apk(ctx: &AdapterContext, sink: &Sink, cpus: &[String]) -> Result<PathBuf, AdapterError> {
+    let mut args = vec![
+        "apk".to_string(),
+        "--debug".into(),
+        "--dart-define=flutter.inspector.structuredErrors=false".into(),
+    ];
+    let platform = cpus.iter().find_map(|c| match c.as_str() {
+        "arm64-v8a" => Some("android-arm64"),
+        "armeabi-v7a" => Some("android-arm"),
+        "x86_64" => Some("android-x64"),
+        _ => None,
+    });
+    if let Some(p) = platform {
+        args.push(format!("--target-platform={p}"));
+    }
+    let apk = flutter_build(ctx, sink, args, APK)?;
+    note_key(ctx);
+    Ok(apk)
+}
+
+/// `flutter build …`; `makes` is the file it leaves in the project.
+fn flutter_build(
+    ctx: &AdapterContext,
+    sink: &Sink,
+    what: Vec<String>,
+    makes: &str,
+) -> Result<PathBuf, AdapterError> {
+    let name = format!("flutter-build:{}", ctx.group);
+    let log = ctx
+        .log_dir
+        .join(format!("flutter-build-{}.log", ctx.group.replace(':', "-")));
+    sink(Event::Phase {
+        phase: Phase::Building,
+        message: format!("flutter build {}", what[..2.min(what.len())].join(" ")),
+    });
+    let mut args = vec!["build".to_string()];
+    args.extend(what);
+    args.extend(gradle_properties(ctx));
+    if pub_resolved(&ctx.project) {
+        args.push("--no-pub".into());
+    }
+    let spec = tool_spec(ctx, &name, &log, args)?;
+    ctx.supervisor
+        .start(spec)
+        .map_err(|e| AdapterError::Failed(format!("cannot start Flutter: {e}")))?;
+    let begun = Instant::now();
+    let code = loop {
+        let st = ctx.supervisor.status(&name);
+        match st.as_ref().map(|s| s.state) {
+            Some(RunState::Running | RunState::Restarting) => {}
+            _ => break st.and_then(|s| s.exit_code),
+        }
+        if begun.elapsed() > START_TIMEOUT {
+            ctx.supervisor.stop(&name);
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let apk = ctx.project.join(makes);
+    if code != Some(0) || !apk.is_file() {
+        let why = format!("flutter build ended with {code:?}; log: {}", log.display());
+        let e = build_error(ctx, &log, Vec::new(), why);
+        if let AdapterError::BuildFailed { problems, .. } = &e {
+            for p in problems {
+                sink(Event::Problem(p.clone()));
+            }
+        }
+        return Err(e);
+    }
+    sink(Event::Log {
+        line: format!("build finished in {:.1} s", begun.elapsed().as_secs_f64()),
+    });
+    Ok(apk)
 }
 
 impl Adapter for Flutter {
@@ -790,6 +1017,26 @@ impl Adapter for Flutter {
         } else {
             None
         }
+    }
+
+    fn build_release(
+        &self,
+        ctx: &AdapterContext,
+        sink: &Sink,
+    ) -> Result<Vec<PathBuf>, AdapterError> {
+        if let Some(i) = self.validate(ctx).into_iter().next() {
+            return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
+        }
+        [
+            ("apk", "build/app/outputs/flutter-apk/app-release.apk"),
+            (
+                "appbundle",
+                "build/app/outputs/bundle/release/app-release.aab",
+            ),
+        ]
+        .into_iter()
+        .map(|(what, file)| flutter_build(ctx, sink, vec![what.into(), "--release".into()], file))
+        .collect()
     }
 
     fn start(&self, ctx: &AdapterContext, sink: Sink) -> Result<Box<dyn RunningApp>, AdapterError> {
@@ -1055,6 +1302,29 @@ impl RunningApp for FlutterApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TB-25: Dart upper-cases variable names, so Gradle's properties travel as arguments.
+    #[test]
+    fn gradle_properties_become_arguments() {
+        let mut env = HashMap::from([
+            ("PATH".to_string(), "x".to_string()),
+            (
+                "ORG_GRADLE_PROJECT_android.builder.sdkDownload".to_string(),
+                "false".to_string(),
+            ),
+        ]);
+        assert_eq!(
+            project_args(&env),
+            ["--android-project-arg=android.builder.sdkDownload=false"]
+        );
+        signing::use_key(&mut env, Path::new(r"C:\my keys\debug.keystore"));
+        let v = project_args(&env);
+        assert_eq!(v.len(), 5);
+        assert!(v.contains(
+            &r"--android-project-arg=android.injected.signing.store.file=C:\my keys\debug.keystore"
+                .to_string()
+        ));
+    }
 
     #[test]
     fn decodes_machine_protocol_lines() {

@@ -26,6 +26,7 @@ use tumr_supervisor::Supervisor;
 
 pub mod contract;
 pub mod problems;
+pub mod signing;
 
 pub use tumr_resolver::project::Framework;
 
@@ -214,6 +215,30 @@ pub trait Adapter: Send + Sync {
     fn validate(&self, ctx: &AdapterContext) -> Vec<Issue>;
     /// Builds, installs and launches the app.
     fn start(&self, ctx: &AdapterContext, sink: Sink) -> Result<Box<dyn RunningApp>, AdapterError>;
+    /// TB-18: builds the debug APK and touches no device (`ctx.device.serial` is empty).
+    ///
+    /// # Errors
+    /// The build failed, or this framework has no build-only step.
+    fn build(&self, _ctx: &AdapterContext, _sink: &Sink) -> Result<Built, AdapterError> {
+        Err(AdapterError::Unsupported(format!(
+            "`tumr build` makes the debug APK of Kotlin and Java projects; for {} use `tumr run`, or `tumr build --release`",
+            self.display_name()
+        )))
+    }
+    /// TB-01: builds the release APK and AAB, signed as the project says; touches no device.
+    ///
+    /// # Errors
+    /// The build failed, or this framework has no release build.
+    fn build_release(
+        &self,
+        _ctx: &AdapterContext,
+        _sink: &Sink,
+    ) -> Result<Vec<PathBuf>, AdapterError> {
+        Err(AdapterError::Unsupported(format!(
+            "{} projects have no Android release build",
+            self.display_name()
+        )))
+    }
     /// TB-11: starts only the project's dev server and links it to the device (`adb reverse`),
     /// next to whatever runs there; installs and opens nothing on the device.
     ///
@@ -231,6 +256,14 @@ pub trait Adapter: Send + Sync {
     fn change_kind(&self, _rel: &str) -> Option<ReloadKind> {
         None
     }
+}
+
+/// TB-18: what [`Adapter::build`] made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Built {
+    pub apk: PathBuf,
+    /// Nothing changed since the last build, so its APK is the current one.
+    pub reused: bool,
 }
 
 /// TB-11: a dev server started by [`Adapter::serve`].

@@ -59,7 +59,7 @@ fn device(state: &ApiState) -> Option<String> {
 
 /// The server's output goes to the run's log with the folder's name in front, never to the
 /// run's problems: an agent working on the app must not be sent after another project's errors.
-fn log_sink(state: &ApiState, project: &str) -> Sink {
+pub(crate) fn log_sink(state: &ApiState, project: &str) -> Sink {
     let diag = state.diag.clone();
     let name = Path::new(project)
         .file_name()

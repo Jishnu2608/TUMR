@@ -187,6 +187,20 @@ pub fn devices(port: u16) -> Result<Vec<Device>, AdbError> {
     Ok(parse_devices(&c.read_payload()?))
 }
 
+/// Connects to a service of the device, such as `localabstract:<name>` (a socket an app listens
+/// on), through the adb server; no port is opened on the PC.
+pub fn service(
+    port: u16,
+    serial: &str,
+    service: &str,
+    timeout: Duration,
+) -> Result<TcpStream, AdbError> {
+    let mut c = Connection::open(port, timeout)?;
+    c.request(&format!("host:transport:{serial}"))?;
+    c.request(service)?;
+    Ok(c.stream)
+}
+
 /// Runs `cmd` in the device's shell (`host:transport:<serial>` then `shell:<cmd>`) and returns
 /// its raw output (binary-safe, e.g. raw `screencap`).
 pub fn shell_bytes(

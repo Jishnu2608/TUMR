@@ -50,6 +50,9 @@ pub struct Selection {
     pub adb_port: Option<u16>,
 }
 
+/// What `openssl req` needs to run at all.
+const OPENSSL_CONF: &str = "[req]\ndistinguished_name = dn\n[dn]\n";
+
 /// Managed folders used by the recipe.
 #[derive(Debug, Clone)]
 pub struct IsolationDirs {
@@ -62,6 +65,8 @@ pub struct IsolationDirs {
     pub expo_home: PathBuf,
     pub appdata: PathBuf,
     pub local_appdata: PathBuf,
+    /// TB-36: a minimal, valid configuration for openssl.
+    pub openssl_conf: PathBuf,
 }
 
 impl IsolationDirs {
@@ -78,6 +83,7 @@ impl IsolationDirs {
             expo_home: managed_root.join("expo-home"),
             appdata: managed_root.join("appdata"),
             local_appdata: managed_root.join("localappdata"),
+            openssl_conf: managed_root.join("openssl.cnf"),
             android_user_home,
             tmp,
         }
@@ -97,6 +103,9 @@ impl IsolationDirs {
             &self.local_appdata,
         ] {
             std::fs::create_dir_all(d)?;
+        }
+        if !self.openssl_conf.is_file() {
+            std::fs::write(&self.openssl_conf, OPENSSL_CONF)?;
         }
         Ok(())
     }
@@ -150,6 +159,15 @@ pub fn child_env(ctx: &ScanContext, sel: &Selection) -> HashMap<String, String> 
     if sel.isolate_appdata {
         env.insert("APPDATA".into(), s(&dirs.appdata));
         env.insert("LOCALAPPDATA".into(), s(&dirs.local_appdata));
+    }
+
+    // TB-36: other software (a PostgreSQL install) leaves OPENSSL_CONF pointing to a file that is
+    // gone; every openssl call then fails. A setting that works is the user's and stays
+    if ctx
+        .var("OPENSSL_CONF")
+        .is_some_and(|p| !Path::new(p.trim_matches('"')).is_file())
+    {
+        env.insert("OPENSSL_CONF".into(), s(&dirs.openssl_conf));
     }
 
     // ENV-009: JVM loopback fix, keeping the user's own options
@@ -315,6 +333,30 @@ pub fn child_path(ctx: &ScanContext, sel: &Selection) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// TB-36: a setting that points nowhere is replaced for TUMR's children, a working one kept.
+    #[test]
+    fn a_broken_openssl_setting_does_not_reach_the_tools() {
+        let d = std::env::temp_dir().join(format!("tumr-ossl-{}", std::process::id()));
+        super::IsolationDirs::under(&d).create().unwrap();
+        let env = |conf: Option<std::path::PathBuf>| {
+            let mut c = crate::ScanContext::from_system(d.clone());
+            c.env.remove("OPENSSL_CONF");
+            if let Some(f) = conf {
+                c.env.insert("OPENSSL_CONF".into(), f.display().to_string());
+            }
+            super::child_env(&c, &super::Selection::default()).remove("OPENSSL_CONF")
+        };
+        let own = d.join("openssl.cnf");
+        assert!(own.is_file());
+        assert_eq!(
+            env(Some(d.join("gone.cnf"))),
+            Some(own.display().to_string())
+        );
+        assert_eq!(env(Some(own)), None, "a working setting is the user's");
+        assert_eq!(env(None), None, "nothing is set where nothing was");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn the_proxy_reaches_every_tool() {
         use crate::model::Proxy;

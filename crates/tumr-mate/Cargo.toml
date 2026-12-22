@@ -1,0 +1,18 @@
+[package]
+name = "tumr-mate"
+description = "TUMR Mate, PC side (TB-13): the link that hands a project and its file to the TUMR Mate app on a phone or emulator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tumr-device = { path = "../tumr-device" }
+
+[lints]
+workspace = true

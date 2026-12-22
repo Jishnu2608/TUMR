@@ -15,9 +15,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use tumr_adapter::problems::{gradle_failure, parse_line};
+use tumr_adapter::signing;
 use tumr_adapter::{
-    Adapter, AdapterContext, AdapterError, Capabilities, Event, Framework, Issue, Phase, Problem,
-    ReloadKind, RunningApp, Severity, Sink,
+    Adapter, AdapterContext, AdapterError, Built, Capabilities, Event, Framework, Issue, Phase,
+    Problem, ReloadKind, RunningApp, Severity, Sink,
 };
 use tumr_supervisor::{ProcessSpec, RunState};
 
@@ -156,13 +157,18 @@ fn newest_input(dir: &Path, depth: usize, budget: &mut usize) -> Option<std::tim
 /// file, whose native modules go into the APK). A device switch then installs it instead of a
 /// Gradle build (30–45 s measured), as the Flutter adapter already does.
 #[must_use]
-pub fn up_to_date_apk(root: &Path, module: &str, extra: &[PathBuf]) -> Option<PathBuf> {
+pub fn up_to_date_apk(
+    root: &Path,
+    module: &str,
+    extra: &[PathBuf],
+    key: Option<&str>,
+) -> Option<PathBuf> {
     let apk = debug_apk(root, module)?;
     // TB-16: only the start of TUMR's last successful build covers every input it saw: a file
     // saved while it ran is older than the finished APK but may not be in it. And the APK must
     // be the one that build produced: one built by hand (another app id, POC-17) is not reused.
     let stamp = stamp_path(&apk);
-    if std::fs::read_to_string(&stamp).ok()? != apk_identity(&apk)? {
+    if std::fs::read_to_string(&stamp).ok()? != apk_identity(&apk, key)? {
         return None;
     }
     let built = std::fs::metadata(&stamp).and_then(|m| m.modified()).ok()?;
@@ -181,21 +187,25 @@ fn stamp_path(apk: &Path) -> PathBuf {
 }
 
 /// Which APK file a build left: its size and time of writing (TB-16).
-fn apk_identity(apk: &Path) -> Option<String> {
+/// TB-25: and the signing key chosen for it, so that another choice builds again.
+fn apk_identity(apk: &Path, key: Option<&str>) -> Option<String> {
     let m = std::fs::metadata(apk).ok()?;
     let t = m
         .modified()
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;
-    Some(format!("{} {}", m.len(), t.as_nanos()))
+    let key = key.map_or_else(String::new, |k| format!(" {k}"));
+    Some(format!("{} {}{key}", m.len(), t.as_nanos()))
 }
 
 /// Records that the build that started at `started` produced `apk` (AUD-P1-45, TB-16): the
 /// stamp's time is the start, its content the APK it left.
-fn stamp(apk: &Path, started: std::time::SystemTime) {
+fn stamp(apk: &Path, started: std::time::SystemTime, key: Option<&str>) {
     let p = stamp_path(apk);
-    let Some(id) = apk_identity(apk) else { return };
+    let Some(id) = apk_identity(apk, key) else {
+        return;
+    };
     if std::fs::write(&p, id).is_ok() {
         if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&p) {
             let _ = f.set_modified(started);
@@ -300,33 +310,32 @@ impl Adapter for GradleAndroid {
         source.then_some(ReloadKind::Full)
     }
 
+    fn build(&self, ctx: &AdapterContext, sink: &Sink) -> Result<Built, AdapterError> {
+        if let Some(i) = self.validate(ctx).into_iter().next() {
+            return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
+        }
+        let module = named_module(ctx, sink)?;
+        let (apk, reused) = build_or_reuse(ctx, &module, sink)?;
+        Ok(Built { apk, reused })
+    }
+
+    fn build_release(
+        &self,
+        ctx: &AdapterContext,
+        sink: &Sink,
+    ) -> Result<Vec<PathBuf>, AdapterError> {
+        if let Some(i) = self.validate(ctx).into_iter().next() {
+            return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
+        }
+        build_release(ctx, &named_module(ctx, sink)?, sink)
+    }
+
     fn start(&self, ctx: &AdapterContext, sink: Sink) -> Result<Box<dyn RunningApp>, AdapterError> {
         if let Some(i) = self.validate(ctx).into_iter().next() {
             return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
         }
-        let (module, others) = choose_module(ctx)?;
-        if !others.is_empty() {
-            sink(Event::Log {
-                line: format!(
-                    "building the app module '{module}'; other app modules: {} (choose one with `tumr run --module <name>`)",
-                    others.join(", ")
-                ),
-            });
-        }
-        // AUD-P1-45: nothing changed since the last build (a device switch): install that APK
-        let (apk, reused) = match up_to_date_apk(&ctx.project, &module, &[]) {
-            Some(apk) => {
-                sink(Event::Phase {
-                    phase: Phase::Building,
-                    message: format!(
-                        "reusing {} (nothing changed since it was built)",
-                        apk.display()
-                    ),
-                });
-                (apk, true)
-            }
-            None => (build(ctx, &module, &sink)?, false),
-        };
+        let module = named_module(ctx, &sink)?;
+        let (apk, reused) = build_or_reuse(ctx, &module, &sink)?;
         let package = install(ctx, &apk, &sink)?;
         launch(ctx, &package, &sink)?;
         if reused {
@@ -338,6 +347,41 @@ impl Adapter for GradleAndroid {
             package,
         }))
     }
+}
+
+/// The module to build; says so when the project has more than one.
+fn named_module(ctx: &AdapterContext, sink: &Sink) -> Result<String, AdapterError> {
+    let (module, others) = choose_module(ctx)?;
+    if !others.is_empty() {
+        sink(Event::Log {
+            line: format!(
+                "building the app module '{module}'; other app modules: {} (choose one with `--module <name>`)",
+                others.join(", ")
+            ),
+        });
+    }
+    Ok(module)
+}
+
+/// AUD-P1-45: nothing changed since the last build (a device switch): that APK, else a build.
+/// The second value: whether it was reused.
+fn build_or_reuse(
+    ctx: &AdapterContext,
+    module: &str,
+    sink: &Sink,
+) -> Result<(PathBuf, bool), AdapterError> {
+    let key = signing::chosen_key(&ctx.env);
+    if let Some(apk) = up_to_date_apk(&ctx.project, module, &[], key) {
+        sink(Event::Phase {
+            phase: Phase::Building,
+            message: format!(
+                "reusing {} (nothing changed since it was built)",
+                apk.display()
+            ),
+        });
+        return Ok((apk, true));
+    }
+    Ok((build(ctx, module, sink)?, false))
 }
 
 /// #56: javac's "cannot find symbol" names the symbol three lines later (after the source line
@@ -398,13 +442,13 @@ fn emit_line(
 fn gradle_spec(
     ctx: &AdapterContext,
     module: &str,
+    goal: Goal,
     extra: &[String],
     name: &str,
     log: &Path,
 ) -> ProcessSpec {
     let mut spec = ProcessSpec::new(name, ctx.project.join("gradlew.bat"), log).args(
         [
-            format!(":{module}:assembleDebug"),
             "--console=plain".into(),
             // reuse the configured task graph: a no-change build skips ~10 s of configuration
             "--configuration-cache".into(),
@@ -417,6 +461,7 @@ fn gradle_spec(
             "-Pandroid.builder.sdkDownload=false".into(),
         ]
         .into_iter()
+        .chain(goal.tasks(module))
         .chain(extra.iter().cloned()),
     );
     spec.env.clone_from(&ctx.env);
@@ -543,7 +588,7 @@ pub fn warm_up(ctx: &AdapterContext, module: &str) {
     let log = ctx
         .log_dir
         .join(format!("gradle-warm-{}.log", ctx.group.replace(':', "-")));
-    let mut spec = gradle_spec(ctx, module, &[], &name, &log);
+    let mut spec = gradle_spec(ctx, module, Goal::Debug, &[], &name, &log);
     spec.restart = tumr_supervisor::RestartPolicy::Never;
     let _ = ctx.supervisor.start(spec);
 }
@@ -589,6 +634,83 @@ pub fn build_with(
     extra: &[String],
     sink: &Sink,
 ) -> Result<PathBuf, AdapterError> {
+    build_goal(ctx, module, Goal::Debug, extra, sink)
+}
+
+/// TB-01: the release APK and AAB of a module, signed as its build script says.
+///
+/// # Errors
+/// The build failed (with the problems found) or could not start.
+pub fn build_release(
+    ctx: &AdapterContext,
+    module: &str,
+    sink: &Sink,
+) -> Result<Vec<PathBuf>, AdapterError> {
+    let outputs = build_goal(ctx, module, Goal::Release, &[], sink)?;
+    let files = release_files(&outputs);
+    if files.is_empty() {
+        return Err(AdapterError::Failed(format!(
+            "the build succeeded but no release file is in {}",
+            outputs.display()
+        )));
+    }
+    Ok(files)
+}
+
+/// `apk/[flavour/]release/*.apk` and `bundle/[flavour]release/*.aab` under a module's outputs.
+fn release_files(outputs: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: u8, ext: &str, found: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if depth > 0 {
+                    walk(&p, depth - 1, ext, found);
+                }
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case(ext))
+                && dir
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().to_lowercase().ends_with("release"))
+            {
+                found.push(p);
+            }
+        }
+    }
+    let mut v = Vec::new();
+    walk(&outputs.join("apk"), 3, "apk", &mut v);
+    walk(&outputs.join("bundle"), 3, "aab", &mut v);
+    v.sort();
+    v
+}
+
+/// What Gradle builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    /// The debug APK, for a device.
+    Debug,
+    /// The release APK and AAB, for a store.
+    Release,
+}
+
+impl Goal {
+    fn tasks(self, module: &str) -> Vec<String> {
+        match self {
+            Self::Debug => vec![format!(":{module}:assembleDebug")],
+            Self::Release => vec![
+                format!(":{module}:assembleRelease"),
+                format!(":{module}:bundleRelease"),
+            ],
+        }
+    }
+}
+
+/// The debug APK, or the folder with the release files ([`release_files`]).
+fn build_goal(
+    ctx: &AdapterContext,
+    module: &str,
+    goal: Goal,
+    extra: &[String],
+    sink: &Sink,
+) -> Result<PathBuf, AdapterError> {
     // TB-33: a project that once needed a short path builds through it from then on; a deep
     // project with C++ parts (React Native: `node_modules` next to `android`) at once
     let deep_native = ctx.project.display().to_string().len() > DEEP_NATIVE_PATH
@@ -606,9 +728,9 @@ pub fn build_with(
                 ),
             });
         }
-        return build_short(ctx, &short, module, extra, sink);
+        return build_short(ctx, &short, module, goal, extra, sink);
     }
-    match build_with_repair(ctx, module, extra, sink) {
+    match build_with_repair(ctx, module, goal, extra, sink) {
         // TB-33: Windows' 260-character limit broke the C++ build of a deep project: build
         // again through a short link to the same folder (nothing is copied or moved)
         Err(AdapterError::BuildFailed { summary, problems })
@@ -624,7 +746,7 @@ pub fn build_with(
                     short.project.display()
                 ),
             });
-            build_short(ctx, &short, module, extra, sink).map_err(|e| match e {
+            build_short(ctx, &short, module, goal, extra, sink).map_err(|e| match e {
                 AdapterError::BuildFailed { summary, problems }
                     if too_long_paths(
                         &std::fs::read_to_string(gradle_log(&short)).unwrap_or_default(),
@@ -643,10 +765,11 @@ pub fn build_with(
 fn build_with_repair(
     ctx: &AdapterContext,
     module: &str,
+    goal: Goal,
     extra: &[String],
     sink: &Sink,
 ) -> Result<PathBuf, AdapterError> {
-    match build_once(ctx, module, extra, sink) {
+    match build_once(ctx, module, goal, extra, sink) {
         // TB-17: a build stopped halfway leaves half-written files that break every later build;
         // clear this module's intermediate files once and build again
         Err(AdapterError::BuildFailed { .. })
@@ -661,7 +784,7 @@ fn build_with_repair(
                 ),
             });
             let _ = std::fs::remove_dir_all(&dir);
-            build_once(ctx, module, extra, sink)
+            build_once(ctx, module, goal, extra, sink)
         }
         r => r,
     }
@@ -761,6 +884,7 @@ fn build_short(
     ctx: &AdapterContext,
     short: &AdapterContext,
     module: &str,
+    goal: Goal,
     extra: &[String],
     sink: &Sink,
 ) -> Result<PathBuf, AdapterError> {
@@ -768,7 +892,7 @@ fn build_short(
         p.strip_prefix(&short.project)
             .map_or(p.clone(), |rest| ctx.project.join(rest))
     };
-    build_with_repair(short, module, extra, sink).map(real)
+    build_with_repair(short, module, goal, extra, sink).map(real)
 }
 
 /// TB-33: what to tell when even the short link did not help.
@@ -808,6 +932,7 @@ fn gradle_log(ctx: &AdapterContext) -> PathBuf {
 fn build_once(
     ctx: &AdapterContext,
     module: &str,
+    goal: Goal,
     extra: &[String],
     sink: &Sink,
 ) -> Result<PathBuf, AdapterError> {
@@ -816,11 +941,11 @@ fn build_once(
     let log = gradle_log(ctx);
     // EXPO-007: say so when this is the project's first native build (it takes minutes, once)
     let first = first_build(root, module);
-    let spec = gradle_spec(ctx, module, extra, &name, &log);
+    let spec = gradle_spec(ctx, module, goal, extra, &name, &log);
     wait_for_warm_up(ctx, sink);
     sink(Event::Phase {
         phase: Phase::Building,
-        message: format!("gradlew :{module}:assembleDebug"),
+        message: format!("gradlew {}", goal.tasks(module).join(" ")),
     });
     if first {
         // a phase, not a log line: `tumr run`, the app and VS Code show phases
@@ -942,12 +1067,15 @@ fn build_once(
             start.elapsed().as_secs_f64()
         ),
     });
+    if goal == Goal::Release {
+        return Ok(root.join(module).join("build").join("outputs"));
+    }
     let apk = debug_apk(root, module).ok_or_else(|| {
         AdapterError::Failed(format!(
             "the build succeeded but no APK is in {module}/build/outputs/apk/debug"
         ))
     })?;
-    stamp(&apk, started_at);
+    stamp(&apk, started_at, signing::chosen_key(&ctx.env));
     Ok(apk)
 }
 
@@ -987,8 +1115,7 @@ pub fn install(ctx: &AdapterContext, apk: &Path, sink: &Sink) -> Result<String, 
         });
         return Ok(package);
     }
-    tumr_device::app::install(&ctx.device.adb, &ctx.device.serial, apk)
-        .map_err(AdapterError::InstallFailed)?;
+    signing::install(ctx, &package, apk)?;
     Ok(package)
 }
 
@@ -1135,54 +1262,98 @@ mod tests {
         std::fs::create_dir_all(src.parent().unwrap()).unwrap();
         std::fs::write(&src, "fun main() {}").unwrap();
         set(&src, 1_000);
-        assert_eq!(up_to_date_apk(&d, "app", &[]), None, "nothing built yet");
+        assert_eq!(
+            up_to_date_apk(&d, "app", &[], None),
+            None,
+            "nothing built yet"
+        );
         let out = d.join("app/build/outputs/apk/debug");
         std::fs::create_dir_all(&out).unwrap();
         let apk = out.join("app-debug.apk");
         std::fs::write(&apk, "apk").unwrap();
         set(&apk, 2_000);
         // TB-16: an APK no TUMR build stamped (built by hand, another app id) is not reused
-        assert_eq!(up_to_date_apk(&d, "app", &[]), None, "unstamped APK");
+        assert_eq!(up_to_date_apk(&d, "app", &[], None), None, "unstamped APK");
         // TUMR's build started at 1_500 and wrote the APK at 2_000
-        stamp(&apk, at(1_500));
+        stamp(&apk, at(1_500), None);
         // build output newer than the APK does not count
         let tmp_out = d.join("app/build/tmp/x.txt");
         std::fs::create_dir_all(tmp_out.parent().unwrap()).unwrap();
         std::fs::write(&tmp_out, "x").unwrap();
         assert_eq!(
-            up_to_date_apk(&d, "app", &[]).as_deref(),
+            up_to_date_apk(&d, "app", &[], None).as_deref(),
             Some(apk.as_path())
         );
         // TB-16: saved while the build ran (after its start, before the APK): build again
         set(&src, 1_800);
         assert_eq!(
-            up_to_date_apk(&d, "app", &[]),
+            up_to_date_apk(&d, "app", &[], None),
             None,
             "file saved during the build"
         );
         // a later edit of the sources: build again
         set(&src, 3_000);
-        assert_eq!(up_to_date_apk(&d, "app", &[]), None);
+        assert_eq!(up_to_date_apk(&d, "app", &[], None), None);
         // … unless a later no-change build confirmed the APK (its time stays old, the stamp is new)
-        stamp(&apk, at(4_000));
+        stamp(&apk, at(4_000), None);
         assert_eq!(
-            up_to_date_apk(&d, "app", &[]).as_deref(),
+            up_to_date_apk(&d, "app", &[], None).as_deref(),
             Some(apk.as_path())
         );
         // TB-16: the APK replaced after TUMR's build (a build by hand): build again
         std::fs::write(&apk, "another app").unwrap();
         set(&apk, 4_500);
-        assert_eq!(up_to_date_apk(&d, "app", &[]), None, "APK replaced");
-        stamp(&apk, at(4_000));
+        assert_eq!(up_to_date_apk(&d, "app", &[], None), None, "APK replaced");
+        // TB-25: another signing key chosen: build again, and again when it is taken back
+        stamp(&apk, at(4_000), Some("k"));
+        assert!(up_to_date_apk(&d, "app", &[], Some("k")).is_some());
+        assert_eq!(up_to_date_apk(&d, "app", &[], None), None, "key taken back");
+        stamp(&apk, at(4_000), None);
         set(&src, 1_000);
         // React Native: a newer package.json (native modules) also means a build
         let pkg = d.join("package.json");
         std::fs::write(&pkg, "{}").unwrap();
         set(&pkg, 5_000);
-        assert_eq!(up_to_date_apk(&d, "app", std::slice::from_ref(&pkg)), None);
+        assert_eq!(
+            up_to_date_apk(&d, "app", std::slice::from_ref(&pkg), None),
+            None
+        );
         set(&pkg, 1_500);
-        assert!(up_to_date_apk(&d, "app", &[pkg]).is_some());
+        assert!(up_to_date_apk(&d, "app", &[pkg], None).is_some());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn release_files_are_found_with_and_without_flavours() {
+        let d = tmp("release");
+        for f in [
+            "apk/debug/app-debug.apk",
+            "apk/release/app-release-unsigned.apk",
+            "apk/free/release/app-free-release.apk",
+            "bundle/release/app-release.aab",
+            "bundle/freeRelease/app-free-release.aab",
+            "bundle/debug/app-debug.aab",
+            "apk/release/output-metadata.json",
+        ] {
+            let p = d.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        let names: Vec<String> = release_files(&d)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "app-free-release.apk",
+                "app-release-unsigned.apk",
+                "app-free-release.aab",
+                "app-release.aab"
+            ]
+        );
+        assert_eq!(release_files(&d.join("none")), Vec::<PathBuf>::new());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

@@ -153,6 +153,108 @@ fn print_problems(v: &Value) {
     }
 }
 
+/// TB-18: `tumr build`.
+pub async fn build(target: &CoreTarget, params: Value, json: bool) -> ExitCode {
+    if !json {
+        println!(
+            "Building {} ...",
+            params["path"].as_str().unwrap_or_default()
+        );
+    }
+    let v = match with_progress(target, methods::PROJECT_BUILD, params, json).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    let built = v["status"] == "built";
+    if json {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+    } else if let Some(files) = v["files"].as_array().filter(|_| built) {
+        println!(
+            "Built the release in {} s; nothing was installed.",
+            v["seconds"]
+        );
+        for f in files {
+            let signed = match f["signed"].as_str() {
+                Some("own") => "signed with the project's own key",
+                Some("debug") => {
+                    "signed with a debug key: for testing, stores ask for your own key"
+                }
+                _ => "unsigned: sign it with your own key before you publish or install it",
+            };
+            println!("{}\n  {signed}", f["file"].as_str().unwrap_or_default());
+        }
+    } else if built {
+        let how = if v["reused"] == true {
+            "nothing changed since the last build".into()
+        } else {
+            format!("{} s", v["seconds"])
+        };
+        println!(
+            "Built {} ({how}); nothing was installed.\n{}",
+            v["package"].as_str().unwrap_or("the app"),
+            v["apk"].as_str().unwrap_or_default()
+        );
+    } else {
+        println!("{}", v["error"].as_str().unwrap_or("the build failed"));
+        print_problems(&v);
+    }
+    if built {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// TB-25: `tumr key show` and `tumr key use`.
+pub async fn key(
+    target: &CoreTarget,
+    path: &Path,
+    use_key: Option<String>,
+    json: bool,
+) -> ExitCode {
+    let params = serde_json::json!({ "path": abs(path), "use_key": use_key });
+    let called = match target.connect_or_start().await {
+        Ok((mut c, _)) => c
+            .call::<Value>(methods::PROJECT_DEBUG_KEY, params)
+            .await
+            .map_err(|e| e.to_string()),
+        Err(e) => Err(e),
+    };
+    let v = match called {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    for k in v["keys"].as_array().into_iter().flatten() {
+        let name = match k["id"].as_str() {
+            Some("tumr") => "TUMR's debug key",
+            Some("studio") => "Android Studio's debug key",
+            _ => "The chosen debug key",
+        };
+        println!("{name}: {}", k["file"].as_str().unwrap_or_default());
+        match (k["sha1"].as_str(), k["sha256"].as_str()) {
+            (Some(a), Some(b)) => println!("  SHA-1   {a}\n  SHA-256 {b}"),
+            _ => println!("  made at the first build"),
+        }
+    }
+    let uses = match v["uses"].as_str() {
+        Some("studio") => "Android Studio's debug key",
+        Some("chosen") => "the chosen debug key",
+        _ => "the project's own debug key when it sets one, else TUMR's",
+    };
+    println!(
+        "{} is signed with {uses}.",
+        v["project"].as_str().unwrap_or("The project")
+    );
+    if let Some(s) = v["last_build"]["sha1"].as_str() {
+        println!("Its last build has SHA-1 {s}.");
+    }
+    ExitCode::SUCCESS
+}
+
 #[allow(clippy::too_many_arguments)] // one per `tumr run` flag
 pub async fn run(
     target: &CoreTarget,

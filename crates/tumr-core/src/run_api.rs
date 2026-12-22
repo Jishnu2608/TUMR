@@ -114,7 +114,7 @@ fn fail(code: i64, msg: impl Into<String>) -> RpcError {
 }
 
 /// Adapter events → `project.status` events, and problems / log lines → the run's diagnostics.
-fn events_sink(state: &ApiState) -> Sink {
+pub(crate) fn events_sink(state: &ApiState) -> Sink {
     let log = state.run_events.clone();
     let diag = state.diag.clone();
     let weak = state.self_ref.get().cloned();
@@ -543,12 +543,7 @@ pub(crate) fn context_for(
         .filter(|(c, _)| *c >= 40)
         .max_by_key(|(c, _)| *c)
         .map(|(_, a)| a)
-        .ok_or_else(|| {
-            fail(
-                codes::INVALID_PARAMS,
-                "no project TUMR can serve in this folder (web, React Native or Expo)",
-            )
-        })?;
+        .ok_or_else(|| fail(codes::INVALID_PARAMS, "no project TUMR runs in this folder"))?;
     let tools = toolchain(state, path)?;
     let ctx = context(state, path, serial, group, tools)?;
     Ok((adapter, ctx))
@@ -576,9 +571,11 @@ fn context(
     tumr_env::recipe::IsolationDirs::under(&state.toolchains)
         .create()
         .map_err(|e| fail(codes::INTERNAL_ERROR, e.to_string()))?;
+    let mut env = tumr_env::recipe::child_env(&ctx, &sel);
+    crate::build_api::sign_with_chosen(&state.data_root, project, &mut env)?;
     Ok(AdapterContext {
         project: PathBuf::from(project),
-        env: tumr_env::recipe::child_env(&ctx, &sel),
+        env,
         sdk,
         jdk_home: tools.jdk,
         flutter_root: tools.flutter,
@@ -762,7 +759,7 @@ pub(crate) fn stop_app(state: &ApiState) -> Option<RunInfo> {
     info
 }
 
-fn problems_of(e: &AdapterError) -> Vec<Value> {
+pub(crate) fn problems_of(e: &AdapterError) -> Vec<Value> {
     match e {
         AdapterError::BuildFailed { problems, .. } => problems
             .iter()

@@ -15,6 +15,8 @@
 //! a `hot` reload only confirms it; `restart` reloads the JS bundle (`R R` on the device); `full`
 //! restarts Metro (Expo Go) or rebuilds and reinstalls the native app.
 
+pub mod bundler;
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -362,13 +364,28 @@ fn start_metro(
     let (aport, serial) = (ctx.device.adb.port, ctx.device.serial.clone());
     let have_go =
         open && mode == Mode::ExpoGo && tumr_device::app::is_installed(aport, &serial, EXPO_GO);
-    let mut spec = ProcessSpec::new(&name, "cmd.exe", &log).args(metro_args(
+    let env = env_for(ctx);
+    let mut args = metro_args(
         &ctx.project,
         mode,
         port,
         open && mode == Mode::ExpoGo && !have_go,
-    ));
-    spec.env = env_for(ctx);
+    );
+    // TB-45: Metro keeps its cache in the temporary folder
+    let cache = env
+        .get("TEMP")
+        .map(|t| bundler::CacheCheck::new(&ctx.project, Path::new(t)));
+    let reset = cache.as_ref().is_some_and(|c| c.reset);
+    if reset {
+        let flag = if uses_expo(&ctx.project) {
+            "--clear"
+        } else {
+            "--reset-cache"
+        };
+        args.push(flag.into());
+    }
+    let mut spec = ProcessSpec::new(&name, "cmd.exe", &log).args(args);
+    spec.env = env;
     if mode == Mode::Native && !uses_expo(&ctx.project) {
         spec.env.insert("RCT_METRO_PORT".into(), port.to_string());
     }
@@ -378,11 +395,21 @@ fn start_metro(
     // the Gradle daemon stays warm, `npx` and `node` kept running and kept the port.
     sink(Event::Phase {
         phase: Phase::Building,
-        message: format!("Metro on localhost:{port}"),
+        message: format!(
+            "Metro on localhost:{port}{}",
+            if reset {
+                ", with an empty cache because the Babel or Metro configuration changed"
+            } else {
+                ""
+            }
+        ),
     });
     ctx.supervisor
         .start(spec)
         .map_err(|e| AdapterError::Failed(format!("cannot start Metro: {e}")))?;
+    if let Some(c) = &cache {
+        c.started();
+    }
     if have_go {
         // open the project once Metro listens
         let start = Instant::now();
@@ -525,8 +552,9 @@ pub fn rebase_android_path(file: &str, android: &Path, expo: bool) -> String {
     }
 }
 
-/// Native app: Gradle build of `android/`, install, launch.
-fn native_build(ctx: &AdapterContext, port: u16, sink: &Sink) -> Result<String, AdapterError> {
+/// The Gradle side of a React Native project: its `android` folder, and a sink that gives the
+/// problems found there the paths the developer knows. The last value: an Expo project.
+fn android_side(ctx: &AdapterContext, sink: &Sink) -> (AdapterContext, Sink, bool) {
     let mut g = ctx.clone();
     g.project = ctx.project.join("android");
     g.env = env_for(ctx);
@@ -537,7 +565,7 @@ fn native_build(ctx: &AdapterContext, port: u16, sink: &Sink) -> Result<String, 
     let expo = uses_expo(&ctx.project);
     let android = g.project.clone();
     let outer = sink.clone();
-    let sink: &Sink = &(std::sync::Arc::new(move |e: Event| {
+    let sink: Sink = std::sync::Arc::new(move |e: Event| {
         let e = match e {
             Event::Problem(mut p) => {
                 p.file = p.file.map(|f| rebase_android_path(&f, &android, expo));
@@ -546,7 +574,14 @@ fn native_build(ctx: &AdapterContext, port: u16, sink: &Sink) -> Result<String, 
             other => other,
         };
         outer(e);
-    }) as Sink);
+    });
+    (g, sink, expo)
+}
+
+/// Native app: Gradle build of `android/`, install, launch.
+fn native_build(ctx: &AdapterContext, port: u16, sink: &Sink) -> Result<String, AdapterError> {
+    let (mut g, sink, expo) = android_side(ctx, sink);
+    let sink = &sink;
     g.env.insert("RCT_METRO_PORT".into(), port.to_string());
     // TB-02: the chosen module, else `app` (React Native has one app module)
     let module = tumr_adapter_gradle::choose_module(&g)?.0;
@@ -578,7 +613,14 @@ fn native_build(ctx: &AdapterContext, port: u16, sink: &Sink) -> Result<String, 
     let fits = |apk: &PathBuf| {
         tumr_device::target_check::apk_abis(apk).is_ok_and(|a| a.is_empty() || a.contains(&abi))
     };
-    let apk = match tumr_adapter_gradle::up_to_date_apk(&g.project, &module, &extra).filter(fits) {
+    let apk = match tumr_adapter_gradle::up_to_date_apk(
+        &g.project,
+        &module,
+        &extra,
+        tumr_adapter::signing::chosen_key(&g.env),
+    )
+    .filter(fits)
+    {
         Some(apk) => {
             sink(Event::Phase {
                 phase: Phase::Building,
@@ -837,12 +879,11 @@ impl Adapter for ReactNative {
                 | "app.json"
                 | "app.config.js"
                 | "app.config.ts"
-                | "babel.config.js"
-                | "metro.config.js"
                 | "package-lock.json"
                 | "yarn.lock"
                 | "pnpm-lock.yaml"
-        ) && !rel.contains('/');
+        ) || bundler::CONFIG.contains(&name);
+        let config = config && !rel.contains('/');
         (config || rel.starts_with("android/")).then_some(ReloadKind::Full)
     }
 
@@ -873,6 +914,29 @@ impl Adapter for ReactNative {
         Ok(served)
     }
 
+    fn build_release(
+        &self,
+        ctx: &AdapterContext,
+        sink: &Sink,
+    ) -> Result<Vec<PathBuf>, AdapterError> {
+        if let Some(i) = self.validate(ctx).into_iter().next() {
+            return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
+        }
+        let root = &ctx.project;
+        if !root.join("android").is_dir() {
+            return Err(AdapterError::Missing(
+                "the project has no android folder (fix: run `npx expo prebuild --platform android` once; TUMR never runs prebuild by itself)".into(),
+            ));
+        }
+        if !dependencies_installed(root) {
+            let pm = package_manager(root);
+            run_tool(ctx, pm, &[pm, "install"], sink)?;
+        }
+        let (g, sink, _) = android_side(ctx, sink);
+        let module = tumr_adapter_gradle::choose_module(&g)?.0;
+        tumr_adapter_gradle::build_release(&g, &module, &sink)
+    }
+
     fn start(&self, ctx: &AdapterContext, sink: Sink) -> Result<Box<dyn RunningApp>, AdapterError> {
         if let Some(i) = self.validate(ctx).into_iter().next() {
             return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
@@ -885,6 +949,12 @@ impl Adapter for ReactNative {
         let mode = mode(root);
         if mode == Mode::ExpoGo {
             expo_go_checks(ctx, &sink)?;
+        }
+        // TB-44: once per run, with the fix; the project itself stays as it is
+        if !uses_expo(root) {
+            if let Some(p) = bundler::state_lost_at_save(root) {
+                sink(Event::Problem(p));
+            }
         }
         let mut metro = start_metro(ctx, mode, true, &sink)?;
         // a failed build or start ends Metro and its adb reverse, so the next run can start
@@ -1356,6 +1426,8 @@ mod tests {
         assert_eq!(r.change_kind("App.js"), None, "Fast Refresh");
         assert_eq!(r.change_kind("src/screens/Home.tsx"), None);
         assert_eq!(r.change_kind("package.json"), Some(ReloadKind::Full));
+        assert_eq!(r.change_kind("babel.config.cjs"), Some(ReloadKind::Full));
+        assert_eq!(r.change_kind("src/metro.config.js"), None);
         assert_eq!(
             r.change_kind("android/app/src/main/AndroidManifest.xml"),
             Some(ReloadKind::Full)

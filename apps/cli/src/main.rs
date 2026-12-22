@@ -57,6 +57,28 @@ struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+enum KeyAction {
+    /// Show TUMR's and Android Studio's debug keys with their fingerprints (for Google sign-in,
+    /// Firebase and Maps), and which one signs the project's builds.
+    Show {
+        /// Project folder.
+        #[arg(default_value = ".")]
+        path: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sign the project's builds with another debug key. The key is read where it is.
+    Use {
+        /// `studio` (Android Studio's on this PC), `tumr` (the default: the project's own key,
+        /// else TUMR's) or the path of a debug keystore.
+        key: String,
+        /// Project folder.
+        #[arg(default_value = ".")]
+        path: std::path::PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum MateAction {
     /// TUMR Mate's version and engines on the device, and the fingerprint of TUMR's debug key.
     Status {
@@ -77,6 +99,31 @@ enum MateAction {
     },
     /// Close the project that is open in TUMR Mate.
     Stop,
+    /// Hand a built project to TUMR Mate and open it (for work on TUMR Mate itself; `start` will
+    /// build and send a project by itself).
+    #[command(hide = true)]
+    Send {
+        /// The project's folder: its name and identity in Mate.
+        path: std::path::PathBuf,
+        /// apk (Kotlin, Java), flutter, react-native or web.
+        #[arg(long)]
+        engine: String,
+        /// The built file: the APK, or a ZIP of Flutter's `build/flutter_assets`.
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+        /// The dev server as the phone reaches it (react-native, web).
+        #[arg(long)]
+        url: Option<String>,
+        /// React Native: the registered component.
+        #[arg(long)]
+        component: Option<String>,
+        /// Another Mate's package (default: the standard Mate).
+        #[arg(long)]
+        mate: Option<String>,
+        /// Phone id or emulator serial (default: the device in use).
+        #[arg(long)]
+        device: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -217,6 +264,30 @@ enum Command {
     Mate {
         #[command(subcommand)]
         action: MateAction,
+    },
+    /// Build a project without a device: the debug APK (Kotlin, Java), or with --release the APK
+    /// and AAB for a store (every framework), signed as the project says. Prints the files.
+    /// Nothing is installed or started. Exit codes: 0 built, 1 failed.
+    Build {
+        /// Project folder.
+        #[arg(default_value = ".")]
+        path: std::path::PathBuf,
+        /// App module, when the project has more than one.
+        #[arg(long)]
+        module: Option<String>,
+        /// The release APK and AAB.
+        #[arg(long)]
+        release: bool,
+        /// Sign the release with the debug key, to try it on a device (stores refuse it).
+        #[arg(long, requires = "release")]
+        debug_key: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The debug key that signs a project's builds: fingerprints, and the choice of another.
+    Key {
+        #[command(subcommand)]
+        action: KeyAction,
     },
     /// Start another project's dev server (web, React Native, Expo) next to the running app and
     /// link it to the same device, without building, installing or opening anything. For
@@ -1175,6 +1246,35 @@ fn run() -> ExitCode {
                 MateAction::Status { device, json } => mate_cmd::status(&target, device, json).await,
                 MateAction::Start { path, device } => mate_cmd::start(&target, &path, device).await,
                 MateAction::Stop => mate_cmd::stop(),
+                MateAction::Send { path, engine, file, url, component, mate, device } => {
+                    let path = std::path::PathBuf::from(session_cmd::absolute(&path));
+                    let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    let params = serde_json::json!({
+                        "target": device, "package": mate, "file": file.map(|f| session_cmd::absolute(&f)),
+                        "project": {
+                            "id": tumr_mate::link::project_id(&path), "name": name, "engine": engine,
+                            "url": url, "component": component,
+                        },
+                    });
+                    session_cmd::call_print(&target, methods::MATE_SEND, params).await
+                }
+            },
+            Command::Build { path, module, release, debug_key, json } => {
+                let params = serde_json::json!({
+                    "path": session_cmd::absolute(&path), "module": module,
+                    "release": release, "debug_key": debug_key,
+                });
+                run_cmd::build(&target, params, json).await
+            }
+            Command::Key { action } => match action {
+                KeyAction::Show { path, json } => run_cmd::key(&target, &path, None, json).await,
+                KeyAction::Use { key, path } => {
+                    let key = match key.as_str() {
+                        "tumr" | "studio" => key,
+                        file => session_cmd::absolute(std::path::Path::new(file)),
+                    };
+                    run_cmd::key(&target, &path, Some(key), false).await
+                }
             },
             Command::Serve { path, stop } => {
                 let path = path.map(|p| session_cmd::absolute(&p));

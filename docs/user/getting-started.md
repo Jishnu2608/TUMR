@@ -61,6 +61,10 @@ Working in VS Code? The [VS Code extension](vscode.md) does the same from the Co
 
 Saved files reload by themselves: Flutter hot reload, Metro Fast Refresh, and for Kotlin/Java an incremental Gradle rebuild and reinstall (under 40 s). `tumr reload full` forces a rebuild.
 
+Using Google sign-in, Firebase or Maps? `tumr key show` prints the SHA-1 and SHA-256 fingerprints to register. `tumr key use studio` signs this project's builds with Android Studio's debug key, so both tools update the same installed app.
+
+`tumr build` makes the debug APK of a Kotlin or Java project and prints its path, with no device needed. `tumr build --release` makes the release APK and AAB of every Android project (Flutter, React Native and Expo too), signed as your project says; add `--debug-key` to try the release build on a device.
+
 ![The Problems panel of the preview window, with a "How to fix" link for each category](images/preview-problems.png)
 
 `tumr session follow` prints the session's state each time it changes (device, app, problems) until you press Ctrl+C.

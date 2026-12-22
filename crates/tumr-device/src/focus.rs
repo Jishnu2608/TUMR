@@ -1,0 +1,110 @@
+//! TB-46: an emulator whose screen froze: Android runs, but no window has the focus and nothing
+//! is drawn any more; `am start -W` then never returns. Seen after cold and warm starts, with the
+//! graphics card and with software graphics. Turning the screen off and on wakes it up; the app
+//! in front stays there. Only for TUMR's own emulators, never for a phone.
+
+use std::time::Duration;
+
+use crate::adb;
+
+/// What `dumpsys window` and `dumpsys power` say about the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// A window has the focus, or the screen is off (nothing to repair).
+    Fine,
+    /// The screen is on, but no window has the focus, or Android's own user interface does not
+    /// answer. Normal for a moment while an app opens.
+    Lost,
+    /// The device did not say.
+    Unknown,
+}
+
+fn parse(out: &str) -> Focus {
+    let focus: Vec<&str> = out
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("mCurrentFocus="))
+        .collect();
+    if focus.is_empty() || !out.contains("mWakefulness=") {
+        return Focus::Unknown;
+    }
+    if !out.contains("mWakefulness=Awake") {
+        return Focus::Fine;
+    }
+    // one line per display
+    let lost = focus.iter().all(|f| f.starts_with("null"))
+        || crate::anr::focused_anr(out).is_some_and(|p| crate::anr::is_system(&p));
+    if lost {
+        Focus::Lost
+    } else {
+        Focus::Fine
+    }
+}
+
+#[must_use]
+pub fn state(port: u16, serial: &str) -> Focus {
+    let cmd = "dumpsys window | grep mCurrentFocus; dumpsys power | grep mWakefulness=";
+    adb::shell_bytes(port, serial, cmd, Duration::from_secs(8))
+        .map_or(Focus::Unknown, |o| parse(&String::from_utf8_lossy(&o)))
+}
+
+/// Turns the emulator's screen off and on; whether a window has the focus afterwards.
+#[must_use = "whether it helped"]
+pub fn revive(port: u16, serial: &str) -> bool {
+    if !serial.starts_with("emulator-") {
+        return false;
+    }
+    let cmd = "input keyevent KEYCODE_SLEEP; sleep 2; input keyevent KEYCODE_WAKEUP; sleep 1; wm dismiss-keyguard";
+    let _ = adb::shell_bytes(port, serial, cmd, Duration::from_secs(20));
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(500));
+        if state(port, serial) == Focus::Fine {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the screen works, after a repair if it needs one: focus that stays away for some
+/// seconds counts as frozen, a moment without it does not.
+#[must_use]
+pub fn ensure(port: u16, serial: &str) -> bool {
+    for _ in 0..5 {
+        if state(port, serial) == Focus::Fine {
+            return true;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    revive(port, serial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frozen_screen_is_told_from_a_dark_or_working_one() {
+        // the frozen emulator of 2026-12-23
+        let on = "  mWakefulness=Awake\n";
+        assert_eq!(parse(&format!("  mCurrentFocus=null\n{on}")), Focus::Lost);
+        let anr =
+            "  mCurrentFocus=Window{3536f9d u0 Application Not Responding: com.android.systemui}\n";
+        assert_eq!(parse(&format!("{anr}{on}")), Focus::Lost);
+        // the developer's own app does not answer: theirs to see
+        let own = anr.replace("com.android.systemui", "com.x.app");
+        assert_eq!(parse(&format!("{own}{on}")), Focus::Fine);
+        // Android 17 lists one line per display
+        let two = "  mCurrentFocus=null\n  mCurrentFocus=Window{1 u0 com.x/com.x.Main}\n";
+        assert_eq!(parse(&format!("{two}{on}")), Focus::Fine);
+        assert_eq!(
+            parse("  mCurrentFocus=null\n  mWakefulness=Asleep\n"),
+            Focus::Fine,
+            "screen off"
+        );
+        assert_eq!(parse(""), Focus::Unknown);
+    }
+
+    #[test]
+    fn a_phone_is_never_touched() {
+        assert!(!revive(1, "PHONE123"));
+    }
+}

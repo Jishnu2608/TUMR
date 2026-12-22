@@ -6142,6 +6142,7 @@ dependencies = [
  "tumr-elevate",
  "tumr-env",
  "tumr-installer",
+ "tumr-mate",
  "tumr-mcp",
  "tumr-platform",
  "tumr-resolver",
@@ -6173,6 +6174,7 @@ dependencies = [
  "tumr-elevate",
  "tumr-env",
  "tumr-installer",
+ "tumr-mate",
  "tumr-platform",
  "tumr-resolver",
  "tumr-session",
@@ -6218,6 +6220,7 @@ dependencies = [
  "prost",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tokio",
  "tokio-stream",
@@ -6271,6 +6274,16 @@ dependencies = [
  "tumr-resolver",
  "tumr-storage",
  "zip",
+]
+
+[[package]]
+name = "tumr-mate"
+version = "0.1.39"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "tumr-device",
 ]
 
 [[package]]

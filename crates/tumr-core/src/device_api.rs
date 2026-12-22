@@ -923,8 +923,8 @@ pub fn logs(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .streams
         .get(&device)
-        .map(|s| (s.buffer.clone(), s.note.clone()));
-    let Some((buffer, note)) = stream else {
+        .map(|s| (s.buffer.clone(), s.note.clone(), s.catch_up.clone()));
+    let Some((buffer, note, catch_up)) = stream else {
         return ok(
             id,
             &serde_json::json!({ "device": device, "lines": [], "cursor": 0, "streaming": false }),
@@ -937,6 +937,8 @@ pub fn logs(
             .clear();
         return ok(id, &serde_json::json!({ "device": device }));
     }
+    // TB-23: complete up to this moment
+    catch_up.run(true);
     // a package filter becomes that app's process IDs now
     let pids = match (&p.package, p.pid) {
         (Some(pkg), _) => {
@@ -946,17 +948,12 @@ pub fn logs(
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .as_ref()
                 .and_then(|r| r.serial_of(&device).map(str::to_string));
+            // TB-23: every process of the app (`com.example:worker` too), as in `tumr logs`
             let ps = serial
                 .filter(|_| tumr_device::app::valid_package(pkg))
-                .and_then(|s| {
-                    tumr_device::adb::shell(state.adb_port, &s, &format!("pidof {pkg}")).ok()
-                })
+                .map(|s| tumr_device::app::pids(state.adb_port, &s, pkg))
                 .unwrap_or_default();
-            Some(
-                ps.split_whitespace()
-                    .filter_map(|x| x.parse().ok())
-                    .collect(),
-            )
+            Some(ps.into_iter().map(|(pid, _)| pid).collect())
         }
         (None, Some(pid)) => Some(vec![pid]),
         (None, None) => None,
@@ -970,10 +967,7 @@ pub fn logs(
         from_ms: p.from_ms,
         to_ms: p.to_ms,
     };
-    let (lines, cursor) = buffer
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .read(&f, p.limit.unwrap_or(500).clamp(1, 5000));
+    let (lines, cursor) = catch_up.read(&f, p.limit.unwrap_or(500).clamp(1, 5000));
     let lines: Vec<serde_json::Value> = lines
         .into_iter()
         .map(|mut l| {
@@ -1674,8 +1668,68 @@ pub(crate) fn boot_avd(
     }
 }
 
+/// TB-46: how long the focus stays away before the screen counts as frozen: `LOST` checks, one
+/// every `CHECK`. An app that opens has no focus for a moment only.
+const CHECK: Duration = Duration::from_secs(4);
+const LOST: u32 = 3;
+/// After this many repairs in a row without effect the watcher only keeps looking.
+const REPAIRS: u32 = 3;
+
+/// TB-46: turns the screen of TUMR's emulator off and on when it froze, for as long as the
+/// emulator runs. One watcher per emulator: after a quick restart the old one goes on.
+fn watch_screen(state: &ApiState, serial: String) {
+    static WATCHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let watched = || {
+        WATCHED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let Some(weak) = state.self_ref.get().cloned() else {
+        return;
+    };
+    if watched().contains(&serial) {
+        return;
+    }
+    watched().push(serial.clone());
+    let port = state.adb_port;
+    std::thread::spawn(move || {
+        let (mut lost, mut failed) = (0, 0);
+        loop {
+            std::thread::sleep(CHECK);
+            let Some(state) = weak.upgrade() else { break };
+            if !running(&state).iter().any(|r| r.serial == serial) {
+                break;
+            }
+            match tumr_device::focus::state(port, &serial) {
+                tumr_device::focus::Focus::Lost => lost += 1,
+                tumr_device::focus::Focus::Fine => (lost, failed) = (0, 0),
+                tumr_device::focus::Focus::Unknown => {}
+            }
+            if lost < LOST || failed >= REPAIRS {
+                continue;
+            }
+            lost = 0;
+            let ok = tumr_device::focus::revive(port, &serial);
+            failed += u32::from(!ok);
+            tracing::warn!(serial = %serial, ok, "frozen emulator screen: turned off and on");
+            let text = if ok {
+                "the emulator's screen was frozen; TUMR turned it off and on, and it works again"
+            } else {
+                "the emulator's screen is frozen; if it stays so, start it fresh: `tumr device use standard --cold`"
+            };
+            state
+                .diag
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .log("tumr", 'W', None, None, text);
+        }
+        watched().retain(|s| *s != serial);
+    });
+}
+
 /// HW-09: a successful boot in the render-check history.
 fn record_boot(state: &ApiState, r: &tumr_device::emulator::BootReport) {
+    watch_screen(state, r.serial.clone());
     if let Some(note) = apps_gone_note(&r.apps_gone) {
         crate::run_api::say(state, &note);
     }

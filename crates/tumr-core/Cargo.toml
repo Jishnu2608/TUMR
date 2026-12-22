@@ -23,6 +23,7 @@ tumr-env = { path = "../tumr-env" }
 tumr-resolver = { path = "../tumr-resolver" }
 tumr-create = { path = "../tumr-create" }
 tumr-installer = { path = "../tumr-installer" }
+tumr-mate = { path = "../tumr-mate" }
 tumr-device = { path = "../tumr-device" }
 tumr-supervisor = { path = "../tumr-supervisor" }
 tumr-session = { path = "../tumr-session" }

@@ -373,7 +373,10 @@ impl Instance {
             .report
             .grpc_port
             .map(|p| crate::grpc::Emulator::new(p, self.report.grpc_token.clone()));
-        if !check_render(keep.adb_port, &serial, grpc.as_ref()).ok {
+        // TB-46: a frozen screen still shows its last picture; saved, it would come back frozen
+        if !crate::focus::ensure(keep.adb_port, &serial)
+            || !check_render(keep.adb_port, &serial, grpc.as_ref()).ok
+        {
             return Ok(false);
         }
         save_snapshot(&keep, &mut self.report)?;

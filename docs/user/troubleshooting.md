@@ -153,7 +153,7 @@ Start with `tumr problems` (or ☰ in the preview window). Every problem has a *
 | Symptoms | `device offline`, `unauthorized`, `INSTALL_FAILED_INSUFFICIENT_STORAGE` or `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. |
 | Likely cause | The emulator stopped answering, is full, or holds an older copy signed with another key. |
 | How to check | `tumr session` shows the device and its state. |
-| Fix | `tumr device use <profile> --cold` reboots it cleanly; `tumr app uninstall <package>` removes an older copy with another signature. |
+| Fix | `tumr device use <profile> --cold` reboots it cleanly; An app signed with Android Studio's key stays, with its data: `tumr key use studio <folder>` signs your builds with that key too. `tumr app uninstall <package>` removes the app instead. |
 
 ### The preview is slow or says "Simple drawing"
 

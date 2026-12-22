@@ -10,6 +10,24 @@ release it drafts, so add that section before you run it. Changes not released y
 ### Emulator
 
 - **Your apps and their data stay on the emulator:** TUMR saves the emulator's state when it stops, so the next start is quick and everything is still there.
+- **The screen wakes up by itself:** when the emulator's screen stops responding, TUMR turns it off and on, and your app goes on.
+
+### React Native
+
+- **Fast Refresh keeps your app's state:** when an installed React Native version (0.81 to 0.89.0) would reset the screen at each saved change, TUMR says so once and names the fix.
+- A saved `babel.config.js` or `metro.config.js` applies to the whole app: Metro starts again with an empty cache.
+
+### Phones
+
+- **The device log is complete:** `tumr device logs` finds every line of your app, also on very busy phones and minutes later.
+- **Installed apps and their data stay:** when another tool installed the same app with its own debug key, TUMR names both keys and leaves the app as it is, for Flutter projects too.
+
+### Builds
+
+- **`tumr key show`** prints the fingerprints that Google sign-in, Firebase and Maps ask for. **`tumr key use studio`** signs a project's builds with Android Studio's debug key, so both tools update the same app.
+- **`tumr build`** makes the debug APK of a Kotlin or Java project, with no device needed.
+- **`tumr build --release`** makes the release APK and AAB of Kotlin, Java, Flutter, React Native and Expo projects, signed as your project says, and tells you how each file is signed. `--debug-key` signs them for a try on a device.
+- Tools that TUMR starts get a working OpenSSL configuration, also when other software left a broken `OPENSSL_CONF`.
 
 ### Agents
 

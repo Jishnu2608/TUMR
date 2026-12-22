@@ -21,6 +21,9 @@ Commands:
   project     Show what kind of project a folder is, with the evidence, and whether it is trusted
   trust       Trust a project folder so its build scripts may run (or `--revoke` the trust)
   device      Devices seen by the product's adb server
+  build       Build a project without a device: the debug APK (Kotlin, Java), or with --release the APK and AAB for a store (every framework), signed as the project says. Prints the files. Nothing is installed or started. Exit codes: 0 built, 1 failed
+  key         The debug key that signs a project's builds: fingerprints, and the choice of another
+  serve       Start another project's dev server (web, React Native, Expo) next to the running app and link it to the same device, without building, installing or opening anything. For developing an app that hosts other projects, such as TUMR Mate
   run         Build, install and launch a project on the session's device (Kotlin/Java via Gradle, Flutter, React Native / Expo, web apps in the device's Chrome) and open the preview. The folder must be trusted and its toolchain installed
   preview     The live preview window (docked beside your terminal), its status and the latency self-test
   problems    Problems of the current run, classified (build, runtime, crash, environment, device, network) and deduplicated; `tumr problems show <fingerprint>` for one with its stack
@@ -238,7 +241,8 @@ Commands:
   doctor        Find out why a phone does not work over USB (read-only)
   capabilities  Show the hardware a device reports (camera, sensors, Bluetooth, NFC…) and whether it is on
   info          Show details of one device (model, Android version, screen, battery, storage)
-  profiles      Show the device size classes (compact, standard, large, fold, flip, tablet)
+  profiles      Show the device size classes (compact, standard, large, fold, flip, tablet) and your own
+  size          DEVP-02: your own device sizes, shown on the standard emulator (switching takes seconds). Use one with `tumr run --profile custom-<name>`
   create        Create the emulator (AVD) for a size class from the product's own hardware definition
   boot          Boot the emulator for a size class headless (creates it if needed). Warm boots from the product's snapshot when the GPU mode still matches; checks that the screen renders
   stop          Stop an emulator the product started
@@ -380,12 +384,28 @@ Options:
 ### tumr device profiles
 
 ```text
-Show the device size classes (compact, standard, large, fold, flip, tablet)
+Show the device size classes (compact, standard, large, fold, flip, tablet) and your own
 
 Usage: tumr device profiles [OPTIONS]
 
 Options:
       --json  Print machine-readable JSON
+  -h, --help  Print help
+```
+
+### tumr device size
+
+```text
+DEVP-02: your own device sizes, shown on the standard emulator (switching takes seconds). Use one with `tumr run --profile custom-<name>`
+
+Usage: tumr device size <COMMAND>
+
+Commands:
+  add     Add (or replace) a size: `tumr device size add nba-test 1080x2340 --density 400`
+  remove  Delete one of your sizes
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
   -h, --help  Print help
 ```
 
@@ -515,6 +535,85 @@ Options:
   -h, --help             Print help
 ```
 
+## tumr build
+
+```text
+Build a project without a device: the debug APK (Kotlin, Java), or with --release the APK and AAB for a store (every framework), signed as the project says. Prints the files. Nothing is installed or started. Exit codes: 0 built, 1 failed
+
+Usage: tumr build [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Project folder [default: .]
+
+Options:
+      --module <MODULE>  App module, when the project has more than one
+      --release          The release APK and AAB
+      --debug-key        Sign the release with the debug key, to try it on a device (stores refuse it)
+      --json             
+  -h, --help             Print help
+```
+
+## tumr key
+
+```text
+The debug key that signs a project's builds: fingerprints, and the choice of another
+
+Usage: tumr key <COMMAND>
+
+Commands:
+  show  Show TUMR's and Android Studio's debug keys with their fingerprints (for Google sign-in, Firebase and Maps), and which one signs the project's builds
+  use   Sign the project's builds with another debug key. The key is read where it is
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+### tumr key show
+
+```text
+Show TUMR's and Android Studio's debug keys with their fingerprints (for Google sign-in, Firebase and Maps), and which one signs the project's builds
+
+Usage: tumr key show [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Project folder [default: .]
+
+Options:
+      --json  
+  -h, --help  Print help
+```
+
+### tumr key use
+
+```text
+Sign the project's builds with another debug key. The key is read where it is
+
+Usage: tumr key use <KEY> [PATH]
+
+Arguments:
+  <KEY>   `studio` (Android Studio's on this PC), `tumr` (the default: the project's own key, else TUMR's) or the path of a debug keystore
+  [PATH]  Project folder [default: .]
+
+Options:
+  -h, --help  Print help
+```
+
+## tumr serve
+
+```text
+Start another project's dev server (web, React Native, Expo) next to the running app and link it to the same device, without building, installing or opening anything. For developing an app that hosts other projects, such as TUMR Mate
+
+Usage: tumr serve [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Project folder (default: the current one; with --stop: all dev servers)
+
+Options:
+      --stop  Stop the folder's dev server, or all of them
+  -h, --help  Print help
+```
+
 ## tumr run
 
 ```text
@@ -530,6 +629,7 @@ Options:
       --device <DEVICE>    Run on a phone instead of an emulator: its ID from `tumr device list` (`d-…`)
       --cold               Boot the device cold
       --gpu <GPU>          Emulator GPU mode: `host` (graphics card), or `swiftshader` (software graphics) when the app shows a black screen. Kept for later runs; a running emulator in another mode restarts
+      --module <MODULE>    The app module to build when the project has several (for example `wear`); kept for the folder's later runs. Default: `app`, else the first app module
       --stop               Stop the running app and its tools instead
       --no-watch           Do not reload on saved files
       --no-preview         Do not open the preview window
@@ -652,7 +752,7 @@ Commands:
   setup         Connect a coding agent (claude-code, codex, cursor, claude-desktop, vscode, antigravity): creates its client, writes its MCP server entry and agent instructions (shows the changes and asks first). `--remove` disconnects it again
   hook          The agent's stop hook (written by `setup` for claude-code, codex, cursor and antigravity): reads the hook input on stdin, waits for the rebuild the agent's saves started, and keeps the agent working while the app has a build error, a new runtime error or a crash. Never blocks when nothing of this folder runs
   link          One-click install link for Cursor or VS Code, made for this PC's tumr (creates the agent client if needed)
-  repoint       Point every all-projects agent entry that runs another tumr at this one (the installer runs it after an install). Changes nothing else and starts nothing
+  repoint       Point every all-projects agent entry that runs another tumr at this one, and Claude Code's entries for single projects whose tumr is gone (the installer runs it after an install). Changes nothing else and starts nothing
   connect       Connect an agent to a new project: the `tumr` server in the agent's own settings once (if missing), plus this project's instructions. Without --yes only lists the changes (JSON)
   open          Start a coding agent in a project folder and report what TUMR could see: app launched, workspace opened, MCP config written, MCP connected, session ready
   doctor        Check each connected agent end to end: config entry, program path, token, a real MCP handshake and its last call. `--fix` repoints entries at this tumr
@@ -683,7 +783,7 @@ Arguments:
 
 Options:
       --project <PROJECT>  Project folder (project-scope config and instruction files); default: current folder
-      --scope <SCOPE>      `project` (this folder) or `user` (all projects). Default: project for Claude Code, Cursor and VS Code; user for Codex, Claude Desktop and Antigravity
+      --scope <SCOPE>      `local` (this project, private to you; Claude Code), `project` (a file in this folder) or `user` (all projects). Default for Claude Code: the scope this project is connected in already, else local. Project for Cursor and VS Code, user for the others
       --remove             Take the runtime out of the agent's files and revoke its token
       --print              Only print the server entry to add by hand; write nothing
       --yes                Do not ask
@@ -727,7 +827,7 @@ Options:
 ### tumr agent repoint
 
 ```text
-Point every all-projects agent entry that runs another tumr at this one (the installer runs it after an install). Changes nothing else and starts nothing
+Point every all-projects agent entry that runs another tumr at this one, and Claude Code's entries for single projects whose tumr is gone (the installer runs it after an install). Changes nothing else and starts nothing
 
 Usage: tumr agent repoint
 
@@ -1226,6 +1326,7 @@ Options:
       --out <OUT>        Copy the PNG here as well
       --target <TARGET>  Device serial (default: the current session's device)
       --json             
+      --any-app          On a phone, also when another app is in front (by default TUMR reads and touches only the app it runs, for privacy)
   -h, --help             Print help
 ```
 
@@ -1239,6 +1340,8 @@ Usage: tumr ui [OPTIONS]
 Options:
       --target <TARGET>  
       --json             
+      --full             Whole texts (by default a text longer than 40 characters ends with "…")
+      --any-app          On a phone, also when another app is in front (by default TUMR reads and touches only the app it runs, for privacy)
   -h, --help             Print help
 ```
 
@@ -1258,6 +1361,7 @@ Commands:
 
 Options:
       --target <TARGET>  
+      --any-app          On a phone, also when another app is in front (by default TUMR touches only the app it runs, for privacy)
   -h, --help             Print help
 ```
 
@@ -1274,6 +1378,7 @@ Arguments:
 
 Options:
       --target <TARGET>  
+      --any-app          On a phone, also when another app is in front (by default TUMR touches only the app it runs, for privacy)
   -h, --help             Print help
 ```
 
@@ -1293,6 +1398,7 @@ Arguments:
 Options:
       --ms <MS>          [default: 300]
       --target <TARGET>  
+      --any-app          On a phone, also when another app is in front (by default TUMR touches only the app it runs, for privacy)
   -h, --help             Print help
 ```
 
@@ -1308,6 +1414,7 @@ Arguments:
 
 Options:
       --target <TARGET>  
+      --any-app          On a phone, also when another app is in front (by default TUMR touches only the app it runs, for privacy)
   -h, --help             Print help
 ```
 
@@ -1323,6 +1430,7 @@ Arguments:
 
 Options:
       --target <TARGET>  
+      --any-app          On a phone, also when another app is in front (by default TUMR touches only the app it runs, for privacy)
   -h, --help             Print help
 ```
 

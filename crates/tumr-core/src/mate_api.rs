@@ -1,5 +1,6 @@
 //! TMW-01: `mate.status`: which TUMR Mate apps are on the device, the engines they carry, and the
 //! debug key TUMR signs builds with. Reads only: it starts no device, no app and installs nothing.
+//! TB-13: `mate.send`: hands a project to Mate through the link (`tumr_mate::link`).
 //!
 //! The engine versions come from `assets/native-modules.json` inside Mate's APK. Mate's build
 //! writes that list, and reading it needs neither a running Mate nor the phone's screen.
@@ -8,8 +9,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde_json::{json, Value};
-use tumr_api::methods::MateStatusParams;
-use tumr_api::rpc::{Id, Response};
+use tumr_api::methods::{MateSendParams, MateStatusParams};
+use tumr_api::rpc::{codes, Id, Response, RpcError};
+use tumr_mate::link::{Link, LinkError, Project};
 
 use crate::api_server::{ok, ApiState};
 
@@ -74,6 +76,71 @@ pub fn status(state: &ApiState, id: Id, p: &MateStatusParams) -> Response {
     )
 }
 
+/// `mate.send`: brings Mate to the front, hands it the project and its file.
+pub fn send(state: &ApiState, id: Id, p: &MateSendParams) -> Response {
+    match send_inner(state, p) {
+        Ok(v) => ok(id, &v),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
+fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
+    let invalid = |e: String| RpcError::new(codes::INVALID_PARAMS, e);
+    let unavailable = |e: String| RpcError::new(codes::UNAVAILABLE, e);
+    let project: Project =
+        serde_json::from_value(p.project.clone()).map_err(|e| invalid(format!("project: {e}")))?;
+    let t = crate::app_api::target(state, p.target.as_deref())?;
+    let list = format!("pm list packages {MATE}");
+    let listed = tumr_device::adb::shell(state.adb_port, &t.serial, &list)
+        .map_err(|e| unavailable(e.to_string()))?;
+    let mates = mate_packages(&listed);
+    let package = match &p.package {
+        Some(w) => mates.iter().find(|m| *m == w),
+        None => mates.iter().find(|m| kind(m) != "other"),
+    }
+    .ok_or_else(|| {
+        let name = p.package.as_deref().unwrap_or("TUMR Mate");
+        unavailable(format!("{name} is not installed on {}", t.shown))
+    })?;
+    let begun = std::time::Instant::now();
+    bring_to_front(state.adb_port, &t.serial, package).map_err(unavailable)?;
+    let link = Link {
+        adb_port: state.adb_port,
+        serial: t.serial.clone(),
+        package: package.clone(),
+    };
+    let sent = link
+        .wait_ready(std::time::Duration::from_secs(20))
+        .and_then(|hello| link.open(hello, &project, p.file.as_deref().map(Path::new)))
+        .map_err(|e| match e {
+            LinkError::Local(e) => invalid(e),
+            e => unavailable(e.to_string()),
+        })?;
+    let seconds = (begun.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+    tracing::info!(package = %package, project = %project.id, bytes = sent, seconds, "project sent to Mate");
+    Ok(
+        json!({ "device": t.shown, "package": package, "project": project.id, "bytes": sent, "seconds": seconds }),
+    )
+}
+
+/// Android lets only the app in front open a screen, so Mate has to be there. Without a process
+/// of its own, another app's screen can still sit on Mate's old task (a sign-in page did in
+/// POC-13): Mate then starts on a clean one.
+fn bring_to_front(port: u16, serial: &str, package: &str) -> Result<(), String> {
+    let activity = tumr_device::app::launcher_activity(port, serial, package)?;
+    let fresh = if tumr_device::app::pid(port, serial, package).is_some() {
+        ""
+    } else {
+        "-S --activity-clear-task "
+    };
+    let out = tumr_device::adb::shell(port, serial, &format!("am start {fresh}-n {activity}"))
+        .map_err(|e| e.to_string())?;
+    match out.lines().find(|l| l.starts_with("Error")) {
+        Some(e) => Err(format!("TUMR Mate did not start: {e}")),
+        None => Ok(()),
+    }
+}
+
 /// Mate's packages in `pm list packages` (which matches any part of a name), standard one first.
 fn mate_packages(listed: &str) -> Vec<String> {
     let mut v: Vec<String> = listed
@@ -110,49 +177,9 @@ fn engines(modules: &str) -> BTreeMap<&'static str, String> {
 /// SHA-256 of the certificate in TUMR's own debug key, which signs custom Mates and Full builds.
 /// `None` until the first build made the key, or without a JDK to read it.
 fn debug_key(toolchains: &Path) -> Option<String> {
-    let store = tumr_env::recipe::IsolationDirs::under(toolchains)
-        .android_user_home
-        .join("debug.keystore");
-    if !store.is_file() {
-        return None;
-    }
-    let managed = std::fs::read_dir(toolchains.join("jdks"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path());
-    let keytool = managed
-        .chain(std::env::var_os("JAVA_HOME").map(Into::into))
-        .map(|home| home.join("bin").join("keytool.exe"))
-        .find(|k| k.is_file())?;
-    // `android` is the fixed, public password of every Android debug key
-    let store = store.display().to_string();
-    let out = tumr_env::runner::run(
-        &keytool,
-        &[
-            "-J-Duser.language=en",
-            "-list",
-            "-v",
-            "-keystore",
-            &store,
-            "-storepass",
-            "android",
-        ],
-        &HashMap::new(),
-        tumr_env::runner::CHECK_TIMEOUT,
-    )
-    .ok()?;
-    certificate_sha256(&out.stdout)
-}
-
-fn certificate_sha256(keytool: &str) -> Option<String> {
-    let hex = keytool
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("SHA256:"))?
-        .trim()
-        .replace(':', "")
-        .to_lowercase();
-    (hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit())).then_some(hex)
+    let store = crate::key_api::own_store(toolchains);
+    let cert = tumr_device::signing::keystore_cert(&crate::key_api::keytool(toolchains)?, &store)?;
+    Some(cert.sha256().replace(':', "").to_lowercase())
 }
 
 #[cfg(test)]
@@ -174,12 +201,5 @@ mod tests {
         assert_eq!(e.len(), 2);
         assert_eq!(e["react-native"], "0.88.1");
         assert!(engines("").is_empty() && engines("unzip: no such file").is_empty());
-    }
-
-    #[test]
-    fn the_key_fingerprint_is_plain_hex() {
-        let line = format!("\t SHA256: {}", vec!["AB"; 32].join(":"));
-        assert_eq!(certificate_sha256(&line), Some("ab".repeat(32)));
-        assert_eq!(certificate_sha256("keytool error: wrong password"), None);
     }
 }
