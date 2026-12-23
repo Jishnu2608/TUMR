@@ -39,7 +39,7 @@ Commands:
   ui          Show the UI tree of the current screen (text, ids, bounds, clickable elements)
   input       Send input to the current device
   update      Check for a newer version and install it (installed copies; portable copies get a link)
-  clean       Delete the download cache and old logs
+  clean       Delete the download cache, old logs and the quick-start states of emulators not started for 14 days (their apps and data stay)
   path        The install folder on your user PATH, so `tumr` works in any new terminal (off by default): `status`, `add`, `remove`. `restore` (the installer) adds it back only if you chose it
   admin       Run one administrator action through a Windows UAC prompt: `enable-whpx` or `enable-long-paths`
   help        Print this message or the help of the given subcommand(s)
@@ -242,7 +242,7 @@ Commands:
   capabilities  Show the hardware a device reports (camera, sensors, Bluetooth, NFC…) and whether it is on
   info          Show details of one device (model, Android version, screen, battery, storage)
   profiles      Show the device size classes (compact, standard, large, fold, flip, tablet) and your own
-  size          DEVP-02: your own device sizes, shown on the standard emulator (switching takes seconds). Use one with `tumr run --profile custom-<name>`
+  size          Your own device sizes, shown on the standard emulator (switching takes seconds). Use one with `tumr run --profile custom-<name>`
   create        Create the emulator (AVD) for a size class from the product's own hardware definition
   boot          Boot the emulator for a size class headless (creates it if needed). Warm boots from the product's snapshot when the GPU mode still matches; checks that the screen renders
   stop          Stop an emulator the product started
@@ -396,7 +396,7 @@ Options:
 ### tumr device size
 
 ```text
-DEVP-02: your own device sizes, shown on the standard emulator (switching takes seconds). Use one with `tumr run --profile custom-<name>`
+Your own device sizes, shown on the standard emulator (switching takes seconds). Use one with `tumr run --profile custom-<name>`
 
 Usage: tumr device size <COMMAND>
 
@@ -762,7 +762,7 @@ Commands:
   remove        Remove an agent client (its token stops working)
   grant         Let an agent run a project folder (or `device:switch`) without asking each time
   ungrant       Take a grant back
-  loop          How the stop hook may send an agent back to fix the app. Without options it shows the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask` asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget: tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you are asked whether to continue
+  loop          How the stop hook may send an agent back to fix the app. Without options it shows the settings. `--mode auto` sends it back by itself until the app is clean (at most `--cap` times per prompt), `ask` asks you in the TUMR window first, `off` never sends it back
   audit         What agents called (newest last)
   instructions  Print the agent instructions (`skill` = Claude Code SKILL.md, `agents` = AGENTS.md section, `short` = MCP instructions)
   help          Print this message or the help of the given subcommand(s)
@@ -973,7 +973,7 @@ Options:
 ### tumr agent loop
 
 ```text
-How the stop hook may send an agent back to fix the app. Without options it shows the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask` asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget: tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you are asked whether to continue
+How the stop hook may send an agent back to fix the app. Without options it shows the settings. `--mode auto` sends it back by itself until the app is clean (at most `--cap` times per prompt), `ask` asks you in the TUMR window first, `off` never sends it back
 
 Usage: tumr agent loop [OPTIONS] <AGENT>
 
@@ -981,11 +981,10 @@ Arguments:
   <AGENT>  claude-code, codex, grok-build, antigravity or vscode
 
 Options:
-      --mode <MODE>      [possible values: auto, ask, off]
-      --cap <CAP>        
-      --budget <BUDGET>  `200k` / `150000` (tokens), `10x` (send-backs), `none`
-      --json             
-  -h, --help             Print help
+      --mode <MODE>  [possible values: auto, ask, off]
+      --cap <CAP>    At most this many send-backs per prompt (1 to 100)
+      --json         
+  -h, --help         Print help
 ```
 
 ### tumr agent audit
@@ -1452,7 +1451,7 @@ Options:
 ## tumr clean
 
 ```text
-Delete the download cache and old logs
+Delete the download cache, old logs and the quick-start states of emulators not started for 14 days (their apps and data stay)
 
 Usage: tumr clean
 

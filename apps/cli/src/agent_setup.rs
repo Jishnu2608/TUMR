@@ -1090,7 +1090,11 @@ fn url_encode(s: &str) -> String {
 /// A one-click install link for clients that have one. It carries this PC's `tumr.exe` path, so
 /// it is made on the PC (CLI or desktop app), never on the website (DEC-055).
 pub fn install_link(c: &Client, exe: &str) -> Option<String> {
-    let entry = c.server_entry(exe);
+    link_with(c, c.server_entry(exe))
+}
+
+/// The client's install link for a server entry.
+fn link_with(c: &Client, entry: Value) -> Option<String> {
     match c.id {
         // https://cursor.com/docs/mcp/install-links: base64 of the server config, then URL-encoded
         "cursor" => Some(format!(
@@ -1289,6 +1293,44 @@ fn check(mark: Mark, what: impl Into<String>, fix: Option<String>) -> Check {
     }
 }
 
+/// CON-006: the website's install links start `tumr.exe` through `cmd` with `%LOCALAPPDATA%` in the
+/// path, so that one link fits every PC. Gives the program and arguments behind such an entry;
+/// any other entry stays as it is.
+fn unwrap_cmd(command: String, args: Vec<String>) -> (String, Vec<String>) {
+    let is_cmd = Path::new(&command)
+        .file_stem()
+        .is_some_and(|n| n.eq_ignore_ascii_case("cmd"));
+    let program = args.iter().position(|a| {
+        Path::new(a)
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("tumr.exe"))
+    });
+    match program {
+        Some(i) if is_cmd => (expand_vars(&args[i]), args[i + 1..].to_vec()),
+        _ => (command, args),
+    }
+}
+
+/// Replaces each `%NAME%` that is set, as `cmd` does; an unknown one stays.
+fn expand_vars(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('%') {
+        out.push_str(before);
+        let known = after
+            .split_once('%')
+            .and_then(|(name, tail)| Some((std::env::var(name).ok()?, tail)));
+        if let Some((value, tail)) = known {
+            out.push_str(&value);
+            rest = tail;
+        } else {
+            out.push('%');
+            rest = after;
+        }
+    }
+    out + rest
+}
+
 /// The `tumr` server entry in a config file: (command, args).
 #[must_use]
 pub fn entry_in(
@@ -1312,7 +1354,7 @@ pub fn entry_in(
                 .flatten()
                 .filter_map(|a| a.as_str().map(String::from))
                 .collect();
-            Some((e["command"].as_str()?.to_string(), args))
+            Some(unwrap_cmd(e["command"].as_str()?.to_string(), args))
         }
         Format::CodexToml => {
             let (start, end, lines) = codex_table_range(&text)?;
@@ -2537,6 +2579,61 @@ mod tests {
         assert!(vscode.starts_with("vscode:mcp/install?%7B"));
         assert!(vscode.contains("%22name%22%3A%22tumr%22"));
         assert!(install_link(agent_clients::find("codex").unwrap(), exe).is_none());
+    }
+
+    /// The entry behind the website's buttons: the default install folder, without a user name.
+    fn site_entry(c: &Client) -> Value {
+        let mut v = c.server_entry("cmd");
+        v["args"] = json!([
+            "/d",
+            "/c",
+            "call",
+            r"%LOCALAPPDATA%\Toolchain Universal Mobile Runtime\tumr.exe",
+            "mcp",
+            "--client",
+            c.id
+        ]);
+        v
+    }
+
+    /// CON-006: the website's links are the ones this code makes; `TUMR_BLESS=1` writes them.
+    #[test]
+    fn site_install_links_are_current() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../webapp/frontend/content/agent-links.json");
+        let mut links = serde_json::Map::new();
+        for id in ["vscode", "cursor"] {
+            let c = agent_clients::find(id).unwrap();
+            links.insert(id.into(), json!(link_with(c, site_entry(c)).unwrap()));
+        }
+        let want = serde_json::to_string_pretty(&links).unwrap() + "\n";
+        if std::env::var_os("TUMR_BLESS").is_some() {
+            std::fs::write(&file, &want).unwrap();
+        }
+        let have = std::fs::read_to_string(&file).unwrap_or_default();
+        assert_eq!(have.replace("\r\n", "\n"), want);
+    }
+
+    #[test]
+    fn an_entry_from_the_website_counts_as_the_installed_program() {
+        let c = agent_clients::find("vscode").unwrap();
+        let entry = site_entry(c);
+        let dir = std::env::temp_dir().join(format!("tumr-site-entry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mcp.json");
+        std::fs::write(&file, json!({ "servers": { "tumr": entry } }).to_string()).unwrap();
+        let (command, args) = entry_in(c, Scope::User, &file, &dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let folder = std::env::var("LOCALAPPDATA").unwrap();
+        assert_eq!(
+            command,
+            format!(r"{folder}\Toolchain Universal Mobile Runtime\tumr.exe")
+        );
+        assert_eq!(args, ["mcp", "--client", "vscode"]);
+        // other programs behind cmd, and unknown variables, stay as they are
+        let other = ("cmd".to_string(), vec!["/c".to_string(), "npx".to_string()]);
+        assert_eq!(unwrap_cmd(other.0.clone(), other.1.clone()), other);
+        assert_eq!(expand_vars("100% %NO_SUCH_VAR_1%"), "100% %NO_SUCH_VAR_1%");
     }
 
     #[test]

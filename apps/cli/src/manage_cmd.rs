@@ -89,6 +89,30 @@ pub async fn components(target: &CoreTarget, json_out: bool) -> ExitCode {
         size(disk.temp_bytes),
         size(disk.total_bytes)
     );
+    // SNAP-004: the quick-start states inside "Android user home"
+    let states = v["saved_states"].as_array().cloned().unwrap_or_default();
+    let limit = v["unused_after_days"].as_u64().unwrap_or(14);
+    if !states.is_empty() {
+        println!("Quick-start states of the emulators:");
+    }
+    for s in &states {
+        let days = s["unused_days"].as_u64().unwrap_or(0);
+        println!(
+            "  {:<24} {:>9}  last started {}{}",
+            s["avd"].as_str().unwrap_or("?"),
+            size(s["bytes"].as_u64().unwrap_or(0)),
+            if days == 0 {
+                "today".to_string()
+            } else {
+                format!("{days} days ago")
+            },
+            if days >= limit {
+                "; `tumr clean` frees it"
+            } else {
+                ""
+            }
+        );
+    }
     if list.iter().any(|h| !h.ok) {
         println!("Some components are broken: `tumr repair <project>` reinstalls them.");
         return ExitCode::FAILURE;
@@ -165,9 +189,17 @@ pub async fn clean(target: &CoreTarget) -> ExitCode {
     {
         Ok(v) => {
             println!(
-                "Freed {} (download cache and logs older than 14 days).",
+                "Freed {} (download cache, logs older than 14 days, quick-start states of emulators not started for 14 days).",
                 size(v["freed_bytes"].as_u64().unwrap_or(0))
             );
+            for s in v["saved_states"].as_array().into_iter().flatten() {
+                println!(
+                    "  {}: {} (last started {} days ago; its apps and data stay, the next start takes about a minute)",
+                    s["avd"].as_str().unwrap_or("?"),
+                    size(s["bytes"].as_u64().unwrap_or(0)),
+                    s["unused_days"]
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(e) => fail(&e.to_string()),

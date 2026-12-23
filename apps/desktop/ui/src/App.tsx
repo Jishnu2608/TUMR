@@ -834,7 +834,30 @@ const DISK_GROUPS: [RegExp, string, string][] = [
   [/^flutter@/, "Flutter SDK", "with its Dart SDK and engine files"],
   [/^node/, "Node.js", "runs Metro for React Native"],
 ];
-function DiskBreakdown({ components, disk }: { components: any[]; disk: any }) {
+interface SavedState {
+  avd: string;
+  bytes: number;
+  unused_days: number;
+}
+/** `tumr_fold_api36` → "Fold". */
+const stateName = (avd: string) => {
+  const n = avd.replace(/^tumr_/, "").replace(/_api\d+$/, "").replace(/[_-]/g, " ");
+  return n.charAt(0).toUpperCase() + n.slice(1);
+};
+function DiskBreakdown({ components, disk, states: listed = [], unusedAfter = 14 }: { components: any[]; disk: any; states?: SavedState[]; unusedAfter?: number }) {
+  const [clean, setClean] = useState<{ busy?: boolean; done?: boolean; text?: string }>({});
+  const old = (s: SavedState) => s.unused_days >= unusedAfter;
+  const states = listed.filter((s) => !(clean.done && old(s)));
+  const freeable = clean.done ? 0 : listed.filter(old).reduce((n, s) => n + s.bytes, 0) + (disk.download_cache_bytes ?? 0);
+  const cleanUp = async () => {
+    setClean({ busy: true });
+    try {
+      const r = await call<{ freed_bytes: number }>("components.clean");
+      setClean({ done: true, text: `Freed ${size(r.freed_bytes)}.` });
+    } catch (e) {
+      setClean({ text: String(e) });
+    }
+  };
   const rows = new Map<string, { bytes: number; why: string }>();
   const add = (name: string, why: string, bytes: number) => {
     if (bytes <= 0) return;
@@ -867,6 +890,34 @@ function DiskBreakdown({ components, disk }: { components: any[]; disk: any }) {
           ))}
         </tbody>
       </table>
+      {/* SNAP-004 */}
+      {states.length > 0 && (
+        <>
+          <p className="small">
+            <strong>Quick-start states</strong> <span className="muted">part of Emulators; they let an emulator start in seconds</span>
+          </p>
+          <table>
+            <tbody>
+              {states.map((s) => (
+                <tr key={s.avd}>
+                  <td className="num">{size(s.bytes)}</td>
+                  <td>
+                    {stateName(s.avd)} <span className="muted small">last started {s.unused_days === 0 ? "today" : s.unused_days === 1 ? "yesterday" : `${s.unused_days} days ago`}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      <p>
+        {freeable > 0 && (
+          <button className="secondary" disabled={clean.busy} onClick={cleanUp} title={`Deletes the download cache, old logs and the quick-start states not used for ${unusedAfter} days. Apps and their data stay; the next start of such an emulator takes about a minute.`}>
+            {clean.busy ? "Cleaning up…" : `Clean up ${size(freeable)}`}
+          </button>
+        )}{" "}
+        <span className="muted small" aria-live="polite">{clean.text}</span>
+      </p>
       <p className="muted small">
         Only what the runtime installed is counted; tools you had before stay where they are. <code>tumr components</code> lists every item;
         removing a project type's tools frees its share.
@@ -889,7 +940,7 @@ function ReadyStep({ path, onRestart, onNext }: { path: string; onRestart: () =>
         {r.components.length} components installed and checked ({size(r.disk.total_bytes)}).
         {broken.length > 0 && <strong className="warn"> {broken.length} need repair — run setup again.</strong>}
       </p>
-      <DiskBreakdown components={r.components} disk={r.disk} />
+      <DiskBreakdown components={r.components} disk={r.disk} states={r.saved_states} unusedAfter={r.unused_after_days} />
       <p>
         Project: <code>{path}</code>
       </p>

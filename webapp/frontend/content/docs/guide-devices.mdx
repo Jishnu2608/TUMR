@@ -1,4 +1,4 @@
-Devices come from a fixed catalogue of size classes. Each profile becomes an emulator (AVD) the first time you use it. Your own Android phone works too: see [Your own phone](#your-own-phone).
+Six size classes are ready to use, and you can [add your own](#your-own-sizes). Each profile becomes an emulator (AVD) the first time you use it. Your own Android phone works too: see [Your own phone](#your-own-phone).
 
 | Profile | Size class | Screen | Density |
 |---|---|---|---|
@@ -18,6 +18,14 @@ tumr device use fold
 
 Or pick a profile in the preview window's device menu. Switching keeps the session: the running project follows to the new device.
 
+## Your own sizes
+
+```powershell
+tumr device size add my-phone 1080x2340 --density 400
+tumr run --profile custom-my-phone
+```
+Your size is shown on the standard emulator, so switching takes seconds. With `--exact` it gets an emulator of its own with exactly this screen.
+
 ## Foldables
 
 On `fold` and `flip` the preview toolbar shows a posture menu (open, half-open, closed); from the command line, `tumr device posture`.
@@ -31,11 +39,15 @@ tumr device list
 tumr run --device <id>
 ```
 
-Phones are shown by a short id (`d-…`) and are used only when you pick them. Kotlin, Java, Flutter, React Native and Expo apps run on the phone, saved changes reach it live, and its screen appears in the preview with touch, keyboard, back, home, recents and volume. The full guide is in [Phones](https://github.com/Jishnu2608/TUMR/blob/main/docs/user/phones.md).
+Phones are shown by a short id (`d-…`) and are used only when you pick them. Kotlin, Java, Flutter, React Native and Expo apps run on the phone, saved changes reach it live, and its screen appears in the preview with touch, keyboard, back, home, recents and volume. The full guide is [Your phone over USB](/docs/guides/phones/).
+
+## Your apps and data stay
+
+TUMR saves the emulator's state when it stops. The next start is quick, and your apps and their data are still there. `tumr clean` frees the saved states of emulators not started for 14 days; apps and data stay then too.
 
 ## A clean start
 
 ```powershell
 tumr device use standard --cold
 ```
-boots without the saved snapshot.
+boots without the saved state.

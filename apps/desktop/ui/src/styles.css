@@ -593,7 +593,7 @@ select.field { appearance: none; padding-right: 30px; cursor: pointer;
 input.field.num { width: 8.5em; }
 input.field.num { -moz-appearance: textfield; }
 input.field.num::-webkit-inner-spin-button, input.field.num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.loop-controls { display: grid; grid-template-columns: minmax(230px, 1.7fr) minmax(210px, 1.4fr) minmax(90px, 0.7fr) minmax(120px, 0.9fr); gap: 14px 16px; align-items: end; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.loop-controls { display: grid; grid-template-columns: minmax(230px, 1.7fr) minmax(210px, 1.4fr) minmax(120px, 0.9fr); gap: 14px 16px; align-items: end; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .lc-field { display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 0; font-weight: 400; }
 .lc-error { grid-column: 1 / -1; }
 .loop-controls .field, .loop-controls .segmented, .agent-connect .field, .agent-connect button, .agent-actions > button { box-sizing: border-box; height: 38px; }

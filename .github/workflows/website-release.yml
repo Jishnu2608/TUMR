@@ -3,8 +3,13 @@ name: Website release data
 # W-01 (UX-AUDIT-01): keeps the website's downloads on the newest release. When a release is
 # published (the owner publishes the draft the Release workflow made), its releases.json is merged
 # into webapp/frontend/content/releases.json and committed to main; the CI workflow then builds
-# the site with it. Weekly, the same check runs as a safety net. When the website has hosting, its
-# deploy step goes after the commit.
+# the site with it. Weekly, the same check runs as a safety net.
+#
+# Then the website goes online at Cloudflare (DEC-040, owner 2026-12-24: with each release, plus a
+# button). The button is "Run workflow" on this page: it uploads the website as it is on main. An
+# ordinary push never uploads. A failing check stops the upload and the old site stays online.
+# Repository secrets, set once by the owner: CLOUDFLARE_API_TOKEN (may edit Workers, nothing else)
+# and CLOUDFLARE_ACCOUNT_ID. Without them the upload is left out with a notice.
 on:
   release:
     types: [published]
@@ -28,6 +33,9 @@ jobs:
   update:
     name: Merge the release into the website's download data
     runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.rel.outputs.skip }}
+      changed: ${{ steps.merge.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,6 +67,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "${{ steps.rel.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --pattern releases.json --dir "$RUNNER_TEMP/rel"
       - name: Merge and commit
+        id: merge
         if: steps.rel.outputs.skip != 'true'
         working-directory: webapp/frontend
         run: |
@@ -71,5 +80,61 @@ jobs:
               git add content/releases.json
               git commit -m "Website: downloads for ${{ steps.rel.outputs.tag }}"
               git push origin HEAD:main
+              echo "changed=true" >> "$GITHUB_OUTPUT"
               ;;
           esac
+
+  deploy:
+    name: Check, build and upload the website
+    needs: update
+    # a draft or pre-release never uploads; the weekly run only when it found a missed release
+    if: needs.update.outputs.skip != 'true' && (github.event_name != 'schedule' || needs.update.outputs.changed == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: webapp/frontend
+    steps:
+      - name: Is the upload set up
+        id: setup
+        working-directory: .
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The website was not uploaded: set the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID first"
+          fi
+      # main, not the commit that started the run: it has the download data of the job above
+      - uses: actions/checkout@v4
+        if: steps.setup.outputs.ready == 'true'
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.setup.outputs.ready == 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webapp/frontend/package-lock.json
+      - name: Install, check and build
+        if: steps.setup.outputs.ready == 'true'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm run typecheck
+          npm run build
+          npm run check
+      - name: Upload to Cloudflare
+        if: steps.setup.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --no-install wrangler deploy
+      - name: Does the website answer
+        if: steps.setup.outputs.ready == 'true'
+        run: curl --fail --silent --show-error --output /dev/null --retry 10 --retry-delay 6 --retry-all-errors https://www.tumr.workers.dev/download/

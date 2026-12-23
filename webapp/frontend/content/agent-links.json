@@ -1,0 +1,4 @@
+{
+  "vscode": "vscode:mcp/install?%7B%22command%22%3A%22cmd%22%2C%22args%22%3A%5B%22%2Fd%22%2C%22%2Fc%22%2C%22call%22%2C%22%25LOCALAPPDATA%25%5C%5CToolchain%20Universal%20Mobile%20Runtime%5C%5Ctumr.exe%22%2C%22mcp%22%2C%22--client%22%2C%22vscode%22%5D%2C%22type%22%3A%22stdio%22%2C%22name%22%3A%22tumr%22%7D",
+  "cursor": "cursor://anysphere.cursor-deeplink/mcp/install?name=tumr&config=eyJjb21tYW5kIjoiY21kIiwiYXJncyI6WyIvZCIsIi9jIiwiY2FsbCIsIiVMT0NBTEFQUERBVEElXFxUb29sY2hhaW4gVW5pdmVyc2FsIE1vYmlsZSBSdW50aW1lXFx0dW1yLmV4ZSIsIm1jcCIsIi0tY2xpZW50IiwiY3Vyc29yIl0sInR5cGUiOiJzdGRpbyJ9"
+}

@@ -410,6 +410,8 @@ pub enum Cmd {
     Reload,
     /// Asks whether the run's page is the visible tab.
     Visible(Sender<bool>),
+    /// TB-53: asks the page for its visible elements ([`PAGE_JS`]).
+    Page(Sender<Value>),
 }
 
 /// The DevTools connection for one run (a thread that reconnects when the page or Chrome
@@ -459,6 +461,67 @@ fn connect(devtools: &DevTools, ws_path: &str) -> Option<Socket> {
 
 /// Id of the visibility question (answers are matched by it).
 const VISIBLE_ID: u64 = 98;
+/// Id of the question for the page's elements.
+const PAGE_ID: u64 = 97;
+
+/// TB-53: the page's visible elements in device pixels: what can be used, and text that stands
+/// by itself. A password field gives no text.
+const PAGE_JS: &str = r"(() => {
+  const v = window.visualViewport, s = (v ? v.scale : 1) * devicePixelRatio;
+  const ox = v ? v.offsetLeft : 0, oy = v ? v.offsetTop : 0, W = innerWidth, H = innerHeight, out = [];
+  const usable = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=menuitem],[onclick],[contenteditable=true]';
+  for (const e of document.querySelectorAll('body *')) {
+    if (out.length >= 300) break;
+    const use = e.matches(usable), field = /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName), img = e.tagName === 'IMG';
+    if (!use && e.parentElement && e.parentElement.closest(usable)) continue;
+    const own = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    if (!use && !own && !img && !e.id) continue;
+    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(e.tagName)) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1 || r.right <= ox || r.bottom <= oy || r.left >= W || r.top >= H) continue;
+    if (e.checkVisibility && !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    let t = e.getAttribute('aria-label') || (field ? (e.type === 'password' ? '' : e.value) || e.placeholder : img ? e.alt : own || use ? e.innerText : '') || '';
+    t = String(t).trim().replace(/\s+/g, ' ').slice(0, 200);
+    if (!t && !use && !img && !e.id) continue;
+    out.push({ t, i: e.id || '', k: field && !/^(button|submit|reset|checkbox|radio)$/.test(e.type) ? 'EditText' : use ? 'Button' : img ? 'Image' : 'TextView',
+      b: [r.left - ox, r.top - oy, r.right - ox, r.bottom - oy].map(n => Math.round(n * s)), c: use, f: e === document.activeElement });
+  }
+  return { h: Math.round(H * devicePixelRatio), e: out };
+})()";
+
+/// The answer to [`PAGE_JS`].
+fn page_of(v: &Value) -> Option<tumr_adapter::Page> {
+    let int = |v: &Value| i32::try_from(v.as_i64()?).ok();
+    let elements = v["e"]
+        .as_array()?
+        .iter()
+        .filter_map(|e| {
+            let b = e["b"].as_array()?;
+            Some(tumr_adapter::PageElement {
+                text: e["t"].as_str()?.to_string(),
+                class: match e["k"].as_str()? {
+                    "Button" => "Button",
+                    "EditText" => "EditText",
+                    "Image" => "Image",
+                    _ => "TextView",
+                },
+                id: e["i"].as_str().unwrap_or("").to_string(),
+                bounds: [
+                    int(b.first()?)?,
+                    int(b.get(1)?)?,
+                    int(b.get(2)?)?,
+                    int(b.get(3)?)?,
+                ],
+                clickable: e["c"] == true,
+                focused: e["f"] == true,
+            })
+        })
+        .collect();
+    Some(tumr_adapter::Page {
+        height: int(&v["h"])?,
+        elements,
+    })
+}
 
 impl Cdp {
     /// Starts watching the page whose URL starts with `prefix`.
@@ -527,6 +590,17 @@ impl Cdp {
         rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
     }
 
+    /// TB-53: what the run's page shows now; `None` when it does not answer within two seconds.
+    #[must_use]
+    pub fn page(&self) -> Option<tumr_adapter::Page> {
+        if !self.connected() {
+            return None;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.tx.send(Cmd::Page(tx)).ok()?;
+        page_of(&rx.recv_timeout(Duration::from_secs(2)).ok()?)
+    }
+
     /// Stops watching and closes the run's tab.
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -560,6 +634,7 @@ impl Watch<'_> {
         let mut next_id = 100u64;
         let mut first = true;
         let mut asking: Vec<Sender<bool>> = Vec::new();
+        let mut reading: Vec<Sender<Value>> = Vec::new();
         while !self.stop.load(Ordering::Relaxed) {
             let found = self
                 .devtools
@@ -604,6 +679,12 @@ impl Watch<'_> {
                         Some(json!({ "id": VISIBLE_ID, "method": "Runtime.evaluate",
                             "params": { "expression": "document.visibilityState", "returnByValue": true } }))
                     }
+                    // a dropped sender (no connection, an error) tells the asker at once
+                    Ok(Cmd::Page(tx)) => {
+                        reading.push(tx);
+                        Some(json!({ "id": PAGE_ID, "method": "Runtime.evaluate",
+                            "params": { "expression": PAGE_JS, "returnByValue": true } }))
+                    }
                     Err(_) => None,
                 };
                 if let Some(m) = m {
@@ -618,6 +699,10 @@ impl Watch<'_> {
                                 let visible = v["result"]["result"]["value"] == "visible";
                                 for tx in asking.drain(..) {
                                     let _ = tx.send(visible);
+                                }
+                            } else if v["id"] == PAGE_ID {
+                                for tx in reading.drain(..) {
+                                    let _ = tx.send(v["result"]["result"]["value"].clone());
                                 }
                             } else {
                                 handle(&v, loc, &mut requests, self.sink);
@@ -637,6 +722,7 @@ impl Watch<'_> {
             for tx in asking.drain(..) {
                 let _ = tx.send(false);
             }
+            reading.clear();
             self.connected.store(false, Ordering::Relaxed);
             let _ = ws.close(None);
         }
@@ -647,6 +733,20 @@ impl Watch<'_> {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn the_pages_answer_becomes_elements() {
+        let v = json!({ "h": 1995, "e": [
+            { "t": "AC", "i": "", "k": "Button", "b": [44, 704, 271, 931], "c": true, "f": false },
+            { "t": "0", "i": "display", "k": "TextView", "b": [950, 500, 1036, 660], "c": false, "f": false },
+            { "t": "broken" } ] });
+        let p = page_of(&v).unwrap();
+        assert_eq!((p.height, p.elements.len()), (1995, 2));
+        assert_eq!(p.elements[0].class, "Button");
+        assert_eq!(p.elements[0].bounds, [44, 704, 271, 931]);
+        assert!(p.elements[0].clickable && p.elements[1].id == "display");
+        assert_eq!(page_of(&Value::Null), None);
+    }
 
     fn collect() -> (Sink, Arc<Mutex<Vec<Event>>>) {
         let got = Arc::new(Mutex::new(Vec::new()));

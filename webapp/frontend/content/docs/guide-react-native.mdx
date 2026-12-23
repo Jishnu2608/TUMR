@@ -22,7 +22,7 @@ tumr run
 Metro runs on `localhost` and the runtime forwards its port to the device with `adb reverse`.
 </Step>
 <Step title="Edit and save">
-Fast Refresh applies saved JavaScript and TypeScript by itself. After native changes:
+Fast Refresh applies saved JavaScript and TypeScript by itself. A saved `babel.config.js` or `metro.config.js` applies to the whole app: Metro starts again with an empty cache. After native changes:
 ```powershell
 tumr reload full
 ```
@@ -33,4 +33,17 @@ tumr reload full
 Native C++ builds of some React Native modules hit Windows' 260-character path limit in deep folders. The runtime then builds the project through a short link to the same folder: nothing is copied or moved.
 </Callout>
 
-Babel and Metro syntax errors appear with their file and line; JavaScript runtime errors that Metro reports appear as runtime problems.
+## Errors
+
+A syntax error appears as soon as you save the file, with file and line. A runtime error names the line that threw it, with the functions that led there. It stays listed until its own file changes; after you save another file it is marked "may still happen".
+
+## Build the release files
+
+```powershell
+tumr build --release
+```
+This makes the release APK and the AAB for a store, signed as your project says, and tells you how each file is signed. No device is needed. To try the release build on a device, add `--debug-key`.
+
+## Google sign-in, Firebase and Maps
+
+`tumr key show` prints the SHA-1 and SHA-256 fingerprints these services ask for. `tumr key use studio` signs this project's builds with Android Studio's debug key, so both tools update the same installed app.

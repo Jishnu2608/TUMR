@@ -3,8 +3,8 @@
 
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SetForegroundWindow, ShowWindow, SW_RESTORE,
+    EnumWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
 };
 
 struct Search {
@@ -47,6 +47,21 @@ pub fn focus_window_of(pid: u32) -> bool {
         SetForegroundWindow(s.found);
     }
     true
+}
+
+/// The process that owns the window the user works in; `None` when no window is in front. Windows
+/// can keep a window as the foreground one after it was minimised: that one does not count.
+#[must_use]
+pub fn foreground_pid() -> Option<u32> {
+    let mut pid = 0u32;
+    // SAFETY: plain queries; a null or stale handle leaves `pid` at 0.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if IsIconic(hwnd) == 0 {
+            GetWindowThreadProcessId(hwnd, &raw mut pid);
+        }
+    }
+    (pid != 0).then_some(pid)
 }
 
 unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {

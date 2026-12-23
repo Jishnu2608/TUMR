@@ -701,6 +701,10 @@ interface Approval {
   client: string;
   action: string;
   detail: string;
+  /** MCP-008: an "Always" answer is remembered (deleting and the fix loop ask every time) */
+  can_always?: boolean;
+  /** MCP-008: the runtime asks (the fix loop), not the agent */
+  from_runtime?: boolean;
 }
 
 /** MCP-003: agent requests waiting for the user (polls `approvals.list`). Shown in the preview
@@ -712,23 +716,36 @@ const agentName = (id: string) => AGENT_NAME[id] ?? id;
 export function Approvals({ className = "" }: { className?: string }) {
   const [pending, setPending] = useState<Approval[]>([]);
   const [busy, setBusy] = useState(false);
+  // MCP-008: when a request runs out, the next one takes its place under the mouse: its buttons
+  // work only after a moment, so a click meant for the first never answers the second
+  const [settled, setSettled] = useState("");
+  const shownId = pending[0]?.id ?? "";
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(shownId), 700);
+    return () => clearTimeout(t);
+  }, [shownId]);
   useEffect(() => {
     let stop = false;
+    const look = async () => {
+      try {
+        const r = await call<{ pending: Approval[] }>("approvals.list");
+        if (!stop) setPending(r.pending ?? []);
+      } catch {
+        /* Core restarting */
+      }
+    };
     const loop = async () => {
       while (!stop) {
-        try {
-          const r = await call<{ pending: Approval[] }>("approvals.list");
-          if (stop) return;
-          setPending(r.pending ?? []);
-        } catch {
-          /* Core restarting */
-        }
+        await look();
         await new Promise((r) => setTimeout(r, 1500));
       }
     };
     loop();
+    // TB-66: the timers of a covered window are slowed; look at once when it comes to the front
+    window.addEventListener("focus", look);
     return () => {
       stop = true;
+      window.removeEventListener("focus", look);
     };
   }, []);
   const decide = async (id: string, decision: "allow" | "deny", always = false) => {
@@ -744,16 +761,26 @@ export function Approvals({ className = "" }: { className?: string }) {
   };
   if (!pending.length) return null;
   const a = pending[0];
+  const wait = busy || settled !== a.id;
   return (
     <div className={`ap ${className}`.trim()} role="alertdialog" aria-label="Agent request">
       <div className="ap-text">
-        <b>{agentName(a.client)}</b> wants to {a.action}: <span className="ap-detail">{a.detail}</span>
+        {a.from_runtime ? (
+          <b>{a.action.charAt(0).toUpperCase() + a.action.slice(1)}?</b>
+        ) : (
+          <>
+            <b>{agentName(a.client)}</b> wants to {a.action}:
+          </>
+        )}{" "}
+        <span className="ap-detail">{a.detail}</span>
         {pending.length > 1 && <span className="ap-more"> (+{pending.length - 1} more)</span>}
       </div>
       <div className="ap-actions">
-        <button disabled={busy} onClick={() => decide(a.id, "allow")}>Allow</button>
-        <button disabled={busy} onClick={() => decide(a.id, "allow", true)} title="Do not ask again for this agent">Always</button>
-        <button disabled={busy} className="ap-deny" onClick={() => decide(a.id, "deny")}>Deny</button>
+        <button disabled={wait} onClick={() => decide(a.id, "allow")}>Allow</button>
+        {a.can_always !== false && (
+          <button disabled={wait} onClick={() => decide(a.id, "allow", true)} title="Do not ask again for this agent">Always</button>
+        )}
+        <button disabled={wait} className="ap-deny" onClick={() => decide(a.id, "deny")}>Deny</button>
       </div>
     </div>
   );

@@ -102,6 +102,8 @@ pub struct ApiState {
     /// AUD-P1-6: the process group of a run that is still building or starting (Cancel stops
     /// it), and whether that run was cancelled.
     pub run_starting: Mutex<Option<String>>,
+    /// TB-68: the project folder of that run.
+    pub starting_project: Mutex<Option<String>>,
     /// AUD-P1-41: the hinge of the running foldable as last set (angle, posture, cover screen).
     pub fold: Mutex<Option<crate::fold_api::FoldState>>,
     pub run_cancelled: std::sync::atomic::AtomicBool,
@@ -117,6 +119,9 @@ pub struct ApiState {
     pub run_watch: Mutex<Option<crate::watch::Watch>>,
     /// HOOK-001: the watcher has saved files it has not reloaded yet.
     pub watch_busy: std::sync::atomic::AtomicBool,
+    /// LOOP-07: how often project files were saved since the Core started; the stop hook sees by
+    /// it whether the agent changed anything since its last report.
+    pub saves: std::sync::atomic::AtomicU64,
     /// DIA-004: the run's problems and log lines, and the device collector feeding them.
     pub diag: Arc<Mutex<crate::diag_api::DiagStore>>,
     pub diag_collector: Mutex<Option<crate::diag_api::Collector>>,
@@ -184,6 +189,7 @@ impl ApiState {
             run_info: Mutex::new(None),
             run_retry: Mutex::new(None),
             run_starting: Mutex::new(None),
+            starting_project: Mutex::new(None),
             fold: Mutex::new(None),
             run_cancelled: std::sync::atomic::AtomicBool::new(false),
             app_modules: Mutex::default(),
@@ -192,6 +198,7 @@ impl ApiState {
             run_events: Arc::default(),
             run_watch: Mutex::new(None),
             watch_busy: std::sync::atomic::AtomicBool::new(false),
+            saves: std::sync::atomic::AtomicU64::new(0),
             diag: Arc::default(),
             diag_collector: Mutex::new(None),
             approvals: crate::agent_api::Approvals::default(),

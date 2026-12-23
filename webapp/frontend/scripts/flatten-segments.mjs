@@ -2,7 +2,7 @@
 // (`download/__next.download/__PAGE__.txt`), but the App Router requests them as one dotted name
 // (`download/__next.download.__PAGE__.txt`). A plain static host then answers 404 and the router
 // loses its prefetch. This copies each nested file to its dotted name, so any static host works
-// without rewrite rules (hosting is open decision W5). The folders are kept.
+// without rewrite rules (kept by decision, DEC-051, 2026-12-24). The folders are kept.
 import { copyFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 

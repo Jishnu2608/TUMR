@@ -107,6 +107,8 @@ export function Preview() {
   const blackSince = useRef(0);
   const blackSample = useRef(0);
   const blackReported = useRef(false);
+  /** TB-61: a note that ends with the next picture (why it is black, that the preview starts) */
+  const blackNote = useRef("");
   const probe = useRef<HTMLCanvasElement | null>(null);
   // AUD-P1-44: the moving half of a bent foldable is a copy of that half of the screen
   const lastFrame = useRef<{ data: Uint8Array; w: number; h: number } | null>(null);
@@ -278,6 +280,11 @@ export function Preview() {
     if (!dark) {
       blackSince.current = 0;
       blackReported.current = false;
+      if (blackNote.current) {
+        const old = blackNote.current;
+        blackNote.current = "";
+        setNote((n) => (n === old ? "" : n));
+      }
       return;
     }
     if (!blackSince.current) blackSince.current = now;
@@ -384,6 +391,11 @@ export function Preview() {
             setStatus("No device is running. Start one with `tumr run` or pick a device above.");
           } else if (m.type === "note") {
             setNote(m.message);
+            // both end with the next picture; other notes stay until they are read
+            if (blackReported.current || m.message.startsWith("Starting the phone preview")) {
+              blackNote.current = m.message;
+              blackSample.current = 0;
+            }
           } else if (m.type === "error") {
             setStatus(`Preview error: ${m.message}`);
           }

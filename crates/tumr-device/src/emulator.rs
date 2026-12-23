@@ -24,6 +24,9 @@ use crate::health::{self, Health};
 
 /// Name of the product's warm-boot snapshot inside each AVD.
 pub const SNAPSHOT: &str = "tumr_warm";
+/// TB-69: the same moment saved a second time. About one state in ten is bad (the emulator's own
+/// fault, at random), and a bad one never starts: then this one does.
+pub const SPARE: &str = "tumr_warm2";
 /// Sidecar file in the AVD folder: how the snapshot was taken.
 pub const RECORD_FILE: &str = "tumr-snapshot.json";
 /// TB-28: the developer's apps that should be on the emulator at the next start.
@@ -84,6 +87,14 @@ pub struct SnapshotRecord {
     /// GPU state the driver built; a newer driver gets a cold boot). Older records have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_driver: Option<String>,
+    /// SNAP-002: the phone's memory; a state only fits the size it was saved with (`None`: from
+    /// before this was recorded, 4096 MB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ram_mb: Option<u32>,
+    /// TB-69: [`SPARE`] holds the same moment. Only then may it be loaded: an older one would put
+    /// the apps and their data back to that time.
+    #[serde(default)]
+    pub spare: bool,
 }
 
 fn now_unix() -> u64 {
@@ -105,6 +116,17 @@ pub fn write_record(avd_dir: &Path, r: &SnapshotRecord) -> std::io::Result<()> {
 
 pub fn forget_record(avd_dir: &Path) {
     let _ = std::fs::remove_file(avd_dir.join(RECORD_FILE));
+}
+
+/// The memory in the emulator's `config.ini` (`hw.ramSize=4096`), in MB.
+fn ram_of(avd_dir: &Path) -> Option<u32> {
+    std::fs::read_to_string(avd_dir.join("config.ini"))
+        .ok()?
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("hw.ramSize="))?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// `Ok` when the warm snapshot may be loaded; otherwise why the boot must be cold.
@@ -137,6 +159,12 @@ pub fn warm_usable(
                 ));
             }
         }
+    }
+    let (then, now) = (r.ram_mb.unwrap_or(4096), ram_of(avd_dir).unwrap_or(4096));
+    if then != now {
+        return Err(format!(
+            "the snapshot was taken with {then} MB of memory, now {now}"
+        ));
     }
     if !avd_dir.join("snapshots").join(&r.name).is_dir() {
         return Err("the snapshot files are missing".into());
@@ -274,7 +302,7 @@ impl BootOptions {
 
     /// Command-line arguments for one launch.
     #[must_use]
-    pub fn args(&self, console: u16, grpc: u16, warm: bool) -> Vec<String> {
+    pub fn args(&self, console: u16, grpc: u16, state: Option<&str>) -> Vec<String> {
         let mut a: Vec<String> = [
             "-avd",
             &self.avd,
@@ -297,8 +325,8 @@ impl BootOptions {
         if !self.window {
             a.push("-no-window".into());
         }
-        if warm {
-            a.extend(["-snapshot".into(), SNAPSHOT.into()]);
+        if let Some(state) = state {
+            a.extend(["-snapshot".into(), state.into()]);
         } else {
             a.push("-no-snapshot-load".into());
         }
@@ -346,29 +374,36 @@ impl Instance {
     /// TB-28: saves the emulator's state, then stops it. A warm start puts the whole disk back to
     /// the saved state, so without this every app and its data since then would be gone. Nothing
     /// is saved when the screen does not draw, or when none of the developer's apps is (or was)
-    /// on it. Returns whether the state was saved.
-    #[allow(clippy::must_use_candidate)] // stopping is the point; the answer is for the log
-    pub fn stop_keeping(mut self) -> bool {
-        let saved = self.save_state().unwrap_or(false);
+    /// on it.
+    ///
+    /// # Errors
+    /// The state was not saved, and why; the emulator is stopped all the same.
+    pub fn stop_keeping(mut self) -> Result<(), String> {
+        let saved = self.save_state();
         self.stop();
         saved
     }
 
-    fn save_state(&mut self) -> Result<bool, String> {
+    fn save_state(&mut self) -> Result<(), String> {
         let Some(keep) = self.keep.clone() else {
-            return Ok(false);
+            return Err("this emulator keeps no state".into());
         };
         if !self.is_running() || !self.report.health.ok {
-            return Ok(false);
+            return Err("it had stopped or did not draw".into());
         }
         let serial = self.report.serial.clone();
+        // asked first: with a stuck disk every other question below waits for its time limit
+        if !disk_settles(keep.adb_port, &serial, DISK) {
+            forget_record(&keep.avd_dir);
+            return Err("its disk did not answer; the next start is a full one".into());
+        }
         let apps = own_apps(keep.adb_port, &serial)?;
         if apps.is_empty() && read_apps(&keep.avd_dir).is_empty() {
-            return Ok(false);
+            return Err("no app was put on it".into());
         }
         // a quiet state: no app in front or in the background, everything written to the disk
         let _ = adb::shell(keep.adb_port, &serial, "input keyevent KEYCODE_HOME");
-        let _ = adb::shell(keep.adb_port, &serial, "am kill-all; sync");
+        let _ = adb::shell(keep.adb_port, &serial, "am kill-all");
         let grpc = self
             .report
             .grpc_port
@@ -377,11 +412,22 @@ impl Instance {
         if !crate::focus::ensure(keep.adb_port, &serial)
             || !check_render(keep.adb_port, &serial, grpc.as_ref()).ok
         {
-            return Ok(false);
+            return Err("its screen did not draw".into());
+        }
+        // TB-60: such a state is not saved, and the one it came from is not used again
+        if starts_no_apps(keep.adb_port, &serial) {
+            forget_record(&keep.avd_dir);
+            return Err("it started no new apps; the next start is a fresh one".into());
         }
         save_snapshot(&keep, &mut self.report)?;
         write_apps(&keep.avd_dir, &apps);
-        Ok(true)
+        save_spare(&keep, &self.report);
+        Ok(())
+    }
+
+    /// Ends an emulator that hangs, without asking it first.
+    fn kill(self) {
+        self.supervisor.remove(&self.name);
     }
 
     /// Asks the emulator to quit (console `kill`), then ends the process tree if it does not.
@@ -396,7 +442,100 @@ impl Instance {
         }
         // ends qemu and any other member of the job, then forgets the process
         self.supervisor.remove(&self.name);
+        // SNAP-004: the emulator holds its 4 GB memory file open while it runs, so it can only go
+        // now; Windows may need a moment to let go of it
+        if let Some(keep) = &self.keep {
+            for _ in 0..10 {
+                let _ = prune_quickboot(&keep.avd_dir);
+                if !keep.avd_dir.join("snapshots").join(QUICKBOOT).exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        }
     }
+}
+
+/// TB-69: whether the emulator's disk finishes its writes (0.4 to 1.1 s measured). A state saved
+/// in the middle of a disk write waits for that write forever once it is loaded: `sync` never
+/// ends, and whatever touches the same files hangs with it, at once or minutes later (lists of
+/// processes, installs, app starts), while simple commands still get an answer.
+fn disk_settles(adb_port: u16, serial: &str, limit: Duration) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < limit {
+        let left = limit.saturating_sub(start.elapsed());
+        match adb::shell_bytes(
+            adb_port,
+            serial,
+            "sync; echo done",
+            left.max(Duration::from_secs(1)),
+        ) {
+            Ok(b) if String::from_utf8_lossy(&b).contains("done") => return true,
+            // the connection may be new right after a start: ask again
+            _ => std::thread::sleep(Duration::from_millis(300)),
+        }
+    }
+    false
+}
+
+/// How long a healthy disk may take, on a slow PC too.
+const DISK: Duration = Duration::from_secs(10);
+
+/// TB-60: Android's app starter (`zygote64`) hangs in the kernel after some saved states were
+/// loaded: every new app is ended after 10 s (`start timeout`), while the screen draws as usual.
+/// `ps` lines (`STAT NAME`) with such processes (`D`; `T`: stopped, which starts no apps either).
+fn stuck_starters(ps: &str) -> usize {
+    ps.lines()
+        .filter_map(|l| l.trim().split_once(char::is_whitespace))
+        .filter(|(stat, name)| stat.starts_with(['D', 'T']) && name.trim().starts_with("zygote"))
+        .count()
+}
+
+/// Copies of the app starter that have not become an app yet: Android is starting apps now.
+fn starting_apps(ps: &str) -> bool {
+    let named = |n: &str| ps.lines().filter(|l| l.trim().ends_with(n)).count();
+    named(" zygote64") > 1 || named(" zygote") > 1
+}
+
+/// TB-60: a state saved while Android starts apps (right after a boot it starts dozens) can come
+/// back with a starter that hangs. Waits until none was being started for two seconds, at most
+/// 20 s.
+fn wait_for_calm(adb_port: u16, serial: &str) {
+    let start = Instant::now();
+    let mut calm = 0;
+    while calm < 4 && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(500));
+        let busy = adb::shell(adb_port, serial, "ps -A -o STAT,NAME")
+            .map_or(true, |ps| starting_apps(&ps));
+        calm = if busy { 0 } else { calm + 1 };
+    }
+}
+
+/// Whether the emulator starts no apps ([`stuck_starters`]); a process may be there for a moment
+/// on a healthy one, so it has to stay for some seconds. TB-69: no answer is a bad sign too: with
+/// such a process `ps` itself often hangs, while the shell answers and the screen draws.
+pub(crate) fn starts_no_apps(adb_port: u16, serial: &str) -> bool {
+    let mut silent = 0;
+    for i in 0..6 {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        let ps = adb::shell_bytes(
+            adb_port,
+            serial,
+            "ps -A -o STAT,NAME",
+            Duration::from_secs(5),
+        );
+        match ps.map(|b| stuck_starters(&String::from_utf8_lossy(&b))) {
+            Ok(0) => return false,
+            Ok(_) => {}
+            Err(_) => silent += 1,
+        }
+        if silent == 3 {
+            return true;
+        }
+    }
+    true
 }
 
 /// The apps somebody installed (not the system image's own).
@@ -514,7 +653,22 @@ fn secs(d: Duration) -> f64 {
     (d.as_secs_f64() * 10.0).round() / 10.0
 }
 
-fn launch(opts: &BootOptions, warm: bool) -> Result<Instance, String> {
+/// TB-69: a good state answers within a second after it was loaded; a bad one never does, however
+/// long one waits (the emulator 37.2.13 saves some states with processor clocks that do not agree
+/// or with dead connections). Measured from the end of the loading, so a slow disk does not count.
+const ANSWER_AFTER_LOAD: Duration = Duration::from_secs(7);
+
+/// Whether the emulator has finished loading and runs: its console answers only then.
+fn runs(console: u16) -> bool {
+    Console::connect(console, Duration::from_secs(1))
+        .and_then(|mut c| c.command("avd status"))
+        .is_ok_and(|r| r.contains("running"))
+}
+
+/// Starts the emulator from the saved `state`, or cold.
+#[allow(clippy::too_many_lines)] // the start in order: ports, process, waiting, first look
+fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
+    let warm = state.is_some();
     let owner = process_name(&opts.avd);
     let in_use = console_ports_in_use(&known_serials(opts.adb_port));
     let console_lease = opts.ports.lease(&owner, PortRange::EMULATOR, &in_use)?;
@@ -522,9 +676,14 @@ fn launch(opts: &BootOptions, warm: bool) -> Result<Instance, String> {
     let (console, grpc) = (console_lease.port, grpc_lease.port);
     let log = opts.log_dir.join(format!("emulator-{}.log", opts.avd));
     let mut spec =
-        ProcessSpec::new(&owner, &opts.emulator_exe, &log).args(opts.args(console, grpc, warm));
+        ProcessSpec::new(&owner, &opts.emulator_exe, &log).args(opts.args(console, grpc, state));
     spec.env.clone_from(&opts.env);
     spec.env_remove.clone_from(&opts.env_remove);
+    // SNAP-005: the emulator packs the memory in a saved state (measured: a half to a third of
+    // the size, starts as fast). Whoever set the variable for TUMR keeps their choice.
+    if std::env::var_os(COMPRESS_STATE).is_none() {
+        spec.env.insert(COMPRESS_STATE.into(), "1".into());
+    }
     spec.restart = RestartPolicy::Never;
     let start = Instant::now();
     opts.supervisor
@@ -559,6 +718,8 @@ fn launch(opts: &BootOptions, warm: bool) -> Result<Instance, String> {
     } else {
         opts.cold_timeout
     };
+    // TB-69: since when the emulator runs the loaded state while adb gets no answer
+    let mut silent: Option<Instant> = None;
     loop {
         if !inst.is_running() {
             let code = opts
@@ -582,6 +743,15 @@ fn launch(opts: &BootOptions, warm: bool) -> Result<Instance, String> {
         }
         let online = adb::devices(opts.adb_port)
             .is_ok_and(|d| d.iter().any(|x| x.serial == serial && x.is_ready()));
+        if warm && !online {
+            if silent.is_none() && runs(console) {
+                silent = Some(Instant::now());
+            }
+            if silent.is_some_and(|t| t.elapsed() > ANSWER_AFTER_LOAD) {
+                inst.kill();
+                return Err("Android did not answer after its state was loaded".into());
+            }
+        }
         if online
             && adb::shell(opts.adb_port, &serial, "getprop sys.boot_completed")
                 .is_ok_and(|v| v == "1")
@@ -610,13 +780,18 @@ fn launch(opts: &BootOptions, warm: bool) -> Result<Instance, String> {
 /// The emulator logs this when `-snapshot <name>` could not be restored; it then cold-boots.
 #[must_use]
 pub fn snapshot_load_failed(log: &str) -> bool {
-    log.contains(&format!("Failed to load snapshot '{SNAPSHOT}'"))
+    [SNAPSHOT, SPARE]
+        .iter()
+        .any(|state| log.contains(&format!("Failed to load snapshot '{state}'")))
 }
 
 /// The emulator's own quick-boot snapshot. The product never loads it (it boots from
 /// [`SNAPSHOT`] or cold), yet the emulator writes it during a cold boot: a copy of the whole guest
 /// memory, 4 GB per phone (SNAP-001).
 pub const QUICKBOOT: &str = "default_boot";
+
+/// SNAP-005: the emulator's own switch (37.2) for packing the memory in a saved state.
+const COMPRESS_STATE: &str = "ANDROID_SNAPSHOT_COMPRESS";
 
 /// Removes the unused quick-boot snapshot of an AVD; returns the bytes freed. Never touches
 /// [`SNAPSHOT`]. Called before a launch and after the warm snapshot is saved.
@@ -629,6 +804,75 @@ pub fn prune_quickboot(avd_dir: &Path) -> u64 {
     } else {
         0
     }
+}
+
+/// SNAP-004: a saved quick-start state nobody used for this long is not worth its gigabytes.
+pub const STATE_UNUSED_DAYS: u64 = 14;
+
+/// The quick-start state of one emulator on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedState {
+    /// The emulator (`tumr_fold_api36`).
+    pub avd: String,
+    pub bytes: u64,
+    /// Whole days since the emulator was last started.
+    pub unused_days: u64,
+}
+
+/// The quick-start states of the emulators in `avd_home`, largest first.
+#[must_use]
+pub fn saved_states(avd_home: &Path, now: SystemTime) -> Vec<SavedState> {
+    let mut v: Vec<SavedState> = std::fs::read_dir(avd_home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let avd = name.strip_suffix(".avd")?.to_string();
+            let dir = e.path();
+            let bytes = dir_size(&dir.join("snapshots").join(SNAPSHOT))
+                + dir_size(&dir.join("snapshots").join(SPARE))
+                + dir_size(&dir.join("snapshots").join(QUICKBOOT));
+            if !avd.starts_with("tumr_") || bytes == 0 {
+                return None;
+            }
+            Some(SavedState {
+                avd,
+                bytes,
+                unused_days: now
+                    .duration_since(last_start(&dir)?)
+                    .map_or(0, |d| d.as_secs())
+                    / 86_400,
+            })
+        })
+        .collect();
+    v.sort_by_key(|s| std::cmp::Reverse(s.bytes));
+    v
+}
+
+/// When the emulator was last started: it writes `hardware-qemu.ini` at every start, and the
+/// record of the saved state is written at a stop.
+fn last_start(avd_dir: &Path) -> Option<SystemTime> {
+    ["hardware-qemu.ini", RECORD_FILE]
+        .iter()
+        .filter_map(|f| avd_dir.join(f).metadata().ok()?.modified().ok())
+        .max()
+}
+
+/// SNAP-004: deletes the quick-start state of a stopped emulator; returns the bytes freed. The
+/// emulator, its apps and their data stay (they are on its disk); its next start is a cold one.
+#[must_use = "the bytes freed"]
+pub fn drop_state(avd_dir: &Path) -> u64 {
+    forget_record(avd_dir);
+    let mut freed = 0;
+    for state in [SNAPSHOT, SPARE] {
+        let dir = avd_dir.join("snapshots").join(state);
+        let size = dir_size(&dir);
+        if std::fs::remove_dir_all(&dir).is_ok() {
+            freed += size;
+        }
+    }
+    freed + prune_quickboot(avd_dir)
 }
 
 fn dir_size(dir: &Path) -> u64 {
@@ -646,8 +890,13 @@ fn dir_size(dir: &Path) -> u64 {
 
 /// Saves the warm snapshot of a healthy emulator and records how it was taken.
 fn save_snapshot(keep: &Keep, report: &mut BootReport) -> Result<(), String> {
+    wait_for_calm(keep.adb_port, &report.serial);
     let mut c = Console::connect(report.console_port, Duration::from_secs(5))?;
     c.set_timeout(Duration::from_secs(180));
+    // TB-69: directly before the save, so that no disk write is under way in it
+    if !disk_settles(keep.adb_port, &report.serial, DISK) {
+        return Err("its disk did not come to rest".into());
+    }
     c.command(&format!("avd snapshot save {SNAPSHOT}"))?;
     let _ = prune_quickboot(&keep.avd_dir);
     write_record(
@@ -658,11 +907,52 @@ fn save_snapshot(keep: &Keep, report: &mut BootReport) -> Result<(), String> {
             emulator: keep.emulator.clone(),
             saved_unix: now_unix(),
             gpu_driver: keep.gpu_driver.clone(),
+            ram_mb: ram_of(&keep.avd_dir),
+            spare: false,
         },
     )
     .map_err(|e| e.to_string())?;
     report.snapshot_saved = true;
     Ok(())
+}
+
+/// TB-69: saves the same moment again as [`SPARE`]; without it the first state simply stands alone.
+fn save_spare(keep: &Keep, report: &BootReport) {
+    let saved = disk_settles(keep.adb_port, &report.serial, DISK)
+        && Console::connect(report.console_port, Duration::from_secs(5))
+            .and_then(|mut c| {
+                c.set_timeout(Duration::from_secs(60));
+                c.command(&format!("avd snapshot save {SPARE}"))
+            })
+            .is_ok();
+    if let Some(r) = read_record(&keep.avd_dir).filter(|_| saved) {
+        let _ = write_record(&keep.avd_dir, &SnapshotRecord { spare: true, ..r });
+    }
+}
+
+/// TB-69: starts from the saved state, and from its spare when the first one is bad. The error of
+/// the last one when none works.
+fn launch_saved(opts: &BootOptions, spare: bool) -> Result<Instance, String> {
+    let mut last = String::new();
+    for state in [Some(SNAPSHOT), spare.then_some(SPARE)]
+        .into_iter()
+        .flatten()
+    {
+        match launch(opts, Some(state)) {
+            Ok(inst) if inst.report.health.ok && !works(opts.adb_port, &inst.report.serial) => {
+                last = "the saved state did not work".into();
+                inst.kill();
+            }
+            Ok(inst) => return Ok(inst),
+            Err(e) => last = format!("loading the snapshot failed: {e}"),
+        }
+    }
+    Err(last)
+}
+
+/// Whether a started emulator is of use: its disk finishes writes, and Android starts apps.
+fn works(adb_port: u16, serial: &str) -> bool {
+    disk_settles(adb_port, serial, DISK) && !starts_no_apps(adb_port, serial)
 }
 
 /// Boots the AVD: warm when the recorded snapshot matches, cold otherwise; always health-checked.
@@ -698,8 +988,8 @@ fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
     };
     let mut cold_reason = warm.as_ref().err().cloned();
     let mut attempts = 1;
-    if warm.is_ok() {
-        match launch(opts, true) {
+    if let Ok(record) = &warm {
+        match launch_saved(opts, record.spare) {
             Ok(mut inst) if inst.report.health.ok => {
                 inst.report.attempts = attempts;
                 inst.keep = opts.save_snapshot.then(|| keep.clone());
@@ -729,12 +1019,12 @@ fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
                 ));
                 inst.stop();
             }
-            Err(e) => cold_reason = Some(format!("loading the snapshot failed: {e}")),
+            Err(e) => cold_reason = Some(format!("{e}; booted cold instead")),
         }
         forget_record(&opts.avd_dir);
         attempts += 1;
     }
-    let mut inst = launch(opts, false)?;
+    let mut inst = launch(opts, None)?;
     inst.report.cold_reason = cold_reason;
     inst.report.attempts = attempts;
     if !inst.report.health.ok {
@@ -765,6 +1055,45 @@ mod tests {
         d
     }
 
+    /// SNAP-004: what counts as unused, and that only the saved state goes.
+    #[test]
+    fn unused_quick_start_states() {
+        let home = std::env::temp_dir().join(format!("tumr-states-{}", std::process::id()));
+        for avd in ["tumr_fold_api36", "tumr_flip_api36", "Pixel_7"] {
+            let dir = home.join(format!("{avd}.avd"));
+            std::fs::create_dir_all(dir.join("snapshots").join(SNAPSHOT)).unwrap();
+            std::fs::write(
+                dir.join("snapshots").join(SNAPSHOT).join("ram.bin"),
+                [0; 100],
+            )
+            .unwrap();
+            std::fs::write(dir.join("userdata-qemu.img.qcow2"), "apps").unwrap();
+            std::fs::write(dir.join("hardware-qemu.ini"), "x").unwrap();
+            std::fs::write(dir.join(RECORD_FILE), "{}").unwrap();
+        }
+        let fold = home.join("tumr_fold_api36.avd");
+        std::fs::create_dir_all(fold.join("snapshots").join(QUICKBOOT)).unwrap();
+        std::fs::write(
+            fold.join("snapshots").join(QUICKBOOT).join("ram.img"),
+            [0; 50],
+        )
+        .unwrap();
+        let later = SystemTime::now() + Duration::from_secs(15 * 86_400);
+        let states = saved_states(&home, later);
+        // the user's own emulator (Android Studio) is never listed
+        assert_eq!(states.len(), 2);
+        assert!(states[0].avd == "tumr_fold_api36" && states[0].bytes == 150);
+        assert!(states.iter().all(|s| s.unused_days >= STATE_UNUSED_DAYS));
+        assert_eq!(saved_states(&home, SystemTime::now())[0].unused_days, 0);
+        std::fs::create_dir_all(fold.join("snapshots").join(SPARE)).unwrap();
+        std::fs::write(fold.join("snapshots").join(SPARE).join("ram.bin"), [0; 25]).unwrap();
+        assert_eq!(drop_state(&fold), 175);
+        assert!(fold.join("userdata-qemu.img.qcow2").is_file(), "apps stay");
+        assert!(read_record(&fold).is_none() && !fold.join("snapshots").join(SNAPSHOT).exists());
+        assert_eq!(saved_states(&home, later).len(), 1);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     #[test]
     fn warm_snapshot_only_when_gpu_and_version_match() {
         let d = tmp("warm");
@@ -777,6 +1106,8 @@ mod tests {
             emulator: "37.2.13".into(),
             saved_unix: 1,
             gpu_driver: None,
+            ram_mb: None,
+            spare: false,
         };
         write_record(&d, &r).unwrap();
         assert!(warm_usable(&d, "host", "37.2.13", None)
@@ -833,6 +1164,17 @@ mod tests {
         assert_eq!(renderer_in_log("nothing here"), None);
     }
 
+    /// TB-60: `ps` of the emulator of 2026-12-23 that started no apps, and of a healthy one.
+    #[test]
+    fn an_emulator_that_starts_no_apps() {
+        let sick = "STAT NAME\nS    zygote64\nS    zygote\nD    zygote64\nD<   zygote64\nS    com.android.systemui\nD    kworker/0:1\n";
+        assert_eq!(stuck_starters(sick), 2);
+        let well = "STAT NAME\nS    zygote64\nS    zygote\nR    com.x.app\nD    kworker/0:1\n";
+        assert_eq!(stuck_starters(well), 0);
+        assert_eq!(stuck_starters(""), 0);
+        assert!(starting_apps(sick) && !starting_apps(well));
+    }
+
     #[test]
     fn the_note_of_the_developers_apps() {
         // TB-28
@@ -868,12 +1210,12 @@ mod tests {
             Path::new("x"),
             5137,
         );
-        let cold = o.args(5556, 8554, false).join(" ");
+        let cold = o.args(5556, 8554, None).join(" ");
         assert!(cold.contains("-avd tumr_standard_api36 -gpu host"));
         assert!(cold.contains("-port 5556 -grpc 8554 -grpc-use-token"));
         assert!(cold.contains("-no-window") && cold.ends_with("-no-snapshot-load"));
         assert!(cold.contains("-no-snapshot-save"));
-        let warm = o.args(5554, 8554, true).join(" ");
+        let warm = o.args(5554, 8554, Some(SNAPSHOT)).join(" ");
         assert!(warm.ends_with("-snapshot tumr_warm"));
     }
 

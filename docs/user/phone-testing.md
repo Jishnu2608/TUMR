@@ -1,7 +1,7 @@
 # Help test TUMR on your phone
 
 TUMR runs Android apps on a USB-connected phone (Android 10 or newer) as well as on its emulator.
-So far it has been tested on four phones. Phones differ a lot between makers and Android versions —
+So far it has been tested on five phones. Phones differ a lot between makers and Android versions —
 some refuse commands others accept, some drop the connection when the USB mode changes — so every
 additional phone helps.
 
@@ -22,6 +22,7 @@ The vivo and AI+ results are from TUMR 0.1.40, which adds support for these make
 | Xiaomi (HyperOS 3.0) | Xiaomi 12 Pro (`2201122G`) | 15 | 35 | arm64-v8a | USB; "Allow USB debugging?" accepted | Input from the PC is blocked unless "USB debugging (Security settings)" is on (needs a SIM card) |
 | vivo (OriginOS 7) | X200T (`V2561`) | 17 | 37 | arm64-v8a | USB, no driver needed; "Allow USB debugging?" accepted; reconnects after unplug and USB-mode change in 2–4 s | Asks before each new install; may ask for USB debugging again after TUMR restarts its USB connection |
 | AI+ | Pulse 2 4G (`AI+ Pulse 2 4G`) | 16 | 36 | arm64-v8a | USB, no driver needed; "Allow USB debugging?" accepted; reconnects after unplug and USB-mode change in about 3 s | Keeps a short log (256 KB) |
+| Motorola | moto g86 power 5G (`moto g86 power 5G`) | 16 | 36 | arm64-v8a | USB, no driver needed; "Allow USB debugging?" accepted; reconnects after unplug and USB-mode change in 3–4 s | Keeps a short log (256 KB) |
 
 ### Apps and features
 
@@ -31,6 +32,7 @@ The vivo and AI+ results are from TUMR 0.1.40, which adds support for these make
 | Xiaomi 12 Pro | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Blocked by maker | Not tested | Partial |
 | vivo X200T | Passed | Passed | Passed | Passed | Not tested | Passed | Passed | Passed | Passed (taps; typing not tested) | Passed | Passed (unplug, USB mode) |
 | AI+ Pulse 2 4G | Passed | Passed | Passed | Passed | Not tested | Passed | Passed | Passed | Passed | Passed | Passed (unplug, USB mode) |
+| moto g86 power 5G | Passed | Passed | Passed | Passed | Not tested | Passed | Passed | Passed | Passed | Passed | Passed (unplug, USB mode) |
 
 ### Hardware (with TUMR's hardware test app)
 
@@ -40,6 +42,7 @@ The vivo and AI+ results are from TUMR 0.1.40, which adds support for these make
 | Xiaomi 12 Pro | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested | Not tested |
 | vivo X200T | Detected | Detected | Detected | Detected | Detected | Detected | Detected (no barometer) | Detected | Detected | Detected | Detected | Detected | Not tested |
 | AI+ Pulse 2 4G | Passed | Passed | Passed | Passed | Not on this phone | Passed | Passed (accelerometer, light, proximity) | Not tested | Detected | Not on this phone | Passed | Passed | Passed |
+| moto g86 power 5G | Passed | Passed | Passed | Passed | Detected | Passed | Passed (no barometer) | Passed | Detected | Not on this phone | Passed | Passed | Passed |
 
 **Passed** ran and worked · **Partial** some steps worked · **Detected** the phone reports it, no app test yet ·
 **Blocked by maker** the phone refuses it · **Not on this phone** the phone has no such part · **Not tested** nobody has run it yet.

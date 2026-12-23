@@ -129,6 +129,13 @@ pub async fn run(target: &CoreTarget, client: &str) -> ExitCode {
         client: None,
         window: false,
     });
+    // LOOP-09: Codex's stop hook cannot reach the runtime with its Windows sandbox on, this server
+    // can: wait_for_app tells it whether the task is finished. CON-014: `grok` in the terminal
+    // ignores what a stop hook prints (the desktop app does not; there the hook finds a clean app)
+    if matches!(client, "codex" | "cursor") {
+        let name = crate::agent_clients::find(client).map_or(client, |c| c.name);
+        server.fix.agent = Some((client.to_string(), name.to_string()));
+    }
     // log in now so a bad token is reported at once (the agent shows the server as failed)
     if let Err(e) = server.core.client().await {
         return fail(&format!("cannot reach the Runtime Core as '{client}': {e}"));

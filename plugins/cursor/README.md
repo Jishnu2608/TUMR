@@ -2,10 +2,11 @@
 
 Grok Build was called Cursor until November 2026; its folders and commands keep that name.
 
-Install: add this repository as a plugin marketplace (`cursor-agent plugin marketplace add
-https://github.com/Jishnu2608/TUMR`, or **Import from Repo** for a team marketplace), then install
-**tumr** on Grok Build's Customize page. Or copy this folder to
-`%USERPROFILE%\.cursor\plugins\local\tumr` and run **Developer: Reload Window**.
+Install: copy this folder to `%USERPROFILE%\.cursor\plugins\local\tumr` and run **Developer: Reload
+Window**. Teams can add the whole repository instead: Dashboard, **Plugins & MCPs**, **New
+marketplace**, **Import from a repository** with `https://github.com/Jishnu2608/TUMR`, then install
+**tumr** on Grok Build's Customize page. Without a plugin, `tumr agent setup grok-build` in your project
+folder connects Grok Build too.
 
 Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator next to Grok Build:
 
@@ -16,8 +17,10 @@ Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator ne
   `wait_for_app` and more).
 - When the agent finishes a task and the app still has a build error, crash or runtime error, the
   runtime hands it back to the agent, which keeps fixing until the app is clean. A long Gradle build
-  is waited for first. If the same problem comes back five times in a row, the loop stops and the
-  runtime's home screen says so.
+  is waited for first. The loop stops when the agent changes no file, meets the same
+  problem five times in a row or goes in circles, and the runtime's home screen says so. In `grok`, the
+  terminal version, `wait_for_app` carries this loop: its answer says whether the task is done or what
+  to fix next.
 
 ## Requirements
 

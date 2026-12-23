@@ -176,8 +176,17 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
           { id: "android/platforms/android-36", version: "2", ok: true, size_bytes: 105906176 },
           { id: "android/system-images/android-36/google_apis/x86_64", version: "7", ok: true, size_bytes: 4585422848 },
         ],
-        disk: { total_bytes: 6764573491 },
+        disk: { total_bytes: 6764573491, android_user_home_bytes: 11811160064, download_cache_bytes: 733930, temp_bytes: 0, logs_bytes: 0, staging_bytes: 0 },
+        saved_states: [
+          { avd: "tumr_standard_api36", bytes: 3199205376, unused_days: 0 },
+          { avd: "tumr_fold_api36", bytes: 2290089984, unused_days: 33 },
+          { avd: "tumr_flip_api36", bytes: 1766850560, unused_days: 35 },
+        ],
+        unused_after_days: 14,
       };
+    case "components.clean":
+      await new Promise((r) => setTimeout(r, 800));
+      return { freed_bytes: 4057674474, saved_states: [] };
     case "admin.run":
       return { action: "enable-whpx", status: "already-on", message: "Windows Hypervisor Platform is on and usable" };
     case "project.run":
@@ -291,7 +300,7 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       if (createJob) createJob.cancelled = true;
       return { cancelled: true };
     case "agent.loop":
-      return mockLoop[(_params as any).client] ?? { mode: "auto", cap: 10, budget_tokens: 0, budget_sends: 0 };
+      return mockLoop[(_params as any).client] ?? { mode: "auto", cap: 10 };
     case "agent.loop.set": {
       const { client, ...rest } = _params as any;
       mockLoop[client] = rest;

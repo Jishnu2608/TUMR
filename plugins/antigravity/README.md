@@ -15,8 +15,8 @@ Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator ne
   `wait_for_app` and more).
 - When the agent finishes a task and the app still has a build error, crash or runtime error, the
   runtime hands it back to the agent, which keeps fixing until the app is clean. A long Gradle build
-  is waited for first. If the same problem comes back five times in a row, the loop stops and the
-  runtime's home screen says so.
+  is waited for first. The loop stops when the agent changes no file, meets the same
+  problem five times in a row or goes in circles, and the runtime's home screen says so.
 
 ## Requirements
 

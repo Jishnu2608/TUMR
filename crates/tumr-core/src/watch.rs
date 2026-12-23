@@ -165,6 +165,7 @@ fn spawn(
                                 pending.insert(r);
                                 last_change = Instant::now();
                                 if let Some(s) = weak.upgrade() {
+                                    s.saves.fetch_add(1, Ordering::SeqCst);
                                     s.watch_busy.store(true, Ordering::SeqCst);
                                 }
                             }
@@ -269,6 +270,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(state.watch_busy.load(Ordering::SeqCst), "the save was seen");
+        assert!(state.saves.load(Ordering::SeqCst) > 0, "and counted");
         drop(w); // stopped before the debounce ran out
         let t = Instant::now();
         while state.watch_busy.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(5) {

@@ -10,6 +10,7 @@
 //!
 //! Generic over [`Core`] so the protocol and the tools are tested without a running Core.
 
+pub mod fix_loop;
 pub mod instructions;
 pub mod schema;
 pub mod tools;
@@ -38,6 +39,8 @@ pub struct Server<C> {
     pub core: C,
     /// The last `runtime_status` cursor.
     pub cursor: Option<String>,
+    /// LOOP-09: the fix loop inside `wait_for_app`.
+    pub fix: fix_loop::ToolLoop,
     version: &'static str,
 }
 
@@ -60,6 +63,7 @@ impl<C: Core> Server<C> {
         Self {
             core,
             cursor: None,
+            fix: fix_loop::ToolLoop::default(),
             version: PROTOCOL_VERSIONS[0],
         }
     }
@@ -85,7 +89,11 @@ impl<C: Core> Server<C> {
                         "protocolVersion": self.version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": "tumr", "title": "Toolchain Universal Mobile Runtime", "version": env!("CARGO_PKG_VERSION") },
-                        "instructions": instructions::INSTRUCTIONS,
+                        "instructions": if self.fix.agent.as_ref().is_some_and(|a| a.0 == "codex") {
+                            format!("{}{}", instructions::FINISH_FIRST, instructions::INSTRUCTIONS)
+                        } else {
+                            instructions::INSTRUCTIONS.to_string()
+                        },
                     }),
                 )
             }

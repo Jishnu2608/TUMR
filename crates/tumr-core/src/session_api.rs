@@ -139,12 +139,27 @@ fn refresh(state: &ApiState) -> Option<Session> {
     if s.state == State::Running && !starting {
         if let (Some(app), Some(serial)) = (s.app.clone(), s.device_serial().map(str::to_string)) {
             if tumr_device::app::pid(state.adb_port, &serial, &app).is_none() {
-                let _ = apply(
-                    state,
-                    &mut s,
-                    Event::ProcessDied,
-                    Some(&format!("{app} is no longer running")),
-                );
+                // TB-62: closed for a changed permission or by the user is no crash
+                let closed = tumr_device::app::why_gone(state.adb_port, &serial, &app)
+                    .filter(|why| tumr_device::app::is_no_crash(why));
+                let (event, why) = match closed {
+                    Some(why) => (Event::AppStop, format!("{app} was closed; {why}")),
+                    None => (Event::ProcessDied, format!("{app} is no longer running")),
+                };
+                let _ = apply(state, &mut s, event, Some(&why));
+            }
+        }
+    } else if matches!(s.state, State::Crashed | State::AppStopped) && !starting {
+        // only while its run goes on (not after `tumr run --stop`); a reload holds the lock
+        let run_goes_on = state.run_app.try_lock().is_ok_and(|a| a.is_some());
+        if let (true, Some(app), Some(serial)) = (
+            run_goes_on,
+            s.app.clone(),
+            s.device_serial().map(str::to_string),
+        ) {
+            if tumr_device::app::pid(state.adb_port, &serial, &app).is_some() {
+                let why = format!("{app} is open again");
+                let _ = apply(state, &mut s, Event::AppForeground, Some(&why));
             }
         }
     }

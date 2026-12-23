@@ -35,7 +35,7 @@ Install the runtime first and open it once. Then:
 |---|---|
 | Claude Code | `/plugin marketplace add Jishnu2608/TUMR`, then `/plugin install tumr@tumr` |
 | Codex | `codex plugin marketplace add Jishnu2608/TUMR`, then install **tumr** in the app's Plugins directory |
-| Grok Build | `cursor-agent plugin marketplace add https://github.com/Jishnu2608/TUMR`, then install **tumr** on the Customize page |
+| Grok Build | `tumr agent setup grok-build` in your project folder; as a plugin: see `plugins/cursor/README.md` |
 | Antigravity | `tumr agent setup antigravity --plugin` |
 | VS Code (Copilot) | Extension `tumr.tumr-vscode` (VS Code Marketplace or Open VSX), then **Connect Copilot (agent mode)** |
 | Claude Desktop | The `.mcpb` file from the release page |

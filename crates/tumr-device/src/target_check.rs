@@ -102,6 +102,14 @@ pub fn abi_refusal(apk: &[String], device: &[String]) -> Option<String> {
     ))
 }
 
+/// Whether an APK has code for the device's own CPU type (the first one it names) or no native
+/// code. TB-58: an x86 emulator also names `arm64-v8a`, which it translates; Flutter's debug
+/// engine hangs there, so an APK built for a phone is not reused on it.
+#[must_use]
+pub fn made_for(apk: &[String], device: &[String]) -> bool {
+    apk.is_empty() || device.first().is_none_or(|own| apk.contains(own))
+}
+
 /// Why a project or APK with `min_sdk` cannot be installed on a device with API `api`.
 #[must_use]
 pub fn api_refusal(min_sdk: u32, api: u32, device: &str) -> Option<String> {
@@ -170,6 +178,18 @@ pub fn android_version(api: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phones_apk_is_not_made_for_the_emulator() {
+        let v = |l: &str| parse_abi_list(l);
+        let emulator = v("x86_64,arm64-v8a");
+        assert!(!made_for(&v("arm64-v8a"), &emulator));
+        // it can be installed all the same (an app that has nothing else)
+        assert_eq!(abi_refusal(&v("arm64-v8a"), &emulator), None);
+        assert!(made_for(&v("arm64-v8a,x86_64"), &emulator));
+        assert!(made_for(&v("arm64-v8a"), &v("arm64-v8a,armeabi-v7a")));
+        assert!(made_for(&[], &emulator) && made_for(&v("x86_64"), &[]));
+    }
 
     #[test]
     fn abis() {

@@ -273,6 +273,9 @@ fn run_tool(ctx: &AdapterContext, pm: &str, sink: &Sink) -> Result<(), AdapterEr
     loop {
         let st = ctx.supervisor.status(&pname);
         if !matches!(st.as_ref().map(|s| s.state), Some(RunState::Running)) {
+            if tumr_adapter::was_stopped(st.as_ref()) {
+                return Err(AdapterError::Stopped);
+            }
             let code = st.and_then(|s| s.exit_code);
             if code == Some(0) {
                 return Ok(());
@@ -762,6 +765,10 @@ impl RunningApp for WebApp {
 
     fn device_back(&mut self, _sink: &Sink) -> Result<(), AdapterError> {
         self.connect()
+    }
+
+    fn page(&mut self) -> Option<tumr_adapter::Page> {
+        self.cdp.as_ref()?.page()
     }
 
     fn shows_run_content(&mut self) -> Option<bool> {

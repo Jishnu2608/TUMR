@@ -3,7 +3,7 @@
 //! * A stream per device (`adb logcat -v epoch -T 1`, new lines only) while a session uses it;
 //!   lines go to a bounded in-memory buffer (what clients read) and to a retention file.
 //! * Retention files: `<home>/device-logs/<device id>/<run start ms>.log`, local only. A "run"
-//!   is one stream (session start, reattach, Core restart). Kept: the current and the previous
+//!   is one session on a device: a reconnect or a switch back continues its file (TB-57). Kept: the current and the previous
 //!   run per device ([`KEEP_RUNS`]), never older than 7 days ([`MAX_AGE`]), all together at
 //!   most `[storage] device_logs_cap_mb` (default [`DEFAULT_CAP_MB`]); enforced at Core start,
 //!   at each new run and while writing.
@@ -421,9 +421,25 @@ fn spawn_logcat(
 #[derive(Debug, Default)]
 pub struct DeviceLogs {
     pub streams: HashMap<String, Stream>,
+    /// TB-57: per device, the session whose log was written last, and its file.
+    last: HashMap<String, (String, PathBuf)>,
 }
 
 impl DeviceLogs {
+    /// The file for `session` on this device: its own one goes on after a reconnect. Returns also
+    /// whether it is a continued one.
+    fn file_for(&mut self, dir: &Path, device_id: &str, session: &str) -> (PathBuf, bool) {
+        if let Some((s, file)) = self.last.get(device_id) {
+            if s == session && file.is_file() {
+                return (file.clone(), true);
+            }
+        }
+        let file = dir.join(format!("{}.log", crate::diag_api::now_ms()));
+        self.last
+            .insert(device_id.to_string(), (session.to_string(), file.clone()));
+        (file, false)
+    }
+
     /// Files being written now (never pruned).
     #[must_use]
     pub fn active(&self) -> Vec<PathBuf> {
@@ -431,7 +447,7 @@ impl DeviceLogs {
     }
 }
 
-/// Starts (or restarts: a new run) the stream of a device. `adb` is TUMR's adb, `cap_bytes` the
+/// Starts the stream of a device for `session`; the same session goes on in its file. `adb` is TUMR's adb, `cap_bytes` the
 /// storage cap.
 ///
 /// # Errors
@@ -443,14 +459,27 @@ pub fn start(
     adb: (&Path, u16),
     serial: &str,
     device_id: &str,
+    session: &str,
     cap_bytes: u64,
 ) -> Result<(), String> {
     let dir = root(home).join(device_id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let started = crate::diag_api::now_ms();
-    let file = dir.join(format!("{started}.log"));
+    let (file, continued) = {
+        let mut g = logs.lock().unwrap_or_else(PoisonError::into_inner);
+        // the reader before (it may still hold the file) ends first
+        g.streams.remove(device_id);
+        g.file_for(&dir, device_id, session)
+    };
     // exists before the retention check below, so it counts as the newest run
-    std::fs::File::create(&file).map_err(|e| e.to_string())?;
+    let mut made = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+        .map_err(|e| e.to_string())?;
+    if continued {
+        let _ = writeln!(made, "--------- the device is connected again");
+    }
+    drop(made);
     let mut child = spawn_logcat(adb, serial, None)?;
     let stdout = child.stdout.take().ok_or("adb logcat gave no output")?;
     let child = Arc::new(Mutex::new(Some(child)));
@@ -482,8 +511,6 @@ pub fn start(
     }
     {
         let mut g = logs.lock().unwrap_or_else(PoisonError::into_inner);
-        // a new run: the previous stream of this device ends (its file is the previous run)
-        g.streams.remove(device_id);
         g.streams.insert(
             device_id.to_string(),
             Stream {
@@ -914,6 +941,34 @@ mod tests {
         let p = dir.join(format!("{started}.log"));
         std::fs::write(&p, vec![b'x'; bytes]).unwrap();
         p
+    }
+
+    /// TB-57: two unplugs removed the log of the fault that was being looked for.
+    #[test]
+    fn a_reconnect_goes_on_in_the_same_file() {
+        let root = tmp("again");
+        let dev = root.join("d-0123456789ab");
+        let mut logs = DeviceLogs::default();
+        let (first, again) = logs.file_for(&dev, "d-0123456789ab", "s-1");
+        assert!(!again);
+        // the file was deleted (`Delete retained logs`): a new one
+        assert!(!logs.file_for(&dev, "d-0123456789ab", "s-1").1);
+        std::fs::create_dir_all(&dev).unwrap();
+        let first = logs
+            .file_for(&dev, "d-0123456789ab", "s-1")
+            .0
+            .clone()
+            .max(first);
+        std::fs::write(&first, "line").unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                logs.file_for(&dev, "d-0123456789ab", "s-1"),
+                (first.clone(), true)
+            );
+        }
+        assert!(!logs.file_for(&root.join("d-b"), "d-b", "s-1").1);
+        assert!(!logs.file_for(&dev, "d-0123456789ab", "s-2").1);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

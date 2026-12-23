@@ -783,8 +783,8 @@ fn device_logs_cap(state: &ApiState) -> u64 {
 pub(crate) fn follow_session_device_log(state: &ApiState) {
     let current = crate::session_api::current(state)
         .filter(|s| s.state.has_device())
-        .and_then(|s| s.device_serial().map(str::to_string));
-    let Some(serial) = current else {
+        .and_then(|s| Some((s.device_serial()?.to_string(), s.id.clone())));
+    let Some((serial, session)) = current else {
         let ids: Vec<String> = state
             .device_logs
             .lock()
@@ -831,6 +831,7 @@ pub(crate) fn follow_session_device_log(state: &ApiState) {
         (&adb, state.adb_port),
         &serial,
         &id,
+        &session,
         device_logs_cap(state),
     ) {
         tracing::warn!(error = %e, "device log stream did not start");
@@ -1175,7 +1176,7 @@ pub(crate) fn api_level(
     }
 }
 
-fn avd_home(state: &ApiState) -> std::path::PathBuf {
+pub(crate) fn avd_home(state: &ApiState) -> std::path::PathBuf {
     tumr_env::recipe::IsolationDirs::under(&state.toolchains).avd_home
 }
 
@@ -1807,13 +1808,14 @@ pub(crate) fn stop_broken_avd(state: &ApiState, name: &str) -> bool {
 
 fn stop_instance(inst: tumr_device::emulator::Instance, name: &str, keep: bool) {
     let start = std::time::Instant::now();
-    let saved = if keep {
+    let kept = if keep {
         inst.stop_keeping()
     } else {
         inst.stop();
-        false
+        Err("it no longer drew".into())
     };
-    tracing::info!(avd = %name, saved, seconds = start.elapsed().as_secs_f32(), "emulator stopped");
+    let (saved, why) = (kept.is_ok(), kept.err());
+    tracing::info!(avd = %name, saved, why, seconds = start.elapsed().as_secs_f32(), "emulator stopped");
 }
 
 fn stop_avd_as(state: &ApiState, name: &str, keep: bool) -> bool {

@@ -10,6 +10,7 @@ const faq = [
   },
   { q: "Can it run my app on my own phone?", a: "Yes. Connect an Android phone (Android 10 or newer) by USB, run tumr device list, then tumr run --device <id>. Saved changes reach the phone live and its screen appears in the preview." },
   { q: "Does it run web apps?", a: "Yes. Vite, Next.js, other Node dev servers and plain HTML folders open in Chrome on the emulator or your phone, with JavaScript errors and failed requests as problems at file and line." },
+  { q: "Can it build my app for Google Play?", a: "Yes. tumr build --release makes the release APK and the AAB, the file Google Play takes, for Kotlin, Java, Flutter, React Native and Expo. They are signed as your project says, and TUMR tells you how each file is signed. Uploading to Google Play stays with you." },
   { q: "Can it run iOS apps?", a: "The runtime is built for Android apps on Windows 11 x64. iOS apps need macOS and Xcode, Apple's own tools." },
   { q: "Which coding agents does it work with?", a: "Claude Code, Codex, Grok Build, Antigravity, Claude Desktop and VS Code each connect with one command, tumr agent setup, and tumr agent doctor checks the connection. Any other MCP client can start tumr mcp by hand. The claude.ai website and mobile app cannot reach a program on your PC." },
   { q: "Does my code leave my machine?", a: "No. The runtime has no cloud service. It downloads tools from their official publishers and nothing else, unless you run tumr update." },

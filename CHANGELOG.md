@@ -5,41 +5,88 @@ section whose heading is the version in `Cargo.toml` (`## 0.1.34`) as the notes 
 release it drafts, so add that section before you run it. Changes not released yet go under
 `## Unreleased` until then.
 
-## Unreleased
+## 0.1.40
+
+The short version: your agent keeps fixing until the app is clean, also in the Codex app; the emulator starts in seconds with your apps and data still there; and TUMR now makes the release files for the store.
+
+### Your agent finishes the job
+
+- **The fix loop knows when to stop:** the loop belongs to your prompt and runs until the task is done and the app is clean. Your agent also stops when it ends its turn without changing a file or goes in circles, and the home screen says why. Your next prompt starts fresh. This replaces the fix budget (`--budget`).
+- **A fix loop for the Codex app and for `grok` in the terminal:** `wait_for_app` tells the agent whether the task is done or what to fix next, also with the Codex Windows sandbox on. Your **Auto / Ask me / Off** setting applies.
+- **Your agent hears about a crash before it stops:** after a rebuild TUMR looks at the device once more, so an app that closes right after its start goes back to the agent. A crash that is fixed leaves the list.
+- **Agents hear that the app is on its way:** during the first build `wait_for_app` answers `busy` and what is running.
+- **A notification when your agent waits for you:** when a request needs your answer and you work in another window, Windows shows a notification.
+- **Clearer approval card:** "Always" appears where the answer is remembered, and each new card takes clicks after a short moment, so your answer goes to the request you read.
+
+### Release files (new)
+
+- **`tumr build --release`** makes the release APK and AAB of Kotlin, Java, Flutter, React Native and Expo projects, signed as your project says, and tells you how each file is signed. `--debug-key` signs them for a try on a device.
+- **`tumr build`** makes the debug APK of a Kotlin or Java project, with no device needed.
+- **`tumr key show`** prints the fingerprints that Google sign-in, Firebase and Maps ask for. **`tumr key use studio`** signs a project's builds with Android Studio's debug key, so both tools update the same app.
 
 ### Emulator
 
-- **Your apps and their data stay on the emulator:** TUMR saves the emulator's state when it stops, so the next start is quick and everything is still there.
-- **The screen wakes up by itself:** when the emulator's screen stops responding, TUMR turns it off and on, and your app goes on.
+- **Your apps and their data stay:** TUMR saves the emulator's state when it stops, so the next start is quick and everything is still there.
+- **Quick starts you can rely on:** TUMR saves the state once the disk is at rest, keeps a spare and notices within seconds when a state does not answer; then it starts from the spare.
+- **It heals by itself:** a screen that stops responding wakes up again, and an emulator that hangs during an install starts fresh and runs your app again.
+- **Your own device sizes:** `tumr device size add <name> <width>x<height> --density <dpi>`, or **Your own size…** in the preview's size menu. Fast sizes switch in seconds; exact ones get an emulator with exactly that screen. Every size list shows the size next to the name.
+- **`tumr clean` frees quick-start states you do not use:** those of emulators not started for 14 days; apps and their data stay. The setup window lists each one with its size and has a **Clean up** button.
+- **Smaller downloads:** an emulator image that is already installed is used when your app runs on it, and quick-start states are packed.
+- The emulator has cameras (a test picture), front and back.
 
-### React Native
+### Kotlin, Java and Flutter
 
-- **Fast Refresh keeps your app's state:** when an installed React Native version (0.81 to 0.89.0) would reset the screen at each saved change, TUMR says so once and names the fix.
-- A saved `babel.config.js` or `metro.config.js` applies to the whole app: Metro starts again with an empty cache.
-- **A syntax error in a saved file is reported at once, with file and line,** in Expo and React Native projects, to you and to your agent.
-- **A runtime error in Expo and React Native names the line that threw it,** with the functions that led there. Two errors with the same message in two files are two problems.
+- **Running the same project again is much faster:** Gradle stays warm between runs. The Kotlin sample after a one-line change: 8.7 s on the emulator, 4.5 s on a phone.
+- **Choose the app module:** `tumr run --module <name>`; TUMR remembers it for the folder.
+- **Older projects build:** TUMR picks a JDK that the project's Gradle version runs on.
+- A crash names its source file with its path in the project, and logs, crashes and memory cover every process of the app.
+- Flutter: changes in the app's Kotlin and Java code always reach the device, also when you switch between phone and emulator, and a run whose start message is lost finds the app all the same.
+
+### React Native and Expo
+
+- **A syntax error in a saved file is reported at once, with file and line,** to you and to your agent.
+- **A runtime error names the line that threw it,** with the functions that led there. Two errors with the same message in two files are two problems.
 - **A runtime error stays listed until its own file changes.** After you save another file it is marked "may still happen", in the Problems panel, in `tumr problems` and for your agent.
-- **Phones of more makers:** your agent can see, tap and photograph your app on vivo and AI+ phones.
-- **An Expo app is in view from its first start:** Expo's developer menu stays closed until you open it.
-- **The preview's size menu says "USB phone"** while your phone is on screen, with the emulator sizes in a list of their own.
+- **Fast Refresh keeps your app's state:** when an installed React Native version (0.81 to 0.89.0) would reset the screen at each saved change, TUMR says so once and names the fix.
+- **Projects in deep folders build:** TUMR uses a short link, so Windows' 260-character path limit does not stop the build. Nothing is copied or moved.
+- A saved `babel.config.js` or `metro.config.js` applies to the whole app: Metro starts again with an empty cache.
+- An Expo app is in view from its first start: Expo's developer menu stays closed until you open it.
+
+### Web apps and web pages
+
+- **`tumr serve <folder>`** starts another project's dev server next to the running app, for an app that hosts other projects.
+- Your agent sees a page's buttons, fields and texts with their positions, on phones too.
+- Errors of a web page inside your app (WebView) are problems, at the source line.
 
 ### Phones
 
-- **The device log is complete:** `tumr device logs` finds every line of your app, also on very busy phones and minutes later.
-- **Installed apps and their data stay:** when another tool installed the same app with its own debug key, TUMR names both keys and leaves the app as it is, for Flutter projects too.
+- **Phones of more makers:** your agent can see, tap and photograph your app on vivo and AI+ phones.
+- **The device log is complete:** `tumr device logs` finds every line of your app, also on very busy phones and minutes later, in one file per session.
+- **Installed apps and their data stay:** when another tool installed the same app with its own debug key, TUMR names both keys and leaves the app as it is.
+- **Only your app:** on a phone, TUMR reads the screen and sends input while the run's own app is in front. `--any-app` is your own switch; agents cannot use it.
+- The preview's size menu says "USB phone" while your phone is on screen.
 
-### Builds
+### Runs and problems
 
-- **`tumr key show`** prints the fingerprints that Google sign-in, Firebase and Maps ask for. **`tumr key use studio`** signs a project's builds with Android Studio's debug key, so both tools update the same app.
-- **`tumr build`** makes the debug APK of a Kotlin or Java project, with no device needed.
-- **`tumr build --release`** makes the release APK and AAB of Kotlin, Java, Flutter, React Native and Expo projects, signed as your project says, and tells you how each file is signed. `--debug-key` signs them for a try on a device.
+- **Every run starts with a clean list:** a crash from just before the run belongs to the run before.
+- **A run that cannot stand ends with the reason:** an app that crashes right at its start is listed with file and line. An app you close yourself, or that Android closes because you changed a permission, is shown as stopped.
+- **Stopping during a build is just that:** the problem list stays clean and your agent has nothing to fix.
+- The failure itself comes first when a build also printed warnings, and a project in a subfolder is named with the command that runs it.
+- Problems and the newest log lines are still there after TUMR's background program starts again.
+- Installs and builds work behind a company proxy, with Windows' own proxy setting.
 - Tools that TUMR starts get a working OpenSSL configuration, also when other software left a broken `OPENSSL_CONF`.
 
-### Agents
+### Connecting agents
 
+- **Claude Code is connected privately by default:** `tumr agent setup claude-code` uses Claude Code's local scope, so the project's `.mcp.json` stays free of this PC's paths. `--scope project` and `--scope user` remain, existing connections stay as they are, and an update repairs outdated `tumr.exe` paths in all three scopes.
 - **Cursor is Grok Build now, and TUMR says so:** existing connections go on working, and `tumr agent setup grok-build` connects the desktop app and `grok` in the terminal.
 - **`runtime_status` works in every agent:** agents that check answers strictly, such as Grok Build, get it at any time, also right after a reload.
-- **Claude Code is connected privately by default:** `tumr agent setup claude-code` uses Claude Code's local scope, so the project's `.mcp.json` stays free of this PC's paths. `--scope project` and `--scope user` remain, existing connections stay as they are, and an update repairs outdated `tumr.exe` paths in all three scopes.
+- **One-click install on the website:** the agents guide has a button for VS Code and one for Grok Build (Cursor); your editor shows the `tumr` server and asks before adding it.
+
+### VS Code extension 0.1.11
+
+- The Mobile Preview's size menu shows each size, offers **Your own size…**, and says "USB phone" while a phone is on screen.
+- Notes such as "The phone's screen is off" go away with the next picture.
 
 ## 0.1.39
 

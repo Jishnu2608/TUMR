@@ -153,6 +153,10 @@ pub struct DiagStore {
     /// running ("checking the fix"). They stay listed until that build ends; the ones it does
     /// not report again are dropped then. Fingerprint → when the check started.
     pub checking: HashMap<String, u64>,
+    /// TB-63: when the last reload or rebuild ended, and when the last look at the device that
+    /// is finished had begun.
+    pub reloaded: Option<std::time::Instant>,
+    pub looked: Option<std::time::Instant>,
     /// TB-48: runtime errors from before the last reload whose file did not change.
     remaining: HashSet<String>,
     /// USB-402: the current run's context, attached to every problem it reports.
@@ -169,6 +173,13 @@ pub struct FeedEvent {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seconds: Option<u64>,
+}
+
+/// Whether `d` is in a file of the project.
+fn in_project(d: &Diagnostic) -> bool {
+    d.file
+        .as_deref()
+        .is_some_and(tumr_diagnostics::classify::is_app_file)
 }
 
 /// TB-48: `d` is in a file of the project that is not among the `saved` ones.
@@ -191,6 +202,8 @@ impl Default for DiagStore {
             feed: VecDeque::new(),
             checking: HashMap::new(),
             remaining: HashSet::new(),
+            reloaded: None,
+            looked: None,
             context: None,
         }
     }
@@ -326,7 +339,11 @@ impl DiagStore {
         let now = now_ms();
         for e in self.problems.entries() {
             let d = &e.diagnostic;
-            if !matches!(d.category, Category::Build | Category::Runtime) {
+            // TB-64: a crash is history, until the file it happened in was saved: then the new
+            // code shows whether it is fixed, as for other errors
+            let crash_edited = d.category == Category::Crash
+                && saved.is_some_and(|s| d.file.is_some() && !untouched(d, s) && in_project(d));
+            if !matches!(d.category, Category::Build | Category::Runtime) && !crash_edited {
                 continue;
             }
             if d.category == Category::Runtime && saved.is_some_and(|s| untouched(d, s)) {
@@ -340,6 +357,7 @@ impl DiagStore {
 
     /// The reload or rebuild ended (well or not): what it did not report again is fixed.
     pub fn reload_finished(&mut self) {
+        self.reloaded = Some(std::time::Instant::now());
         let gone = std::mem::take(&mut self.checking);
         if !gone.is_empty() {
             self.problems
@@ -352,6 +370,16 @@ impl DiagStore {
     #[must_use]
     pub fn may_remain(&self, fingerprint: &str) -> bool {
         self.remaining.contains(fingerprint)
+    }
+
+    /// TB-63: the last reload is over, but nobody has looked at the device since: a crash right
+    /// after the start is not known yet. An app needs a moment to fail, so a look counts from
+    /// `AFTER_START` after the reload on.
+    #[must_use]
+    pub fn unseen(&self) -> bool {
+        const AFTER_START: Duration = Duration::from_secs(1);
+        self.reloaded
+            .is_some_and(|end| self.looked.is_none_or(|look| look < end + AFTER_START))
     }
 
     /// Whether `fingerprint` belongs to the code before a build that is still running.
@@ -518,12 +546,28 @@ impl Drop for Collector {
     }
 }
 
-/// Device time in ms (`date +%s`), a little early so nothing at the run's start is missed.
+/// Device time in ms. The run asks after the old app was stopped and before the new one starts, so
+/// it is the exact border between the two (TB-65: two seconds earlier, a crash of the run before
+/// was listed again).
 #[must_use]
 pub fn device_now_ms(port: u16, serial: &str) -> Option<u64> {
-    let s = tumr_device::adb::shell(port, serial, "date +%s").ok()?;
-    let secs: u64 = s.trim().parse().ok()?;
-    Some(secs.saturating_sub(2) * 1000)
+    parse_now_ms(&tumr_device::adb::shell(port, serial, "date +%s.%N").ok()?)
+}
+
+/// `1798041405.123456789` → ms; a `date` without `%N` gives whole seconds.
+fn parse_now_ms(text: &str) -> Option<u64> {
+    let (secs, frac) = text.trim().split_once('.').unwrap_or((text.trim(), ""));
+    let digits: String = frac
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .take(3)
+        .collect();
+    let ms = if digits.len() == 3 {
+        digits.parse().ok()?
+    } else {
+        0
+    };
+    Some(secs.parse::<u64>().ok()? * 1000 + ms)
 }
 
 fn since_arg(ms: u64) -> String {
@@ -910,6 +954,39 @@ fn page_source(e: &tumr_diagnostics::embedded::PageError) -> Option<(String, u32
     ))
 }
 
+/// TB-50: the crashes of an app that was started by a run which then failed (no [`Collector`]
+/// was running yet). Whether there was one.
+pub fn collect_crash(
+    store: &Mutex<DiagStore>,
+    port: u16,
+    serial: &str,
+    package: &str,
+    since_ms: u64,
+    project: &Path,
+) -> bool {
+    let mut poll = Poll {
+        port,
+        serial: serial.to_string(),
+        package: package.to_string(),
+        since_ms,
+        crashes: 0,
+        anrs: 0,
+        pid: None,
+        last_ms: since_ms,
+        seen_at_last: HashSet::new(),
+        project: project.to_path_buf(),
+        bundler: None,
+        mapped: HashMap::new(),
+        polls: 0,
+    };
+    poll.run(store);
+    lock(store)
+        .problems
+        .entries()
+        .iter()
+        .any(|e| e.diagnostic.category == Category::Crash)
+}
+
 /// Starts reading `package`'s crashes, ANRs and log lines on the device.
 #[must_use]
 pub fn start_collector(
@@ -921,6 +998,8 @@ pub fn start_collector(
     project: &Path,
     bundler: Option<u16>,
 ) -> Collector {
+    // TB-63: the first start counts like a reload
+    lock(&store).reloaded = Some(std::time::Instant::now());
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let mut poll = Poll {
@@ -942,7 +1021,9 @@ pub fn start_collector(
         .name("tumr-diagnostics".into())
         .spawn(move || {
             while !flag.load(Ordering::SeqCst) {
+                let begun = std::time::Instant::now();
                 poll.run(&store);
+                lock(&store).looked = Some(begun);
                 for _ in 0..15 {
                     if flag.load(Ordering::SeqCst) {
                         return;
@@ -1291,6 +1372,57 @@ mod tests {
         assert!(s.checking.is_empty());
     }
 
+    /// TB-64: the agent fixed the crash in its file; it stayed listed and looked like a new one.
+    #[test]
+    fn a_crash_goes_when_its_own_file_was_saved() {
+        let crash = |file: &str| {
+            let mut d = tumr_diagnostics::from_message("logcat", file, Category::Crash);
+            d.file = Some(file.into());
+            d
+        };
+        let saved = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<BTreeSet<_>>();
+        let mut s = DiagStore::default();
+        s.problem(crash("app/src/Names.kt"));
+        s.problem(crash("app/src/Other.kt"));
+        s.problem(crash("ActivityThread.java"));
+        s.reload_started(Some(&saved(&["app/src/Names.kt"])));
+        s.reload_finished();
+        let left: Vec<_> = s
+            .problems
+            .entries()
+            .iter()
+            .map(|e| e.diagnostic.message.clone())
+            .collect();
+        assert_eq!(left, ["app/src/Other.kt", "ActivityThread.java"]);
+        // the user's own reload keeps the history
+        s.reload_started(None);
+        s.reload_finished();
+        assert_eq!(s.problems.len(), 2);
+        // it crashed again: listed
+        s.reload_started(Some(&saved(&["app/src/Other.kt"])));
+        s.problem(crash("app/src/Other.kt"));
+        s.reload_finished();
+        assert_eq!(s.problems.len(), 2);
+    }
+
+    /// TB-63: right after a reload nothing is known yet; one look a second later settles it.
+    #[test]
+    fn a_reload_is_unseen_until_the_device_was_looked_at() {
+        let mut s = DiagStore::default();
+        assert!(!s.unseen(), "nothing was reloaded");
+        s.reload_started(None);
+        s.reload_finished();
+        assert!(s.unseen());
+        let end = s.reloaded.unwrap();
+        s.looked = Some(end); // this look had begun too early to see a crash
+        assert!(s.unseen());
+        s.looked = Some(end + Duration::from_millis(1100));
+        assert!(!s.unseen());
+        s.reload_finished();
+        s.looked = Some(end);
+        assert!(s.unseen());
+    }
+
     /// TB-48: an error that needs a tap to show again stays when another file was saved, and
     /// goes when its own file was saved or the user asked for the reload.
     #[test]
@@ -1550,5 +1682,21 @@ mod tests {
         assert_eq!(code_context(&proj, "src/App.tsx", 0, 1), None);
         assert_eq!(code_context(&proj, "MainActivity.kt", 3, 1), None);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// TB-65: the run's start to the millisecond.
+    #[test]
+    fn the_start_of_a_run_is_exact() {
+        assert_eq!(
+            parse_now_ms("1798041405.123456789\n"),
+            Some(1_798_041_405_123)
+        );
+        assert_eq!(
+            parse_now_ms("1798041405.007000000"),
+            Some(1_798_041_405_007)
+        );
+        assert_eq!(parse_now_ms("1798041405.%N"), Some(1_798_041_405_000));
+        assert_eq!(parse_now_ms("1798041405"), Some(1_798_041_405_000));
+        assert_eq!(parse_now_ms("date: bad"), None);
     }
 }

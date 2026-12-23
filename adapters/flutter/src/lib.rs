@@ -39,6 +39,11 @@ use tumr_supervisor::{ProcessSpec, RunState};
 /// Longest first run (Gradle build of the Android shell, pub get).
 pub const START_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 pub const RELOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// TB-52: how long the installed app may run before the tool has found its Dart service (it
+/// takes a second or two).
+const NOT_FOUND: Duration = Duration::from_secs(30);
+/// TB-50: how long the installed app may have no process while the tool waits for it.
+const GONE: Duration = Duration::from_secs(20);
 
 /// Where Flutter leaves the debug APK.
 const APK: &str = "build/app/outputs/flutter-apk/app-debug.apk";
@@ -112,6 +117,10 @@ pub fn stop_request(id: u64, app_id: &str) -> String {
     json!([{ "id": id, "method": "app.stop", "params": { "appId": app_id } }]).to_string()
 }
 
+/// Folder levels searched for changed files. TB-59: Kotlin code lies deep
+/// (`android/app/src/main/kotlin/com/example/app/ui`); with 6 levels its changes went unseen.
+const DEEP: usize = 24;
+
 /// Newest modification time under `dir` (skipping build output and tool state).
 fn newest(dir: &Path, depth: usize) -> Option<std::time::SystemTime> {
     let mut best = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
@@ -151,7 +160,7 @@ pub fn reusable_apk(root: &Path) -> Option<PathBuf> {
         std::fs::metadata(root.join("pubspec.lock"))
             .and_then(|m| m.modified())
             .ok(),
-        newest(&root.join("android"), 6),
+        newest(&root.join("android"), DEEP),
     ];
     inputs.iter().flatten().all(|t| *t <= built).then_some(apk)
 }
@@ -161,6 +170,12 @@ fn current_apk(ctx: &AdapterContext) -> Option<PathBuf> {
     let apk = reusable_apk(&ctx.project)?;
     let built = std::fs::read_to_string(key_note(&apk)).unwrap_or_default();
     (built == signing::chosen_key(&ctx.env).unwrap_or_default()).then_some(apk)
+}
+
+/// Whether the APK was built for the device's own CPU type (TB-58).
+fn made_for(apk: &Path, cpus: &[String]) -> bool {
+    tumr_device::target_check::apk_abis(apk)
+        .is_ok_and(|a| tumr_device::target_check::made_for(&a, cpus))
 }
 
 /// The file next to the APK that names the signing key chosen for it.
@@ -184,7 +199,7 @@ pub fn sources_newer_than(root: &Path, apk: &Path) -> bool {
     let Ok(built) = std::fs::metadata(apk).and_then(|m| m.modified()) else {
         return true;
     };
-    newest(&root.join("lib"), 8).is_some_and(|t| t > built)
+    newest(&root.join("lib"), DEEP).is_some_and(|t| t > built)
 }
 
 /// `applicationId` from `android/app/build.gradle(.kts)`.
@@ -210,12 +225,24 @@ pub fn application_id(root: &Path) -> Option<String> {
     None
 }
 
+/// How far `flutter run` is, from its own messages.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Building,
+    /// It installs the app, starts it and looks for its Dart service.
+    Installing,
+    /// It has found the Dart service.
+    Connected,
+}
+
 #[derive(Debug, Default)]
 struct Shared {
     /// Any output from the tool yet (attach: the tool is listening).
     seen: bool,
     app_id: Option<String>,
     started: bool,
+    stage: Stage,
     stopped: Option<String>,
     replies: HashMap<u64, (Option<Value>, Option<Value>)>,
     problems: Vec<Problem>,
@@ -335,9 +362,11 @@ fn handle(msg: Message, root: &Path, sink: &Sink, st: &mut Shared) {
         Message::Event { name, params } => match name.as_str() {
             "app.start" => st.app_id = params["appId"].as_str().map(String::from),
             "app.started" => st.started = true,
+            "app.debugPort" => st.stage = Stage::Connected,
             "app.progress" => {
                 if let Some(m) = params["message"].as_str() {
                     let phase = if m.starts_with("Installing") {
+                        st.stage = Stage::Installing;
                         Phase::Installing
                     } else {
                         Phase::Building
@@ -748,28 +777,63 @@ fn attach_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Option<Sessio
 
 /// Starts the tool and waits for `app.started` ([`attach_app`] first, [`launch_tool`] otherwise).
 fn run_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Result<Session, AdapterError> {
-    if let Some(s) = attach_app(ctx, sink, package) {
-        return Ok(s);
+    let cpus =
+        tumr_device::target_check::device_abis(ctx.device.adb.port, ctx.device.serial.as_str());
+    if current_apk(ctx).is_some_and(|apk| made_for(&apk, &cpus)) {
+        if let Some(s) = attach_app(ctx, sink, package) {
+            return Ok(s);
+        }
     }
     let (apk, installed) = put_in_place(ctx, sink, package)?;
     if let Some(id) = installed {
         // never `flutter run` here: it installs again, and uninstalls when that fails
         return attach_app(ctx, sink, &id).ok_or_else(|| {
+            let (port, serial) = (ctx.device.adb.port, ctx.device.serial.as_str());
+            if tumr_device::app::runs(port, serial, &id) == Some(false) {
+                return closed(ctx, sink, &id);
+            }
             AdapterError::LaunchFailed(format!(
                 "{id} is installed but did not answer after its start; run it again"
             ))
         });
     }
+    let mut watch = AppWatch::new(ctx, package);
     let s = launch_tool(ctx, sink, None, apk.as_deref())?;
-    let r = wait(&s.state, START_TIMEOUT, |st| st.started.then_some(()));
+    let r = loop {
+        let r = wait(&s.state, Duration::from_secs(1), |st| {
+            st.started.then_some(())
+        });
+        let (over, waiting) = {
+            let st = s.state.0.lock().unwrap_or_else(PoisonError::into_inner);
+            (st.eof, st.stage == Stage::Installing)
+        };
+        if r.is_ok() || over || watch.begun.elapsed() > START_TIMEOUT {
+            break r;
+        }
+        match watch.look(ctx, waiting) {
+            Seen::Fine => {}
+            Seen::NotFound => return find_app(ctx, sink, &s, package, apk.is_none()),
+            Seen::Gone => {
+                ctx.supervisor.stop(&s.name);
+                return Err(closed(ctx, sink, package));
+            }
+        }
+    };
     if let Err(why) = r {
-        let problems = s
-            .state
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .problems
-            .clone();
+        let (stage, problems) = {
+            let st = s.state.0.lock().unwrap_or_else(PoisonError::into_inner);
+            (st.stage, st.problems.clone())
+        };
+        // TB-50: built and installed, then the app closed at once and the tool ended with it
+        let (port, serial) = (ctx.device.adb.port, ctx.device.serial.as_str());
+        if stage != Stage::Building
+            && problems.is_empty()
+            && tumr_device::app::is_installed(port, serial, package)
+            && tumr_device::app::runs(port, serial, package) == Some(false)
+        {
+            ctx.supervisor.stop(&s.name);
+            return Err(closed(ctx, sink, package));
+        }
         ctx.supervisor.stop(&s.name);
         // the Android build writes to stderr (the tool's log): its summary and compiler lines
         let _ = ctx.supervisor.wait_exit(&s.name, Duration::from_secs(5));
@@ -779,6 +843,112 @@ fn run_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Result<Session, 
         note_key(ctx);
     }
     Ok(s)
+}
+
+/// TB-50: the app was started and closed at once; the event lets the Core read its crash.
+fn closed(ctx: &AdapterContext, sink: &Sink, package: &str) -> AdapterError {
+    sink(Event::AppStarted {
+        package: package.to_string(),
+        pid: None,
+    });
+    let why = tumr_device::app::why_gone(ctx.device.adb.port, &ctx.device.serial, package)
+        .unwrap_or_else(|| "the device log gives no reason".into());
+    AdapterError::LaunchFailed(format!("{package} closed right after its start; {why}"))
+}
+
+/// What the app does on the device while the tool waits for it.
+#[derive(Debug, PartialEq, Eq)]
+enum Seen {
+    Fine,
+    /// TB-52: it runs, but the tool does not find it.
+    NotFound,
+    /// TB-50: it was installed and has no process.
+    Gone,
+}
+
+/// Watches the app itself while the Flutter tool installs, starts and looks for it: the tool
+/// waits without end when the app's start message is lost or the app closes at once.
+struct AppWatch {
+    package: String,
+    begun: Instant,
+    /// The process of an older copy, still running while the tool installs.
+    old_pid: Option<u32>,
+    was_installed: bool,
+    alive: Option<Instant>,
+    gone: Option<Instant>,
+}
+
+impl AppWatch {
+    fn new(ctx: &AdapterContext, package: &str) -> Self {
+        let (port, serial) = (ctx.device.adb.port, ctx.device.serial.as_str());
+        Self {
+            package: package.to_string(),
+            begun: Instant::now(),
+            old_pid: tumr_device::app::pid(port, serial, package),
+            was_installed: tumr_device::app::is_installed(port, serial, package),
+            alive: None,
+            gone: None,
+        }
+    }
+
+    /// `waiting`: the tool has begun to install and has not found the app yet.
+    fn look(&mut self, ctx: &AdapterContext, waiting: bool) -> Seen {
+        if !waiting {
+            (self.alive, self.gone) = (None, None);
+            return Seen::Fine;
+        }
+        let (port, serial) = (ctx.device.adb.port, ctx.device.serial.as_str());
+        let pid = tumr_device::app::pid(port, serial, &self.package);
+        let new = pid.is_some() && pid != self.old_pid;
+        // a phone may ask its owner before the install: no process is normal until then
+        let missing = !new
+            && !self.was_installed
+            && tumr_device::app::runs(port, serial, &self.package) == Some(false)
+            && tumr_device::app::is_installed(port, serial, &self.package);
+        self.note(new, missing, Instant::now())
+    }
+
+    fn note(&mut self, new: bool, missing: bool, now: Instant) -> Seen {
+        self.alive = new.then(|| self.alive.unwrap_or(now));
+        self.gone = missing.then(|| self.gone.unwrap_or(now));
+        let over = |since: Option<Instant>, most| {
+            since.is_some_and(|t| now.saturating_duration_since(t) > most)
+        };
+        if over(self.alive, NOT_FOUND) {
+            Seen::NotFound
+        } else if over(self.gone, GONE) {
+            Seen::Gone
+        } else {
+            Seen::Fine
+        }
+    }
+}
+
+/// TB-52: the app runs, but the tool waits for a start message it missed: end the tool, start
+/// the app again and connect to the address it announces.
+fn find_app(
+    ctx: &AdapterContext,
+    sink: &Sink,
+    tool: &Session,
+    package: &str,
+    built: bool,
+) -> Result<Session, AdapterError> {
+    sink(Event::Phase {
+        phase: Phase::Launching,
+        message: format!(
+            "{package} runs, but Flutter's tool has not found it; connecting to it directly"
+        ),
+    });
+    ctx.supervisor.stop(&tool.name);
+    let _ = ctx.supervisor.wait_exit(&tool.name, Duration::from_secs(5));
+    if built {
+        note_key(ctx);
+    }
+    attach_app(ctx, sink, package).ok_or_else(|| {
+        AdapterError::LaunchFailed(format!(
+            "{package} is installed and runs, but its Dart service did not answer, so it cannot be connected; run it again"
+        ))
+    })
 }
 
 /// A failed Android build: the problems so far and the compiler's in the tool's log.
@@ -830,10 +1000,7 @@ fn put_in_place(
     };
     // an APK built for another CPU (the emulator's) does not run here
     let cpus = tumr_device::target_check::device_abis(port, serial);
-    let ready = current_apk(ctx).filter(|apk| {
-        tumr_device::target_check::apk_abis(apk)
-            .is_ok_and(|a| tumr_device::target_check::abi_refusal(&a, &cpus).is_none())
-    });
+    let ready = current_apk(ctx).filter(|apk| made_for(apk, &cpus));
     let known = ready.is_some() || !renames_debug_builds(&ctx.project);
     let id = ready.as_deref().map_or_else(|| package.to_string(), id_of);
     // no answer counts as "installed": the careful way costs a few seconds only
@@ -921,6 +1088,7 @@ fn flutter_build(
         let st = ctx.supervisor.status(&name);
         match st.as_ref().map(|s| s.state) {
             Some(RunState::Running | RunState::Restarting) => {}
+            _ if tumr_adapter::was_stopped(st.as_ref()) => return Err(AdapterError::Stopped),
             _ => break st.and_then(|s| s.exit_code),
         }
         if begun.elapsed() > START_TIMEOUT {
@@ -1304,6 +1472,67 @@ mod tests {
     use super::*;
 
     /// TB-25: Dart upper-cases variable names, so Gradle's properties travel as arguments.
+    /// TB-52, TB-50: the tool may wait for an app it will never find.
+    /// TB-59: a change in the app's Kotlin code means that its APK is not reused.
+    #[test]
+    fn a_changed_kotlin_file_is_seen() {
+        let root = std::env::temp_dir().join(format!("tumr-flutter-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let code = root.join("android/app/src/main/kotlin/com/example/shop/ui/pay");
+        std::fs::create_dir_all(&code).unwrap();
+        std::fs::create_dir_all(root.join("build/app/outputs/flutter-apk")).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(60);
+        let file = code.join("Pay.kt");
+        std::fs::write(&file, "class Pay").unwrap();
+        std::fs::write(root.join(APK), "apk").unwrap();
+        // the folders are as old as the APK or older: only the file's own time can tell
+        let set = |p: &Path, t| {
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(t).unwrap();
+        };
+        set(
+            &root.join(APK),
+            std::time::SystemTime::now() + Duration::from_secs(5),
+        );
+        set(&file, old);
+        assert!(reusable_apk(&root).is_some());
+        set(
+            &file,
+            std::time::SystemTime::now() + Duration::from_secs(30),
+        );
+        assert_eq!(reusable_apk(&root), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_app_is_watched_while_the_tool_waits() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        let fresh = || AppWatch {
+            package: "com.x".into(),
+            begun: t,
+            old_pid: None,
+            was_installed: false,
+            alive: None,
+            gone: None,
+        };
+        let mut w = fresh();
+        assert_eq!(w.note(true, false, at(0)), Seen::Fine);
+        assert_eq!(w.note(true, false, at(29)), Seen::Fine);
+        assert_eq!(w.note(true, false, at(31)), Seen::NotFound);
+        // a restart in between counts from the start again
+        let mut w = fresh();
+        assert_eq!(w.note(true, false, at(0)), Seen::Fine);
+        assert_eq!(w.note(false, true, at(20)), Seen::Fine);
+        assert_eq!(w.note(true, false, at(35)), Seen::Fine);
+        assert_eq!(w.note(false, true, at(40)), Seen::Fine);
+        assert_eq!(w.note(false, true, at(61)), Seen::Gone);
+        // the owner has not answered the phone's install question yet
+        let mut w = fresh();
+        assert_eq!(w.note(false, false, at(0)), Seen::Fine);
+        assert_eq!(w.note(false, false, at(600)), Seen::Fine);
+    }
+
     #[test]
     fn gradle_properties_become_arguments() {
         let mut env = HashMap::from([

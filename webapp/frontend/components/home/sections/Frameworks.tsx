@@ -22,7 +22,18 @@ export function Frameworks() {
         <div className="mt-14" data-reveal>
           <FrameworkTabs />
         </div>
-        <p className="t-desc mt-6" data-reveal>
+        {/* release builds, new in 0.1.40 */}
+        <div className="mt-12 grid gap-x-10 gap-y-3 border-t border-line pt-8 lg:grid-cols-12" data-reveal>
+          <h3 className="t-sub lg:col-span-5">Ready to share? Build the release files</h3>
+          <div className="min-w-0 lg:col-span-6 lg:col-start-7">
+            <p className="t-body text-ink-2">
+              One command makes the release APK and the AAB for Google Play, for all five frameworks. They are signed as your project says, and TUMR
+              tells you how each file is signed.
+            </p>
+            <p className="mt-4 font-mono text-[0.9375rem] text-ink">tumr build --release</p>
+          </div>
+        </div>
+        <p className="t-desc mt-8" data-reveal>
           Framework guides:{" "}
           <Link className="link" href="/docs/guides/kotlin-java/">Kotlin and Java</Link>,{" "}
           <Link className="link" href="/docs/guides/flutter/">Flutter</Link>,{" "}

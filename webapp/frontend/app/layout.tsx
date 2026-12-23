@@ -1,26 +1,12 @@
 import { CursorGlow } from "@/components/motion/CursorGlow";
 import type { Metadata, Viewport } from "next";
-import localFont from "next/font/local";
+import { geistMono, geistSans } from "./fonts";
 import "./globals.css";
 import { ThemeScript } from "@/components/theme/ThemeScript";
 import { SiteHeader } from "@/components/site/SiteHeader";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import { site } from "@/lib/site";
 import { latestStable, loadManifest } from "@/lib/releases";
-
-// Self-hosted variable fonts (no font CDN, dev_plan §11.1): Geist and Geist Mono, SIL OFL 1.1.
-const geistSans = localFont({
-  src: "../node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2",
-  variable: "--font-geist-sans",
-  weight: "100 900",
-  display: "swap",
-});
-const geistMono = localFont({
-  src: "../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2",
-  variable: "--font-geist-mono",
-  weight: "100 900",
-  display: "swap",
-});
 
 // No metadataBase, canonical URL or sitemap until the site has its domain.
 export const metadata: Metadata = {

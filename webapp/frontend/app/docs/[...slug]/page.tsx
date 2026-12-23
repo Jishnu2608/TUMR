@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChevronRight } from "lucide-react";
 import { docHref, docs, findDoc, readSource, toc } from "@/lib/docs";
 import { renderMarkdown } from "@/lib/mdx";
+import { AgentLinks } from "@/components/docs/AgentLinks";
 
 export const dynamicParams = false;
 
@@ -55,6 +56,7 @@ export default async function DocPage({ params }: Props) {
             <p className="t-meta mt-4">Same text as the user guide that ships in the repository.</p>
           )}
         </header>
+        {docHref(doc) === "/docs/guides/agents/" && <AgentLinks />}
         <div className="prose mt-8 max-w-[var(--reading-max)]">{content}</div>
 
         <nav aria-label="Previous and next page" className="mt-16 grid max-w-[var(--reading-max)] gap-4 border-t border-line pt-8 sm:grid-cols-2">

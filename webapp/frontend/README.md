@@ -46,5 +46,8 @@ shows "No public release yet". To preview a release layout locally, build with
 - No trackers, analytics, cookies or third-party requests. Fonts are self-hosted.
 - Animation with GSAP only where it explains something; `prefers-reduced-motion` is respected and
   every page works without JavaScript.
-- Open decisions (name, domain, licence, hosting, telemetry, signing, PATH default, macOS/Linux)
+- Hosting: Cloudflare Workers static assets (`wrangler.jsonc`, header rules in `public/_headers`); the
+  downloads stay on GitHub Releases. The workflow **Website release data** uploads the site when a
+  release is published, or by hand with **Run workflow**; a push alone never uploads. Not online yet.
+- Open decisions (name, domain, licence, telemetry, signing, PATH default, macOS/Linux)
   are shown as labelled placeholders, never guessed. See `lib/site.ts`.

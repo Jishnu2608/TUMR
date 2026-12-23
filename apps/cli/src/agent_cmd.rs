@@ -307,20 +307,7 @@ pub async fn approvals(target: &CoreTarget, decide: Option<(String, bool, bool)>
         println!("No requests waiting.");
     }
     for p in list {
-        println!(
-            "{}  {} wants to {}: {}",
-            p["id"].as_str().unwrap_or("?"),
-            // CL-01: the agent's name, as the desktop app shows it (A-05)
-            p["client"]
-                .as_str()
-                .map_or("?", |c| crate::agent_clients::find(c).map_or(c, |a| a.name)),
-            p["action"].as_str().unwrap_or("?"),
-            p["detail"].as_str().unwrap_or("")
-        );
-        println!(
-            "    `tumr approvals allow {0}` [--always] · `tumr approvals deny {0}`",
-            p["id"].as_str().unwrap_or("?")
-        );
+        println!("{}", request_text(&p));
     }
     ExitCode::SUCCESS
 }
@@ -331,7 +318,6 @@ pub async fn loop_settings(
     agent: &str,
     mode: Option<String>,
     cap: Option<u32>,
-    budget: Option<String>,
     json_out: bool,
 ) -> ExitCode {
     if !crate::agent_hook::HOOK_CLIENTS.contains(&agent) {
@@ -354,21 +340,12 @@ pub async fn loop_settings(
         Ok(v) => v,
         Err(e) => return fail(&e.to_string()),
     };
-    let change = mode.is_some() || cap.is_some() || budget.is_some();
+    let change = mode.is_some() || cap.is_some();
     if let Some(m) = mode {
         s.mode = m;
     }
     if let Some(n) = cap {
         s.cap = n;
-    }
-    if let Some(b) = budget {
-        match parse_budget(&b) {
-            Ok((tokens, sends)) => {
-                s.budget_tokens = tokens;
-                s.budget_sends = sends;
-            }
-            Err(e) => return fail(&e),
-        }
     }
     if change {
         let mut params = serde_json::to_value(&s).unwrap_or_default();
@@ -383,51 +360,34 @@ pub async fn loop_settings(
         return ExitCode::SUCCESS;
     }
     let name = crate::agent_clients::find(agent).map_or(agent, |c| c.name);
-    let budget = match (s.budget_tokens, s.budget_sends) {
-        (0, 0) => "none".to_string(),
-        (t, 0) => format!("{t} tokens"),
-        (0, n) => format!("{n} send-backs"),
-        (t, n) => format!("{t} tokens, or {n} send-backs where tokens are not reported"),
-    };
     println!(
-        "{name}: mode {}, at most {} send-backs in a row, fix budget {budget}",
+        "{name}: mode {}, at most {} send-backs per prompt",
         s.mode, s.cap
     );
     ExitCode::SUCCESS
 }
 
-/// `200k`, `150000` → tokens; `10x` → send-backs; `none`/`0` → no budget.
-fn parse_budget(b: &str) -> Result<(u64, u32), String> {
-    let t = b.trim().to_ascii_lowercase();
-    if t == "none" || t == "0" {
-        return Ok((0, 0));
-    }
-    if let Some(n) = t.strip_suffix('x') {
-        return n
-            .parse::<u32>()
-            .ok()
-            .filter(|n| *n > 0)
-            .map(|n| (0, n))
-            .ok_or_else(|| format!("'{b}' is not a number of send-backs (for example 10x)"));
-    }
-    let (num, mult) = t.strip_suffix('k').map_or((t.as_str(), 1), |n| (n, 1000));
-    num.parse::<u64>()
-        .ok()
-        .filter(|n| *n > 0)
-        .map(|n| (n * mult, 0))
-        .ok_or_else(|| format!("'{b}' is not a token budget (for example 200k)"))
-}
-
-#[cfg(test)]
-mod budget_tests {
-    #[test]
-    fn budgets_parse() {
-        assert_eq!(super::parse_budget("200k"), Ok((200_000, 0)));
-        assert_eq!(super::parse_budget("150000"), Ok((150_000, 0)));
-        assert_eq!(super::parse_budget("10x"), Ok((0, 10)));
-        assert_eq!(super::parse_budget("none"), Ok((0, 0)));
-        assert!(super::parse_budget("lots").is_err());
-    }
+/// One waiting request as `tumr approvals` prints it. MCP-008: the fix loop asks in its own words
+/// (`from_runtime`), and `--always` is offered only where the answer is remembered.
+fn request_text(p: &Value) -> String {
+    let t = |f: &str| p[f].as_str().unwrap_or("?").to_string();
+    let (id, action, detail) = (t("id"), t("action"), t("detail"));
+    let asks = if p["from_runtime"] == true {
+        let mut c = action.chars();
+        let first = c.next().map(|f| f.to_uppercase().collect::<String>());
+        format!("{}{}?", first.unwrap_or_default(), c.as_str())
+    } else {
+        // CL-01: the agent's name, as the desktop app shows it (A-05)
+        let client = t("client");
+        let name = crate::agent_clients::find(&client).map_or(client.as_str(), |a| a.name);
+        format!("{name} wants to {action}:")
+    };
+    let always = if p["can_always"] == false {
+        ""
+    } else {
+        " [--always]"
+    };
+    format!("{id}  {asks} {detail}\n    `tumr approvals allow {id}`{always} · `tumr approvals deny {id}`")
 }
 
 #[cfg(test)]
@@ -437,5 +397,17 @@ mod tests {
     #[test]
     fn client_names_are_checked() {
         assert!(valid_name("claude-code") && !valid_name("a b") && !valid_name(""));
+    }
+
+    #[test]
+    fn a_waiting_request_reads_like_the_card() {
+        let run = request_text(&json!({ "id": "a1", "client": "claude-code",
+            "action": "run project", "detail": "D:/x", "can_always": true }));
+        assert!(run.starts_with("a1  Claude Code wants to run project: D:/x"));
+        assert!(run.contains("[--always]"));
+        let ask = request_text(&json!({ "id": "a2", "client": "codex", "can_always": false,
+            "action": "send Codex back to fix the app", "detail": "x.kt:1", "from_runtime": true }));
+        assert!(ask.starts_with("a2  Send Codex back to fix the app? x.kt:1"));
+        assert!(!ask.contains("--always"));
     }
 }

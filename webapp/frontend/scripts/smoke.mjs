@@ -30,6 +30,9 @@ const routes = [
 for (const r of routes) check(existsSync(join(out, r)), `route missing: ${r}`);
 if (fail.length) report();
 
+// hosting: Cloudflare reads the header rules from the build output
+check(existsSync(join(out, "_headers")), "_headers missing: no caching and security headers on Cloudflare");
+
 const home = read("index.html");
 
 // theme script runs before paint, theme toggle and skip link exist

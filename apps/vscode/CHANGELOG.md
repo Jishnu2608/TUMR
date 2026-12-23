@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.11
+
+- The Mobile Preview's size menu shows each device size next to its name and offers **Your own size…**: a fast size on the standard emulator, or an exact one with an emulator of its own (needs Toolchain Universal Mobile Runtime 0.1.40).
+- While a phone is on screen, the size menu says "USB phone", with the emulator sizes in a list of their own.
+- Notes such as "The phone's screen is off" go away with the next picture.
+
 ## 0.1.10
 
 - **Run on Phone…**: a new command (also in the Mobile status-bar menu) lists the Android phones connected by USB — by model and id, never by serial number — and runs your app on the one you pick, with the phone in the Mobile Preview. A phone waiting for "Allow USB debugging?" gets the steps; when no phone is found it offers a connection check. Needs Toolchain Universal Mobile Runtime 0.1.38 or newer.

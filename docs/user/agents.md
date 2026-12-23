@@ -9,7 +9,7 @@ Each agent has a plugin that brings the `tumr` MCP server, the runtime's instruc
 |---|---|
 | Claude Code | `/plugin marketplace add Jishnu2608/TUMR`, then `/plugin install tumr@tumr` (in a terminal: `claude plugin marketplace add Jishnu2608/TUMR`, then `claude plugin install tumr@tumr`) |
 | Codex | `codex plugin marketplace add Jishnu2608/TUMR` (in the app: Plugins → Add marketplace, source `https://github.com/Jishnu2608/TUMR.git`, ref `main`, sparse paths empty), then install **tumr**. The Codex app does not offer the hooks of a plugin from a marketplace, so for the error loop also run `tumr agent setup codex --hook-only`: it adds only the Stop hook, and the plugin's `tumr` server stays the one in use (a full setup adds a server entry of the same name, which hides the plugin's) |
-| Grok Build (called Cursor until November 2026) | `cursor-agent plugin marketplace add https://github.com/Jishnu2608/TUMR` (or **Import from Repo** for a team marketplace), then install **tumr** on the Customize page. Or copy `plugins\cursor` to `%USERPROFILE%\.cursor\plugins\local\tumr` and run **Developer: Reload Window** |
+| Grok Build (called Cursor until November 2026) | Copy the repository's folder `plugins/cursor` to `%USERPROFILE%\.cursor\plugins\local\tumr` and run **Developer: Reload Window**. Teams: Dashboard → **Plugins & MCPs** → **New marketplace** → **Import from a repository** with `https://github.com/Jishnu2608/TUMR`, then install **tumr** on the Customize page. Or use `tumr agent setup grok-build` below, without a plugin |
 | Antigravity | `tumr agent setup antigravity --plugin` (installs the plugin into `%USERPROFILE%\.gemini\config\plugins\tumr`; `--remove --plugin` takes it out), then restart Antigravity. Or, from a clone of this repository: `agy plugin install ./plugins/antigravity` |
 | VS Code (Copilot) | The VS Code extension `tumr.tumr-vscode`, then **Connect Copilot (agent mode)** |
 | Claude Desktop | Open the `tumr-mcp_<version>_win32-x64.mcpb` file from the release page |
@@ -47,7 +47,13 @@ For Claude Code, Codex, Grok Build, Antigravity and GitHub Copilot in VS Code, s
 2. If the app does not build, or a new runtime error or crash appeared, it hands the agent a short report — kind, `file:line`, message, and the fingerprint for `get_diagnostic` — and the agent keeps working on it instead of stopping. Claude Code, Codex and Copilot get it as the reason the stop was blocked; Grok Build as a follow-up message; Antigravity as a reason to continue.
 3. When everything builds and runs, the agent stops as usual.
 
-This repeats after every task until the app has no problems. It also works when the app has never built: if the first build fails, the runtime keeps watching the folder and builds again on the next save. It stops by itself only when the **same** problem comes back five times in a row: then the agent stops and the home screen says "Stopped sending <agent> back", so you can look at it yourself or send it again with **Send to agent**. A build that is still running after ten minutes sends the agent back to wait for it with the `wait_for_app` tool (at most three times in a row).
+**The loop belongs to your prompt.** You give a task, the agent writes code, the runtime shows it live. When the agent finishes and the app has a problem, the agent goes on fixing; when the task is done and the app is clean, it stops. The loop then rests until your next prompt changes the code. It also works when the app has never built: if the first build fails, the runtime keeps watching the folder and builds again on the next save. The runtime also notices when more send-backs would not help, and lets the agent stop:
+
+- the agent ends its turn **without changing a file**: it left the problem on purpose or has a question for you;
+- the **same** problem comes back five times in a row;
+- the agent **goes in circles**: the same problems keep taking turns, and one returns for the third time.
+
+The home screen then says "Stopped sending <agent> back" and why, so you can look at it yourself or send it again with **Send to agent**. Your next prompt starts all counts again as soon as it changes a file (with Antigravity, as soon as the problems change). A build that is still running after ten minutes sends the agent back to wait for it with the `wait_for_app` tool (at most three times in a row).
 
 #### How many times your agent is sent back
 Each send-back is another turn for your agent, and uses your agent's plan. You decide how far it
@@ -55,33 +61,30 @@ goes, per agent, in the desktop app's **Agents** screen or with `tumr agent loop
 
 | Setting | What it does |
 |---|---|
-| **Auto** (default) | Sends the agent back by itself, at most **10 times in a row** (change it with `--cap`), even when the problems keep changing. Then the agent stops and the home screen says why |
+| **Auto** (default) | Sends the agent back by itself, at most **10 times per prompt** (change it with `--cap`), even when the problems keep changing. Then the agent stops and the home screen says why |
 | **Ask me each time** | Before each send-back, the TUMR window asks **Allow** or **Deny**. No answer within two minutes: the agent stops, and the problem stays in Problems |
 | **Off** | Never sends the agent back. Problems are only listed; **Send to agent** in the Problems list still works |
-| **Fix budget** | Claude Code and Codex: tokens used since the first send-back for this error (read from the agent's conversation file). Grok Build, Antigravity and Copilot do not report tokens, so their budget counts send-backs. At **90 %** the TUMR window asks whether to continue; no answer stops the agent |
 
 ```powershell
 tumr agent loop claude-code                              # show the settings
 tumr agent loop claude-code --mode ask                   # ask before each send-back
-tumr agent loop claude-code --budget 200k --cap 8        # token budget, and a cap of 8
-tumr agent loop cursor --budget 10x                      # budget of 10 send-backs
+tumr agent loop claude-code --cap 8                      # at most 8 send-backs per prompt
 tumr agent loop codex --mode off                         # never send Codex back
 ```
 
-TUMR cannot see your plan's own limits (none of the agents passes them on), so the fix budget is
-a number you choose. A problem you send with **Send to agent** always goes through.
+A problem you send with **Send to agent** always goes through.
 
 The hook never stands in the way: when nothing of that folder runs or the Runtime Core is not started, the agent simply stops. Problems of the toolchain or the device are not sent to the agent; they are shown to you. The hook uses the agent's own token (read-only scope) and never the administrator token. GitHub Copilot's hook goes to `%USERPROFILE%\.copilot\hooks\tumr.json` (all projects) or `<project>\.github\hooks\tumr.json`.
 
 **During the turn (Claude Code only).** The stop hook speaks when the agent ends its turn. Claude Code also gets an **after-edit hook** (`tumr agent hook claude-code --after-edit`, on its `PostToolUse` event for the edit tools): after each file edit it passes on problems the running app already shows from earlier saves, as extra context, without waiting for a build and without stopping the agent. Each set of problems is said once. For Codex and Grok Build the runtime uses only the end-of-turn hook (a mid-turn report there is not built or checked yet), so for them the report comes when they finish; ask them to call `runtime_status` after larger changes if you want it sooner. Older setups get a doctor warning and pick the hook up with `tumr agent setup claude-code`.
 
-Codex asks you to trust new hooks once (`/hooks` in Codex). **Codex app (ChatGPT desktop) on Windows:** with its Windows sandbox on (`[windows] sandbox = "elevated"` in `~/.codex/config.toml`), Codex runs hooks as its own sandbox account (`CodexSandboxOnline`). The runtime only lets your own Windows account in, so that hook cannot report and Codex stops as usual. This is on purpose: an agent's sandbox account does not get into your runtime. Codex's `tumr` tools work as normal (Codex starts them as you), so ask it to check the app's problems (`runtime_status`) after a change, or use **Send to agent** in the preview. The Claude Code hook goes to `settings.local.json`, which Claude Code keeps out of git, because it holds this PC's `tumr.exe` path.
+Codex asks you to trust new hooks once (`/hooks` in Codex). **Codex app (ChatGPT desktop) on Windows:** with its Windows sandbox on (`[windows] sandbox = "elevated"` in `~/.codex/config.toml`), Codex runs hooks as its own sandbox account (`CodexSandboxOnline`). The runtime only lets your own Windows account in, so that hook cannot report and Codex stops as usual. This is on purpose: an agent's sandbox account does not get into your runtime. Codex's `tumr` tools work as normal (Codex starts them as you), and there `wait_for_app` carries the loop: Codex calls it before it finishes, and the answer says `done: true`, or `done: false` with what to do next. The same rules and your **Auto / Ask me / Off** setting apply. Codex makes this call itself; if it finishes early, write "call wait_for_app until it says done" or use **Send to agent** in the preview. **`grok` in the terminal** works the same way: it runs the stop hook, and `wait_for_app` tells it to go on. The Claude Code hook goes to `settings.local.json`, which Claude Code keeps out of git, because it holds this PC's `tumr.exe` path.
 
 ### In the desktop app
 The setup wizard's last step, **Agent**, lists the coding agents on your PC. For each one: **Connect** shows the files it will change as a diff and writes them when you press **Apply**; **Check** runs the doctor below; **Disconnect** takes the runtime out again. The page runs the same `tumr agent` commands as the command line.
 
 ### One-click install links
-`tumr agent link grok-build` and `tumr agent link vscode` print an install link made for your PC (it contains the path of your `tumr.exe`). Open it, and Grok Build or VS Code shows the `tumr` server and asks before adding it. The link adds only the server; `tumr agent setup` also adds the agent instructions. There are no install buttons on the website, because the path differs on every PC.
+`tumr agent link grok-build` and `tumr agent link vscode` print an install link made for your PC (it contains the path of your `tumr.exe`). Open it, and Grok Build or VS Code shows the `tumr` server and asks before adding it. The link adds only the server; `tumr agent setup` also adds the agent instructions. On the website, this page has the same as two buttons; they fit every PC with TUMR in its default folder.
 
 ## New projects and opening an agent
 When you create a project with TUMR Create ([Create a new project](create-project.md)), the agent is connected differently from `tumr agent setup`: its own settings (all projects) get the `tumr` server once, only if they do not have it yet, and the new project gets the agent's instructions file. The same step on its own:

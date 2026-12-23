@@ -16,9 +16,11 @@
 mod agents;
 mod links;
 mod open;
+mod requests;
 mod updates;
 
 use serde_json::Value;
+use tauri::Manager as _;
 use tokio::sync::Mutex;
 use tumr_api::client::{Client, ClientError};
 use tumr_api::methods;
@@ -82,6 +84,8 @@ const ALLOWED: &[&str] = &[
     methods::INSTALL_STATUS,
     methods::INSTALL_CANCEL,
     methods::COMPONENTS_LIST,
+    // SNAP-004: "Clean up" in the disk view
+    methods::COMPONENTS_CLEAN,
     methods::ADMIN_RUN,
     // CRT-E: Create Project wizard
     methods::PROJECT_CREATE_FRAMEWORKS,
@@ -375,24 +379,13 @@ fn open_wizard(app: &tauri::App) -> tauri::Result<()> {
 /// `tumr preview`) brings the running one to the front and ends instead of opening a copy.
 fn preview_already_open(root: &std::path::Path) -> bool {
     let file = root.join("run").join("preview.pid");
-    let me = std::process::id();
-    let other = std::fs::read_to_string(&file)
-        .ok()
-        .and_then(|t| t.trim().parse::<u32>().ok())
-        .filter(|pid| *pid != me);
-    if let Some(pid) = other {
-        let is_preview = tumr_platform::process::list_processes().is_ok_and(|all| {
-            all.iter()
-                .any(|p| p.pid == pid && p.exe_name.eq_ignore_ascii_case("tumr-desktop.exe"))
-        });
-        if is_preview && tumr_platform::window::focus_window_of(pid) {
-            return true;
-        }
+    if requests::other_preview(root).is_some_and(tumr_platform::window::focus_window_of) {
+        return true;
     }
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(&file, me.to_string());
+    let _ = std::fs::write(&file, std::process::id().to_string());
     false
 }
 
@@ -477,6 +470,14 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(bridge)
         .setup(move |app| {
+            // TB-66: a cue for a waiting agent request when no TUMR window is in front
+            if let Ok(t) = &app.state::<Bridge>().target {
+                tauri::async_runtime::spawn(requests::watch(
+                    app.handle().clone(),
+                    t.clone(),
+                    preview.is_some(),
+                ));
+            }
             match preview {
                 Some(dock) => open_preview(app, dock)?,
                 None => open_wizard(app)?,

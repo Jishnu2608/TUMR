@@ -41,6 +41,8 @@ pub const SLOW: Duration = Duration::from_secs(30 * 60);
 /// before the wait gives up: the app is not loading from Metro (for example a dev build that
 /// shows its launcher).
 pub const LOAD_IDLE: Duration = Duration::from_secs(3 * 60);
+/// TB-50: how long a started app may have no process before the wait gives up.
+const GONE: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ReactNative;
@@ -274,6 +276,9 @@ fn run_tool(
     loop {
         let st = ctx.supervisor.status(&pname);
         if !matches!(st.as_ref().map(|s| s.state), Some(RunState::Running)) {
+            if tumr_adapter::was_stopped(st.as_ref()) {
+                return Err(AdapterError::Stopped);
+            }
             let code = st.and_then(|s| s.exit_code);
             if code == Some(0) {
                 return Ok(());
@@ -472,9 +477,11 @@ fn wait_ready(
     ctx: &AdapterContext,
     m: &mut Metro,
     package: &str,
+    started: bool,
     sink: &Sink,
 ) -> Result<(), AdapterError> {
     let start = Instant::now();
+    let mut gone: Option<Instant> = None;
     let mut problems = Vec::new();
     let mut bundled_ok = false;
     // EXPO-011: Metro's log growing (bundling progress, any output) counts as activity
@@ -505,10 +512,18 @@ fn wait_ready(
                 tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
             )));
         }
-        let running =
-            tumr_device::app::pid(ctx.device.adb.port, &ctx.device.serial, package).is_some();
+        let runs = tumr_device::app::runs(ctx.device.adb.port, &ctx.device.serial, package);
+        let running = runs == Some(true);
         if bundled_ok && running {
             return Ok(());
+        }
+        // TB-50: started, but its process is gone and stays away: nothing will ever load
+        if started && runs == Some(false) {
+            if gone.get_or_insert_with(Instant::now).elapsed() > GONE {
+                return Err(not_running(ctx, package));
+            }
+        } else {
+            gone = None;
         }
         if running && !bundled_ok && idle_too_long(active_at.elapsed()) {
             return Err(AdapterError::Failed(format!(
@@ -526,6 +541,22 @@ fn wait_ready(
         }
         std::thread::sleep(Duration::from_millis(400));
     }
+}
+
+/// TB-50: the app was started and is gone, with the reason the device gives.
+fn not_running(ctx: &AdapterContext, package: &str) -> AdapterError {
+    let (port, serial) = (ctx.device.adb.port, ctx.device.serial.as_str());
+    let why = tumr_device::app::why_gone(port, serial, package)
+        .unwrap_or_else(|| "the device log gives no reason".into());
+    // seen on an emulator whose saved state was damaged: no new process started any more
+    let hint = if serial.starts_with("emulator-") && why.contains("start timeout") {
+        " (the emulator starts no new apps: stop it with `tumr device stop`, then start it fresh with `tumr device use standard --cold`)"
+    } else {
+        ""
+    };
+    AdapterError::LaunchFailed(format!(
+        "{package} closed right after its start; {why}{hint}"
+    ))
 }
 
 /// EXPO-011: has Metro been quiet for too long while the app runs?
@@ -979,7 +1010,7 @@ impl Adapter for ReactNative {
                 }
             },
         };
-        if let Err(e) = wait_ready(ctx, &mut metro, &package, &sink) {
+        if let Err(e) = wait_ready(ctx, &mut metro, &package, mode == Mode::Native, &sink) {
             end_metro(&metro);
             return Err(e);
         }
@@ -1194,7 +1225,7 @@ impl RunningApp for RnApp {
                     .metro
                     .take()
                     .ok_or_else(|| AdapterError::Failed("Metro is not running".into()))?;
-                let r = wait_ready(&self.ctx, &mut m, &pkg, sink);
+                let r = wait_ready(&self.ctx, &mut m, &pkg, self.mode == Mode::Native, sink);
                 self.metro = Some(m);
                 r?;
             }
@@ -1223,7 +1254,7 @@ impl RunningApp for RnApp {
                     }
                 }
                 let pkg = self.package.clone();
-                let ready = wait_ready(&self.ctx, &mut m, &pkg, sink);
+                let ready = wait_ready(&self.ctx, &mut m, &pkg, self.mode == Mode::Native, sink);
                 self.metro = Some(m);
                 ready?;
             }

@@ -131,12 +131,22 @@ pub enum AdapterError {
     Unsupported(String),
     /// Anything else (process could not start, protocol error, ...).
     Failed(String),
+    /// TB-70: TUMR ended the build itself (Stop, Cancel, shutdown): no problem of the app.
+    Stopped,
+}
+
+/// TB-70: whether TUMR ended this process, as opposed to one that ended on its own. A process the
+/// supervisor no longer knows was ended by it too.
+#[must_use]
+pub fn was_stopped(status: Option<&tumr_supervisor::ProcessStatus>) -> bool {
+    status.is_none_or(|s| s.state == tumr_supervisor::RunState::Stopped)
 }
 
 impl std::fmt::Display for AdapterError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotApplicable(m) => write!(f, "not a project for this adapter: {m}"),
+            Self::Stopped => write!(f, "the build was stopped"),
             Self::Missing(m) => write!(f, "missing: {m}"),
             Self::BuildFailed { summary, problems } => {
                 write!(f, "build failed: {summary}")?;
@@ -326,6 +336,27 @@ pub fn stronger(a: Option<ReloadKind>, b: Option<ReloadKind>) -> Option<ReloadKi
     }
 }
 
+/// TB-53: a web page as it stands on the screen, in device pixels from its own top left corner.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Page {
+    pub height: i32,
+    pub elements: Vec<PageElement>,
+}
+
+/// One visible element of a [`Page`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageElement {
+    pub text: String,
+    /// `Button`, `EditText`, `Image` or `TextView`, like Android's own names.
+    pub class: &'static str,
+    /// The element's HTML id.
+    pub id: String,
+    /// `[left, top, right, bottom]`
+    pub bounds: [i32; 4],
+    pub clickable: bool,
+    pub focused: bool,
+}
+
 /// A running app started by an adapter.
 pub trait RunningApp: Send + std::fmt::Debug {
     /// Android package (`com.example.app`).
@@ -350,6 +381,10 @@ pub trait RunningApp: Send + std::fmt::Debug {
     /// The restore failed (the caller reports it; the app may need a new run).
     fn device_back(&mut self, _sink: &Sink) -> Result<(), AdapterError> {
         Ok(())
+    }
+    /// TB-53: for a web app, what its page shows, asked from the page itself. Default: nothing.
+    fn page(&mut self) -> Option<Page> {
+        None
     }
     /// WEB-MOBILE-01: for an app that also shows the user's own content (a web app in the
     /// user's Chrome), whether the run's own content is what the screen shows. Screens are read

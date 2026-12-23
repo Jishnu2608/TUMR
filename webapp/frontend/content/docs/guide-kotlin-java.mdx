@@ -32,3 +32,16 @@ The Gradle daemon stays warm between runs and the configuration cache is on, so 
 </Callout>
 
 Compile errors from `kotlinc`, `javac` and Android resources (AAPT) appear in `tumr problems` with their file and line; Gradle failures without a location appear with Gradle's own summary.
+
+## Build the release files
+
+```powershell
+tumr build --release
+```
+This makes the release APK and the AAB for a store, signed as your project says, and tells you how each file is signed. No device is needed. To try the release build on a device, add `--debug-key`.
+
+`tumr build` alone makes the debug APK and prints its path.
+
+## Google sign-in, Firebase and Maps
+
+`tumr key show` prints the SHA-1 and SHA-256 fingerprints these services ask for. `tumr key use studio` signs this project's builds with Android Studio's debug key, so both tools update the same installed app.

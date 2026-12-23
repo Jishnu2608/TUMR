@@ -135,8 +135,12 @@ impl Approvals {
             .iter()
             .filter(|e| e.decision.is_none())
             .map(|e| {
+                // MCP-008: whether an "always" answer is remembered, and whether TUMR itself asks
+                // (the fix loop) and not the agent
                 json!({ "id": e.id, "client": e.client, "client_id": e.client_id,
-                    "action": e.action, "detail": e.detail, "created_ms": e.created_ms })
+                    "action": e.action, "detail": e.detail, "created_ms": e.created_ms,
+                    "can_always": !always_asks(&e.grant),
+                    "from_runtime": e.grant.starts_with("loop:") })
             })
             .collect()
     }
@@ -212,7 +216,7 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
             params["package"].as_str().unwrap_or("").to_string(),
             format!("app-data:{}", params["package"].as_str().unwrap_or("")),
         )),
-        // AG-01: the stop hook asks before sending the agent back (Ask mode, fix budget)
+        // AG-01: the stop hook asks before sending the agent back (Ask mode)
         methods::AGENT_LOOP_ASK => Some((
             params["action"]
                 .as_str()
@@ -487,7 +491,7 @@ fn problems_for_agent(d: &crate::diag_api::DiagStore, since: u64) -> Vec<Value> 
                 _ => None,
             };
             let mut v = json!({ "fp": g.fingerprint, "category": g.category, "at": at,
-                "msg": short(&sanitize(&g.message), 300), "count": e.count });
+                "msg": short(&sanitize(&g.message), 300), "count": e.count, "seq": e.seq });
             if let Some(fix) = &g.fix {
                 v["fix"] = json!(fix); // RN-001
             }
@@ -499,10 +503,70 @@ fn problems_for_agent(d: &crate::diag_api::DiagStore, since: u64) -> Vec<Value> 
         .collect()
 }
 
+/// TB-63: the longest wait for a look at the device after a rebuild (it takes 1.5 to 4 s).
+const SETTLE: Duration = Duration::from_secs(6);
+
+/// TB-68: whether a run of `project` (empty: any) is being built or started.
+fn run_starts(state: &ApiState, project: &str) -> bool {
+    state
+        .starting_project
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|s| project.trim().is_empty() || works_on(s, project))
+}
+
+/// TB-68: waits while the project's run is starting (its first build takes minutes); the seconds
+/// waited when it still is at `deadline`. "Nothing runs" sent an agent away in the meantime.
+fn wait_for_start(
+    state: &ApiState,
+    project: &str,
+    start: Instant,
+    deadline: Instant,
+) -> Option<u64> {
+    while run_starts(state, project) {
+        if Instant::now() >= deadline {
+            return Some(start.elapsed().as_secs());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    None
+}
+
+/// TB-63: the rebuild has just ended; a crash at the start is known only after the next look at
+/// the device: waits for it, at most [`SETTLE`].
+fn wait_for_look(state: &ApiState) {
+    let settle = Instant::now() + SETTLE;
+    while Instant::now() < settle
+        && state
+            .diag_collector
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+        && state
+            .diag
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unseen()
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// `agent.check` (HOOK-001): waits for the watcher and the reload it started, then the problems
 /// the agent should still fix.
 pub fn check(state: &ApiState, id: Id, p: &AgentCheckParams) -> Response {
     use std::sync::atomic::Ordering;
+    let start = Instant::now();
+    let deadline =
+        start + Duration::from_millis(p.timeout_ms.min(tumr_api::methods::AGENT_CHECK_MAX_MS));
+    if let Some(waited_s) = wait_for_start(state, &p.project, start, deadline) {
+        return ok(
+            id,
+            &json!({ "status": "busy", "problems": [], "running": "the first build and start of the app",
+                     "waited_s": waited_s }),
+        );
+    }
     let running = state
         .run_info
         .lock()
@@ -521,9 +585,6 @@ pub fn check(state: &ApiState, id: Id, p: &AgentCheckParams) -> Response {
     }
     // the conditional timer: nothing building → answer after the debounce; a build or reload
     // running → wait for it however long it takes, up to the caller's limit
-    let start = Instant::now();
-    let deadline =
-        start + Duration::from_millis(p.timeout_ms.min(tumr_api::methods::AGENT_CHECK_MAX_MS));
     // the watcher picks up the last save after its debounce
     if p.timeout_ms > 0 {
         std::thread::sleep(crate::watch::DEBOUNCE + Duration::from_millis(500));
@@ -550,6 +611,9 @@ pub fn check(state: &ApiState, id: Id, p: &AgentCheckParams) -> Response {
             );
         }
         std::thread::sleep(Duration::from_millis(200));
+    }
+    if p.timeout_ms > 0 {
+        wait_for_look(state);
     }
     let alive = state
         .run_app
@@ -588,6 +652,7 @@ pub fn check(state: &ApiState, id: Id, p: &AgentCheckParams) -> Response {
     ok(
         id,
         &json!({ "status": "ok", "problems": problems, "flagged": flagged, "cursor": d.problems.cursor(), "epoch": core_epoch(), "alive": alive,
+                 "saves": state.saves.load(Ordering::SeqCst),
                  "waited_s": start.elapsed().as_secs() }),
     )
 }
@@ -946,5 +1011,68 @@ mod tests {
         assert!(always_asks("device-logs:delete"));
         assert!(!always_asks("device:switch"));
         assert!(!always_asks("project:d:/p"));
+    }
+
+    #[test]
+    fn a_request_says_what_the_card_may_offer() {
+        // MCP-008: the window offers "Always" only where the answer is remembered
+        let approvals = std::sync::Arc::new(Approvals::default());
+        for (grant, can, runtime) in [
+            ("project:c:/x", true, false),
+            ("app-data:com.x", false, false),
+            ("loop:ask", false, true),
+        ] {
+            let who = Principal {
+                client_id: "c_1".into(),
+                name: "claude-code".into(),
+                scopes: vec![Scope::Observe],
+            };
+            let asked = approvals.clone();
+            let waiting = std::thread::spawn(move || {
+                asked.ask(&who, "do", "it", grant, Duration::from_secs(5))
+            });
+            let entry = loop {
+                if let Some(first) = approvals.list().first() {
+                    break first.clone();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(entry["can_always"], can, "{grant}");
+            assert_eq!(entry["from_runtime"], runtime, "{grant}");
+            approvals
+                .decide(entry["id"].as_str().unwrap(), false, false)
+                .unwrap();
+            waiting.join().unwrap();
+        }
+    }
+
+    /// LOOP-07: settings saved with the former fix budget still load.
+    #[test]
+    fn saved_loop_settings_with_a_budget_still_load() {
+        let old = r#"{"mode":"ask","cap":7,"budget_tokens":200000,"budget_sends":0}"#;
+        let s: tumr_api::methods::LoopSettings = serde_json::from_str(old).unwrap();
+        assert_eq!((s.mode.as_str(), s.cap), ("ask", 7));
+    }
+
+    /// TB-68: during the first build the app is on its way, not "not running".
+    #[test]
+    fn a_starting_run_is_busy_for_its_own_project() {
+        let tmp = crate::test_support::TempRoot::new("agent-starting");
+        let auth =
+            crate::auth::AuthStore::load(&tmp.path().join("clients.json"), "tumr_admin").unwrap();
+        let db = tumr_storage::Db::open_in(tmp.path()).unwrap();
+        let state = ApiState::new(tmp.path().to_path_buf(), auth, db);
+        let status = |project: &str| {
+            let p = serde_json::from_value(json!({ "project": project, "timeout_ms": 0 })).unwrap();
+            check(&state, Id::Num(1), &p).result.unwrap()["status"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(status(""), "not_running");
+        *state.starting_project.lock().unwrap() = Some("D:/work/app".into());
+        assert_eq!(status(""), "busy");
+        assert_eq!(status("D:/work/app"), "busy");
+        assert_eq!(status("D:/work/other"), "not_running");
     }
 }

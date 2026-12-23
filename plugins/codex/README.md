@@ -12,8 +12,9 @@ Run your Android app (Kotlin/Java, Flutter, React Native/Expo) on an emulator ne
   `wait_for_app` and more).
 - When the agent finishes a task and the app still has a build error, crash or runtime error, the
   runtime hands it back to the agent (Codex CLI; trust the plugin's hook once in `/hooks`). In the
-  Codex app hooks run under a sandbox account the runtime does not let in, so there the agent checks
-  with `runtime_status` and `wait_for_app` instead.
+  Codex app hooks run under a sandbox account the runtime does not let in, so there `wait_for_app`
+  carries the loop: Codex calls it before it finishes, and it answers whether the task is done or
+  what to fix next.
 
 ## Requirements
 

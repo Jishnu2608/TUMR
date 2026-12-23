@@ -1,0 +1,13 @@
+// Cloudflare hosting (W5 / DEC-040): the static export in `out/`, no server code. Page requests are
+// free. Header rules are in `public/_headers`. The downloads stay on GitHub Releases.
+{
+  "name": "www",
+  "compatibility_date": "2026-12-23",
+  "workers_dev": true,
+  "send_metrics": false,
+  "assets": {
+    "directory": "./out",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

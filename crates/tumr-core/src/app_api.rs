@@ -285,6 +285,56 @@ fn device_size(port: u16, serial: &str) -> Option<(u32, u32)> {
     Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
 }
 
+/// TB-53: Chrome on phones gives its page no nodes unless an accessibility service runs; a web
+/// run then asks the page itself. Only the run's own page, and only while it is the visible tab.
+fn add_page(state: &ApiState, nodes: &mut Vec<tumr_device::ui::UiNode>) {
+    let page = {
+        let mut run = state
+            .run_app
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(app) = run.as_mut() else { return };
+        if app.shows_run_content() != Some(true) {
+            return;
+        }
+        app.page()
+    };
+    let Some(page) = page else { return };
+    let known = |t: &str| nodes.iter().any(|n| n.text == t || n.desc == t);
+    // Android has read the page already
+    if page
+        .elements
+        .iter()
+        .filter(|e| e.clickable && !e.text.is_empty())
+        .take(5)
+        .any(|e| known(&e.text))
+    {
+        return;
+    }
+    let Some([left, top]) = tumr_device::ui::chrome_page_origin(nodes, page.height) else {
+        return;
+    };
+    nodes.extend(page.elements.into_iter().map(|e| {
+        let on = e.bounds;
+        let bounds = [on[0] + left, on[1] + top, on[2] + left, on[3] + top];
+        tumr_device::ui::UiNode {
+            text: e.text,
+            desc: String::new(),
+            id: e.id,
+            class: e.class.to_string(),
+            bounds,
+            center: [
+                i32::midpoint(bounds[0], bounds[2]),
+                i32::midpoint(bounds[1], bounds[3]),
+            ],
+            clickable: e.clickable,
+            scrollable: false,
+            focused: e.focused,
+            package: "web page".into(),
+        }
+    }));
+}
+
 pub fn ui(state: &ApiState, id: Id, p: &TargetParams) -> Response {
     let t = match target(state, p.target.as_deref()) {
         Ok(t) => t,
@@ -310,7 +360,8 @@ pub fn ui(state: &ApiState, id: Id, p: &TargetParams) -> Response {
         Ok(x) => x,
         Err(e) => return Response::err(Some(id), e),
     };
-    let nodes = tumr_device::ui::parse_dump(&xml);
+    let mut nodes = tumr_device::ui::parse_dump(&xml);
+    add_page(state, &mut nodes);
     let mut v = serde_json::json!({
         "serial": t.shown, "count": nodes.len(), "nodes": nodes,
         "ms": u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),

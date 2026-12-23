@@ -173,7 +173,7 @@ pub fn up_to_date_apk(
     }
     let built = std::fs::metadata(&stamp).and_then(|m| m.modified()).ok()?;
     let mut budget = 60_000;
-    let tree = newest_input(root, 12, &mut budget)?;
+    let tree = newest_input(root, 24, &mut budget)?; // TB-59: packages lie deep
     let files = extra
         .iter()
         .filter_map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok())
@@ -1027,6 +1027,12 @@ fn build_once(
         );
     }
     flush_held(&mut held, sink, &mut problems);
+    // TB-70: ended by TUMR; an error the compiler already reported stays one
+    if tumr_adapter::was_stopped(status.as_ref())
+        && !problems.iter().any(|p| p.severity == Severity::Error)
+    {
+        return Err(AdapterError::Stopped);
+    }
     let code = status.and_then(|s| s.exit_code);
     if code != Some(0) {
         let text = std::fs::read_to_string(&log).unwrap_or_default();

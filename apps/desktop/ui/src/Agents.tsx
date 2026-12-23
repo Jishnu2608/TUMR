@@ -256,13 +256,11 @@ function AgentCard({ row, project, onChanged }: { row: ClientRow; project: strin
   );
 }
 
-/** AG-01: how the stop hook may send this agent back: Auto / Ask / Off, a cap and a fix budget. */
-const TOKEN_AGENTS: Record<string, true> = { "claude-code": true, codex: true };
+/** AG-01: how the stop hook may send this agent back: Auto / Ask / Off and a cap. */
 function LoopControls({ id, name, connect }: { id: string; name: string; connect: ReactNode }) {
-  const [s, setS] = useState<{ mode: string; cap: number; budget_tokens: number; budget_sends: number } | null>(null);
+  const [s, setS] = useState<{ mode: string; cap: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const tokens = !!TOKEN_AGENTS[id];
   useEffect(() => {
     call<any>("agent.loop", { client: id })
       .then(setS)
@@ -293,10 +291,6 @@ function LoopControls({ id, name, connect }: { id: string; name: string; connect
       </div>
     );
   }
-  const budget = tokens ? s.budget_tokens : s.budget_sends;
-  const tip = tokens
-    ? `${name} reports its token use, so the budget is in tokens. At 90 % you are asked whether to continue.`
-    : `${name} does not report token use, so the budget counts send-backs. At 90 % you are asked whether to continue.`;
   const off = s.mode === "off";
   return (
     <div className="loop-controls" role="group" aria-label={`How ${name} is sent back to fix the app`}>
@@ -315,25 +309,8 @@ function LoopControls({ id, name, connect }: { id: string; name: string; connect
         </div>
       </div>
       <label className="lc-field">
-        <span className="lc-label">Max in a row</span>
+        <span className="lc-label">Max per prompt</span>
         <input className="field num" type="number" min={1} max={100} value={s.cap} onChange={(e) => save({ ...s, cap: Math.max(1, Math.min(100, Number(e.target.value) || 1)) })} disabled={off} />
-      </label>
-      <label className="lc-field" title={tip}>
-        <span className="lc-label">Budget · {tokens ? "tokens" : "send-backs"}</span>
-        <input
-          className="field num"
-          type="number"
-          min={0}
-          step={tokens ? 10000 : 1}
-          value={budget}
-          placeholder="none"
-          onChange={(e) => {
-            const n = Math.max(0, Number(e.target.value) || 0);
-            save(tokens ? { ...s, budget_tokens: n } : { ...s, budget_sends: n });
-          }}
-          disabled={off}
-          aria-label={tokens ? "Fix budget in tokens (0 = none)" : "Fix budget in send-backs (0 = none)"}
-        />
       </label>
       {error && <span className="field-error small lc-error">{error}</span>}
     </div>

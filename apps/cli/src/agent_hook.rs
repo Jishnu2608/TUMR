@@ -12,9 +12,10 @@
 //!   message. Antigravity: `{"decision":"continue","reason":…}` re-enters its loop with `reason`
 //!   as a system message.
 //! * The loop (PLUG-003, owner decision 2026-11-20 "until fixed, safety cap"): the agent is sent
-//!   back as long as the app has problems and they change. Only when the same set of problems is
-//!   reported [`STUCK_LIMIT`] times in a row does the hook let the agent stop, and it says so on
-//!   the home screen. A problem the user sends with "Send to agent" always goes through.
+//!   back as long as the app has problems and it makes progress. The hook lets it stop, and says
+//!   why on the home screen, when the same set of problems is reported [`fix_loop::STUCK_LIMIT`] times in a
+//!   row, when the agent ended its turn without saving a file since the last report, or when it
+//!   goes in circles (a set comes back for the [`fix_loop::CIRCLE_LIMIT`]th time) (LOOP-07). A problem the user sends with "Send to agent" always goes through.
 //! * The conditional timer: the Core answers at once when nothing builds and otherwise waits for
 //!   the build or reload, however long, up to the hook's time. A build still running then sends
 //!   the agent back to wait for it (`wait_for_app`), at most [`BUSY_LIMIT`] times in a row.
@@ -31,12 +32,11 @@ use std::process::ExitCode;
 
 use serde_json::{json, Map, Value};
 use tumr_api::methods;
+use tumr_mcp::fix_loop::{self, signature, start_turn, GaveUp, Loop};
 
 use crate::core_process::CoreTarget;
 use crate::mcp_cmd::token_path;
 
-/// Reports of the same problems in a row before the hook lets the agent stop.
-pub const STUCK_LIMIT: u32 = 5;
 /// "Still building" answers in a row before the hook lets the agent stop.
 pub const BUSY_LIMIT: u32 = 3;
 /// Seconds the agent gives the hook. The Core waits for a build up to 20 s less.
@@ -82,54 +82,27 @@ pub enum Verdict {
     Continue(String),
 }
 
-/// The problems as a sorted list of fingerprints: the same set again means no progress.
+/// Whether the user started this turn (and not the hook): `stop_hook_active` (Claude Code, Codex,
+/// Copilot) or `loop_count` (Cursor's format). An agent that says neither counts as not new.
 #[must_use]
-pub fn signature(problems: &[Value]) -> String {
-    let mut v: Vec<&str> = problems
-        .iter()
-        .map(|p| p["fp"].as_str().unwrap_or("?"))
-        .collect();
-    v.sort_unstable();
-    v.dedup();
-    v.join(",")
+pub fn new_turn(input: &Value) -> bool {
+    input["stop_hook_active"] == false || input["loop_count"] == 0
 }
 
-/// Where the loop stands for one agent and project.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Loop {
-    /// Reports in a row of the problem set [`Loop::last`] (above [`STUCK_LIMIT`]: given up).
-    pub stuck: u32,
-    /// [`signature`] of the last report.
-    pub last: String,
-    /// "Still building" answers in a row.
-    pub busy: u32,
-    /// AG-01: send-backs in a row since the agent last stopped with no problems.
-    pub sends: u32,
-    /// AG-01: the agent's token total when this run of send-backs began (0 = not known).
-    pub tokens_start: u64,
-}
-
-/// The verdict for these problems after `prev`; also whether the loop gives up now (once).
-/// Each change of the problem set starts the count again: the agent is making progress.
+/// The verdict for these problems after `prev` ([`fix_loop::step`]).
 #[must_use]
-pub fn decide(problems: &[Value], prev: &Loop) -> (Verdict, Loop, bool) {
-    if problems.is_empty() {
-        return (Verdict::Allow, Loop::default(), false);
-    }
-    let last = signature(problems);
-    let stuck = if last == prev.last { prev.stuck + 1 } else { 1 };
-    let next = Loop {
-        stuck,
-        last,
-        busy: 0,
-        ..prev.clone()
+pub fn decide(
+    problems: &[Value],
+    prev: &Loop,
+    saves: Option<u64>,
+) -> (Verdict, Loop, Option<GaveUp>) {
+    let (go_on, next, why) = fix_loop::step(problems, prev, saves);
+    let verdict = if go_on {
+        Verdict::Continue(report(problems))
+    } else {
+        Verdict::Allow
     };
-    if stuck > STUCK_LIMIT {
-        // given up on this set; quiet until the problems change
-        let gave_up = prev.stuck == STUCK_LIMIT;
-        return (Verdict::Allow, next, gave_up);
-    }
-    (Verdict::Continue(report(problems)), next, false)
+    (verdict, next, why)
 }
 
 /// The verdict while a build still runs at the hook's time limit.
@@ -195,8 +168,9 @@ pub fn report(problems: &[Value]) -> String {
          MCP tools for details (`get_diagnostic` with the fp gives the full message and stack; \
          `runtime_status` and `screenshot` confirm the fix). The runtime checks again after \
          each of your turns until the app is clean. Leave a problem only if the user named that \
-         code as off limits or it cannot be fixed in the code; then say why in one line. After \
-         five reports of the same problem the runtime stops asking and tells the user.",
+         code as off limits or it cannot be fixed in the code; then say why in one line. When you \
+         end your turn without changing a file, after five reports of the same problem, or when \
+         the same problems keep coming back in turns, the runtime stops asking and tells the user.",
     );
     out
 }
@@ -256,7 +230,14 @@ fn load_states(path: &Path) -> BTreeMap<String, HookState> {
                                 last: s["last"].as_str().unwrap_or("").to_string(),
                                 busy: small("busy"),
                                 sends: small("sends"),
-                                tokens_start: n("tokens_start"),
+                                saves: s["saves"].as_u64(),
+                                left: s["left"] == true,
+                                history: s["history"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|h| h.as_str().map(String::from))
+                                    .collect(),
                             },
                         },
                     )
@@ -279,7 +260,8 @@ fn save_state(path: &Path, key: &str, s: HookState) {
                 k.clone(),
                 json!({ "cursor": s.cursor, "epoch": s.epoch, "stuck": s.looping.stuck,
                         "last": s.looping.last, "busy": s.looping.busy,
-                        "sends": s.looping.sends, "tokens_start": s.looping.tokens_start }),
+                        "sends": s.looping.sends, "saves": s.looping.saves,
+                        "left": s.looping.left, "history": s.looping.history }),
             )
         })
         .collect();
@@ -328,7 +310,10 @@ async fn check(target: &CoreTarget, client: &str, input: &Value) -> Result<Verdi
     };
     let file = state_file(target);
     let key = state_key(client, &project);
-    let state = load_states(&file).get(&key).cloned().unwrap_or_default();
+    let mut state = load_states(&file).get(&key).cloned().unwrap_or_default();
+    if new_turn(input) {
+        state.looping = start_turn(state.looping);
+    }
     let r = core
         .call_raw(
             methods::AGENT_CHECK,
@@ -353,38 +338,33 @@ async fn check(target: &CoreTarget, client: &str, input: &Value) -> Result<Verdi
     let problems = r["problems"].as_array().cloned().unwrap_or_default();
     // AUD-P1-7: problems the user sent with "Send to agent" pass the loop guard
     let sent_by_user = r["flagged"].as_array().is_some_and(|f| !f.is_empty());
+    let saves = r["saves"].as_u64();
+    if r["epoch"].as_u64() != Some(state.epoch) {
+        state.looping.saves = None; // another Core start counts from zero
+    }
     let (verdict, looping, gave_up) = if sent_by_user && !problems.is_empty() {
         let l = Loop {
             stuck: 1,
             last: signature(&problems),
             busy: 0,
+            left: false,
             ..state.looping.clone()
         };
-        (Verdict::Continue(report(&problems)), l, false)
+        (Verdict::Continue(report(&problems)), l, None)
     } else {
-        decide(&problems, &state.looping)
+        decide(&problems, &state.looping, saves)
     };
-    // AG-01: the user's mode, cap and fix budget (a problem the user sent always goes through)
-    let (verdict, looping) = govern_send(
-        &mut core,
-        client,
-        input,
-        verdict,
-        looping,
-        sent_by_user,
-        &problems,
-    )
-    .await;
-    if gave_up {
-        let name = crate::agent_clients::find(client).map_or(client, |c| c.name);
-        let first = problems[0]["msg"].as_str().unwrap_or("a problem");
-        let _ = core
-            .call_raw(
-                methods::AGENT_NOTE,
-                json!({ "kind": "gave_up", "message": format!(
-                    "Stopped sending {name} back: the same problem came {STUCK_LIMIT} times in a row ({first})") }),
-            )
-            .await;
+    // AG-01: the user's mode and cap (a problem the user sent always goes through)
+    let (verdict, mut looping) =
+        govern_send(&mut core, client, verdict, looping, sent_by_user, &problems).await;
+    if !problems.is_empty() {
+        // let go with problems left (given up, or held back by the user's settings): quiet until
+        // a file is saved, so a prompt that changes nothing does not start the loop again
+        looping.left = !matches!(verdict, Verdict::Continue(_));
+        looping.saves = saves;
+    }
+    if let Some(why) = gave_up {
+        tell_gave_up(&mut core, client, why, &problems).await;
     }
     save_state(
         &file,
@@ -398,13 +378,32 @@ async fn check(target: &CoreTarget, client: &str, input: &Value) -> Result<Verdi
     Ok(verdict)
 }
 
+/// Says on the home screen why the agent was let go.
+async fn tell_gave_up(
+    core: &mut tumr_api::client::Client,
+    client: &str,
+    why: GaveUp,
+    problems: &[Value],
+) {
+    let name = crate::agent_clients::find(client).map_or(client, |c| c.name);
+    let first = problems
+        .first()
+        .and_then(|p| p["msg"].as_str())
+        .unwrap_or("a problem");
+    let _ = core
+        .call_raw(
+            methods::AGENT_NOTE,
+            json!({ "kind": "gave_up", "message": why.message(name, first) }),
+        )
+        .await;
+}
+
 // ---- AG-01: the user's limits on the loop ------------------------------------------------------
 
-/// Applies the user's loop settings to a send-back; counts send-backs and tokens.
+/// Applies the user's loop settings to a send-back and counts it.
 async fn govern_send(
     core: &mut tumr_api::client::Client,
     client: &str,
-    input: &Value,
     verdict: Verdict,
     mut looping: Loop,
     sent_by_user: bool,
@@ -413,15 +412,8 @@ async fn govern_send(
     if !matches!(verdict, Verdict::Continue(_)) {
         if problems.is_empty() {
             looping.sends = 0;
-            looping.tokens_start = 0;
         }
         return (verdict, looping);
-    }
-    let tokens = input["transcript_path"]
-        .as_str()
-        .and_then(|p| transcript_tokens(Path::new(p)));
-    if looping.sends == 0 {
-        looping.tokens_start = tokens.unwrap_or(0);
     }
     if sent_by_user {
         looping.sends += 1;
@@ -433,9 +425,6 @@ async fn govern_send(
         .ok()
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
-    let used = tokens
-        .filter(|_| looping.tokens_start > 0)
-        .map(|t| t.saturating_sub(looping.tokens_start));
     let name = crate::agent_clients::find(client).map_or(client, |c| c.name);
     let first = problems
         .first()
@@ -449,7 +438,7 @@ async fn govern_send(
             }
         })
         .unwrap_or_default();
-    match govern(&settings, name, looping.sends, used, &first) {
+    match govern(&settings, name, looping.sends, &first) {
         Govern::Send => {
             looping.sends += 1;
             (verdict, looping)
@@ -494,23 +483,12 @@ pub enum Govern {
     Ask(String, String),
 }
 
-/// Rounds `n` thousand tokens for people ("180k").
-fn k(n: u64) -> String {
-    if n >= 10_000 {
-        format!("{}k", n / 1000)
-    } else {
-        n.to_string()
-    }
-}
-
-/// The decision for one send-back. `sends` = send-backs already made in this run, `used` =
-/// tokens the agent used since the run began (when its conversation file says so).
+/// The decision for one send-back. `sends` = send-backs already made for this prompt.
 #[must_use]
 pub fn govern(
     s: &tumr_api::methods::LoopSettings,
     name: &str,
     sends: u32,
-    used: Option<u64>,
     first_problem: &str,
 ) -> Govern {
     if s.mode == "off" {
@@ -518,34 +496,10 @@ pub fn govern(
     }
     if sends >= s.cap {
         return Govern::Stop(Some(format!(
-            "Stopped sending {name} back after {sends} send-backs in a row (your limit is {}); the problems are still in Problems",
+            "Stopped sending {name} back after {sends} send-back{} for this prompt (your limit is {}); the problems are still in Problems",
+            if sends == 1 { "" } else { "s" },
             s.cap
         )));
-    }
-    let budget_ask = |text: String| {
-        Govern::Ask(
-            format!("let {name} keep fixing ({text})"),
-            first_problem.to_string(),
-        )
-    };
-    match used {
-        Some(used) if s.budget_tokens > 0 && used * 10 >= s.budget_tokens * 9 => {
-            return budget_ask(format!(
-                "it has used about {} of your {} token fix budget on this error",
-                k(used),
-                k(s.budget_tokens)
-            ));
-        }
-        _ => {}
-    }
-    if s.budget_sends > 0 && (s.budget_tokens == 0 || used.is_none()) {
-        let next = sends + 1;
-        if u64::from(next) * 10 >= u64::from(s.budget_sends) * 9 {
-            return budget_ask(format!(
-                "this is send-back {next} of your fix budget of {}",
-                s.budget_sends
-            ));
-        }
     }
     if s.mode == "ask" {
         return Govern::Ask(
@@ -554,32 +508,6 @@ pub fn govern(
         );
     }
     Govern::Send
-}
-
-/// AG-01: the tokens an agent has used so far in this conversation, from the conversation file
-/// its hook names (`transcript_path`): Claude Code records `usage` on each reply (input, output
-/// and cache-creation tokens are counted; cache reads are cheap and left out), Codex logs a
-/// running `total_token_usage`. `None` when the file is missing or says nothing about tokens.
-#[must_use]
-pub fn transcript_tokens(path: &Path) -> Option<u64> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut claude = 0u64;
-    let mut codex = 0u64;
-    for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let u = &v["message"]["usage"];
-        if u.is_object() {
-            let n = |f: &str| u[f].as_u64().unwrap_or(0);
-            claude += n("input_tokens") + n("output_tokens") + n("cache_creation_input_tokens");
-        }
-        if let Some(t) = v["payload"]["info"]["total_token_usage"]["total_tokens"].as_u64() {
-            codex = codex.max(t);
-        }
-    }
-    let total = claude.max(codex);
-    (total > 0).then_some(total)
 }
 
 // ---- during the turn (AUD-P1-32) ------------------------------------------------------------
@@ -948,6 +876,7 @@ pub fn has_hook(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tumr_mcp::fix_loop::STUCK_LIMIT;
 
     const EXE: &str = r"C:\Users\u\AppData\Local\Toolchain Universal Mobile Runtime\tumr.exe";
 
@@ -972,31 +901,143 @@ mod tests {
     #[test]
     fn the_loop_goes_on_until_fixed_and_stops_on_a_stuck_problem() {
         let p = [build_problem()];
-        let (v, mut l, gave_up) = decide(&p, &Loop::default());
+        let (v, mut l, gave_up) = decide(&p, &Loop::default(), None);
         let Verdict::Continue(text) = &v else {
             panic!("{v:?}")
         };
         assert!(text.contains("build error at app/src/main/java/x/MainActivity.kt:12"));
         assert!(text.contains("[fp ab12]") && text.contains("get_diagnostic"));
-        assert!(!gave_up && l.stuck == 1);
+        assert!(gave_up.is_none() && l.stuck == 1);
         // the same problem: reported again up to STUCK_LIMIT times in a row
         for n in 2..=STUCK_LIMIT {
-            let (v, next, g) = decide(&p, &l);
-            assert!(matches!(v, Verdict::Continue(_)) && !g && next.stuck == n);
+            let (v, next, g) = decide(&p, &l, None);
+            assert!(matches!(v, Verdict::Continue(_)) && g.is_none() && next.stuck == n);
             l = next;
         }
         // then the loop gives up once, and stays quiet while nothing changes
-        let (v, next, g) = decide(&p, &l);
-        assert!(v == Verdict::Allow && g);
-        let (v, after, g) = decide(&p, &next);
-        assert!(v == Verdict::Allow && !g && after.stuck > STUCK_LIMIT);
+        let (v, next, g) = decide(&p, &l, None);
+        assert!(v == Verdict::Allow && g == Some(GaveUp::Stuck));
+        let (v, after, g) = decide(&p, &next, None);
+        assert!(v == Verdict::Allow && g.is_none() && after.stuck > STUCK_LIMIT);
         // progress (another problem) starts the count again
         let mut other = build_problem();
         other["fp"] = json!("cd34");
-        let (v, l2, _) = decide(&[other], &after);
+        let (v, l2, _) = decide(&[other], &after, None);
         assert!(matches!(v, Verdict::Continue(_)) && l2.stuck == 1);
         // fixed: the agent stops, the loop resets
-        assert_eq!(decide(&[], &l2), (Verdict::Allow, Loop::default(), false));
+        assert_eq!(
+            decide(&[], &l2, None),
+            (Verdict::Allow, Loop::default(), None)
+        );
+    }
+
+    /// LOOP-07: a report the agent answers without saving a file is not repeated.
+    #[test]
+    fn the_loop_stops_when_the_agent_changed_nothing() {
+        let p = [build_problem()];
+        let (_, mut l, _) = decide(&p, &Loop::default(), Some(4));
+        l.saves = Some(4); // the report was sent
+        let (v, l, why) = decide(&p, &l, Some(4));
+        assert!(v == Verdict::Allow && why == Some(GaveUp::NothingChanged));
+        // said once, and quiet while nothing is saved
+        let (v, l, why) = decide(&p, &l, Some(4));
+        assert!(v == Verdict::Allow && why.is_none());
+        // a save: the agent works on it again
+        let (v, l, _) = decide(&p, &l, Some(5));
+        assert!(matches!(v, Verdict::Continue(_)) && l.stuck == 2 && !l.left);
+        // another problem counts without a save (a crash after a tap)
+        let mut other = build_problem();
+        other["fp"] = json!("cd34");
+        let l = Loop {
+            saves: Some(5),
+            ..l
+        };
+        assert!(matches!(
+            decide(&[other], &l, Some(5)).0,
+            Verdict::Continue(_)
+        ));
+        // an older Core has no counter
+        assert!(matches!(decide(&p, &l, None).0, Verdict::Continue(_)));
+    }
+
+    /// LOOP-07: the loop belongs to one prompt. After it gave up, a prompt that changes nothing
+    /// leaves the old problem alone; one that changes the code gets all its tries again.
+    #[test]
+    fn a_new_prompt_starts_the_loop_only_when_it_changes_the_code() {
+        let p = [build_problem()];
+        let given_up = Loop {
+            stuck: STUCK_LIMIT + 1,
+            last: signature(&p),
+            saves: Some(9),
+            left: true,
+            sends: 10,
+            ..Loop::default()
+        };
+        let question = start_turn(given_up);
+        let (v, l, why) = decide(&p, &question, Some(9));
+        assert!(v == Verdict::Allow && why.is_none(), "nothing changed");
+        let (v, l, why) = decide(&p, &start_turn(l), Some(10));
+        assert!(matches!(v, Verdict::Continue(_)) && why.is_none());
+        assert!(l.stuck == 1 && l.sends == 0, "all tries again");
+    }
+
+    /// LOOP-07: two errors that take turns are no progress.
+    #[test]
+    fn the_loop_stops_when_the_agent_goes_in_circles() {
+        let set = |fp: &str| {
+            let mut p = build_problem();
+            p["fp"] = json!(fp);
+            [p]
+        };
+        let mut l = Loop::default();
+        for fp in ["a", "b", "a", "b"] {
+            let (v, next, why) = decide(&set(fp), &l, None);
+            assert!(matches!(v, Verdict::Continue(_)) && why.is_none(), "{fp}");
+            l = next;
+        }
+        let (v, next, why) = decide(&set("a"), &l, None);
+        assert!(v == Verdict::Allow && why == Some(GaveUp::Circles));
+        // a new turn of the user starts over, a new problem each time never counts as a circle
+        let l = start_turn(next);
+        assert!(l.history.is_empty() && l.sends == 0);
+        let mut l = l;
+        for fp in ["c", "d", "e", "f", "g", "h"] {
+            let (v, next, _) = decide(&set(fp), &l, None);
+            assert!(matches!(v, Verdict::Continue(_)), "{fp}");
+            l = next;
+        }
+    }
+
+    #[test]
+    fn a_turn_of_the_user_is_told_from_a_send_back() {
+        assert!(new_turn(&json!({ "stop_hook_active": false })));
+        assert!(!new_turn(&json!({ "stop_hook_active": true })));
+        assert!(new_turn(&json!({ "loop_count": 0 })));
+        assert!(!new_turn(&json!({ "loop_count": 2 })));
+        assert!(!new_turn(&json!({ "cwd": "D:/x" })));
+    }
+
+    #[test]
+    fn the_loop_state_survives_the_file() {
+        let dir = std::env::temp_dir().join(format!("tumr-hook-state-{}", std::process::id()));
+        let file = dir.join("s.json");
+        let looping = Loop {
+            stuck: 2,
+            last: "a".into(),
+            busy: 1,
+            sends: 3,
+            saves: Some(7),
+            left: true,
+            history: vec!["a".into(), "b".into()],
+        };
+        let state = HookState {
+            cursor: 1,
+            epoch: 2,
+            looping,
+        };
+        save_state(&file, "k", state.clone());
+        assert_eq!(load_states(&file).get("k"), Some(&state));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1154,94 +1195,27 @@ mod loop_limit_tests {
     use super::*;
     use tumr_api::methods::LoopSettings;
 
-    fn s(mode: &str, cap: u32, tokens: u64, sends: u32) -> LoopSettings {
+    fn s(mode: &str, cap: u32) -> LoopSettings {
         LoopSettings {
             mode: mode.into(),
             cap,
-            budget_tokens: tokens,
-            budget_sends: sends,
         }
     }
 
     #[test]
-    fn modes_cap_and_budget() {
+    fn modes_and_cap() {
         // Auto sends; Off never; Ask asks
-        assert_eq!(
-            govern(&s("auto", 10, 0, 0), "Codex", 0, None, "x"),
-            Govern::Send
-        );
-        assert_eq!(
-            govern(&s("off", 10, 0, 0), "Codex", 0, None, "x"),
-            Govern::Stop(None)
-        );
+        assert_eq!(govern(&s("auto", 10), "Codex", 0, "x"), Govern::Send);
+        assert_eq!(govern(&s("off", 10), "Codex", 0, "x"), Govern::Stop(None));
         assert!(matches!(
-            govern(&s("ask", 10, 0, 0), "Codex", 0, None, "x"),
+            govern(&s("ask", 10), "Codex", 0, "x"),
             Govern::Ask(..)
         ));
         // the cap stops even an Auto loop whose problems keep changing
         assert!(matches!(
-            govern(&s("auto", 3, 0, 0), "Codex", 3, None, "x"),
+            govern(&s("auto", 3), "Codex", 3, "x"),
             Govern::Stop(Some(_))
         ));
-        assert_eq!(
-            govern(&s("auto", 3, 0, 0), "Codex", 2, None, "x"),
-            Govern::Send
-        );
-        // token budget: ask from 90 %
-        assert_eq!(
-            govern(
-                &s("auto", 10, 200_000, 0),
-                "Claude Code",
-                1,
-                Some(179_000),
-                "x"
-            ),
-            Govern::Send
-        );
-        match govern(
-            &s("auto", 10, 200_000, 0),
-            "Claude Code",
-            1,
-            Some(181_000),
-            "x",
-        ) {
-            Govern::Ask(a, _) => assert!(a.contains("181k of your 200k"), "{a}"),
-            g => panic!("{g:?}"),
-        }
-        // send-back budget for agents without token counts: the 9th of 10 asks
-        assert_eq!(
-            govern(&s("auto", 20, 0, 10), "Grok Build", 7, None, "x"),
-            Govern::Send
-        );
-        assert!(matches!(
-            govern(&s("auto", 20, 0, 10), "Grok Build", 8, None, "x"),
-            Govern::Ask(..)
-        ));
-        // a token budget with no token count falls back to the send-back budget
-        assert!(matches!(
-            govern(&s("auto", 20, 200_000, 10), "Grok Build", 8, None, "x"),
-            Govern::Ask(..)
-        ));
-    }
-
-    #[test]
-    fn tokens_from_claude_code_and_codex_transcripts() {
-        let dir = std::env::temp_dir().join(format!("tumr-tokens-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let claude = dir.join("c.jsonl");
-        std::fs::write(&claude, concat!(
-            r#"{"type":"user","message":{"content":"hi"}}"#, "\n",
-            r#"{"type":"assistant","message":{"usage":{"input_tokens":100,"output_tokens":50,"cache_creation_input_tokens":10,"cache_read_input_tokens":9999}}}"#, "\n",
-            r#"{"type":"assistant","message":{"usage":{"input_tokens":20,"output_tokens":5}}}"#, "\n",
-        )).unwrap();
-        assert_eq!(transcript_tokens(&claude), Some(185));
-        let codex = dir.join("x.jsonl");
-        std::fs::write(&codex, concat!(
-            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":1200}}}}"#, "\n",
-            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":3400}}}}"#, "\n",
-        )).unwrap();
-        assert_eq!(transcript_tokens(&codex), Some(3400));
-        assert_eq!(transcript_tokens(&dir.join("none.jsonl")), None);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(govern(&s("auto", 3), "Codex", 2, "x"), Govern::Send);
     }
 }

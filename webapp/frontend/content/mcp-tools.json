@@ -1301,7 +1301,7 @@
   {
     "name": "wait_for_app",
     "title": "Wait for the app",
-    "description": "Wait until the rebuild or reload your last saves started has finished (Gradle builds can take minutes), then list the app's open problems. Waits up to `seconds` (default 50) per call: while it answers `busy`, call it again.",
+    "description": "Wait until the rebuild or reload your last saves started has finished (Gradle builds can take minutes), then list the app's open problems. Waits up to `seconds` (default 50) per call: while it answers `busy`, call it again. When the answer has `done`, the task is finished only at `done: true`; otherwise do what `next` says.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1334,7 +1334,7 @@
           ]
         },
         "running": {
-          "type": "object"
+          "type": "string"
         },
         "hint": {
           "type": "string"
@@ -1361,6 +1361,12 @@
               }
             }
           }
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "next": {
+          "type": "string"
         }
       }
     },

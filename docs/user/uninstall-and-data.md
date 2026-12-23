@@ -11,7 +11,7 @@
 | adb keys | `%USERPROFILE%\.android\adbkey` and `adbkey.pub` — Google's adb writes them there when it starts, even in the isolated environment, and Android Studio uses the same files. The only files the runtime causes outside its own folders |
 
 ## Free space without uninstalling
-`tumr components` shows sizes; `tumr remove <id>` removes one component; `tumr clean` deletes the download cache and old logs.
+`tumr components` shows sizes; `tumr remove <id>` removes one component; `tumr clean` deletes the download cache, old logs and the quick-start states of emulators you have not started for 14 days. The emulator, its apps and their data stay; its next start takes about a minute, then it starts in seconds again. The setup window shows the same list under "Where the … go", with a **Clean up** button.
 
 ## Uninstall
 Windows Settings → Apps → **Toolchain Universal Mobile Runtime** → Uninstall. It stops the Runtime Core and its emulators, takes the install folder off your user `PATH` (if you turned that on) and removes the programs. **Your data is kept** — emulator images and toolchains can be many GB and may be reused later. To remove everything, delete afterwards:

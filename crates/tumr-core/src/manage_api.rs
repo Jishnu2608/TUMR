@@ -5,6 +5,7 @@
 //! `tumr-elevate.exe` from the Core's own folder (never from PATH) through UAC.
 
 use std::sync::atomic::Ordering;
+use tumr_device::emulator::{SavedState, STATE_UNUSED_DAYS};
 
 use tumr_api::methods::{AdminRunParams, AdminRunResult, RemoveComponentParams};
 use tumr_api::rpc::{codes, Id, Response, RpcError};
@@ -41,7 +42,9 @@ pub fn list(state: &ApiState, id: Id) -> Response {
             let disk = manage::disk_usage(&Layout::new(&state.toolchains), &components);
             ok(
                 id,
-                &serde_json::json!({ "components": components, "disk": disk }),
+                &serde_json::json!({ "components": components, "disk": disk,
+                    // SNAP-004: quick-start states; `unused` ones go with the next clean-up
+                    "saved_states": saved_states(state), "unused_after_days": STATE_UNUSED_DAYS }),
             )
         }
         Err(e) => internal(id, &e),
@@ -83,6 +86,32 @@ pub fn repair(state: &ApiState, id: Id) -> Response {
     }
 }
 
+/// SNAP-004: the quick-start states on disk, without those of running emulators.
+fn saved_states(state: &ApiState) -> Vec<SavedState> {
+    let running = crate::device_api::running(state);
+    tumr_device::emulator::saved_states(
+        &crate::device_api::avd_home(state),
+        std::time::SystemTime::now(),
+    )
+    .into_iter()
+    .filter(|s| running.iter().all(|r| r.avd != s.avd))
+    .collect()
+}
+
+/// SNAP-004: deletes the states of emulators nobody started for [`STATE_UNUSED_DAYS`].
+fn drop_unused_states(state: &ApiState) -> Vec<SavedState> {
+    let home = crate::device_api::avd_home(state);
+    saved_states(state)
+        .into_iter()
+        .filter(|s| s.unused_days >= STATE_UNUSED_DAYS)
+        .filter_map(|s| {
+            let bytes = tumr_device::emulator::drop_state(&home.join(format!("{}.avd", s.avd)));
+            tracing::info!(avd = %s.avd, bytes, days = s.unused_days, "unused quick-start state deleted");
+            (bytes > 0).then_some(SavedState { bytes, ..s })
+        })
+        .collect()
+}
+
 pub fn clean(state: &ApiState, id: Id) -> Response {
     if install_running(state) {
         return err(
@@ -92,7 +121,14 @@ pub fn clean(state: &ApiState, id: Id) -> Response {
         );
     }
     match manage::clean(&Layout::new(&state.toolchains)) {
-        Ok(freed) => ok(id, &serde_json::json!({ "freed_bytes": freed })),
+        Ok(freed) => {
+            let states = drop_unused_states(state);
+            let total = freed + states.iter().map(|s| s.bytes).sum::<u64>();
+            ok(
+                id,
+                &serde_json::json!({ "freed_bytes": total, "saved_states": states }),
+            )
+        }
         Err(e) => internal(id, &e),
     }
 }

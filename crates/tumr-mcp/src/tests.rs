@@ -566,3 +566,168 @@ async fn older_protocols_get_plain_results() {
         .unwrap();
     assert!(r["result"].get("structuredContent").is_none());
 }
+
+// ---- LOOP-09: the fix loop inside wait_for_app --------------------------------------------------
+
+#[allow(clippy::unnecessary_wraps)] // the shape of an answer of the Core
+fn looked(saves: u64, cursor: u64, problems: Value) -> Result<Value, String> {
+    Ok(
+        json!({ "status": "ok", "problems": problems, "flagged": [], "cursor": cursor,
+        "epoch": 7, "alive": true, "saves": saves, "waited_s": 1 }),
+    )
+}
+
+fn crash(fp: &str, seq: u64) -> Value {
+    json!({ "fp": fp, "category": "crash", "at": "a.kt:1", "msg": "boom", "seq": seq })
+}
+
+/// One `wait_for_app` call; the answer and what the Core was asked.
+async fn wait(
+    s: &mut Server<Fake>,
+    answers: Vec<Result<Value, String>>,
+) -> (Value, Vec<(String, Value)>) {
+    s.core.answers = answers.into();
+    s.core.calls.clear();
+    let r = s.handle(&call("wait_for_app", json!({}))).await.unwrap();
+    let text = r["result"]["content"][0]["text"].as_str().unwrap();
+    (
+        serde_json::from_str(text).unwrap(),
+        std::mem::take(&mut s.core.calls),
+    )
+}
+
+fn codex() -> Server<Fake> {
+    let mut s = server(vec![]);
+    s.fix.agent = Some(("codex".into(), "Codex".into()));
+    s
+}
+
+const AUTO: &str = r#"{"mode":"auto","cap":10}"#;
+
+#[allow(clippy::unnecessary_wraps)] // the shape of an answer of the Core
+fn settings(text: &str) -> Result<Value, String> {
+    Ok(serde_json::from_str(text).unwrap())
+}
+
+#[tokio::test]
+async fn codex_is_told_the_last_step_first() {
+    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} });
+    let mut first = codex();
+    let mut other = server(vec![]);
+    let text = |r: Option<Value>| {
+        r.unwrap()["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert!(text(first.handle(&hello).await).starts_with("Required last step"));
+    assert!(text(other.handle(&hello).await).starts_with("Toolchain Universal"));
+}
+
+#[tokio::test]
+async fn wait_for_app_keeps_codex_going_until_the_app_is_clean() {
+    let mut s = codex();
+    let (r, _) = wait(
+        &mut s,
+        vec![looked(1, 5, json!([crash("a", 5)])), settings(AUTO)],
+    )
+    .await;
+    assert!(r["done"] == false && r["next"].as_str().unwrap().contains("Do not end your turn"));
+    // asked again without a save: the same answer, and it does not count
+    let (r, _) = wait(
+        &mut s,
+        vec![looked(1, 5, json!([crash("a", 5)])), settings(AUTO)],
+    )
+    .await;
+    assert!(r["done"] == false && s.fix.looping.sends == 1);
+    // saved, and the old crash did not come back: finished
+    let (r, _) = wait(
+        &mut s,
+        vec![looked(2, 5, json!([crash("a", 5)])), settings(AUTO)],
+    )
+    .await;
+    assert!(r["done"] == true && r["problems"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn wait_for_app_stops_codex_when_more_tries_do_not_help() {
+    let mut s = codex();
+    for n in 1..=5 {
+        let (r, _) = wait(
+            &mut s,
+            vec![looked(n, n, json!([crash("a", n)])), settings(AUTO)],
+        )
+        .await;
+        assert!(r["next"].as_str().unwrap().contains("Do not end"), "{n}");
+    }
+    let (r, calls) = wait(
+        &mut s,
+        vec![looked(6, 6, json!([crash("a", 6)])), settings(AUTO)],
+    )
+    .await;
+    assert!(r["done"] == false && r["next"].as_str().unwrap().contains("Stop fixing"));
+    let note = calls.iter().find(|c| c.0 == "agent.note").unwrap();
+    assert!(note.1["message"].as_str().unwrap().contains("Codex back"));
+    // still told to stop, and said once
+    let (r, calls) = wait(
+        &mut s,
+        vec![looked(6, 6, json!([crash("a", 6)])), settings(AUTO)],
+    )
+    .await;
+    assert!(r["next"].as_str().unwrap().contains("Stop fixing"));
+    assert!(calls.iter().all(|c| c.0 != "agent.note"));
+    // code saved later is new work
+    let (r, _) = wait(
+        &mut s,
+        vec![looked(7, 7, json!([crash("a", 7)])), settings(AUTO)],
+    )
+    .await;
+    assert!(r["next"].as_str().unwrap().contains("Do not end"));
+}
+
+#[tokio::test]
+async fn wait_for_app_follows_the_users_loop_settings() {
+    // the most tries per prompt
+    let mut s = codex();
+    let one = r#"{"mode":"auto","cap":1}"#;
+    wait(
+        &mut s,
+        vec![looked(1, 1, json!([crash("a", 1)])), settings(one)],
+    )
+    .await;
+    let (r, _) = wait(
+        &mut s,
+        vec![looked(2, 2, json!([crash("b", 2)])), settings(one)],
+    )
+    .await;
+    assert!(r["next"].as_str().unwrap().contains("Stop fixing"));
+    // Ask: the user is asked, and a no ends it
+    let mut s = codex();
+    let ask = r#"{"mode":"ask","cap":10}"#;
+    let (r, calls) = wait(
+        &mut s,
+        vec![
+            looked(1, 1, json!([crash("a", 1)])),
+            settings(ask),
+            Err("[declined] no".into()),
+        ],
+    )
+    .await;
+    assert!(calls.iter().any(|c| c.0 == "agent.loop.ask"));
+    assert!(r["next"]
+        .as_str()
+        .unwrap()
+        .contains("user wants you to stop"));
+    // Off, and agents whose hook works: problems only
+    let mut s = codex();
+    let off = r#"{"mode":"off","cap":10}"#;
+    let (r, _) = wait(
+        &mut s,
+        vec![looked(1, 1, json!([crash("a", 1)])), settings(off)],
+    )
+    .await;
+    assert!(r.get("done").is_none() && r["problems"][0]["fp"] == "a");
+    let mut s = server(vec![]);
+    let (r, calls) = wait(&mut s, vec![looked(1, 1, json!([crash("a", 1)]))]).await;
+    assert!(r.get("next").is_none() && calls.len() == 1);
+}

@@ -28,3 +28,14 @@ When nothing native changed since the last build, `tumr run` reuses the last deb
 </Callout>
 
 Dart compile errors appear with their file and line. Flutter framework errors ("EXCEPTION CAUGHT BY …") and unhandled Dart exceptions appear once each, located at the widget that caused them or the first frame in your own code.
+
+## Build the release files
+
+```powershell
+tumr build --release
+```
+This makes the release APK and the AAB for a store, signed as your project says, and tells you how each file is signed. No device is needed. To try the release build on a device, add `--debug-key`.
+
+## Google sign-in, Firebase and Maps
+
+`tumr key show` prints the SHA-1 and SHA-256 fingerprints these services ask for. `tumr key use studio` signs this project's builds with Android Studio's debug key, so both tools update the same installed app.

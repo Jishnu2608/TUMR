@@ -204,6 +204,8 @@ pub fn next(s: State, e: Event) -> Option<State> {
         (S::Building, E::ArtifactReady) => S::Launching,
         (S::Building, E::NothingToLaunch) => S::Running,
         (S::Launching, E::AppForeground) => S::Running,
+        // TB-62: closed or crashed, and somebody has opened it again on the device
+        (S::Crashed | S::AppStopped, E::AppForeground) => S::Running,
         (S::Launching, E::LaunchFailed) => S::LaunchFailed,
         (S::LaunchFailed | S::Crashed | S::Running | S::AppStopped, E::Restart) => S::Launching,
         (S::Running | S::Reloading | S::Crashed | S::LaunchFailed, E::AppStop) => S::AppStopped,

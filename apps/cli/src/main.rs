@@ -497,7 +497,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Delete the download cache and old logs.
+    /// Delete the download cache, old logs and the quick-start states of emulators not started
+    /// for 14 days (their apps and data stay).
     Clean,
     /// The install folder on your user PATH, so `tumr` works in any new terminal (off by default):
     /// `status`, `add`, `remove`. `restore` (the installer) adds it back only if you chose it.
@@ -648,7 +649,7 @@ enum DeviceAction {
         #[arg(long)]
         json: bool,
     },
-    /// DEVP-02: your own device sizes, shown on the standard emulator (switching takes seconds).
+    /// Your own device sizes, shown on the standard emulator (switching takes seconds).
     /// Use one with `tumr run --profile custom-<name>`.
     Size {
         #[command(subcommand)]
@@ -898,21 +899,18 @@ enum AgentAction {
     /// Take a grant back.
     Ungrant { name: String, what: String },
     /// How the stop hook may send an agent back to fix the app. Without options it shows
-    /// the settings. `--mode auto` sends it back by itself (up to `--cap` times in a row), `ask`
-    /// asks you in the TUMR window first, `off` never sends it back. `--budget` is a fix budget:
-    /// tokens (`200k`) for Claude Code and Codex, send-backs (`10x`) for the others; at 90 % you
-    /// are asked whether to continue.
+    /// the settings. `--mode auto` sends it back by itself until the app is clean
+    /// (at most `--cap` times per prompt), `ask` asks you in the TUMR window first, `off` never
+    /// sends it back.
     Loop {
         /// claude-code, codex, grok-build, antigravity or vscode
         #[arg(value_parser = agent_clients::argument)]
         agent: String,
         #[arg(long, value_parser = ["auto", "ask", "off"])]
         mode: Option<String>,
+        /// At most this many send-backs per prompt (1 to 100)
         #[arg(long)]
         cap: Option<u32>,
-        /// `200k` / `150000` (tokens), `10x` (send-backs), `none`
-        #[arg(long)]
-        budget: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -1388,8 +1386,8 @@ fn run() -> ExitCode {
                 AgentAction::Grant { name, what } => agent_cmd::grant(&target, &name, &what, true).await,
                 AgentAction::Ungrant { name, what } => agent_cmd::grant(&target, &name, &what, false).await,
                 AgentAction::Audit { client, lines, json } => agent_cmd::audit(&target, client, lines, json).await,
-                AgentAction::Loop { agent, mode, cap, budget, json } => {
-                    agent_cmd::loop_settings(&target, &agent, mode, cap, budget, json).await
+                AgentAction::Loop { agent, mode, cap, json } => {
+                    agent_cmd::loop_settings(&target, &agent, mode, cap, json).await
                 }
                 AgentAction::Instructions { format } => {
                     match format.as_str() {
@@ -1579,7 +1577,7 @@ async fn start(target: &CoreTarget) -> ExitCode {
 }
 
 /// TB-28: a running emulator saves its state first (3 to 6 s measured, more on a slow disk).
-const STOP_WAIT: Duration = Duration::from_secs(60);
+const STOP_WAIT: Duration = Duration::from_secs(120);
 
 async fn stop(target: &CoreTarget) -> ExitCode {
     let client = match target.connect().await {

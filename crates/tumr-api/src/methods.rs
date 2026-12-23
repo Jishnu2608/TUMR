@@ -1118,20 +1118,16 @@ impl DoctorReport {
     }
 }
 
-/// AG-01: how an agent's stop hook may send it back to fix the app.
+/// AG-01: how an agent's stop hook may send it back to fix the app. Settings saved by 0.1.39 may
+/// still hold a fix budget (removed, owner 2026-12-23): it is ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoopSettings {
     /// `auto` (send back by itself), `ask` (the user allows each send-back) or `off` (never;
     /// problems are only listed).
     pub mode: String,
-    /// Auto and Ask: at most this many send-backs in a row, even when the problems change.
+    /// Auto and Ask: at most this many send-backs per prompt, even when the problems change.
     pub cap: u32,
-    /// Fix budget in tokens, for agents whose hook passes a conversation file that records
-    /// token use (Claude Code, Codex). 0 = no budget.
-    pub budget_tokens: u64,
-    /// Fix budget in send-backs, for the other agents. 0 = no budget.
-    pub budget_sends: u32,
 }
 
 impl Default for LoopSettings {
@@ -1139,8 +1135,6 @@ impl Default for LoopSettings {
         Self {
             mode: "auto".into(),
             cap: 10,
-            budget_tokens: 0,
-            budget_sends: 0,
         }
     }
 }

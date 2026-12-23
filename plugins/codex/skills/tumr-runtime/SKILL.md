@@ -15,12 +15,14 @@ Runtime. Its MCP server (`tumr`) lets you see and drive it.
    Fast Refresh, a web app's own hot reload (Vite, Next.js, ...) or a page reload in the
    device's Chrome, and for Kotlin/Java an incremental Gradle rebuild and reinstall (under 40 s, a
    cold Gradle build several minutes). `wait_for_app` waits for that build and then lists the
-   open problems; while it says `busy`, call it again. `reload` `restart` restarts the app's
+   open problems; while it says `busy`, call it again. Call it before you end your turn: with
+   `done: false` in the answer the task is not finished, so do what `next` says. `reload` `restart` restarts the app's
    state, `full` forces a rebuild.
    When you finish your task, the runtime checks the app again (it waits for the build first)
    and hands you any build error, crash or runtime error that is still open: fix it in the code
-   and save, also when it is in a file you did not change (the user wants the app left working). This repeats until the app has no problems; if the same problem comes back five
-   times in a row it stops and tells the user. If a problem cannot be fixed in the code, say
+   and save, also when it is in a file you did not change (the user wants the app left working). This repeats until the app has no problems; it also stops and tells the user when you
+   end a turn without changing a file, when the same problem comes back five times in a row, or when
+   the same problems keep taking turns. If a problem cannot be fixed in the code, say
    why in one line.
 3. `runtime_status` again. New problems → `get_diagnostic` with the `fp` (message, `file:line`,
    stack, the device and run it happened on) → fix → repeat.

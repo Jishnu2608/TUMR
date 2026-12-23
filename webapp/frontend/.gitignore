@@ -17,6 +17,9 @@
 /.next/
 /out/
 
+# Cloudflare upload tool, working files
+/.wrangler/
+
 # production
 /build
 

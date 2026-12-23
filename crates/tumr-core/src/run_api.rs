@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{json, Value};
 use tumr_adapter::{Adapter, AdapterContext, AdapterError, DeviceTarget, Event, ReloadKind, Sink};
@@ -624,7 +624,7 @@ fn cancelled_or<'a>(state: &ApiState, status: &'a str) -> &'a str {
 
 /// Marks a run as starting (Cancel can stop it) until the guard is dropped. The group is empty
 /// until the device is ready; `prepare` fills it in.
-fn mark_starting(state: &ApiState) -> StartingGuard<'_> {
+fn mark_starting<'a>(state: &'a ApiState, project: &str) -> StartingGuard<'a> {
     state
         .run_cancelled
         .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -632,6 +632,10 @@ fn mark_starting(state: &ApiState) -> StartingGuard<'_> {
         .run_starting
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = Some(String::new());
+    *state
+        .starting_project
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(project.to_string());
     StartingGuard(state)
 }
 
@@ -647,6 +651,11 @@ impl Drop for StartingGuard<'_> {
         *self
             .0
             .run_starting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        *self
+            .0
+            .starting_project
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
     }
@@ -1014,6 +1023,15 @@ pub fn run(state: &ApiState, id: Id, p: &RunParams) -> Response {
     }
 }
 
+/// TB-67: a failed install or start that only a fresh start of the emulator cures.
+fn emulator_hangs(serial: &str, e: &AdapterError) -> bool {
+    let (AdapterError::InstallFailed(why) | AdapterError::LaunchFailed(why)) = e else {
+        return false;
+    };
+    serial.starts_with("emulator-")
+        && (why.contains(tumr_device::app::EMULATOR_HANGS) || why.contains("start timeout"))
+}
+
 /// `project.run` (also used when a device switch takes the running project along).
 #[allow(clippy::too_many_lines)] // the run in order: device, build, launch, watch, result
 pub(crate) fn run_inner(
@@ -1036,7 +1054,7 @@ pub(crate) fn run_inner(
         .unwrap_or_else(PoisonError::into_inner)
         .begin(crate::operation::Operation::start("run"));
     // #52: marked before the old app stops, so its exit is not taken for a crash
-    let _starting = mark_starting(state);
+    let _starting = mark_starting(state, &path);
     stop_run(state);
     // TB-40: the same project keeps its warm Gradle daemon; another project's is ended
     let tools = tools_group_for(&path);
@@ -1103,7 +1121,17 @@ pub(crate) fn run_inner(
         crate::diag_api::device_now_ms(ctx.device.adb.port, &ctx.device.serial).unwrap_or(0);
     let log = state.run_events.clone();
     *log.lock().unwrap_or_else(PoisonError::into_inner) = EventLog::default();
-    let sink = events_sink(state);
+    // TB-50: which app was started, for a run that ends before it stands
+    let launched: Arc<Mutex<Option<String>>> = Arc::default();
+    let sink: tumr_adapter::Sink = {
+        let (inner, launched) = (events_sink(state), launched.clone());
+        Arc::new(move |e| {
+            if let tumr_adapter::Event::AppStarted { package, .. } = &e {
+                *launched.lock().unwrap_or_else(PoisonError::into_inner) = Some(package.clone());
+            }
+            inner(e);
+        })
+    };
     let _ = session_api::apply(state, &mut s, SessionEvent::Rebuild, Some(adapter.id()));
     crate::home_api::record_run(&state.data_root, &path, adapter.id());
     // the device part: stopping the previous app, the emulator (boot or switch), the toolchain
@@ -1191,9 +1219,45 @@ pub(crate) fn run_inner(
                 "session": s,
             }))
         }
+        // TB-67: the emulator's Android hangs (a saved state gone bad after it was loaded): start
+        // it fresh and run once more; `cold` keeps it at one try
+        Err(e)
+            if !cold
+                && s.device_id.is_none()
+                && !is_cancelled(state)
+                && emulator_hangs(&ctx.device.serial, &e) =>
+        {
+            tracing::warn!(avd = %s.avd, error = %e, "the emulator hangs; starting it fresh");
+            say(
+                state,
+                "the emulator's Android hung; TUMR starts it fresh and runs the app again",
+            );
+            state.supervisor.stop_group(&ctx.group);
+            crate::device_api::stop_broken_avd(state, &s.avd);
+            run_inner(state, raw_path, profile, device, true, watch, gpu)
+        }
         Err(e) => {
+            // TB-50: the app was started and closed at once: its crash, with file and line, says
+            // more than "it closed"
+            let app = launched
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .filter(|_| matches!(e, AdapterError::LaunchFailed(_)));
+            let crashed = app.is_some_and(|package| {
+                let (port, serial) = (ctx.device.adb.port, &ctx.device.serial);
+                let project = Path::new(&path);
+                crate::diag_api::collect_crash(
+                    &state.diag,
+                    port,
+                    serial,
+                    &package,
+                    since_ms,
+                    project,
+                )
+            });
             // a cancelled build is no problem of the app
-            if !is_cancelled(state) {
+            if !is_cancelled(state) && !crashed {
                 record_error(state, &e);
             }
             let (ev, status) = match &e {
@@ -1204,6 +1268,7 @@ pub(crate) fn run_inner(
                     let _ = session_api::apply(state, &mut s, SessionEvent::ArtifactReady, None);
                     (Some(SessionEvent::LaunchFailed), "launch_failed")
                 }
+                AdapterError::Stopped => (Some(SessionEvent::BuildFailed), "cancelled"),
                 _ => (Some(SessionEvent::BuildFailed), "failed"),
             };
             if let Some(ev) = ev {
@@ -1215,8 +1280,8 @@ pub(crate) fn run_inner(
             // PLUG-003: a build error in the app's code: keep the folder watched and run again
             // on the next save, so the fix is picked up (and the agent's stop hook sees it)
             let retrying = watch
-                && status == "build_failed"
-                && matches!(e, AdapterError::BuildFailed { .. })
+                && ((status == "build_failed" && matches!(e, AdapterError::BuildFailed { .. }))
+                    || (status == "launch_failed" && crashed))
                 && start_retry(
                     state,
                     RetryRun {
@@ -1410,6 +1475,7 @@ pub(crate) fn reload_kind(
             let code = match &e {
                 AdapterError::BuildFailed { .. } => "build_failed",
                 AdapterError::Unsupported(_) => "unsupported",
+                AdapterError::Stopped => "cancelled",
                 _ => "failed",
             };
             end_operation(state, |op| op.fail(code, &e.to_string(), online));
@@ -1417,7 +1483,7 @@ pub(crate) fn reload_kind(
                 record_error(state, &e);
             }
             if let Some(s) = s.as_mut() {
-                if full {
+                if full && !matches!(e, AdapterError::Stopped) {
                     let _ = session_api::apply(
                         state,
                         s,
@@ -1438,6 +1504,7 @@ pub(crate) fn reload_kind(
             let status = match e {
                 AdapterError::Unsupported(_) => "unsupported",
                 AdapterError::BuildFailed { .. } => "build_failed",
+                AdapterError::Stopped => "cancelled",
                 _ => "failed",
             };
             Ok(
@@ -1516,7 +1583,7 @@ fn end_operation(
 /// ADP-001: the contract kit live on the session's device.
 pub fn check(state: &ApiState, id: Id, p: &AdapterCheckParams) -> Response {
     let path = normalise(&p.path);
-    let _starting = mark_starting(state);
+    let _starting = mark_starting(state, &path);
     stop_run(state);
     let (adapter, _, ctx, _) = match prepare(
         state,
@@ -1597,7 +1664,7 @@ mod tests {
         let state = ApiState::new(tmp.path().to_path_buf(), auth, db);
         assert!(!cancel_starting(&state), "nothing runs");
         {
-            let _run = mark_starting(&state);
+            let _run = mark_starting(&state, "D:/work/app");
             assert!(cancel_starting(&state), "Cancel while the emulator boots");
             assert!(is_cancelled(&state));
             assert_eq!(cancelled_or(&state, "failed"), "cancelled");
@@ -1652,5 +1719,18 @@ mod tests {
                 a.id()
             );
         }
+    }
+
+    /// TB-67: only an emulator that hangs is started fresh, not one that refuses the app.
+    #[test]
+    fn a_hanging_emulator_is_told_from_a_refused_app() {
+        let hang =
+            AdapterError::InstallFailed(format!("{} (17 s)", tumr_device::app::EMULATOR_HANGS));
+        assert!(emulator_hangs("emulator-5554", &hang));
+        assert!(!emulator_hangs("PHONE1", &hang));
+        let slow = AdapterError::LaunchFailed("Android ended it: start timeout".into());
+        assert!(emulator_hangs("emulator-5554", &slow));
+        let full = AdapterError::InstallFailed("install failed: out of storage".into());
+        assert!(!emulator_hangs("emulator-5554", &full));
     }
 }

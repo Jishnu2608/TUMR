@@ -1,0 +1,16 @@
+# Cloudflare: every rule that matches a path applies.
+
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+
+# file names with a content hash: they never change
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# the free address stays out of search results, also after the site has its own domain
+https://:project.:account.workers.dev/*
+  X-Robots-Tag: noindex

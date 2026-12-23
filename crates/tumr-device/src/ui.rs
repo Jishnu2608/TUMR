@@ -102,6 +102,19 @@ pub fn parse_dump(xml: &str) -> Vec<UiNode> {
     out
 }
 
+/// TB-53: where Chrome draws its page, and the page's top on the screen: the page is `height`
+/// pixels high and ends with Chrome's drawing area (its toolbar above may slide away).
+#[must_use]
+pub fn chrome_page_origin(nodes: &[UiNode], height: i32) -> Option<[i32; 2]> {
+    let area = nodes
+        .iter()
+        .find(|n| n.id.ends_with(":id/compositor_view_holder"))?
+        .bounds;
+    let top = area[3] - height;
+    // a page higher than the area (its toolbar is being hidden) starts at the area's top
+    Some([area[0], top.max(area[1])])
+}
+
 const DUMP_PATH: &str = "/data/local/tmp/tumr_ui.xml";
 
 /// One dump at a time per device: Android runs a single `uiautomator`, and a second one ends with
@@ -249,6 +262,16 @@ mod tests {
     use super::*;
 
     const DUMP: &str = r#"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.x" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2400]"><node index="0" text="Hello &amp; welcome" resource-id="com.x:id/title" class="android.widget.TextView" package="com.x" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[42,200][1038,290]" /><node index="1" text="" resource-id="" class="android.widget.Button" package="com.x" content-desc="Increment" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="true" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[900,2100][1040,2240]" /></node></hierarchy>"#;
+
+    /// TB-53: numbers of the vivo X200T, 2026-12-23.
+    #[test]
+    fn where_chromes_page_starts() {
+        let xml = r#"<hierarchy><node class="android.widget.FrameLayout" resource-id="com.android.chrome:id/compositor_view_holder" bounds="[0,132][1080,2284]" /></hierarchy>"#;
+        let nodes = parse_dump(xml);
+        assert_eq!(chrome_page_origin(&nodes, 1995), Some([0, 289]));
+        assert_eq!(chrome_page_origin(&nodes, 2300), Some([0, 132]));
+        assert_eq!(chrome_page_origin(&[], 1995), None);
+    }
 
     #[test]
     fn an_empty_web_view_is_seen() {

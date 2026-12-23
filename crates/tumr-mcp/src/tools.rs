@@ -23,6 +23,7 @@
 
 use serde_json::{json, Value};
 
+use crate::fix_loop::Look;
 use crate::{Core, Server};
 
 struct Tool {
@@ -217,7 +218,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "wait_for_app",
         title: "Wait for the app",
-        description: "Wait until the rebuild or reload your last saves started has finished (Gradle builds can take minutes), then list the app's open problems. Waits up to `seconds` (default 50) per call: while it answers `busy`, call it again.",
+        description: "Wait until the rebuild or reload your last saves started has finished (Gradle builds can take minutes), then list the app's open problems. Waits up to `seconds` (default 50) per call: while it answers `busy`, call it again. When the answer has `done`, the task is finished only at `done: true`; otherwise do what `next` says.",
         schema: || json!({ "type": "object", "properties": {
             "seconds": { "type": "integer", "minimum": 1, "maximum": 55, "description": "Longest wait for this call; default 50." } } }),
         read_only: true,
@@ -373,8 +374,8 @@ pub fn output_schema(name: &str) -> Value {
         ),
         "wait_for_app" => o(json!({
             "status": json!({ "type": "string", "enum": ["ready", "busy", "not_running"] }),
-            "waited_s": n.clone(), "app_alive": nul("boolean"), "running": any_obj.clone(), "hint": s.clone(),
-            "problems": arr(problem.clone()),
+            "waited_s": n.clone(), "app_alive": nul("boolean"), "running": s.clone(), "hint": s.clone(),
+            "problems": arr(problem.clone()), "done": b.clone(), "next": s.clone(),
         })),
         "run_project" => o(json!({
             "status": s.clone(), "adapter": nul("string"), "package": nul("string"), "device": nul("string"),
@@ -481,6 +482,78 @@ fn problems_brief(list: &Value, n: usize) -> Vec<Value> {
         .take(n)
         .map(|p| json!({ "at": location(p), "msg": first_line(p["message"].as_str().unwrap_or(""), 160), "source": p["source"] }))
         .collect()
+}
+
+/// LOOP-09: for an agent without a working stop hook, what the app's state means: whether the
+/// task is finished and what to do next. The user's settings (Auto / Ask / Off, the most
+/// send-backs per prompt) apply as in the hook. Other agents get all problems and no verdict.
+async fn fix_step<C: Core>(s: &mut Server<C>, v: &Value) -> (Vec<Value>, Option<(bool, String)>) {
+    let all = || v["problems"].as_array().cloned().unwrap_or_default();
+    let Some((client, name)) = s.fix.agent.clone() else {
+        return (all(), None);
+    };
+    let settings = s
+        .core
+        .call("agent.loop", json!({ "client": client }))
+        .await
+        .unwrap_or_default();
+    let mode = settings["mode"].as_str().unwrap_or("auto");
+    if mode == "off" {
+        return (all(), None);
+    }
+    let cap = settings["cap"].as_u64().unwrap_or(10);
+    let (look, open) = s.fix.look(v);
+    let first = open
+        .first()
+        .map(|p| first_line(p["msg"].as_str().unwrap_or("a problem"), 160))
+        .unwrap_or_default();
+    let why = match look {
+        Look::Clean => {
+            let next = "The app is clean. Finish the user's task; after any further code change \
+                        call wait_for_app again before you end your turn.";
+            return (open, Some((true, next.into())));
+        }
+        Look::Again(said) => return (open, Some((false, said))),
+        Look::GiveUp(w) => Some(w.message(&name, &first)),
+        Look::GoOn if u64::from(s.fix.looping.sends) >= cap => Some(format!(
+            "Stopped sending {name} back after {cap} tries for this prompt (your limit); the problems are still in Problems"
+        )),
+        Look::GoOn if mode == "ask" => {
+            let detail = open[0]["at"]
+                .as_str()
+                .map_or_else(|| first.clone(), |a| format!("{a}: {first}"));
+            s.core
+                .call(
+                    "agent.loop.ask",
+                    json!({ "action": format!("let {name} go on fixing the app"), "detail": detail }),
+                )
+                .await
+                .err()
+                .map(|_| String::new())
+        }
+        Look::GoOn => None,
+    };
+    let next = match &why {
+        None => "Do not end your turn yet: fix these problems in the code and save, then call \
+                 wait_for_app again. get_diagnostic with the fp gives the full message and stack. \
+                 Leave a problem only if the user named that code as off limits or it cannot be \
+                 fixed in the code; then end your turn and say why."
+            .to_string(),
+        Some(w) if w.is_empty() => {
+            "The user wants you to stop here. End your turn and list the open problems.".into()
+        }
+        Some(_) => "More tries do not help. Stop fixing, end your turn and tell the user which \
+                    problems are open and what you tried."
+            .into(),
+    };
+    if let Some(w) = why.as_ref().filter(|w| !w.is_empty()) {
+        let _ = s
+            .core
+            .call("agent.note", json!({ "kind": "gave_up", "message": w }))
+            .await;
+    }
+    s.fix.said(&next, why.is_some());
+    (open, Some((false, next)))
 }
 
 /// Runs one tool.
@@ -754,10 +827,19 @@ pub async fn run<C: Core>(
                 Some("not_running") => {
                     json!({ "status": "not_running", "hint": "nothing runs: use run_project" })
                 }
-                _ => json!({ "status": "ready", "waited_s": v["waited_s"], "app_alive": v["alive"],
-                    "problems": v["problems"].as_array().into_iter().flatten().take(5).map(|p| json!({
-                        "fp": p["fp"], "category": p["category"], "at": p["at"],
-                        "msg": first_line(p["msg"].as_str().unwrap_or(""), 160) })).collect::<Vec<_>>() }),
+                _ => {
+                    let (problems, verdict) = fix_step(s, &v).await;
+                    let mut r = json!({ "status": "ready", "waited_s": v["waited_s"],
+                        "app_alive": v["alive"],
+                        "problems": problems.iter().take(5).map(|p| json!({
+                            "fp": p["fp"], "category": p["category"], "at": p["at"],
+                            "msg": first_line(p["msg"].as_str().unwrap_or(""), 160) })).collect::<Vec<_>>() });
+                    if let Some((done, next)) = verdict {
+                        r["done"] = json!(done);
+                        r["next"] = json!(next);
+                    }
+                    r
+                }
             };
             Ok(vec![text(&compact(&r))])
         }

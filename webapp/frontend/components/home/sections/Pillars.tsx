@@ -15,7 +15,7 @@ const pillars = [
   {
     icon: MonitorSmartphone,
     title: "An emulator, or your own phone",
-    body: "Six emulator profiles, from compact phone to tablet, boot headless from a snapshot. Or connect an Android phone by USB: the app runs there, live in the same window. Your existing SDKs stay as they are.",
+    body: "Six emulator profiles, from compact phone to tablet, boot headless from a snapshot, with your apps and their data still there. Or connect an Android phone by USB: the app runs there, live in the same window. Your existing SDKs stay as they are.",
     fact: "Global PATH, JAVA_HOME and ANDROID_HOME untouched",
     Motif: ProfilesMotif,
   },

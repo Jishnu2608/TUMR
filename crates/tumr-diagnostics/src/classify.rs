@@ -574,12 +574,20 @@ pub fn from_adapter_error(e: &AdapterError) -> Vec<Diagnostic> {
         AdapterError::InstallFailed(m) => vec![from_message("install", m, Category::Device)],
         AdapterError::LaunchFailed(m) => vec![from_message("launch", m, Category::Runtime)],
         AdapterError::Failed(m) => vec![from_message("adapter", m, Category::Environment)],
+        AdapterError::Stopped => Vec::new(),
     }
 }
 
 #[cfg(test)]
 mod tb15_tests {
     use super::*;
+
+    /// TB-70: a build TUMR ended itself is nothing the agent or the user has to fix.
+    #[test]
+    fn a_stopped_build_is_no_problem() {
+        assert_eq!(from_adapter_error(&AdapterError::Stopped), []);
+        assert!(tumr_adapter::was_stopped(None));
+    }
 
     fn p(severity: Severity, message: &str) -> Problem {
         Problem {

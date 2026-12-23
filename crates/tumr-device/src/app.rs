@@ -5,8 +5,8 @@
 //! `am start -W`), stop (`am force-stop`), uninstall (`pm uninstall`), state (`pidof`).
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -82,12 +82,49 @@ pub fn find_aapt2(sdk: &Path) -> Option<std::path::PathBuf> {
     dirs.pop().map(|d| d.join("aapt2.exe"))
 }
 
+/// TB-67: how an install error begins when the emulator's Android hangs: a fresh (cold) start
+/// helps, the app is not at fault.
+pub const EMULATOR_HANGS: &str = "the emulator's Android hangs and installs nothing";
+
+/// TB-67: the longest install on an emulator, where nobody has to answer a prompt.
+const EMULATOR_INSTALL: Duration = Duration::from_secs(180);
+
+/// TB-67: a refused app comes with Android's own code (`Failure [INSTALL_...]`); without one its
+/// package service went away in the middle of the install.
+fn no_reason(text: &str) -> bool {
+    !text.contains("INSTALL_") && !text.contains("Failure") && !text.contains("Exception")
+}
+
+/// Waits for `adb install`. An emulator whose Android hangs (its app starter or package service,
+/// some seconds after a saved state was loaded) never ends it: that is looked for every 10 s. A
+/// phone may wait for its user, so there the install has no limit.
+fn wait_install(mut child: Child, port: u16, serial: &str) -> Result<Output, String> {
+    let start = Instant::now();
+    let mut look = Duration::from_secs(10);
+    while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+        std::thread::sleep(Duration::from_millis(100));
+        if !serial.starts_with("emulator-") || start.elapsed() < look {
+            continue;
+        }
+        if start.elapsed() > EMULATOR_INSTALL || crate::emulator::starts_no_apps(port, serial) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "{EMULATOR_HANGS} ({} s); start it fresh: `tumr device use standard --cold`",
+                start.elapsed().as_secs()
+            ));
+        }
+        look = start.elapsed() + Duration::from_secs(10);
+    }
+    child.wait_with_output().map_err(|e| e.to_string())
+}
+
 /// Installs (or updates) an APK; debuggable test builds allowed (`-t`).
 pub fn install(server: &AdbServer, serial: &str, apk: &Path) -> Result<(), String> {
     if !apk.is_file() {
         return Err(format!("{} does not exist", apk.display()));
     }
-    let out = Command::new(&server.adb_exe)
+    let child = Command::new(&server.adb_exe)
         .args([
             "-P",
             &server.port.to_string(),
@@ -100,8 +137,11 @@ pub fn install(server: &AdbServer, serial: &str, apk: &Path) -> Result<(), Strin
         .arg(apk)
         .envs(&server.env)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("cannot run adb: {e}"))?;
+    let out = wait_install(child, server.port, serial)?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -109,6 +149,10 @@ pub fn install(server: &AdbServer, serial: &str, apk: &Path) -> Result<(), Strin
     );
     if out.status.success() && text.contains("Success") {
         Ok(())
+    } else if serial.starts_with("emulator-") && no_reason(&text) {
+        Err(format!(
+            "{EMULATOR_HANGS}: it ended the install without a reason; start it fresh: `tumr device use standard --cold`"
+        ))
     } else {
         let reason = text
             .lines()
@@ -300,6 +344,91 @@ pub fn pid(port: u16, serial: &str, package: &str) -> Option<u32> {
         .next()?
         .parse()
         .ok()
+}
+
+/// Whether the app's main process runs; `None` when the device did not answer (unplugged).
+#[must_use]
+pub fn runs(port: u16, serial: &str, package: &str) -> Option<bool> {
+    if !valid_package(package) {
+        return None;
+    }
+    let out = adb::shell(port, serial, &format!("pidof {package}; echo asked")).ok()?;
+    let mut words = out.split_whitespace();
+    let first = words.next()?;
+    Some(first != "asked")
+}
+
+/// TB-50: why the app's process is gone, in the words of the device log: its crash, or the reason
+/// Android gave when it ended the process (`start timeout`).
+#[must_use]
+pub fn why_gone(port: u16, serial: &str, package: &str) -> Option<String> {
+    let cmd = "logcat -d -v brief -t 4000 -s ActivityManager:I AndroidRuntime:E";
+    let out = adb::shell_bytes(port, serial, cmd, Duration::from_secs(10)).ok()?;
+    parse_why_gone(&String::from_utf8_lossy(&out), package).or_else(|| {
+        // a phone with a short log may have lost the lines; Android (11 and newer) keeps the last
+        // ends of every app
+        let cmd = format!("dumpsys activity exit-info {package}");
+        parse_exit_info(&adb::shell(port, serial, &cmd).ok()?)
+    })
+}
+
+/// TB-62: whether a reason of [`why_gone`] is a normal end: the user changed one of the app's
+/// permissions, or closed the app.
+#[must_use]
+pub fn is_no_crash(why: &str) -> bool {
+    let w = why.to_lowercase();
+    ["permission", "user requested", "remove task"]
+        .iter()
+        .any(|k| w.contains(k))
+        && !w.starts_with("it crashed")
+}
+
+/// The newest end of an app in `dumpsys activity exit-info`, unless TUMR ended it.
+#[must_use]
+pub fn parse_exit_info(text: &str) -> Option<String> {
+    let line = |key: &str| text.lines().find_map(|l| l.split_once(key).map(|(_, r)| r));
+    let reason = line(" reason=")?;
+    let name = reason.split_once('(')?.1.split_once(')')?.0.trim();
+    let said = line(" description=")
+        .and_then(|d| d.split(" state=").next())
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && *d != "null");
+    if said.is_some_and(|d| d.starts_with("stop ")) {
+        return None;
+    }
+    let name = name.to_lowercase();
+    Some(match said {
+        Some(d) => format!("Android ended it: {name} ({d})"),
+        None => format!("Android ended it: {name}"),
+    })
+}
+
+/// The newest reason in the text of [`why_gone`].
+#[must_use]
+pub fn parse_why_gone(log: &str, package: &str) -> Option<String> {
+    let process = format!("Process: {package},");
+    let killed = format!(":{package}/");
+    let mut why = None;
+    let mut lines = log.lines().peekable();
+    while let Some(l) = lines.next() {
+        if l.contains(&process) {
+            // the exception is the line after `Process: …, PID: …`
+            if let Some(e) = lines.peek().and_then(|n| n.split_once("): ")) {
+                why = Some(format!("it crashed: {}", e.1.trim()));
+            }
+        } else if let Some((_, rest)) = l
+            .split_once("Killing ")
+            .filter(|(_, rest)| rest.contains(&killed))
+        {
+            let reason = rest.rsplit_once("): ").map_or("", |(_, r)| r.trim());
+            // `stop com.x due to from pid …`: ended by TUMR itself before the start; a crash is
+            // followed by Android cleaning up
+            if !reason.is_empty() && !reason.starts_with("stop ") && !reason.contains("crash") {
+                why = Some(format!("Android ended it: {reason}"));
+            }
+        }
+    }
+    why
 }
 
 /// TB-12: whether a process belongs to the app: the package itself or one of its own processes
@@ -586,6 +715,45 @@ pub fn installed_same(port: u16, serial: &str, package: &str, apk: &Path) -> boo
 mod tests {
 
     /// TB-12: the app's own processes count; other apps with a similar name do not.
+    /// From a moto g86 power (Android 16), 2026-12-23: the owner changed a permission.
+    #[test]
+    fn androids_own_record_of_an_end() {
+        let live = "  package: com.x.app\n      ApplicationExitInfo #0:\n          timestamp=2026-12-23 15:41:33.016 pid=1234 realUid=10001\n          process=com.x.app reason=8 (PERMISSION CHANGE) subreason=0 (UNKNOWN) status=0\n          importance=400 pss=0.00 rss=267MB description=permissions revoked state=empty trace=null\n      ApplicationExitInfo #1:\n          process=com.x.app reason=10 (USER REQUESTED) subreason=21 (FORCE STOP) status=0\n          importance=100 description=stop com.x.app due to from pid 1 state=empty\n";
+        assert_eq!(
+            parse_exit_info(live).as_deref(),
+            Some("Android ended it: permission change (permissions revoked)")
+        );
+        assert!(is_no_crash(&parse_exit_info(live).unwrap()));
+        assert!(!is_no_crash("Android ended it: start timeout"));
+        assert!(!is_no_crash("Android ended it: crash native"));
+        assert!(!is_no_crash(
+            "it crashed: java.lang.SecurityException: permission denied"
+        ));
+        let own = &live[live.find("ApplicationExitInfo #1").unwrap()..];
+        assert_eq!(parse_exit_info(own), None);
+        assert_eq!(parse_exit_info("no records"), None);
+    }
+
+    /// TB-50: the first two lines are from the emulator of 2026-12-23 whose saved state was sick.
+    #[test]
+    fn why_an_app_is_gone() {
+        let p = "com.x.app";
+        let timeout = "I/ActivityManager(  717): Start proc 5539:com.x.app/u0a223 for next-top-activity {com.x.app/com.x.app.MainActivity}\nI/ActivityManager(  717): Killing 5539:com.x.app/u0a223 (adj -10000): start timeout\n";
+        assert_eq!(
+            parse_why_gone(timeout, p).as_deref(),
+            Some("Android ended it: start timeout")
+        );
+        let crash = "E/AndroidRuntime( 4321): FATAL EXCEPTION: main\nE/AndroidRuntime( 4321): Process: com.x.app, PID: 4321\nE/AndroidRuntime( 4321): java.lang.IllegalStateException: no key\nE/AndroidRuntime( 4321): \tat com.x.app.MainApplication.onCreate(MainApplication.kt:12)\n";
+        assert_eq!(
+            parse_why_gone(crash, p).as_deref(),
+            Some("it crashed: java.lang.IllegalStateException: no key")
+        );
+        // TUMR's own stop before the start, and another app
+        let own = "I/ActivityManager(  717): Killing 11:com.x.app/u0a223 (adj 0): stop com.x.app due to from pid 99\n";
+        assert_eq!(parse_why_gone(own, p), None);
+        assert_eq!(parse_why_gone(timeout, "com.x"), None);
+    }
+
     #[test]
     fn every_process_of_the_app_counts() {
         assert!(is_app_process("com.x", "com.x"));
@@ -631,6 +799,17 @@ mod tests {
         assert_eq!(i.installer.as_deref(), Some("com.android.shell"));
         assert_eq!(i.last_update.as_deref(), Some("2026-12-05 10:05:09"));
         assert_eq!(super::parse_package_info(text, "com.none"), None);
+    }
+
+    /// TB-67: seen when Android's services ended during the install (2026-12-23).
+    #[test]
+    fn an_install_that_ends_without_a_reason() {
+        assert!(no_reason(
+            "Performing Streamed Install\nadb.exe: failed to install D:/x/app-debug.apk:"
+        ));
+        assert!(!no_reason(
+            "adb: failed to install a.apk: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"
+        ));
     }
 
     #[test]
