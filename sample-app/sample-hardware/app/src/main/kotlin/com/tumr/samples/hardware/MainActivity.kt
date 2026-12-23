@@ -16,11 +16,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+
+/** What to type in the typing test: a capital, a space, digits and signs. */
+private const val PHRASE = "Hello 42, ok?"
 
 /**
  * TUMR's hardware test app (USB-502): one button per capability. Each test uses the real Android
@@ -31,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private val tests = allTests()
     private val results = mutableStateMapOf<String, String>()
     private var pending: HwTest? = null
+    private var typed by mutableStateOf("")
 
     private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         val t = pending ?: return@registerForActivityResult
@@ -69,6 +77,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The typing test: only whether the phrase arrived is logged, never what was typed. */
+    private fun type(text: String) {
+        val before = typed
+        typed = text
+        if (text == PHRASE && before != PHRASE) reportLine("typing", "ok", "the phrase arrived")
+    }
+
     private fun runTest(t: HwTest) {
         val missing = t.permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         val enough = if (t.anyPermission) missing.size < t.permissions.size else missing.isEmpty()
@@ -97,6 +112,20 @@ class MainActivity : ComponentActivity() {
                                 "photos, recordings, places and IDs stay out of the log.",
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = typed,
+                            onValueChange = ::type,
+                            label = { Text("Type: $PHRASE") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (typed.isNotEmpty()) {
+                            Text(
+                                if (typed == PHRASE) "ok: typed correctly" else "${typed.length} characters so far",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                         Spacer(Modifier.height(12.dp))
                         for (t in tests) {
                             Button(onClick = { runTest(t) }, modifier = Modifier.fillMaxWidth()) { Text(t.label) }

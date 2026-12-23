@@ -8,7 +8,7 @@
 //! * `project.stop`, `project.status` (events with a cursor, so agents fetch only what is new).
 //! * `adapter.check`: the contract test kit live on the session's device.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
@@ -1143,6 +1143,7 @@ pub(crate) fn run_inner(
                 shown: crate::device_api::display_name(state, &ctx.device.serial),
                 group: ctx.group.clone(),
             };
+            let bundler = app.bundler_port();
             *state.run_app.lock().unwrap_or_else(PoisonError::into_inner) = Some(app);
             *state
                 .diag_collector
@@ -1154,6 +1155,7 @@ pub(crate) fn run_inner(
                 &package,
                 since_ms,
                 Path::new(&path),
+                bundler,
             ));
             let watching = if watch {
                 match crate::watch::start(state, Path::new(&path), adapter.id()) {
@@ -1297,15 +1299,20 @@ pub fn reload(state: &ApiState, id: Id, p: &ReloadParams) -> Response {
             )
         }
     };
-    match reload_kind(state, kind) {
+    match reload_kind(state, kind, None) {
         Ok(v) => ok(id, &v),
         Err(e) => Response::err(Some(id), e),
     }
 }
 
-/// Runs one reload (API and file watcher); the result describes what happened.
+/// Runs one reload (API and file watcher); the result describes what happened. `saved`: the files
+/// whose save caused it (TB-48).
 #[allow(clippy::too_many_lines)] // one reload in order: operation, session, adapter, result
-pub(crate) fn reload_kind(state: &ApiState, kind: ReloadKind) -> Result<Value, RpcError> {
+pub(crate) fn reload_kind(
+    state: &ApiState,
+    kind: ReloadKind,
+    saved: Option<&BTreeSet<String>>,
+) -> Result<Value, RpcError> {
     let sink = events_sink(state);
     let mut guard = state.run_app.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(app) = guard.as_mut() else {
@@ -1347,7 +1354,7 @@ pub(crate) fn reload_kind(state: &ApiState, kind: ReloadKind) -> Result<Value, R
         .diag
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .reload_started();
+        .reload_started(saved);
     let r = app.reload(kind, &sink);
     drop(guard);
     // AUD-P2-25: the build is over; what it did not report again is fixed now (not before)

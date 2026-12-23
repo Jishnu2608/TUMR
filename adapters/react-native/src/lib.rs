@@ -16,6 +16,7 @@
 //! restarts Metro (Expo Go) or rebuilds and reinstalls the native app.
 
 pub mod bundler;
+pub mod logged;
 mod saved;
 
 use std::path::{Path, PathBuf};
@@ -757,10 +758,12 @@ pub fn dev_client_scheme(root: &Path) -> Option<String> {
 
 /// The `am start` that opens a dev build straight into the app from Metro on localhost (EXPO-001)
 /// without the dev menu's first-run sheet (EXPO-002, `disableOnboarding=1`).
+/// TB-56: since SDK 58 the whole menu opens on an app's first start and covers it; Expo's own
+/// extra (made for Appetize) leaves it closed. A shake or `m` in Metro still opens it.
 #[must_use]
 pub fn open_dev_client_cmd(scheme: &str, port: u16, package: &str) -> String {
     format!(
-        "am start -a android.intent.action.VIEW -d '{scheme}://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A{port}&disableOnboarding=1' {package}"
+        "am start -a android.intent.action.VIEW -d '{scheme}://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A{port}&disableOnboarding=1' --ez EXDevMenuDisableAutoLaunch true {package}"
     )
 }
 
@@ -1110,6 +1113,10 @@ impl RunningApp for RnApp {
         self.reload(ReloadKind::Restart, sink).map(|_| ())
     }
 
+    fn bundler_port(&self) -> Option<u16> {
+        self.metro.as_ref().map(|m| m.port)
+    }
+
     fn check_saved(&mut self, files: &[String], sink: &Sink) {
         let Some(port) = self.metro.as_ref().map(|m| m.port) else {
             return;
@@ -1318,7 +1325,7 @@ mod tests {
         assert_eq!(scheme, "exp+sample-calculator-expo");
         assert_eq!(
             open_dev_client_cmd(&scheme, 8083, "com.tumr.calculator.expo"),
-            "am start -a android.intent.action.VIEW -d 'exp+sample-calculator-expo://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8083&disableOnboarding=1' com.tumr.calculator.expo"
+            "am start -a android.intent.action.VIEW -d 'exp+sample-calculator-expo://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8083&disableOnboarding=1' --ez EXDevMenuDisableAutoLaunch true com.tumr.calculator.expo"
         );
         let _ = std::fs::remove_dir_all(&d);
     }

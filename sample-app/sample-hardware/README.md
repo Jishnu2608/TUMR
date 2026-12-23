@@ -1,6 +1,6 @@
 # Hardware tests — Kotlin (Jetpack Compose)
 
-A test app for a **real Android phone** (Android 10 or newer). One button per piece of hardware; each test uses Android's own API on the phone's real hardware, asks for its permission only when it needs it, and ends with one structured result.
+A test app for a **real Android phone** (Android 10 or newer). One button per piece of hardware; each test uses Android's own API on the phone's real hardware, asks for its permission only when it needs it, and ends with one structured result. A text field at the top tests typing: type `Hello 42, ok?` and the app says `ok: typed correctly`; what you type is never logged.
 
 | Test | What happens on the phone |
 |---|---|

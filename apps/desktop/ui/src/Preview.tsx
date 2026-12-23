@@ -787,7 +787,12 @@ export function Preview() {
             act(`Switching to ${id}`, () => call("session.start", { profile: id })).finally(() => setSwitching(null));
           }}
         >
-          {!profile && <option value="">device…</option>}
+          {/* TB-55: a USB phone has no size here; without its own entry the menu showed the first
+              size ("compact") as if it were the device on screen */}
+          {!profiles.some((p) => p.profile.id === profile) && (
+            <option value={profile}>{profile === "phone" ? "USB phone" : "device…"}</option>
+          )}
+          <optgroup label={profile === "phone" ? "Switch to an emulator" : "Emulator"}>
           {profiles.map((p) => (
             <option key={p.profile.id} value={p.profile.id}>
               {/* DEVP-01: the size in one aligned column (fixed-width font, names padded) */}
@@ -796,6 +801,7 @@ export function Preview() {
               {p.preparing ? " (getting ready…)" : p.warm === false && p.profile.id !== profile ? " (first start about 2 min)" : ""}
             </option>
           ))}
+          </optgroup>
           {profiles.some((p) => p.warm === false && !p.preparing && p.profile.id !== profile) && (
             <option value="__prepare">Get the other devices ready in the background…</option>
           )}

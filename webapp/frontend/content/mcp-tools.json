@@ -129,6 +129,9 @@
               },
               "stack_frames": {
                 "type": "integer"
+              },
+              "may_remain": {
+                "type": "boolean"
               }
             }
           }
@@ -198,6 +201,9 @@
             "object",
             "null"
           ]
+        },
+        "may_remain": {
+          "type": "boolean"
         },
         "code": {
           "type": "object",

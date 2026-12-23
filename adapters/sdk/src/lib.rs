@@ -338,6 +338,11 @@ pub trait RunningApp: Send + std::fmt::Debug {
     /// TB-47: files were saved that the framework applies by itself (`change_kind` said `None`);
     /// reports errors in them that the framework tells only the app's screen. Default: nothing.
     fn check_saved(&mut self, _files: &[String], _sink: &Sink) {}
+    /// TB-49: the port of the bundler that can tell where the app's JavaScript errors were thrown
+    /// (Metro). Default: none.
+    fn bundler_port(&self) -> Option<u16> {
+        None
+    }
     /// USB-204: the phone came back after an unplug, reboot or adb restart; restores what lives
     /// on the device side of adb (port reverses). Default: nothing to restore.
     ///

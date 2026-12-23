@@ -6105,6 +6105,7 @@ dependencies = [
  "tumr-adapter-gradle",
  "tumr-device",
  "tumr-supervisor",
+ "tungstenite",
 ]
 
 [[package]]

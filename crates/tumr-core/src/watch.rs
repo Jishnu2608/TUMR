@@ -82,12 +82,12 @@ fn kind_name(k: ReloadKind) -> &'static str {
 /// React Native applied the saves itself (Fast Refresh): the new code reports its own errors
 /// again (AUD-P0-2). Metro gives no "done" signal and its errors arrive within about a second,
 /// so the "checking the fix" mark ends shortly after (AUD-P2-25).
-fn fast_refresh_check(state: &Arc<ApiState>) {
+fn fast_refresh_check(state: &Arc<ApiState>, files: &BTreeSet<String>) {
     state
         .diag
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .reload_started();
+        .reload_started(Some(files));
     let later = Arc::downgrade(state);
     std::thread::spawn(move || {
         std::thread::sleep(FAST_REFRESH_SETTLE);
@@ -202,7 +202,7 @@ fn spawn(
                     // the framework applies these itself (React Native Fast Refresh): the new
                     // code reports its own errors again, the old ones are gone (AUD-P0-2)
                     if fast_refreshed(&files) {
-                        fast_refresh_check(&state);
+                        fast_refresh_check(&state, &files);
                         crate::run_api::check_saved(&state, &files);
                     }
                     state.watch_busy.store(false, Ordering::SeqCst);
@@ -217,7 +217,7 @@ fn spawn(
                         line: format!("saved {} → {} reload", list.join(", "), kind_name(kind)),
                     });
                 tracing::info!(files = ?list, kind = kind_name(kind), "file change");
-                match crate::run_api::reload_kind(&state, kind) {
+                match crate::run_api::reload_kind(&state, kind, Some(&files)) {
                     Ok(v) => tracing::info!(status = %v["status"], ms = %v["ms"], "watch reload"),
                     Err(e) => tracing::warn!(error = %e.message, "watch reload"),
                 }

@@ -32,7 +32,7 @@ fn location(e: &Value) -> String {
 pub fn problem_line(e: &Value) -> String {
     let count = e["count"].as_u64().unwrap_or(1);
     format!(
-        "  {} {}  {}{}{}  [{}]",
+        "  {} {}  {}{}{}{}  [{}]",
         if e["severity"] == "warning" {
             "warning"
         } else {
@@ -54,6 +54,12 @@ pub fn problem_line(e: &Value) -> String {
             format!("  ×{count}")
         } else {
             String::new()
+        },
+        // TB-48: seen before the last reload, in a file that has not changed since
+        if e["may_remain"] == true {
+            "  (may still happen)"
+        } else {
+            ""
         },
         e["fingerprint"].as_str().unwrap_or("")
     )

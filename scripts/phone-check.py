@@ -4,7 +4,7 @@
     python scripts/phone-check.py --device d-... --only kotlin expo
     python scripts/phone-check.py                                    on the emulator
 
-For each sample: run, tap a key, change a text and wait for it on the screen, break the code and wait for the problem
+For each sample: run, tap a key (hardware app: type a phrase), change a text and wait for it on the screen, break the code and wait for the problem
 with its file and line, repair it, reload, screenshot, stop. The sample's file is put back in every case. It reads the
 screen only through `tumr ui`, which refuses while another app is in front. Phones may ask before an install.
 """
@@ -86,6 +86,13 @@ def check(name):
             tumr("input", "tap", key[1], key[2], *at, limit=30)
             time.sleep(1)
             r["tap"] = len(re.findall(r"^\s*\S+\s+7\s", ui(), re.M)) >= 2
+        field = re.search(r"^.*Type: .*? at (\d+),(\d+)", ui(), re.M)
+        if name == "hardware" and field:
+            tumr("input", "tap", field[1], field[2], *at, limit=30)
+            time.sleep(1.5)
+            tumr("input", "text", "Hello 42, ok?", *at, limit=30)
+            r["typing"] = seconds(lambda: "typed correctly" in ui(), 10)
+            tumr("input", "key", "back", *at, limit=30)
         write(text.replace(old, new))
         r["change"] = seconds(lambda: "ZZ" in ui(), 120)
         if broken:

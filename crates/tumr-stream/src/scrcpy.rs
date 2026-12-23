@@ -478,10 +478,7 @@ pub fn protection_from_dumpsys(out: &str) -> Option<String> {
         );
     }
     // the focused window's flags: the `fl=` line after its `Window #` header
-    let name = focus
-        .split_whitespace()
-        .last()
-        .map_or("", |s| s.trim_end_matches('}'));
+    let name = tumr_device::anr::window_name(&focus).unwrap_or("");
     if !name.is_empty() {
         let mut in_focus = false;
         for l in out.lines() {
@@ -706,6 +703,9 @@ mod tests {
             r.contains("protected") && r.contains("com.android.chrome"),
             "{r}"
         );
+        // vivo writes more behind the window's name (TB-51)
+        let vivo = secure.replace("ChromeTabbedActivity}\n", "ChromeTabbedActivity type=1}\n");
+        assert_eq!(protection_from_dumpsys(&vivo), Some(r));
         let bio = "  mWakefulness=Awake\n  mCurrentFocus=Window{9 u0 BiometricPrompt}\n";
         assert!(protection_from_dumpsys(bio)
             .unwrap()

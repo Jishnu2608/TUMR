@@ -10,7 +10,7 @@
 //!
 //! Everything a client reads is passed through the sanitiser first (DIA-005).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tumr_adapter_react_native::logged::Logged;
 use tumr_api::methods::{DiagnosticGetParams, DiagnosticsParams, LogsParams};
 use tumr_api::rpc::{codes, Id, Response, RpcError};
 use tumr_diagnostics::{sanitize, sanitize_diagnostic, Category, Dedupe, Diagnostic, Entry};
@@ -152,6 +153,8 @@ pub struct DiagStore {
     /// running ("checking the fix"). They stay listed until that build ends; the ones it does
     /// not report again are dropped then. Fingerprint → when the check started.
     pub checking: HashMap<String, u64>,
+    /// TB-48: runtime errors from before the last reload whose file did not change.
+    remaining: HashSet<String>,
     /// USB-402: the current run's context, attached to every problem it reports.
     pub context: Option<tumr_diagnostics::Context>,
 }
@@ -168,6 +171,15 @@ pub struct FeedEvent {
     pub seconds: Option<u64>,
 }
 
+/// TB-48: `d` is in a file of the project that is not among the `saved` ones.
+fn untouched(d: &Diagnostic, saved: &BTreeSet<String>) -> bool {
+    d.file.as_deref().is_some_and(|f| {
+        let f = f.replace('\\', "/");
+        tumr_diagnostics::classify::is_app_file(&f)
+            && !saved.iter().any(|s| s.eq_ignore_ascii_case(&f))
+    })
+}
+
 impl Default for DiagStore {
     fn default() -> Self {
         Self {
@@ -178,6 +190,7 @@ impl Default for DiagStore {
             told: HashMap::new(),
             feed: VecDeque::new(),
             checking: HashMap::new(),
+            remaining: HashSet::new(),
             context: None,
         }
     }
@@ -196,6 +209,7 @@ impl DiagStore {
         self.flagged.clear();
         self.told.clear();
         self.checking.clear();
+        self.remaining.clear();
         self.context = None;
     }
 
@@ -284,6 +298,7 @@ impl DiagStore {
         tracing::info!(category = ?d.category, origin = ?d.origin, line = ?d.line, "diagnostic: {} ({})", sanitize(&d.message), d.file.as_deref().map(sanitize).unwrap_or_default());
         // reported again by the new build: still a problem, no longer "checking"
         self.checking.remove(&d.fingerprint);
+        self.remaining.remove(&d.fingerprint);
         self.problems.add(d, now_ms());
     }
 
@@ -302,13 +317,23 @@ impl DiagStore {
     /// AUD-P2-25: they are not dropped at once (a problem vanished 5 s after the fix was saved,
     /// while the rebuild still ran): they are marked as checking and dropped by
     /// [`Self::reload_finished`] unless the new build reports them again.
-    pub fn reload_started(&mut self) {
+    ///
+    /// TB-48: `saved` are the project's files whose save caused it. A runtime error in another
+    /// file of the project is still in the code, even when it needs a tap to show again: it stays,
+    /// marked as [`Self::may_remain`]. Without `saved` (the user asked for the reload) every
+    /// earlier error is checked, so an error whose cause was elsewhere can be cleared.
+    pub fn reload_started(&mut self, saved: Option<&BTreeSet<String>>) {
         let now = now_ms();
         for e in self.problems.entries() {
-            if matches!(e.diagnostic.category, Category::Build | Category::Runtime) {
-                self.checking
-                    .entry(e.diagnostic.fingerprint.clone())
-                    .or_insert(now);
+            let d = &e.diagnostic;
+            if !matches!(d.category, Category::Build | Category::Runtime) {
+                continue;
+            }
+            if d.category == Category::Runtime && saved.is_some_and(|s| untouched(d, s)) {
+                self.remaining.insert(d.fingerprint.clone());
+            } else {
+                self.remaining.remove(&d.fingerprint);
+                self.checking.entry(d.fingerprint.clone()).or_insert(now);
             }
         }
     }
@@ -320,6 +345,13 @@ impl DiagStore {
             self.problems
                 .retain(|e| !gone.contains_key(&e.diagnostic.fingerprint));
         }
+    }
+
+    /// TB-48: whether `fingerprint` was seen before the last reload, in a file that did not
+    /// change: nobody has seen it since, but its code is the same.
+    #[must_use]
+    pub fn may_remain(&self, fingerprint: &str) -> bool {
+        self.remaining.contains(fingerprint)
     }
 
     /// Whether `fingerprint` belongs to the code before a build that is still running.
@@ -510,6 +542,8 @@ struct Poll {
     seen_at_last: HashSet<String>,
     /// The project folder: React Native errors are located inside it (AUD-P0-2).
     project: PathBuf,
+    /// Metro's port (TB-49); it stays the same while the app runs.
+    bundler: Option<u16>,
     polls: u64,
     /// Metro's answers per bundle position (`None`: not in the project / no answer), so an error
     /// that repeats on every render is mapped once.
@@ -562,6 +596,44 @@ fn dechunk(mut rest: &str) -> String {
     out
 }
 
+/// TB-49: frames of one error that Metro is asked about; the app's own are among the innermost.
+const MAPPED_FRAMES: usize = 50;
+/// The app logs an error and keeps it at nearly the same moment.
+const SAME_MOMENT_MS: u64 = 2000;
+
+/// The kept error that is the one logged at `at` with `message`: the nearest in time.
+fn same_error(logged: &[Logged], at: u64, message: &str) -> Option<usize> {
+    logged
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.message == message && l.at_ms.abs_diff(at) <= SAME_MOMENT_MS)
+        .min_by_key(|(_, l)| l.at_ms.abs_diff(at))
+        .map(|(i, _)| i)
+}
+
+/// Metro's `/symbolicate` answer: the frames in the project, as function, file, line and
+/// 1-based column.
+fn own_places(answer: &str, project: &Path) -> Vec<(String, String, u32, Option<u32>)> {
+    let v: Value = serde_json::from_str(answer).unwrap_or_default();
+    let num = |v: &Value| u32::try_from(v.as_u64()?).ok();
+    v["stack"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            // a frame Metro cannot map comes back with the bundle's address
+            let file = f["file"].as_str().filter(|f| !f.starts_with("http"))?;
+            let method = f["methodName"].as_str().filter(|m| !m.is_empty());
+            Some((
+                method.unwrap_or("anonymous").to_string(),
+                project_file(file, project)?,
+                num(&f["lineNumber"])?,
+                num(&f["column"]).map(|c| c + 1),
+            ))
+        })
+        .collect()
+}
+
 /// A path Metro reported, relative to the project when inside it and outside `node_modules`.
 fn project_file(file: &str, project: &Path) -> Option<String> {
     let rel = tumr_adapter::problems::relative(file, project);
@@ -569,6 +641,80 @@ fn project_file(file: &str, project: &Path) -> Option<String> {
 }
 
 impl Poll {
+    /// AUD-P0-2: React Native 0.77+ logs JS errors only here (`ReactNativeJS` at E), not
+    /// through Metro, so they are read from the app's device log and mapped to their source
+    /// line through Metro (outside the store's lock: that asks Metro over HTTP)
+    fn js_errors(&mut self, store: &Mutex<DiagStore>, fresh: &[(u64, char, String, String)]) {
+        let texts = tumr_diagnostics::group_js_errors(fresh);
+        let mut logged = self.logged_errors(&texts);
+        for (at, text) in texts {
+            if let Some(p) = tumr_diagnostics::transform_error(&text, &self.project) {
+                // Metro was asked about the saved file already (TB-47)
+                lock(store).problem_once(tumr_diagnostics::from_problem(&p));
+            } else if let Some(mut e) = tumr_diagnostics::parse_js_error(&text) {
+                if !self.locate_thrown(at, &mut e, &mut logged) {
+                    self.locate_js(&mut e);
+                }
+                lock(store).problem(tumr_diagnostics::from_js_error(&e));
+            }
+        }
+    }
+
+    /// TB-49: what the app itself keeps of the errors in its log: with their own stacks. Asked
+    /// only when there is an error.
+    fn logged_errors(&self, texts: &[(u64, String)]) -> Vec<Logged> {
+        let real = |t: &str| {
+            tumr_diagnostics::transform_error(t, &self.project).is_none()
+                && tumr_diagnostics::parse_js_error(t).is_some_and(|e| !e.warning)
+        };
+        match self.bundler {
+            Some(port) if texts.iter().any(|(_, t)| real(t)) => {
+                tumr_adapter_react_native::logged::errors(port, &self.package)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// TB-49: places `e`, logged at `at`, on the innermost line of the project in the error's
+    /// own stack. `false`: the app kept no such error, or none of its lines is the project's.
+    fn locate_thrown(
+        &self,
+        at: u64,
+        e: &mut tumr_diagnostics::JsError,
+        logged: &mut Vec<Logged>,
+    ) -> bool {
+        let Some(port) = self.bundler else {
+            return false;
+        };
+        let Some(i) = same_error(logged, at, &e.message) else {
+            return false;
+        };
+        let own = logged.remove(i);
+        let stack: Vec<Value> = own
+            .frames
+            .iter()
+            .take(MAPPED_FRAMES)
+            .map(|f| {
+                json!({ "file": f.url, "lineNumber": f.line, "column": f.column,
+                    "methodName": f.method })
+            })
+            .collect();
+        let body = json!({ "stack": stack }).to_string();
+        let answer = post_local(port, "/symbolicate", &body, Duration::from_secs(3));
+        let places = own_places(answer.as_deref().unwrap_or(""), &self.project);
+        let Some((_, file, line, column)) = places.first().cloned() else {
+            return false;
+        };
+        let lines = places
+            .iter()
+            .map(|(method, file, line, _)| format!("at {method} ({file}:{line})"));
+        e.stack.splice(0..0, lines);
+        e.file = Some(file);
+        e.line = Some(line);
+        e.column = column;
+        true
+    }
+
     /// Maps the error's innermost app frame in a Metro bundle to its source line (at most three
     /// frames, each asked once). Without an answer the error keeps its component name only.
     fn locate_js(&mut self, e: &mut tumr_diagnostics::JsError) {
@@ -706,18 +852,7 @@ impl Poll {
             fresh.push((ms, level, tag, msg));
         }
         drop(s);
-        // AUD-P0-2: React Native 0.77+ logs JS errors only here (`ReactNativeJS` at E), not
-        // through Metro, so they are read from the app's device log and mapped to their source
-        // line through Metro (outside the store's lock: that asks Metro over HTTP)
-        for text in tumr_diagnostics::group_js_errors(&fresh) {
-            if let Some(p) = tumr_diagnostics::transform_error(&text, &self.project) {
-                // Metro was asked about the saved file already (TB-47)
-                lock(store).problem_once(tumr_diagnostics::from_problem(&p));
-            } else if let Some(mut e) = tumr_diagnostics::parse_js_error(&text) {
-                self.locate_js(&mut e);
-                lock(store).problem(tumr_diagnostics::from_js_error(&e));
-            }
-        }
+        self.js_errors(store, &fresh);
         embedded_errors(store, &fresh);
         // EXPO-003: an Expo native module missing from the build (once per module)
         for (_, level, _, msg) in &fresh {
@@ -784,6 +919,7 @@ pub fn start_collector(
     package: &str,
     since_ms: u64,
     project: &Path,
+    bundler: Option<u16>,
 ) -> Collector {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
@@ -798,6 +934,7 @@ pub fn start_collector(
         last_ms: since_ms,
         seen_at_last: HashSet::new(),
         project: project.to_path_buf(),
+        bundler,
         mapped: HashMap::new(),
         polls: 0,
     };
@@ -836,13 +973,10 @@ fn parse_category(s: &str) -> Result<Category, RpcError> {
     })
 }
 
-/// An entry as clients see it: sanitised, and without the stack unless asked.
-fn entry_json(e: &Entry, stack: bool) -> Value {
-    entry_json_with(e, stack, false)
-}
-
-/// `checking`: listed from before a reload or rebuild that is still running (AUD-P2-25).
-fn entry_json_with(e: &Entry, stack: bool, checking: bool) -> Value {
+/// An entry as clients see it: sanitised, and without the stack unless asked. `checking`: listed
+/// from before a reload or rebuild that is still running (AUD-P2-25); `remains`: from before the
+/// last reload, in a file that did not change (TB-48).
+fn entry_json_with(e: &Entry, stack: bool, checking: bool, remains: bool) -> Value {
     let mut d = sanitize_diagnostic(&e.diagnostic);
     let frames = d.stack.len();
     if !stack {
@@ -856,6 +990,9 @@ fn entry_json_with(e: &Entry, stack: bool, checking: bool) -> Value {
     v["stack_frames"] = json!(frames);
     if checking {
         v["checking"] = json!(true);
+    }
+    if remains {
+        v["may_remain"] = json!(true);
     }
     v
 }
@@ -937,7 +1074,10 @@ pub fn list(state: &ApiState, id: Id, p: &DiagnosticsParams) -> Response {
     }
     let entries: Vec<Value> = picked
         .iter()
-        .map(|e| entry_json_with(e, p.stack, s.is_checking(&e.diagnostic.fingerprint)))
+        .map(|e| {
+            let fp = &e.diagnostic.fingerprint;
+            entry_json_with(e, p.stack, s.is_checking(fp), s.may_remain(fp))
+        })
         .collect();
     ok(
         id,
@@ -962,7 +1102,8 @@ pub fn get(state: &ApiState, id: Id, p: &DiagnosticGetParams) -> Response {
     let s = lock(&state.diag);
     match s.problems.get(&p.fingerprint) {
         Some(e) => {
-            let mut v = entry_json(e, true);
+            let fp = &e.diagnostic.fingerprint;
+            let mut v = entry_json_with(e, true, s.is_checking(fp), s.may_remain(fp));
             if let (Some(root), Some(file), Some(line)) =
                 (&project, &e.diagnostic.file, e.diagnostic.line)
             {
@@ -1128,7 +1269,7 @@ mod tests {
             "crashed earlier",
             Category::Crash,
         ));
-        s.reload_started();
+        s.reload_started(None);
         let left = |s: &DiagStore| -> Vec<String> {
             s.problems
                 .entries()
@@ -1148,6 +1289,53 @@ mod tests {
         s.reload_finished();
         assert_eq!(left(&s), ["old widget error", "crashed earlier"]);
         assert!(s.checking.is_empty());
+    }
+
+    /// TB-48: an error that needs a tap to show again stays when another file was saved, and
+    /// goes when its own file was saved or the user asked for the reload.
+    #[test]
+    fn an_error_in_a_file_that_was_not_saved_stays_listed() {
+        let error = |file: Option<&str>, message: &str| {
+            tumr_diagnostics::from_embedded_error(
+                "flutter",
+                message,
+                file.map(Into::into),
+                Some(100),
+                None,
+                Vec::new(),
+            )
+        };
+        let saved = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<BTreeSet<_>>();
+        let tap = error(Some(r"lib\calculator.dart"), "FormatException");
+        let fp = tap.fingerprint.clone();
+        let mut s = DiagStore::default();
+        s.problem(tap.clone());
+        s.problem(error(Some("lib/main.dart"), "in the saved file"));
+        s.problem(error(None, "no place known"));
+        s.problem(error(
+            Some("C:/flutter/packages/x.dart"),
+            "outside the project",
+        ));
+        s.problem(tumr_diagnostics::from_message("dart", "e", Category::Build));
+        s.reload_started(Some(&saved(&["lib/main.dart"])));
+        s.reload_finished();
+        assert_eq!(s.problems.len(), 1);
+        assert!(s.problems.contains(&fp) && s.may_remain(&fp) && !s.is_checking(&fp));
+        // seen again: an ordinary problem
+        s.problem(tap.clone());
+        assert!(!s.may_remain(&fp));
+        // its own file saved (Windows ignores the case): gone
+        s.reload_started(Some(&saved(&["lib/Calculator.dart"])));
+        s.reload_finished();
+        assert_eq!(s.problems.len(), 0);
+        // the user's own reload checks everything
+        s.problem(tap);
+        s.reload_started(Some(&saved(&["lib/main.dart"])));
+        s.reload_finished();
+        s.reload_started(None);
+        s.reload_finished();
+        assert_eq!(s.problems.len(), 0);
+        assert!(!s.may_remain(&fp));
     }
 
     #[test]
@@ -1204,6 +1392,7 @@ mod tests {
             last_ms: 0,
             seen_at_last: HashSet::new(),
             project: PathBuf::from(project),
+            bundler: None,
             mapped: HashMap::new(),
             polls: 0,
         }
@@ -1226,6 +1415,40 @@ mod tests {
         let mut again = tumr_diagnostics::parse_js_error(&text).unwrap();
         poll.locate_js(&mut again);
         assert_eq!(again.line, Some(41));
+    }
+
+    /// TB-49: two errors with one message, thrown in two files, are two problems.
+    #[test]
+    fn an_error_is_placed_where_it_was_thrown() {
+        use tumr_adapter_react_native::logged::Frame;
+        let kept = |at_ms, method: &str, line| Logged {
+            at_ms,
+            message: "Error: boom".into(),
+            frames: vec![Frame {
+                method: method.into(),
+                url: "http://localhost:8081/index.bundle//&platform=android".into(),
+                line,
+                column: 23,
+            }],
+        };
+        let mut logged = vec![kept(5_010, "press", 86195), kept(9_002, "dot", 86339)];
+        let mut poll = poll_for(r"D:\Work\rn");
+        poll.bundler = Some(fake_metro(
+            r#"{"stack":[{"file":"D:/Work/rn/node_modules/react/x.js","lineNumber":3,"column":0,"methodName":"run"},{"file":"D:/Work/rn/src/calculator.ts","lineNumber":26,"column":10,"methodName":"dot"},{"file":"D:/Work/rn/App.tsx","lineNumber":42,"column":13,"methodName":"press"}]}"#,
+        ));
+        let mut e = tumr_diagnostics::parse_js_error("[Error: boom]").unwrap();
+        assert!(poll.locate_thrown(9_000, &mut e, &mut logged));
+        let place = (e.file.as_deref(), e.line, e.column);
+        assert_eq!(place, (Some("src/calculator.ts"), Some(26), Some(11)));
+        assert_eq!(
+            e.stack,
+            ["at dot (src/calculator.ts:26)", "at press (App.tsx:42)"]
+        );
+        // the other one is left for its own log line; a later one was not kept
+        assert_eq!(logged.len(), 1);
+        assert_eq!(same_error(&logged, 5_000, "Error: boom"), Some(0));
+        assert_eq!(same_error(&logged, 9_000, "Error: boom"), None);
+        assert_eq!(same_error(&logged, 5_000, "Error: other"), None);
     }
 
     #[test]
@@ -1277,7 +1500,7 @@ mod tests {
         s.note_check(&[(fp.clone(), "Expected ';'".into())]);
         assert_eq!(s.feed.len(), 1);
         // gone at the next check: fixed
-        s.reload_started();
+        s.reload_started(None);
         s.reload_finished();
         s.note_check(&[]);
         assert_eq!(s.feed.len(), 2);

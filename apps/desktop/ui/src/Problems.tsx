@@ -22,6 +22,8 @@ export interface Problem {
   stack_frames: number;
   /** AUD-P2-25: from before a reload or rebuild that is still running ("checking the fix"). */
   checking?: boolean;
+  /** TB-48: seen before the last reload, in a file that has not changed since. */
+  may_remain?: boolean;
   stack?: string[];
   /** The source lines around `file:line` (`diagnostics.get` only). */
   code?: { first: number; line: number; lines: string[] };
@@ -41,7 +43,7 @@ const KEEP_LOGS = 1500;
 
 /** Identity of a list: which problems, how often, and when last seen. */
 export function listKey(entries: Problem[]): string {
-  return entries.map((e) => `${e.fingerprint}:${e.count}:${e.seq}:${e.checking ? 1 : 0}`).join("|");
+  return entries.map((e) => `${e.fingerprint}:${e.count}:${e.seq}:${e.checking ? 1 : 0}${e.may_remain ? 1 : 0}`).join("|");
 }
 
 /**
@@ -327,6 +329,7 @@ function ProblemRow({ p, focus }: { p: Problem; focus?: boolean }) {
         </span>
         <span className="dg-msg">{p.message.split("\n")[0]}</span>
         {p.checking && <span className="dg-checking" title="You saved a change; this stays until the new build shows whether it is fixed">checking the fix…</span>}
+        {p.may_remain && !p.checking && <span className="dg-remains" title="Seen before the last reload. Its file has not changed since, so it can happen again">may still happen</span>}
         {p.count > 1 && <span className="dg-count">×{p.count}</span>}
         <button className={`dg-copy${copied ? " " + copied : ""}`} title="Copy this problem with its place, code and stack — for your agent, an issue or a forum" onClick={copy}>
           {copied === "done" ? <Check aria-hidden /> : <Copy aria-hidden />}

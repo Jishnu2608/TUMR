@@ -102,6 +102,15 @@ fn headline(text: &str) -> Option<String> {
         let h = inner[..end].trim();
         return (!h.is_empty()).then(|| h.to_string());
     }
+    // `[Error: boom]`: an error that was logged by itself
+    if let Some(h) = t.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+        if h.split([':', ' '])
+            .next()
+            .is_some_and(|n| n.ends_with("Error"))
+        {
+            return Some(h.trim().to_string());
+        }
+    }
     let lower = t.to_ascii_lowercase();
     // property lines of an object that started in an earlier read
     if ["componentstack:", "iscomponenterror:", "stack:", "message:"]
@@ -220,9 +229,9 @@ pub fn parse_symbolicated(body: &str) -> Option<(String, u32, Option<u32>)> {
 }
 
 /// Joins logcat lines into messages: consecutive `ReactNativeJS` error lines with the same
-/// timestamp are one message. Input: `(epoch ms, level, tag, text)`.
+/// timestamp are one message. Input: `(epoch ms, level, tag, text)`; result: time and message.
 #[must_use]
-pub fn group_js_errors(lines: &[(u64, char, String, String)]) -> Vec<String> {
+pub fn group_js_errors(lines: &[(u64, char, String, String)]) -> Vec<(u64, String)> {
     let mut out = Vec::new();
     let mut cur: Vec<&str> = Vec::new();
     let mut cur_ms = 0;
@@ -233,7 +242,7 @@ pub fn group_js_errors(lines: &[(u64, char, String, String)]) -> Vec<String> {
             continue;
         }
         if !cur.is_empty() {
-            out.push(cur.join("\n"));
+            out.push((cur_ms, cur.join("\n")));
             cur.clear();
         }
         if js {
@@ -242,7 +251,7 @@ pub fn group_js_errors(lines: &[(u64, char, String, String)]) -> Vec<String> {
         }
     }
     if !cur.is_empty() {
-        out.push(cur.join("\n"));
+        out.push((cur_ms, cur.join("\n")));
     }
     out
 }
@@ -275,6 +284,14 @@ mod tests {
         assert_eq!(e.components, ["App"]);
         assert_eq!(e.stack.len(), 6);
         assert!(e.stack[0].starts_with("at App (http://10.0.2.2:8081/App.bundle"));
+    }
+
+    #[test]
+    fn an_error_logged_by_itself_has_no_brackets() {
+        let head = |t: &str| parse_js_error(t).unwrap().message;
+        assert_eq!(head("[Error: boom]"), "Error: boom");
+        assert_eq!(head("[TypeError: x[0] is bad]"), "TypeError: x[0] is bad");
+        assert_eq!(head("[network] offline [1]"), "[network] offline [1]");
     }
 
     #[test]
@@ -317,9 +334,9 @@ mod tests {
         assert_eq!(
             group_js_errors(&lines),
             [
-                "{ [Error: boom]\n  isComponentError: true }",
-                "TypeError: x is not a function",
-                "Warning: something"
+                (5, "{ [Error: boom]\n  isComponentError: true }".to_string()),
+                (9, "TypeError: x is not a function".to_string()),
+                (12, "Warning: something".to_string())
             ]
         );
     }

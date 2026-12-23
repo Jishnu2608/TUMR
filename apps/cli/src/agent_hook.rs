@@ -177,9 +177,15 @@ pub fn report(problems: &[Value]) -> String {
             Some(n) if n > 1 => format!(" (seen {n} times)"),
             _ => String::new(),
         };
+        // TB-48
+        let old = if p["may_remain"] == true {
+            " (seen before the last reload; its file has not changed since)"
+        } else {
+            ""
+        };
         let _ = writeln!(
             out,
-            "- {what}{at}: {}{times} [fp {}]",
+            "- {what}{at}: {}{times}{old} [fp {}]",
             p["msg"].as_str().unwrap_or(""),
             p["fp"].as_str().unwrap_or("?")
         );

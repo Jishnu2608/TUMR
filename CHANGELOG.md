@@ -17,6 +17,11 @@ release it drafts, so add that section before you run it. Changes not released y
 - **Fast Refresh keeps your app's state:** when an installed React Native version (0.81 to 0.89.0) would reset the screen at each saved change, TUMR says so once and names the fix.
 - A saved `babel.config.js` or `metro.config.js` applies to the whole app: Metro starts again with an empty cache.
 - **A syntax error in a saved file is reported at once, with file and line,** in Expo and React Native projects, to you and to your agent.
+- **A runtime error in Expo and React Native names the line that threw it,** with the functions that led there. Two errors with the same message in two files are two problems.
+- **A runtime error stays listed until its own file changes.** After you save another file it is marked "may still happen", in the Problems panel, in `tumr problems` and for your agent.
+- **Phones of more makers:** your agent can see, tap and photograph your app on vivo and AI+ phones.
+- **An Expo app is in view from its first start:** Expo's developer menu stays closed until you open it.
+- **The preview's size menu says "USB phone"** while your phone is on screen, with the emulator sizes in a list of their own.
 
 ### Phones
 

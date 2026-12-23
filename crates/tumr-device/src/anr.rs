@@ -62,6 +62,15 @@ pub fn dismiss(port: u16, serial: &str) -> bool {
     system_anr(port, serial).is_none()
 }
 
+/// The name in `Window{40d2a90 u0 com.x.app/com.x.app.MainActivity}`: always the third word.
+/// TB-51: some makers write more behind it (vivo `… com.x.app.MainActivity type=1}`, AI+
+/// `… com.x.app.MainActivity}, [type=1, …`).
+#[must_use]
+pub fn window_name(window: &str) -> Option<&str> {
+    let name = window.split_whitespace().nth(2)?.split('}').next()?;
+    (!name.is_empty()).then_some(name)
+}
+
 /// USB-601: the package of the focused window (the first non-null `mCurrentFocus`; Android 17
 /// lists one per display), `None` when nothing app-like is focused.
 #[must_use]
@@ -70,9 +79,7 @@ pub fn focused_package(dump: &str) -> Option<String> {
         .filter_map(|l| l.trim_start().strip_prefix("mCurrentFocus="))
         .filter(|v| !v.starts_with("null"))
         .find_map(|v| {
-            // `Window{40d2a90 u0 com.x.app/com.x.app.MainActivity}`
-            let inner = v.trim_end_matches('}').rsplit(' ').next()?;
-            let pkg = inner.split('/').next()?;
+            let pkg = window_name(v)?.split('/').next()?;
             (pkg.contains('.') && !pkg.contains(':')).then(|| pkg.to_string())
         })
 }
@@ -108,5 +115,16 @@ mod tests {
             None
         );
         assert_eq!(focused_package("  mCurrentFocus=null"), None);
+        // vivo V2561, Android 17 (TB-51)
+        let vivo = "  mCurrentFocus=Window{1 u0 com.x.app/com.x.app.MainActivity type=1}";
+        assert_eq!(focused_package(vivo).as_deref(), Some("com.x.app"));
+        // AI+ Pulse 2, Android 16
+        let plus = "Window{1 u0 com.x.app/.Main}, [type=1, isChildWindow=false]-[Surface(name=*T)]";
+        assert_eq!(window_name(plus), Some("com.x.app/.Main"));
+        // a word behind the name is never taken for the app
+        let other = "  mCurrentFocus=Window{1 u0 com.bank/.Main title=com.x.app/x}";
+        assert_eq!(focused_package(other).as_deref(), Some("com.bank"));
+        let shade = "  mCurrentFocus=Window{1 u0 NotificationShade type=2040}";
+        assert_eq!(focused_package(shade), None);
     }
 }

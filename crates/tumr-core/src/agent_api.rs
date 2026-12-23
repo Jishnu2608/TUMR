@@ -491,6 +491,9 @@ fn problems_for_agent(d: &crate::diag_api::DiagStore, since: u64) -> Vec<Value> 
             if let Some(fix) = &g.fix {
                 v["fix"] = json!(fix); // RN-001
             }
+            if d.may_remain(&g.fingerprint) {
+                v["may_remain"] = json!(true); // TB-48
+            }
             v
         })
         .collect()

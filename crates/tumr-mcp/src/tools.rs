@@ -337,11 +337,11 @@ pub fn output_schema(name: &str) -> Value {
         })),
         "get_diagnostics" => o(json!({
             "total": i.clone(), "by_category": any_obj.clone(),
-            "problems": arr(o(json!({ "fp": s.clone(), "category": s.clone(), "origin": s.clone(), "at": nul("string"), "msg": s.clone(), "count": i.clone(), "stack_frames": i.clone() }))),
+            "problems": arr(o(json!({ "fp": s.clone(), "category": s.clone(), "origin": s.clone(), "at": nul("string"), "msg": s.clone(), "count": i.clone(), "stack_frames": i.clone(), "may_remain": b.clone() }))),
         })),
         "get_diagnostic" => o(json!({
             "fp": s.clone(), "category": s.clone(), "origin": s.clone(), "source": s.clone(), "count": i.clone(), "at": nul("string"),
-            "message": s.clone(), "stack": arr(s.clone()), "more_frames": i.clone(), "context": nul("object"),
+            "message": s.clone(), "stack": arr(s.clone()), "more_frames": i.clone(), "context": nul("object"), "may_remain": b.clone(),
             "code": o(json!({ "first": i.clone(), "line": i.clone(), "lines": arr(s.clone()) })),
         })),
         "get_logs" => o(json!({ "lines": arr(line.clone()) })),
@@ -518,9 +518,13 @@ pub async fn run<C: Core>(
                 .into_iter()
                 .flatten()
                 .map(|e| {
-                    json!({ "fp": e["fingerprint"], "category": e["category"], "origin": e["origin"],
+                    let mut p = json!({ "fp": e["fingerprint"], "category": e["category"], "origin": e["origin"],
                         "at": location(e), "msg": first_line(e["message"].as_str().unwrap_or(""), 240),
-                        "count": e["count"], "stack_frames": e["stack_frames"] })
+                        "count": e["count"], "stack_frames": e["stack_frames"] });
+                    if e["may_remain"] == true {
+                        p["may_remain"] = json!(true); // TB-48
+                    }
+                    p
                 })
                 .collect();
             Ok(vec![text(&compact(
@@ -549,6 +553,9 @@ pub async fn run<C: Core>(
             });
             if !e["context"].is_null() {
                 r["context"] = e["context"].clone();
+            }
+            if e["may_remain"] == true {
+                r["may_remain"] = json!(true);
             }
             // AUD-P1-11: the source lines around the location, when the Core could read them
             if let Some(lines) = e["code"]["lines"].as_array() {
