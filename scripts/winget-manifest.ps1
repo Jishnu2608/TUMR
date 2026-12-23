@@ -32,7 +32,8 @@ Set-StrictMode -Version Latest
 
 # The identifier never changes once the package is in winget-pkgs.
 $id = "TUMR.TUMR"
-$schema = "1.28.0"
+# not newer than the winget on GitHub's runner knows (1.11 knows 1.10.0): an unknown one gives a warning, and `winget validate` fails on it
+$schema = "1.10.0"
 $repo = "https://github.com/Jishnu2608/TUMR"
 $product = "Toolchain Universal Mobile Runtime"
 
