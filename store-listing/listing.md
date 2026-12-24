@@ -18,7 +18,7 @@ TUMR (Toolchain Universal Mobile Runtime) puts your Android app on screen while 
 
 Open a project and run it. TUMR installs exactly the tools the project needs, starts an Android emulator or uses your phone over USB, builds and launches the app, and shows it live in a phone frame beside your editor. Saved changes reload by themselves.
 
-Your coding agent gets the same view you have: the screen, the errors with file and line, and the controls to tap, reload and check its own work. TUMR connects to Claude Code, Codex, Grok Build, VS Code, Antigravity and Claude Desktop through the Model Context Protocol (MCP), with one click in the app.
+Your coding agent gets the same view you have: the screen, the errors with file and line, and the controls to tap, reload and check its own work. It can keep fixing until your app runs clean, and you choose whether it does so by itself, asks you first or leaves it to you. TUMR connects to Claude Code, Codex, Grok Build, VS Code, Antigravity and Claude Desktop through the Model Context Protocol (MCP), with one click in the app.
 
 What TUMR runs:
 • Kotlin and Java apps (Gradle)
@@ -31,6 +31,7 @@ How it works for you:
 • Live preview: a phone, foldable or tablet frame you can tap, rotate and fold
 • Your own phone over USB, side by side with the emulator
 • Problems explained: build errors, crashes and runtime errors with the file and line in your project
+• Release files: one command makes the APK and AAB of your app, signed as your project says
 • Your PC stays as it is: global settings and other Android tools stay untouched, and everything runs locally on your PC
 
 ## Product features (one per line, up to 20)
@@ -43,6 +44,9 @@ Saved changes reload the app by themselves
 Build errors, crashes and runtime errors with file and line
 Connects to Claude Code, Codex, Grok Build, VS Code, Antigravity and Claude Desktop
 Gives coding agents the screen, the errors and the controls
+A fix loop: your agent keeps going until your app runs clean
+Quick emulator starts, with your apps and their data still there
+Makes release APK and AAB files for your app
 Downloads only from official publishers, checked before use
 Runs locally on your PC
 
@@ -70,4 +74,4 @@ Copyright © the Toolchain Universal Mobile Runtime authors. Licensed under the 
 
 ## Developed by
 
-TUMR (open source, https://github.com/Jishnu2608/TUMR)
+TUMR (open source, https://www.tumr.workers.dev/)

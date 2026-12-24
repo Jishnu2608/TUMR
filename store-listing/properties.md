@@ -4,8 +4,8 @@
 |---|---|
 | Category | Developer tools |
 | Subcategory | (none offered for Developer tools) |
-| Privacy policy URL | https://github.com/Jishnu2608/TUMR/blob/main/docs/user/privacy-and-security.md (the website's privacy page once the site has its domain) |
-| Website | https://github.com/Jishnu2608/TUMR |
+| Privacy policy URL | https://www.tumr.workers.dev/privacy/ |
+| Website | https://www.tumr.workers.dev/ |
 | Support contact | https://github.com/Jishnu2608/TUMR/issues |
 | Price | Free |
 | Markets | All markets |
