@@ -67,6 +67,7 @@ export const SECTION_ORDER = [
   "hero",
   "pillars",
   "how",
+  "loop",
   "frameworks",
   "lab",
   "agents",

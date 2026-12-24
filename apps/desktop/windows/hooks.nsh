@@ -4,6 +4,17 @@
 ; app first, then stop the Core cleanly (`tumr stop` also stops its emulators), then end any Core
 ; that is still running, or its file stays locked and the update is only half applied.
 
+; DIST-004: the texts of the pages a person sees. Tauri's template includes this file before it adds
+; its pages, so these are set in time. A silent install (/S, updates, winget) shows no page.
+!define MUI_WELCOMEPAGE_TITLE "Welcome to TUMR"
+!define MUI_WELCOMEPAGE_TEXT "Setup installs Toolchain Universal Mobile Runtime ${VERSION} for your Windows account. It needs no administrator rights.$\r$\n$\r$\nThe Android tools come later: open TUMR after the setup, and it shows you what your project needs before it downloads anything.$\r$\n$\r$\nIf TUMR is open, setup closes it for you.$\r$\n$\r$\nClick Next to continue."
+!define MUI_LICENSEPAGE_TEXT_TOP "TUMR is open source under the Apache License 2.0."
+!define MUI_DIRECTORYPAGE_TEXT_TOP "This folder holds the TUMR app, about 30 MB. The Android tools go to a folder you choose later, inside the app."
+!define MUI_FINISHPAGE_TITLE "TUMR is installed"
+!define MUI_FINISHPAGE_TEXT "Open TUMR to set up the Android tools and connect your coding agent."
+!define MUI_FINISHPAGE_LINK "Getting started guide"
+!define MUI_FINISHPAGE_LINK_LOCATION "${HOMEPAGE}/docs/getting-started/"
+
 !macro TUMR_STOP_ALL
   nsExec::Exec 'taskkill /F /IM tumr-desktop.exe'
   IfFileExists "$INSTDIR\tumr.exe" 0 +2

@@ -8,12 +8,12 @@ export const site = {
   shortName: "TUMR",
   /** The command line tool. */
   command: "tumr",
-  /** No domain yet: no absolute URLs, sitemap or canonical links. */
-  domain: null as string | null,
+  /** The public address (canonical links, sitemap, robots.txt). Change it here when the site gets its own domain. */
+  url: "https://www.tumr.workers.dev",
   /** The product licence (SPDX id). */
   licence: "Apache-2.0",
   /** Where the website is hosted (release files are on GitHub Releases). */
-  hosting: null as string | null,
+  hosting: "Cloudflare" as string | null,
   releasesHost: "GitHub Releases",
   repositoryPublic: true,
   repository: "https://github.com/Jishnu2608/TUMR",

@@ -26,6 +26,7 @@ for (const page of pages) {
   const html = readFileSync(page, "utf8");
   const rel = page.slice(out.length + 1);
   for (const m of html.matchAll(/<(?:script|link)\b[^>]*(?:src|href)="(https?:)?\/\/([^"/]+)/g)) {
+    if (m[0].includes('rel="canonical"')) continue; // the page's own address, nothing is loaded
     problems.push(`${rel}: third-party resource from ${m[2]}`);
   }
   for (const m of html.matchAll(/href="([^"]+)"/g)) {

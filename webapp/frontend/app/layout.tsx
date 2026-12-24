@@ -8,13 +8,14 @@ import { SiteFooter } from "@/components/site/SiteFooter";
 import { site } from "@/lib/site";
 import { latestStable, loadManifest } from "@/lib/releases";
 
-// No metadataBase, canonical URL or sitemap until the site has its domain.
+// Search engines may list the site (DEC-045, owner 2026-12-24); also app/robots.ts and app/sitemap.ts.
 export const metadata: Metadata = {
   title: { default: `${site.name} — Android runtime for AI coding agents`, template: `%s · ${site.name}` },
   description:
     "A local Windows runtime that prepares the Android toolchain, runs your app on an emulator or your phone over USB, shows it beside Claude Code or Codex, and gives the agent the screen, the errors and the controls.",
   applicationName: site.name,
-  robots: { index: false, follow: false }, // until the site has its public name and domain
+  metadataBase: new URL(site.url),
+  alternates: { canonical: "./" }, // each page names its own address
 };
 
 export const viewport: Viewport = {

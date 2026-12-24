@@ -5,7 +5,7 @@ From nothing to your app in the preview with an agent fixing a bug.
 ## 1. Install
 1. Download `Toolchain-Universal-Mobile-Runtime_<version>_x64-setup.exe` (or the portable ZIP).
 2. Check the file: `Get-FileHash .\Toolchain-Universal-Mobile-Runtime_<version>_x64-setup.exe` must print the SHA-256 published with the release.
-3. Run it. It installs for your Windows user only (no administrator rights) into `%LOCALAPPDATA%\Toolchain Universal Mobile Runtime` and adds a Start menu entry.
+3. Run it: welcome, licence, folder, done. The last page opens the app and links to this guide. It installs for your Windows user only (no administrator rights) into `%LOCALAPPDATA%\Toolchain Universal Mobile Runtime` and adds a Start menu entry.
 
 > Until releases are code-signed, Windows SmartScreen shows "Windows protected your PC". Choose **More info → Run anyway** only if the checksum matched.
 

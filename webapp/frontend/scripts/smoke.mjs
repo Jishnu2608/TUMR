@@ -1,7 +1,7 @@
 // R0 safety net for the redesign (frontend_enhancements.md): checks the built static site in
 // `out/` for the functionality every phase must keep. Run after `npm run build`.
 // Exit code 1 lists what is missing.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const out = join(process.cwd(), "out");
@@ -35,6 +35,23 @@ check(existsSync(join(out, "_headers")), "_headers missing: no caching and secur
 
 const home = read("index.html");
 
+// search engines (DEC-045): each page may be listed, names its own address and is in the sitemap
+const base = read("robots.txt").match(/^Sitemap: (https:\/\/[^/\s]+)\/sitemap\.xml$/m)?.[1];
+check(base, "robots.txt does not name the sitemap");
+const listed = new Set([...read("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
+const built = readdirSync(out, { recursive: true })
+  .map((p) => `/${String(p).replaceAll("\\", "/")}`)
+  .filter((p) => p.endsWith("/index.html") && !/^\/(404|_not-found)\//.test(p));
+for (const p of built) {
+  const url = base + p.replace(/index\.html$/, "");
+  const html = read(p);
+  check(listed.delete(url), `not in sitemap.xml: ${url}`);
+  check(html.includes(`<link rel="canonical" href="${url}"/>`), `wrong or missing canonical link: ${p}`);
+  check(!/<meta name="robots"[^>]*noindex/.test(html), `search engines are kept out of ${p}`);
+}
+check(listed.size === 0, `sitemap.xml lists pages that do not exist: ${[...listed].join(", ")}`);
+check(/<meta name="robots" content="noindex/.test(read("404.html")), "the 404 page may be listed");
+
 // theme script runs before paint, theme toggle and skip link exist
 check(/localStorage\.getItem\("theme"\)/.test(home), "no-flash theme script missing");
 check(/Switch to (dark|light) theme|aria-label="[^"]*theme/i.test(home), "theme toggle missing");
@@ -46,7 +63,7 @@ for (const href of ["/docs/getting-started/", "/download/", "/releases/", "/secu
 }
 
 // homepage sections (headings referenced by aria-labelledby)
-for (const id of ["hero-title", "pillars-title", "how-title", "frameworks-title", "agents-title", "vscode-title", "arch-title", "privacy-title", "oss-title", "faq-title", "close-title"]) {
+for (const id of ["hero-title", "pillars-title", "how-title", "loop-title", "frameworks-title", "agents-title", "vscode-title", "arch-title", "privacy-title", "oss-title", "faq-title", "close-title"]) {
   check(home.includes(`id="${id}"`), `homepage section missing: ${id}`);
 }
 

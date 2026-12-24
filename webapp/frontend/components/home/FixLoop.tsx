@@ -1,105 +1,90 @@
-import type { ReactNode } from "react";
+import { Check, Hand, RotateCcw } from "lucide-react";
+import { Reveal } from "@/components/motion/Reveal";
+import { LoopDemo } from "./loop/LoopDemo";
+import { steps } from "./loop/loop-data";
+import { SectionHead } from "./sections/SectionHead";
 
 /**
- * WEB-015b: the agent fix loop as it happened, not as a drawing. One run of 2026-12-23: Claude
- * Code (Haiku 5.5) on a copy of the Kotlin sample, on the emulator, with TUMR's stop hook. The
- * crash was planted: a key without a name for screen readers. All quoted words are from the run's
- * record; "…" marks what was left out. Plain HTML: readable without JavaScript, nothing moves.
+ * WEB-022: the agent fix loop as a scene, from one recorded run (see `loop/loop-data.ts`). Three
+ * parts: the agent, TUMR, the device. The words and the three device pictures are the run's own.
  */
 export function FixLoop() {
   return (
-    <div className="mt-20 border-t border-line pt-14" data-reveal>
-      <h3 className="t-sub text-ink">Stages seven and eight, from a real run</h3>
-      <p className="t-body mt-3 max-w-[44rem]">
-        We planted a crash in the sample calculator and asked Claude Code for something else. The words below are its own and the runtime&apos;s,
-        shortened. The whole run took one minute.
-      </p>
+    <section id="fix-loop" aria-labelledby="loop-title" className="section band loop-band">
+      <Reveal className="wrap">
+        <SectionHead
+          id="loop-title"
+          label="Agent loop"
+          layout="split"
+          title="Your agent keeps going until the app runs"
+          lead="The agent writes the code. TUMR runs it on an Android device and sends every failure back, until the app is healthy."
+        />
+      </Reveal>
 
-      <div className="mt-10 grid gap-10 lg:grid-cols-12 lg:gap-10">
-        <ol className="min-w-0 border-t border-line lg:col-span-8">
-          <Step n={1} title="Claude Code finishes its task">
-            <Quote who="You">Make the = key blue.</Quote>
-            <Quote who="Claude Code">
-              The <code>=</code> key is now blue (<code>#0A84FF</code>) instead of green. … I haven&apos;t built or run the app, so I haven&apos;t
-              seen it on a device.
-            </Quote>
-          </Step>
-          <Step n={2} title="The runtime builds it, sees the crash and hands it back">
-            <Quote who="Runtime" mono>
-              crash at app/src/main/kotlin/…/SpokenNames.kt:17: java.util.NoSuchElementException: Key x² is missing in the map.
-            </Quote>
-            <p className="t-desc mt-3">The code compiles; the app closes as soon as it starts. Claude Code had not opened this file.</p>
-          </Step>
-          <Step n={3} title="Claude Code fixes it">
-            <Quote who="Claude Code">
-              The map has no entry for <code>x²</code>, which is a key on the keypad, so <code>getValue</code> throws. I&apos;ll add the missing
-              entry.
-            </Quote>
-            <Quote who="SpokenNames.kt" mono>
-              <span className="block">- &quot;%&quot; to &quot;percent&quot;,</span>
-              <span className="block">+ &quot;x²&quot; to &quot;square&quot;,</span>
-            </Quote>
-          </Step>
-          <Step n={4} title="The app runs, and only then Claude Code stops">
-            <Quote who="Runtime" mono>
-              {'{ "status": "ready", "app_alive": true, "problems": [] }'}
-            </Quote>
-            <p className="t-desc mt-3">28 seconds from the report to here, with the build and a look at the phone&apos;s screen.</p>
-          </Step>
-        </ol>
+      <div className="wrap mt-12 lg:mt-14">
+        <LoopDemo
+          exits={
+            <div>
+              <h3 className="t-sub">What ends the loop</h3>
+              <ul className="loop-exits">
+                <li data-exit="clean">
+                  <Check aria-hidden className="loop-exit-icon" />
+                  <span>
+                    <strong>The app is healthy.</strong> It builds, it runs and no problem is open.
+                  </span>
+                </li>
+                <li>
+                  <Hand aria-hidden className="loop-exit-icon" />
+                  <span>
+                    <strong>It needs you.</strong> The agent ends its turn without changing a file, or you answer Deny.
+                  </span>
+                </li>
+                <li>
+                  <RotateCcw aria-hidden className="loop-exit-icon" />
+                  <span>
+                    <strong>It gets nowhere.</strong> The same problem five times in a row, problems that go in circles, or ten rounds for one prompt.
+                  </span>
+                </li>
+              </ul>
+            </div>
+          }
+        />
+        <noscript>
+          <ol className="mt-8 grid gap-4">
+            {steps.map((s) => (
+              <li key={s.id} className="border-t border-line pt-4">
+                <h3 className="t-sub">{s.title}</h3>
+                <p className="t-body mt-1 text-ink-2">{s.why}</p>
+                {s.record && <p className="mt-2 font-mono text-sm [overflow-wrap:anywhere]">{s.record.text}</p>}
+                {s.diff && <pre className="mt-2 font-mono text-sm">{s.diff.lines.join("\n")}</pre>}
+              </li>
+            ))}
+          </ol>
+        </noscript>
 
-        <figure className="mx-auto w-full max-w-[15rem] lg:col-span-3 lg:col-start-10 lg:mx-0">
-          {/* eslint-disable-next-line @next/next/no-img-element -- static export, pre-sized WebP */}
-          <img
-            src="/images/fix-loop-calculator.webp"
-            width={540}
-            height={1200}
-            loading="lazy"
-            decoding="async"
-            className="block h-auto w-full rounded-lg border border-line"
-            alt="The sample calculator running on the emulator after the fix, with the new x² key in the top row and a blue = key"
-          />
-          <figcaption className="t-desc mt-3">Real capture after the fix: the x² key that crashed the app, and the blue = key.</figcaption>
-        </figure>
-      </div>
-
-      {/* the control over the loop (LOOP-07, LOOP-09), new in 0.1.40 */}
-      <div className="mt-12 grid gap-x-10 gap-y-3 lg:grid-cols-12">
-        <h4 className="t-sub text-ink lg:col-span-4">You control the loop</h4>
-        <div className="min-w-0 lg:col-span-8">
-          <p className="t-body text-ink-2">
-            Set it to Auto, Ask me or Off for each agent. The loop belongs to your prompt: it runs until the task is done and the app is clean, and
-            stops by itself if the agent goes in circles. It works with Claude Code, Codex, Grok Build, Antigravity and
-            VS Code.
-          </p>
-          <p className="mt-4 font-mono text-[0.9375rem] text-ink [overflow-wrap:anywhere]">tumr agent loop claude-code --mode ask</p>
+        {/* the control over the loop (LOOP-07, LOOP-09) */}
+        <div className="loop-policy">
+          <div>
+            <h3 className="t-sub">You set how far it goes</h3>
+            <p className="t-desc mt-2">For each agent: Claude Code, Codex, Grok Build, Antigravity and VS Code.</p>
+          </div>
+          <dl>
+            <div>
+              <dt>Auto</dt>
+              <dd>Sends the agent back by itself.</dd>
+            </div>
+            <div>
+              <dt>Ask me</dt>
+              <dd>Asks you before each round.</dd>
+            </div>
+            <div>
+              <dt>Off</dt>
+              <dd>Lists the problems, sends nothing.</dd>
+            </div>
+          </dl>
+          <p className="loop-policy-cmd">tumr agent loop claude-code --mode ask</p>
         </div>
       </div>
-    </div>
-  );
-}
-
-function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
-  return (
-    <li className="grid gap-x-6 gap-y-2 border-b border-line py-6 sm:grid-cols-[2rem_minmax(0,1fr)]">
-      <span aria-hidden className="font-mono text-sm tabular-nums leading-7 text-ink-2">
-        {n}
-      </span>
-      <div className="min-w-0">
-        <h4 className="text-[1.0625rem] font-medium leading-7 tracking-tight text-ink">{title}</h4>
-        {children}
-      </div>
-    </li>
-  );
-}
-
-function Quote({ who, mono = false, children }: { who: string; mono?: boolean; children: ReactNode }) {
-  return (
-    <div className="mt-3 grid gap-x-4 gap-y-1 sm:grid-cols-[8.5rem_minmax(0,1fr)]">
-      <span className="t-meta leading-6 text-ink-2">{who}</span>
-      <blockquote className={mono ? "min-w-0 font-mono text-sm leading-6 text-ink [overflow-wrap:anywhere]" : "min-w-0 leading-6 text-ink"}>
-        {children}
-      </blockquote>
-    </div>
+    </section>
   );
 }

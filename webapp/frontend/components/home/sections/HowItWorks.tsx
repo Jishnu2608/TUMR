@@ -1,5 +1,4 @@
 import { Reveal } from "@/components/motion/Reveal";
-import { FixLoop } from "../FixLoop";
 import { Workflow } from "../Workflow";
 import { stages } from "../workflow-data";
 import { SectionHead } from "./SectionHead";
@@ -31,7 +30,6 @@ export function HowItWorks() {
             </ol>
           </noscript>
         </div>
-        <FixLoop />
       </Reveal>
     </section>
   );

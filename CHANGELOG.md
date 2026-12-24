@@ -5,6 +5,10 @@ section whose heading is the version in `Cargo.toml` (`## 0.1.34`) as the notes 
 release it drafts, so add that section before you run it. Changes not released yet go under
 `## Unreleased` until then.
 
+## Unreleased
+
+- **An installer that looks like TUMR:** the logo and the name on each page, what setup does and what comes later in plain words, the Apache licence, and a link to the getting started guide at the end. Silent installs and updates work as before.
+
 ## 0.1.40
 
 The short version: your agent keeps fixing until the app is clean, also in the Codex app; the emulator starts in seconds with your apps and data still there; and TUMR now makes the release files for the store.

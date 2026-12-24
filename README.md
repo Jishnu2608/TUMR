@@ -14,6 +14,12 @@
 </p>
 
 <p align="center">
+  <a href="https://www.tumr.workers.dev/"><strong>Website</strong></a> ·
+  <a href="https://www.tumr.workers.dev/download/"><strong>Download</strong></a> ·
+  <a href="https://www.tumr.workers.dev/docs/getting-started/"><strong>Getting started</strong></a>
+</p>
+
+<p align="center">
   <a href="docs/media/tumr.mp4"><img src="docs/media/tumr.webp" width="840" alt="Your agent changes the code, TUMR builds it and runs it on the phone over USB, an error comes back with file and line and is fixed. Then the agent's tool calls to TUMR, and the same app in the desktop window and on the phone." /></a><br />
   <sub>From your agent's code to a real device. <a href="docs/media/tumr.mp4">Watch with sound</a></sub>
 </p>

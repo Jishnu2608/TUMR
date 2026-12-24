@@ -11,6 +11,6 @@
 /_next/static/*
   Cache-Control: public, max-age=31536000, immutable
 
-# the free address stays out of search results, also after the site has its own domain
-https://:project.:account.workers.dev/*
+# files for the site's own search and page changes: no search results of their own
+/search-index.json
   X-Robots-Tag: noindex

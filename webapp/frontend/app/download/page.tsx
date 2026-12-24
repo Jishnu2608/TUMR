@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Download, FileArchive, PackageCheck, Puzzle, Terminal } from "lucide-react";
+import { ChevronRight, Download, FileArchive, PackageCheck, Puzzle, Terminal } from "lucide-react";
 import { MarketplaceButton } from "@/components/home/VsCode";
 import { site } from "@/lib/site";
 import { OsNotice } from "@/components/download/OsNotice";
@@ -43,26 +43,6 @@ export default function DownloadPage() {
       {latest ? <Latest release={latest} /> : <NoRelease />}
 
       <VsCodeExtension />
-
-      <section aria-labelledby="verify-title" className="mt-20 grid gap-8 border-t border-line pt-14 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-4">
-          <h2 id="verify-title" className="t-sub">
-            Check the file before you run it
-          </h2>
-          <p className="t-desc mt-3">
-            Compare the SHA-256 checksum PowerShell prints with the one on this page. If they differ, delete the file and do not run it.
-          </p>
-        </div>
-        <div className="min-w-0 lg:col-span-8">
-          <CodeBlock data-language="powershell">
-            <code>{`Get-FileHash .\\${latest?.files.find((f) => f.kind === "installer")?.name ?? "<downloaded file>"} -Algorithm SHA256`}</code>
-          </CodeBlock>
-          <p className="t-desc mt-4">
-            Builds are not code-signed yet, so Windows SmartScreen may show a warning the first time you run the installer. Choose More info,
-            then Run anyway, once the checksum matches.
-          </p>
-        </div>
-      </section>
 
       <section aria-labelledby="archive-title" className="mt-20 border-t border-line pt-14">
         <h2 id="archive-title" className="t-sub">
@@ -117,7 +97,8 @@ function Latest({ release }: { release: Release }) {
           <Status kind={release.signed ? "ok" : "warn"}>{release.signed ? "Code-signed" : "Not code-signed"}</Status>
           {!release.signed && (
             <span className="t-desc">
-              Windows may say &ldquo;Windows protected your PC&rdquo;: choose <strong>More info</strong>, then <strong>Run anyway</strong>, once the checksum below matches.
+              Windows may show a warning. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.{" "}
+              <a className="link" href="#verify">Verify this file</a>
             </span>
           )}
         </div>
@@ -143,6 +124,7 @@ function Latest({ release }: { release: Release }) {
             Download {installer.name}
           </a>
         </div>
+        <VerifyFile file={installer} id="verify" />
       </section>
 
       <section aria-labelledby="alt-title" className="mt-14">
@@ -163,6 +145,7 @@ function Latest({ release }: { release: Release }) {
                   <Download aria-hidden className="size-4" />
                   Download {f.name}
                 </a>
+                <VerifyFile file={f} />
               </li>
             );
           })}
@@ -187,11 +170,34 @@ function FileFacts({ file, release, compact }: { file: ReleaseFile; release: Rel
           <dd className={compact ? "t-num text-ink" : "t-num mt-1 font-medium text-ink"}>{v}</dd>
         </div>
       ))}
-      <div className={compact ? "mt-1" : "sm:col-span-2 lg:col-span-4"}>
-        <dt className="t-label">SHA-256</dt>
-        <dd className="mt-1 break-all font-mono text-[0.8125rem] text-ink">{file.sha256}</dd>
-      </div>
     </dl>
+  );
+}
+
+/**
+ * The checksum and the command that compares it, closed until someone wants it. No script: a link
+ * to `id` (inside the closed part) makes the browser open it and scroll there (an opening animation from height 0 stops the scroll).
+ */
+function VerifyFile({ file, id }: { file: ReleaseFile; id?: string }) {
+  return (
+    <details className="group mt-5 border-t border-line">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 pt-2 text-sm font-medium text-ink-2 transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+        <ChevronRight aria-hidden className="size-4 shrink-0 transition-transform group-open:rotate-90" />
+        Verify this file<span className="sr-only">: {file.name}</span>
+      </summary>
+      <div id={id} className="grid scroll-mt-32 gap-3 pb-1 pt-2 [&>*]:min-w-0">
+        <CodeBlock data-language="SHA-256" className="whitespace-pre-wrap break-all">
+          <code>{file.sha256}</code>
+        </CodeBlock>
+        <p className="t-desc">
+          Or let PowerShell compare it, in the folder with the file. <strong>True</strong> means it is the published file. On <strong>False</strong>,
+          delete it and download it again.
+        </p>
+        <CodeBlock data-language="powershell">
+          <code>{`(Get-FileHash ".\\${file.name}").Hash -eq "${file.sha256}"`}</code>
+        </CodeBlock>
+      </div>
+    </details>
   );
 }
 

@@ -17,6 +17,8 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
+    "homepage": "https://www.tumr.workers.dev",
+    "licenseFile": "../../LICENSE",
     "shortDescription": "See and test your Android app beside your AI coding agent.",
     "longDescription": "Toolchain Universal Mobile Runtime prepares the Android toolchain, runs an emulator, shows the running app beside your coding agent and gives the agent the screen, the errors and the controls (CLI and MCP).",
     "category": "DeveloperTool",
@@ -25,6 +27,10 @@
         "installMode": "currentUser",
         "compression": "lzma",
         "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "windows/sidebar.bmp",
+        "headerImage": "windows/header.bmp",
         "installerHooks": "windows/hooks.nsh"
       }
     }

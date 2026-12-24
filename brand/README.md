@@ -9,6 +9,7 @@ decision D1, 2026-11-25; the silhouette is unchanged from the Graphite & Lime or
 | `logo-mark.svg` | Master, 32 px and larger: website header and footer (inlined in `webapp/frontend/components/site/Wordmark.tsx`), desktop wizard header, large icon sizes |
 | `logo-mark-small.svg` | Bold variant for 16–24 px: website favicon (`webapp/frontend/app/icon.svg`), small Windows icon sizes |
 | `logo-1024.png` | 1024 px render of the master, for anything that needs a bitmap: agent plugin icons (`plugins/*/assets/icon.png`), the `.mcpb` bundle icon, the VS Code extension icon (256 px) |
+| `../apps/desktop/windows/sidebar.bmp`, `header.bmp` | The installer's pictures, drawn from `logo-1024.png` by `python scripts/installer-images.py` |
 | `logo-128.png` | 128 px render of the master, for store profiles (VS Code Marketplace publisher, Open VSX namespace) |
 
 Colours: tile Ink/Graphite gradient `#2C333B` → `#1B1F24` (small variant: flat `#20252B`), phone

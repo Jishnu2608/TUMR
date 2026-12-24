@@ -87,6 +87,10 @@
   --band-surface: #2c333b;
   --band-sunken: #1a1e23;
   --band-focus: #7e95f4;
+  /* status inks on the band, dark in both themes (agent loop) */
+  --band-coral: #f2a68f;
+  --band-coral-soft: #3a2a24;
+  --band-sage: #b9c8b1;
   /* R5 hero device showcase: device bodies */
   --phone-body: #2c333b;
   --phone-edge: #41474e;
