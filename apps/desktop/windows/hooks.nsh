@@ -69,6 +69,9 @@
   nsExec::Exec '"$INSTDIR\tumr.exe" path restore'
   ; DEC-055: agent configs hold tumr.exe's absolute path; point all-projects entries here
   nsExec::Exec '"$INSTDIR\tumr.exe" agent repoint'
+  ; TB-71: the silent form of the uninstaller. Tauri registers only UninstallString, so
+  ; `winget uninstall` opened the uninstaller's window and reported success before it was answered.
+  WriteRegStr SHCTX "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

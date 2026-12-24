@@ -8,6 +8,7 @@ release it drafts, so add that section before you run it. Changes not released y
 ## Unreleased
 
 - **An installer that looks like TUMR:** the logo and the name on each page, what setup does and what comes later in plain words, the Apache licence, and a link to the getting started guide at the end. Silent installs and updates work as before.
+- **Removing TUMR from the command line is silent:** `winget uninstall` now takes TUMR off without opening a window, and your data stays.
 
 ## 0.1.40
 

@@ -121,6 +121,11 @@ jobs:
           # winget must find the installed copy by its uninstall entry, or it never offers updates
           $arp = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Toolchain Universal Mobile Runtime"
           if ($arp.DisplayVersion -ne $env:VERSION) { throw "uninstall entry says $($arp.DisplayVersion)" }
+          if (-not $arp.PSObject.Properties["QuietUninstallString"]) {
+            # up to 0.1.40 (TB-71): winget would open the uninstaller's window, and nobody answers it here
+            "::warning::Removal not tested: this release registers no silent uninstall command, so 'winget uninstall' opens the uninstaller's window."
+            exit 0
+          }
           Invoke-Winget uninstall @("uninstall", "--manifest", $env:MANIFESTS, "--silent", "--accept-source-agreements", "--disable-interactivity")
           # the uninstaller goes on from a copy in the temp folder, so winget returns before the files are gone
           $clock = [Diagnostics.Stopwatch]::StartNew()

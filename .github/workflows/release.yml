@@ -126,11 +126,16 @@ jobs:
           & $tumr.FullName --version
           if ($LASTEXITCODE -ne 0) { throw "installed tumr --version failed" }
           & $tumr.FullName agent clients
-          $uninst = Get-ChildItem $tumr.DirectoryName -Filter "uninstall*.exe" | Select-Object -First 1
-          if ($uninst) {
-            $u = Start-Process $uninst.FullName -ArgumentList "/S" -Wait -PassThru
-            "uninstaller exit code $($u.ExitCode)"
-          }
+          # the registered silent command, as winget runs it (TB-71)
+          $arp = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Toolchain Universal Mobile Runtime"
+          if ("$($arp.QuietUninstallString)" -notmatch '^"([^"]+)" /S$') { throw "no silent uninstall command: '$($arp.QuietUninstallString)'" }
+          $u = Start-Process $Matches[1] -ArgumentList "/S" -Wait -PassThru
+          "uninstaller exit code $($u.ExitCode)"
+          # it goes on from a copy in the temp folder
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          while ((Test-Path $tumr.FullName) -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep 1 }
+          if (Test-Path $tumr.FullName) { throw "tumr.exe is still there 60 seconds after the uninstall" }
+          "removed after $([int]$clock.Elapsed.TotalSeconds) s"
 
       - name: Keep the release files
         uses: actions/upload-artifact@v4
