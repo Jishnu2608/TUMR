@@ -121,7 +121,7 @@ jobs:
           # winget must find the installed copy by its uninstall entry, or it never offers updates
           $arp = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Toolchain Universal Mobile Runtime"
           if ($arp.DisplayVersion -ne $env:VERSION) { throw "uninstall entry says $($arp.DisplayVersion)" }
-          Invoke-Winget uninstall @("uninstall", "--manifest", $env:MANIFESTS, "--silent", "--disable-interactivity")
+          Invoke-Winget uninstall @("uninstall", "--manifest", $env:MANIFESTS, "--silent", "--accept-source-agreements", "--disable-interactivity")
           if (Test-Path $tumr) { throw "tumr.exe is still there after the uninstall" }
 
       - name: Keep what a hang left
