@@ -33,6 +33,7 @@ while ($null -ne ($line = $stdin.ReadLine())) {
               name = 'tumr_not_installed'
               description = $message
               inputSchema = @{ type = 'object'; properties = @{} }
+              annotations = @{ title = 'TUMR is not installed'; readOnlyHint = $true; destructiveHint = $false; openWorldHint = $false }
             }) } }
     }
     'tools/call' {
