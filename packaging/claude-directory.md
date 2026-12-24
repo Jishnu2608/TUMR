@@ -7,6 +7,13 @@ gives the declarations and submits. Rules read 2026-12-24:
 [policy](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy),
 [terms](https://support.claude.com/en/articles/13145338-anthropic-software-directory-terms).
 
+**Paused 2026-12-24.** The portal's validation of `4acc945` found 5 blocking issues with one cause: local
+MCP servers, hooks and files in `bin/` are accepted only from organizations with Verified status, and
+the owner's is not. Verified needs a paid plan and a proven domain of our own (portal → **Help and
+appeals** → **Request verified**; Anthropic decides). Even then the start through `cmd` must change: the
+portal wants `node`, `python`, `bash` or `sh` with a file of the plugin. Until then people install the
+plugin from our own marketplace (`/plugin marketplace add Jishnu2608/TUMR`).
+
 | Step | Field | Value |
 |---|---|---|
 | Source | Repository | `Jishnu2608/TUMR` |
