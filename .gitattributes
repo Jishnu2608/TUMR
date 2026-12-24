@@ -1,8 +1,9 @@
 # Normalise line endings in the repository; keep LF for source and config.
 * text=auto eol=lf
-*.ps1 text eol=crlf
-*.bat text eol=crlf
-*.cmd text eol=crlf
+*.ps1 text eol=lf
+# Kept byte for byte, with the CRLF that cmd needs (Claude's plugin directory allows no eol=crlf rule).
+*.bat -text
+*.cmd -text
 *.ico binary
 *.png binary
 *.webp binary
