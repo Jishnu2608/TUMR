@@ -55,11 +55,11 @@ jobs:
       matrix:
         # the two standard Mates, one per Expo SDK (OD-9, AP-05), with the same key
         include:
-          - { mate: ".", file: "tumr-mate" }
-          - { mate: "sdk57", file: "tumr-mate-sdk57" }
+          - { mate: "apps/tumr-mate", file: "tumr-mate" }
+          - { mate: "apps/tumr-mate/sdk57", file: "tumr-mate-sdk57" }
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      MATE: apps/tumr-mate/${{ matrix.mate }}/android
+      MATE: ${{ matrix.mate }}/android
       FILE: ${{ matrix.file }}
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +68,7 @@ jobs:
           mate: ${{ matrix.mate }}
       - name: Unit tests
         shell: pwsh
-        working-directory: apps/tumr-mate/${{ matrix.mate }}/android
+        working-directory: ${{ matrix.mate }}/android
         run: ./gradlew.bat :app:testDebugUnitTest --console=plain
       - name: Build and sign
         shell: pwsh

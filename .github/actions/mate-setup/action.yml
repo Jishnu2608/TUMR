@@ -2,8 +2,8 @@ name: Set up the TUMR Mate build
 description: JDK, Node.js, Expo's and React Native's packages, the parts of the Flutter SDK that Mate ships, Gradle's cache.
 inputs:
   mate:
-    description: "Folder of the Mate under apps/tumr-mate: `.` (newest Expo SDK) or `sdk57` (AP-05)"
-    default: "."
+    description: "Folder of the Mate: `apps/tumr-mate` (newest Expo SDK) or `apps/tumr-mate/sdk57` (AP-05). No `/./` in it: GitHub refuses that in path patterns"
+    default: apps/tumr-mate
 runs:
   using: composite
   steps:
@@ -15,17 +15,17 @@ runs:
       with:
         node-version: 24
         cache: npm
-        cache-dependency-path: apps/tumr-mate/${{ inputs.mate }}/package-lock.json
+        cache-dependency-path: ${{ inputs.mate }}/package-lock.json
     # the Android build links their native parts; none of their scripts has to run
     - name: npm packages
       shell: pwsh
-      working-directory: apps/tumr-mate/${{ inputs.mate }}
+      working-directory: ${{ inputs.mate }}
       run: npm ci --ignore-scripts --no-audit --no-fund
     - name: Flutter version
       id: flutter
       shell: pwsh
       run: |
-        $v = (Select-String -Path "apps/tumr-mate/${{ inputs.mate }}/android/gradle.properties" -Pattern '^mateFlutter=(.+)$').Matches[0].Groups[1].Value
+        $v = (Select-String -Path "${{ inputs.mate }}/android/gradle.properties" -Pattern '^mateFlutter=(.+)$').Matches[0].Groups[1].Value
         "version=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
         "FLUTTER_ROOT=$env:RUNNER_TEMP\flutter-parts" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
     - id: parts
