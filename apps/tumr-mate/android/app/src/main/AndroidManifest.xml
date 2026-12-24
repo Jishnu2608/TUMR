@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- The projects' dev servers on the PC -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Mate answers the PC while a project is open and another app is in front (MateService) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- A hosted project can ask only for what Mate declares; Android asks the user as usual -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
+    <application
+        android:name=".MateApplication"
+        android:allowBackup="false"
+        android:appComponentFactory="com.tumr.mate.engine.MateComponentFactory"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="${mateName}"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Mate"
+        android:windowSoftInputMode="adjustResize"
+        tools:replace="android:appComponentFactory,android:allowBackup">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Bound by an open project, in the foreground meanwhile: keeps Mate's own process awake -->
+        <service
+            android:name=".link.MateService"
+            android:foregroundServiceType="connectedDevice"
+            android:exported="false" />
+
+        <!-- Keep the open project's process awake (ProjectAwake) -->
+        <service
+            android:name=".link.ProjectAwake"
+            android:exported="false"
+            android:process=":project" />
+        <service
+            android:name=".link.ApkAwake"
+            android:exported="false"
+            android:process=":apk" />
+
+        <!-- One project at a time, never in Mate's own process: web, React Native, Expo, Flutter -->
+        <activity
+            android:name=".engine.WebActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"
+            android:process=":project" />
+        <activity
+            android:name=".engine.ReactActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"
+            android:process=":project"
+            android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" />
+        <activity
+            android:name=".engine.FlutterProjectActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|layoutDirection|fontScale|locale"
+            android:hardwareAccelerated="true"
+            android:process=":project" />
+
+        <!-- Kotlin and Java: the whole process belongs to the hosted app -->
+        <activity
+            android:name=".engine.ApkActivity"
+            android:process=":apk"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <provider
+            android:name=".engine.HostedResources"
+            android:authorities="${applicationId}.hosted"
+            android:exported="false"
+            android:process=":apk" />
+    </application>
+
+</manifest>

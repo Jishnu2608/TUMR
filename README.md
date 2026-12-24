@@ -117,7 +117,7 @@ Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to bu
 
 ## Licence
 
-Toolchain Universal Mobile Runtime is licensed under the [Apache License, Version 2.0](LICENSE); see also [NOTICE](NOTICE). If you use the project or build on it, a mention with a link back to this repository would be greatly appreciated. That is a request, not a condition of the licence. The name and logo follow the [trademark policy](TRADEMARKS.md).
+Toolchain Universal Mobile Runtime is licensed under the [Apache License, Version 2.0](LICENSE); see also [NOTICE](NOTICE). The Android app **TUMR Mate** (folder `apps/tumr-mate`) has [its own licence](apps/tumr-mate/LICENSE): use the app freely and read its source; copying, changing or passing it on needs permission. If you use the project or build on it, a mention with a link back to this repository would be greatly appreciated. That is a request, not a condition of the licence. The name and logo follow the [trademark policy](TRADEMARKS.md).
 
 Third-party components and their licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Android SDK components, the emulator, the JDK, Flutter and Node.js are downloaded from their publishers at your request and are never redistributed.
 

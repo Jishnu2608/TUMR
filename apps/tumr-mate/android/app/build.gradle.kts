@@ -1,0 +1,280 @@
+import com.android.build.api.dsl.ApplicationExtension
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+
+plugins {
+  alias(libs.plugins.android.application)
+  alias(libs.plugins.kotlin.android)
+  alias(libs.plugins.compose.compiler)
+}
+
+/** The Expo SDK of the second standard Mate (../../sdk57/android builds it from here), or null. */
+val olderSdk: String? = providers.gradleProperty("mateSdk").orNull
+val androidApi = providers.gradleProperty("mateCompileSdk").get().toInt()
+val modulesFolder = rootDir.resolve("../node_modules")
+// both build this folder, each into its own
+layout.buildDirectory = rootDir.resolve("app/build")
+
+/** The folder apps/tumr-mate, for both. */
+val mateFolder = projectDir.resolve("../..").canonicalFile
+val flutterVersion = providers.gradleProperty("mateFlutter").get()
+val flutterEngine = "1.0.0-" + providers.gradleProperty("mateFlutterEngine").get()
+
+extensions.configure<ApplicationExtension> {
+  namespace = "com.tumr.mate"
+  compileSdk = androidApi
+  providers.gradleProperty("mateBuildTools").orNull?.let { buildToolsVersion = it }
+  ndkVersion = "27.1.12297006"
+  defaultConfig {
+    applicationId = if (olderSdk == null) "com.tumr.mate" else "com.tumr.mate.sdk$olderSdk"
+    manifestPlaceholders["mateName"] = if (olderSdk == null) "TUMR Mate" else "TUMR Mate $olderSdk"
+    // Android 11: the oldest with ResourcesLoader, which shows a project's own resources (ADR-12)
+    minSdk = 30
+    targetSdk = androidApi
+    versionCode = 1
+    versionName = "0.1.0"
+    ndk { abiFilters += listOf("x86_64", "arm64-v8a") }
+    externalNativeBuild {
+      cmake {
+        val react = modulesFolder.resolve("react-native/ReactAndroid").canonicalPath.replace('\\', '/')
+        arguments += listOf("-DANDROID_STL=c++_shared", "-DREACT_ANDROID_DIR=$react")
+      }
+    }
+  }
+
+  // RD-3: the Mate that people get. Signed with Mate's own key, which only the release workflow and
+  // its owner have; not debuggable. Its engines are the debug ones: only they take a project's code
+  // from the PC (POC-05), so `release` with React Native's and Flutter's release engines is no use.
+  signingConfigs {
+    create("shipped") {
+      System.getenv("MATE_KEYSTORE")?.let { storeFile = file(it) }
+      storePassword = System.getenv("MATE_KEYSTORE_PASSWORD")
+      keyPassword = storePassword
+      keyAlias = "mate"
+      storeType = "pkcs12"
+    }
+  }
+  buildTypes {
+    create("shipped") {
+      initWith(getByName("debug"))
+      matchingFallbacks += "debug"
+      isDebuggable = false
+      isJniDebuggable = false
+      signingConfig = signingConfigs.getByName("shipped")
+    }
+  }
+
+  // An ordinary app numbers its resources from 0x7f. Mate uses 0x7e, so that a hosted Kotlin or
+  // Java app and Mate fit into one process without hiding each other's (POC-06)
+  androidResources {
+    additionalParameters += listOf("--allow-reserved-package-id", "--package-id", "0x7e")
+  }
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/cpp/CMakeLists.txt")
+      if (olderSdk != null) buildStagingDirectory = rootDir.resolve("app/.cxx")
+      version = "3.22.1"
+    }
+  }
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+  }
+  // android.util.Log does nothing in unit tests
+  testOptions.unitTests.isReturnDefaultValues = true
+  buildFeatures {
+    compose = true
+    prefab = true
+  }
+  packaging {
+    resources {
+      excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+  }
+}
+
+kotlin {
+  jvmToolchain(17)
+}
+
+// never an unsigned or debug-signed Mate by mistake: an update with another key cannot be installed
+tasks.matching { it.name == "packageShipped" }.configureEach {
+  doFirst {
+    if (System.getenv("MATE_KEYSTORE") == null || System.getenv("MATE_KEYSTORE_PASSWORD") == null) {
+      throw GradleException("Mate's release key is missing: MATE_KEYSTORE (file) and MATE_KEYSTORE_PASSWORD (mate-release.yml sets them)")
+    }
+  }
+}
+
+/** The files Mate's engines need, made from the versions this build links, so they cannot differ. */
+abstract class EngineAssets : DefaultTask() {
+  @get:Input abstract val flutterVersion: Property<String>
+  @get:Input abstract val flutterEngine: Property<String>
+  @get:Internal abstract val flutterSdks: ListProperty<File>
+  @get:Internal abstract val nodeModules: DirectoryProperty
+  @get:InputFile abstract val lock: RegularFileProperty
+  @get:OutputDirectory abstract val out: DirectoryProperty
+
+  @TaskAction
+  fun make() {
+    val dir = out.get().asFile.apply { deleteRecursively(); mkdirs() }
+
+    // TUMR reads this list: `tumr mate status` and the check before a project is opened
+    val modules = nodeModules.get().asFile
+    fun version(name: String): String {
+      val file = listOf("expo/node_modules/$name", name).map { modules.resolve("$it/package.json") }.first { it.isFile }
+      return (JsonSlurper().parse(file) as Map<*, *>)["version"] as String
+    }
+    val names = listOf(
+      "@expo/dom-webview", "@expo/log-box", "expo", "expo-asset", "expo-constants", "expo-file-system",
+      "expo-font", "expo-keep-awake", "expo-modules-core",
+    )
+    val list = linkedMapOf("react-native" to version("react-native"), "flutter" to flutterVersion.get())
+    names.associateWithTo(list) { version(it) }
+    dir.resolve("native-modules.json").writeText(JsonOutput.prettyPrint(JsonOutput.toJson(list)) + "\n")
+
+    // Flutter's Dart VM needs its start data, which belongs to the Flutter version, not to a project
+    val sdk = flutterSdks.get().firstOrNull { it.resolve("bin/cache/engine.stamp").let { f -> f.isFile && f.readText().trim() == flutterEngine.get() } }
+      ?: throw GradleException(
+        "Flutter ${flutterVersion.get()} not found. Install it with TUMR (run a Flutter project once), or set " +
+          "FLUTTER_ROOT or -PmateFlutterSdk=<folder> to that version.",
+      )
+    val flutter = dir.resolve("flutter_assets").apply { mkdirs() }
+    val engine = sdk.resolve("bin/cache/artifacts/engine/windows-x64")
+    engine.resolve("isolate_snapshot.bin").copyTo(flutter.resolve("isolate_snapshot_data"))
+    engine.resolve("vm_isolate_snapshot.bin").copyTo(flutter.resolve("vm_snapshot_data"))
+    // Flutter looks for this file when it starts; FlutterEngines.kt points it at the project
+    flutter.resolve("kernel_blob.bin").writeText("placeholder\n")
+    // the first ten characters are in the header of every project's kernel
+    flutter.resolve("sdk_hash").writeText(sdk.resolve("bin/cache/dart-sdk/revision").readText().trim().take(10))
+  }
+}
+
+/**
+ * The notices Mate shows: every library in the APK with its licence, from ../notices (checked by hand)
+ * and the versions this build links. A library nobody has checked stops the build (MATE-045).
+ */
+abstract class Notices : DefaultTask() {
+  /** `group:name:version` of the libraries, `:name` of the linked Expo modules. */
+  @get:Input abstract val linked: SetProperty<String>
+  @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val checked: DirectoryProperty
+  /** Mate's own licence, shown before the others. */
+  @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val own: RegularFileProperty
+  @get:Input abstract val flutterVersion: Property<String>
+  @get:Internal abstract val flutterSdks: ListProperty<File>
+  @get:OutputDirectory abstract val out: DirectoryProperty
+
+  private fun fits(rule: String, name: String) = if (rule.endsWith("*")) name.startsWith(rule.dropLast(1)) else name == rule
+
+  @TaskAction
+  fun make() {
+    val from = checked.get().asFile
+    val dir = out.get().asFile.resolve("notices").apply { deleteRecursively(); mkdirs() }
+    val sdk = flutterSdks.get().first { it.resolve("bin/cache/pkg/sky_engine/LICENSE").isFile }
+    @Suppress("UNCHECKED_CAST")
+    val parts = (JsonSlurper().parse(from.resolve("notices.json")) as Map<String, Any>)["parts"] as List<Map<String, Any>>
+    val left = linked.get().toMutableSet()
+    val list = parts.mapNotNull { part ->
+      val mine = linked.get().filter { lib ->
+        val key = if (lib.startsWith(":")) "projects" else "modules"
+        (part[key] as? List<*>).orEmpty().any { fits(it as String, lib.removePrefix(":").substringBefore(":")) }
+      }
+      left -= mine.toSet()
+      if (mine.isEmpty() && "in" !in part) return@mapNotNull null // only in the other standard Mate
+      val versions = mine.filter { !it.startsWith(":") }.map { it.substringAfterLast(":") }.distinct()
+      val text = part["text"] as String
+      if (text == "flutter") {
+        dir.resolve("flutter.txt").writeText(sdk.resolve("LICENSE").readText() + "\n\n" + sdk.resolve("bin/cache/pkg/sky_engine/LICENSE").readText())
+      } else {
+        from.resolve("texts/$text.txt").copyTo(dir.resolve("$text.txt"), overwrite = true)
+      }
+      val version = if (text == "flutter") flutterVersion.get() else versions.singleOrNull() ?: ""
+      linkedMapOf("name" to part["name"], "version" to version, "in" to (part["in"] ?: ""), "licence" to part["licence"], "text" to text)
+    }
+    // what is inside a library goes with it
+    val names = list.map { it["name"] }
+    val shown = list.filter { p -> parts.none { it["name"] == p["in"] } || p["in"] in names }
+    if (left.isNotEmpty()) {
+      throw GradleException("No licence checked for ${left.sorted().joinToString()}. Look it up and add it to apps/tumr-mate/notices/notices.json.")
+    }
+    // one line per paragraph and list item: a phone is narrower than the file
+    val text = own.get().asFile.readText().replace("\r\n", "\n")
+    dir.resolve("tumr-mate.txt").writeText(text.replace(Regex("(?<=\\S)\\n(?!\\n|- |[a-z]\\) ) *"), " "))
+    dir.resolve("index.json").writeText(JsonOutput.toJson(shown))
+  }
+}
+
+/** Where Flutter can be: named by hand, or where TUMR installs it (`toolchains_dir` of its config). */
+fun flutterSdks(): List<File> {
+  val tumr = File(System.getenv("TUMR_HOME") ?: "${System.getProperty("user.home")}/.tumr")
+  val toolchains = tumr.resolve("config.toml").takeIf { it.isFile }?.readLines()
+    ?.firstNotNullOfOrNull { Regex("""^\s*toolchains_dir\s*=\s*["'](.+?)["']""").find(it)?.groupValues?.get(1)?.replace("\\\\", "\\") }
+  return listOfNotNull(
+    providers.gradleProperty("mateFlutterSdk").orNull?.let(::File),
+    System.getenv("FLUTTER_ROOT")?.let(::File),
+    toolchains?.let { File(it, "flutter/$flutterVersion") },
+    tumr.resolve("flutter/$flutterVersion"),
+  )
+}
+
+val engineAssets = tasks.register<EngineAssets>("engineAssets") {
+  flutterVersion = project.providers.gradleProperty("mateFlutter")
+  flutterEngine = project.providers.gradleProperty("mateFlutterEngine")
+  flutterSdks = flutterSdks()
+  nodeModules = modulesFolder
+  lock = rootDir.resolve("../package-lock.json")
+}
+
+androidComponents {
+  onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(engineAssets, EngineAssets::out)
+    val libraries = variant.runtimeConfiguration.incoming.resolutionResult.rootComponent.map { root ->
+      val seen = linkedSetOf<ResolvedComponentResult>()
+      fun walk(c: ResolvedComponentResult) {
+        if (seen.add(c)) c.dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { walk(it.selected) }
+      }
+      walk(root)
+      seen.minus(root).map { c ->
+        when (val id = c.id) {
+          is ModuleComponentIdentifier -> "${id.group}:${id.module}:${id.version}"
+          is ProjectComponentIdentifier -> ":" + id.projectName
+          else -> id.displayName
+        }
+      }
+    }
+    val notices = tasks.register<Notices>("${variant.name}Notices") {
+      linked = libraries
+      checked = mateFolder.resolve("notices")
+      own = mateFolder.resolve("LICENSE")
+      flutterVersion = project.providers.gradleProperty("mateFlutter")
+      flutterSdks = flutterSdks()
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(notices, Notices::out)
+  }
+}
+
+dependencies {
+  implementation(platform(libs.androidx.compose.bom))
+  implementation(libs.androidx.compose.ui)
+  implementation(libs.androidx.compose.material3)
+  implementation(libs.androidx.activity.compose)
+  implementation(libs.androidx.appcompat)
+  implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.lifecycle.runtime.compose)
+
+  // React Native as plain libraries, without its Gradle plugin; Expo's modules from settings.gradle
+  implementation(libs.react.android)
+  implementation(libs.hermes.android)
+  implementation(project(":expo"))
+
+  // Flutter's debug engine as plain libraries
+  implementation("io.flutter:flutter_embedding_debug:$flutterEngine")
+  implementation("io.flutter:x86_64_debug:$flutterEngine")
+  implementation("io.flutter:arm64_v8a_debug:$flutterEngine")
+
+  testImplementation(libs.junit)
+}

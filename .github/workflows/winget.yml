@@ -1,6 +1,6 @@
 name: winget package
 
-# DIST-003: for each release the owner publishes (made as a draft by the Release build workflow):
+# DIST-003: for each TUMR release the owner publishes, not for TUMR Mate's (`mate-v…`) (made as a draft by the Release build workflow):
 # write the winget manifests from that release's releases.json, check them, install and remove the
 # package with winget on this clean machine, and keep the manifests as a workflow artifact.
 #
@@ -42,7 +42,7 @@ env:
 jobs:
   winget:
     name: Write, check and submit the manifests
-    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && !startsWith(github.event.release.tag_name, 'mate-')) }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:

@@ -1,3 +1,4 @@
+import { site } from "@/lib/site";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import GithubSlugger from "github-slugger";
@@ -217,6 +218,8 @@ export function rewriteHref(href: string | undefined): string | undefined {
   const [path, hash] = href.split("#");
   const base = path.split("/").filter(Boolean).pop() ?? "";
   if (base === "" || base === "security") return "/security/";
+  // licences are read in the repository; TUMR Mate has its own
+  if (base === "LICENSE") return `${site.repository}/blob/main/${path}`;
   const target = linkMap[base];
   if (!target) return href;
   return hash && !target.includes("#") ? `${target}#${hash}` : target;

@@ -41,4 +41,8 @@ The desktop UI alone: `npm --prefix apps/desktop/ui run dev` (sample data in a b
 7. One topic per pull request; describe what you checked and how.
 
 ## Licence of contributions
-The project is licensed under the [Apache License, Version 2.0](LICENSE). Unless you state otherwise, any contribution you submit for inclusion is licensed under the same terms, as section 5 of the licence says, with no additional terms or conditions. For larger changes, open an issue or discussion first.
+The project is licensed under the [Apache License, Version 2.0](LICENSE). Unless you state otherwise, any contribution you submit for inclusion is licensed under the same terms, as section 5 of the licence says, with no additional terms or conditions.
+
+**TUMR Mate** (folder `apps/tumr-mate`) has [its own licence](apps/tumr-mate/LICENSE). Your contributions to it are also under the Apache License 2.0, and the project distributes them as part of TUMR Mate under that licence.
+
+For larger changes, open an issue or discussion first.

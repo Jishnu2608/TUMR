@@ -45,6 +45,9 @@ skills-lock.json
 *.key
 *.pem
 *.pfx
+*.p12
+*.jks
+*.keystore
 
 # Desktop app build output and dependencies
 /apps/desktop/ui/node_modules/

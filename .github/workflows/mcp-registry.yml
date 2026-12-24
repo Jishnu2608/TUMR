@@ -4,7 +4,7 @@ name: Publish to the MCP Registry
 # workflow), send that release's server.json to the official MCP Registry. Sign-in is GitHub's
 # own OIDC token for this workflow (`mcp-publisher login github-oidc`): no stored secret. The
 # server name io.github.Jishnu2608/tumr belongs to this repository's owner, which the registry
-# checks. Pre-releases are skipped. Run it by hand (workflow_dispatch) to publish an existing tag.
+# checks. Pre-releases and releases of TUMR Mate (`mate-v…`) are skipped. Run it by hand (workflow_dispatch) to publish an existing tag.
 on:
   release:
     types: [published]
@@ -30,7 +30,7 @@ env:
 jobs:
   publish:
     name: Publish server.json
-    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && !startsWith(github.event.release.tag_name, 'mate-')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -40,6 +40,7 @@ jobs:
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
         run: |
           set -euo pipefail
+          case "$TAG" in mate-*) echo "$TAG is a TUMR Mate release, not for the MCP Registry"; exit 1 ;; esac
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern server.json --pattern '*.mcpb'
           ls -l
           # the bundle the registry entry points at must be the attached one

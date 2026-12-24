@@ -1,0 +1,4 @@
+The Public Suffix List, https://publicsuffix.org/list/public_suffix_list.dat, in the compiled form that OkHttp ships.
+
+It is subject to the terms of the Mozilla Public License, version 2.0: https://mozilla.org/MPL/2.0/
+Its source is the list at the address above.

@@ -1,0 +1,99 @@
+package com.tumr.mate.data
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+/** What runs a project; [wire] is its name in the Mate link. */
+enum class Engine(val wire: String) {
+  WEB("web"),
+  REACT_NATIVE("rn"),
+  FLUTTER("dart"),
+  APK("apk"),
+  ;
+
+  /** TUMR sends the project as a file; the others come from the dev server. */
+  val needsFile get() = this == APK || this == FLUTTER
+}
+
+/** A project TUMR has sent. */
+data class Project(
+  val id: String,
+  val name: String,
+  val engine: Engine,
+  /** The dev server as this device reaches it (web, React Native, Expo). */
+  val url: String,
+  /** React Native: the entry's path on the dev server. */
+  val entry: String,
+  /** React Native: the component the entry registers. */
+  val component: String,
+) {
+  fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("framework", engine.wire)
+    .put("url", url).put("entry", entry).put("component", component)
+
+  companion object {
+    private val ID = Regex("[a-z0-9-]{1,60}")
+
+    /** Throws [IllegalArgumentException] or [JSONException] when it is not a usable project. */
+    fun from(o: JSONObject): Project {
+      val id = o.getString("id")
+      require(ID.matches(id)) { "bad project id" }
+      val engine = o.getString("framework")
+      return Project(
+        id,
+        o.getString("name"),
+        requireNotNull(Engine.entries.find { it.wire == engine }) { "unknown framework $engine" },
+        o.optString("url"),
+        o.optString("entry", "index"),
+        o.optString("component"),
+      )
+    }
+  }
+}
+
+/** Mate's own files. Everything else in the app's data folder belongs to the project in place. */
+val Context.mateDir: File get() = File(dataDir, "mate").apply { mkdirs() }
+
+/** The projects on this device; [broken] are the IDs of those that cannot be read. */
+data class ProjectList(val projects: List<Project>, val broken: List<String>)
+
+/** What TUMR has sent, each project with its description and its files. */
+class Projects(context: Context) {
+  private val disk = Disk()
+  val folders = ProjectFolders(context.mateDir, disk)
+
+  fun folder(id: String) = folders.folder(id)
+
+  /** The newest first. One broken project never hides the others. */
+  fun all(): ProjectList {
+    val (good, broken) = folders.ids().map { it to find(it) }.partition { it.second != null }
+    return ProjectList(
+      good.mapNotNull { it.second }.sortedByDescending { File(folder(it.id), DESCRIPTION).lastModified() },
+      broken.map { it.first },
+    )
+  }
+
+  fun find(id: String): Project? = try {
+    Project.from(JSONObject(File(folder(id), DESCRIPTION).readText())).also { require(it.id == id) { "another project's description" } }
+  } catch (e: IOException) {
+    unreadable(id, e)
+  } catch (e: JSONException) {
+    unreadable(id, e)
+  } catch (e: IllegalArgumentException) {
+    unreadable(id, e)
+  }
+
+  fun describe(folder: File, project: Project) = disk.write(File(folder, DESCRIPTION), project.toJson().toString())
+
+  private fun unreadable(id: String, e: Exception): Project? {
+    Log.w("Mate", "project $id cannot be read: ${e.message}")
+    return null
+  }
+
+  private companion object {
+    const val DESCRIPTION = "project.json"
+  }
+}

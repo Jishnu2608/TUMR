@@ -4,6 +4,10 @@ Copyright 2026 the Toolchain Universal Mobile Runtime authors
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 Source: https://github.com/Jishnu2608/TUMR
 
+The Android app TUMR Mate (folder apps/tumr-mate of the repository) is not
+under the Apache License and not part of this extension. It has its own licence:
+https://github.com/Jishnu2608/TUMR/blob/main/apps/tumr-mate/LICENSE
+
 This product includes third-party software. The packages and their licences
 are listed in
 https://github.com/Jishnu2608/TUMR/blob/main/THIRD_PARTY_NOTICES.md.

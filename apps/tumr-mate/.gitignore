@@ -1,0 +1,14 @@
+# both Mates: android/ and sdk57/android/
+node_modules/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+android/.idea/
+sdk57/android/.gradle/
+sdk57/android/.kotlin/
+sdk57/android/build/
+sdk57/android/app/
+*.iml

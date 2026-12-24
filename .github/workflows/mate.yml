@@ -1,0 +1,54 @@
+name: TUMR Mate CI
+
+# RD-2: builds and tests the Android app in apps/tumr-mate, only when something there changes, so
+# that the main CI stays fast. Windows, as on the PCs TUMR runs on. The first run compiles React
+# Native's native parts (20 minutes and more); later runs take them from the cache.
+on:
+  push:
+    branches: [main]
+    paths: ["apps/tumr-mate/**", ".github/workflows/mate.yml", ".github/actions/mate-setup/**"]
+  pull_request:
+    paths: ["apps/tumr-mate/**", ".github/workflows/mate.yml", ".github/actions/mate-setup/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # the two standard Mates, one per Expo SDK (OD-9, AP-05): same app, other engines
+        include:
+          - { name: "Mate, Expo SDK 58", mate: "." }
+          - { name: "Mate, Expo SDK 57", mate: "sdk57" }
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mate-setup
+        with:
+          mate: ${{ matrix.mate }}
+      - name: Unit tests
+        shell: pwsh
+        working-directory: apps/tumr-mate/${{ matrix.mate }}/android
+        run: ./gradlew.bat :app:testDebugUnitTest --console=plain
+      # also checks that every library in the app has a checked licence (MATE-045)
+      - name: Build, both phone types
+        shell: pwsh
+        working-directory: apps/tumr-mate/${{ matrix.mate }}/android
+        run: ./gradlew.bat :app:assembleDebug --console=plain
+      - name: Test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mate-test-results-${{ strategy.job-index }}
+          path: apps/tumr-mate/${{ matrix.mate }}/android/app/build/reports/tests/**
+          retention-days: 7
+          if-no-files-found: ignore

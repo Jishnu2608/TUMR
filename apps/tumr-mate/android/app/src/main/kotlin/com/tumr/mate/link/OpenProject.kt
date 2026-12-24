@@ -1,0 +1,156 @@
+package com.tumr.mate.link
+
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Bundle
+import android.os.Process
+import android.util.Log
+import android.webkit.WebView
+import androidx.core.content.ContextCompat
+import com.tumr.mate.MainActivity
+import com.tumr.mate.MateApplication
+import com.tumr.mate.data.DataFolders
+import com.tumr.mate.data.Engine
+import com.tumr.mate.data.Project
+import com.tumr.mate.data.mateDir
+import com.tumr.mate.engine.FlutterProjectActivity
+import com.tumr.mate.engine.HostedApk
+import com.tumr.mate.engine.ReactActivity
+import com.tumr.mate.engine.WebActivity
+
+/** The one project that is open, as Mate's own process sees it: it runs in another process. */
+object OpenProject {
+  private const val TAG = "Mate"
+  private const val CLOSE = "com.tumr.mate.CLOSE"
+  private const val RELOAD = "com.tumr.mate.RELOAD"
+  private const val ID = "project"
+  private const val CLOSES_MS = 6000L
+  private const val ASK_AGAIN_MS = 400L
+  private const val STARTS_MS = 20_000L // the first time after a fresh install Android checks the code
+
+  /** Closes the open project and opens [project]. Returns why it did not, or null. Not on the main thread. */
+  @Synchronized
+  fun open(screen: Activity, project: Project): String? {
+    val app = screen.applicationContext
+    close(app)
+    if (runs(app)) return "the open project did not end; its data is not touched"
+    CrashNote.clear(app.mateDir)
+    Running.crash = null
+    DataFolders(app.dataDir, app.getExternalFilesDir(null)?.parentFile, app.mateDir).change(project.id)
+    when (project.engine) {
+      Engine.WEB -> start(screen, WebActivity::class.java, project)
+      Engine.REACT_NATIVE -> start(screen, ReactActivity::class.java, project)
+      Engine.FLUTTER -> {
+        if (!(app as MateApplication).flutterEngines.fits(project)) return "built with another Flutter version than this Mate has"
+        start(screen, FlutterProjectActivity::class.java, project)
+      }
+      Engine.APK -> HostedApk.start(screen, project)
+    }
+    // Android drops the request without an error when Mate is not in front: do not claim success
+    var pid = 0
+    until(STARTS_MS) {
+      processes(app).firstOrNull()?.let { pid = it.pid }
+      pid != 0 && (Running.pid == pid || !runs(app))
+    }
+    if (pid == 0) return "Android did not open it: is Mate in front?"
+    if (Running.pid != pid && !runs(app)) {
+      // it ended before it had a screen, so nobody else reports it
+      val (kind, text) = Running.end(app, pid)
+      Running.ended(app, kind, project.id, text)
+      return "it ended while it started: ${text.lineSequence().firstOrNull().orEmpty().ifEmpty { "no reason known" }}"
+    }
+    Log.i(TAG, "opened ${project.id}")
+    return null
+  }
+
+  private fun start(screen: Activity, target: Class<out Activity>, project: Project) =
+    screen.startActivity(Intent(screen, target).putExtra(ID, project.id))
+
+  /** The project's ID in the intent that opened a project screen. */
+  fun idIn(intent: Intent): String = intent.getStringExtra(ID).orEmpty()
+
+  fun reload(app: Context) = app.sendBroadcast(Intent(RELOAD).setPackage(app.packageName))
+
+  /**
+   * Asks the open project to finish and waits until its process is gone. Asks again and again, because
+   * a project that is still starting does not listen yet; ends its process if it never answers.
+   */
+  @Synchronized
+  fun close(app: Context) {
+    Running.closing()
+    var asked = 0L
+    val closed = until(CLOSES_MS) {
+      val gone = !runs(app)
+      if (!gone && System.currentTimeMillis() - asked > ASK_AGAIN_MS) {
+        asked = System.currentTimeMillis()
+        app.sendBroadcast(Intent(CLOSE).setPackage(app.packageName))
+      }
+      gone
+    }
+    if (closed) return
+    Log.w(TAG, "the project did not close by itself: ending its process")
+    processes(app).forEach { Process.killProcess(it.pid) }
+    until(2000) { !runs(app) }
+  }
+
+  fun runs(app: Context) = processes(app).isNotEmpty()
+
+  private fun processes(app: Context) = app.getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty()
+    .filter { it.uid == app.applicationInfo.uid && ":" in it.processName }
+
+  private fun until(ms: Long, test: () -> Boolean): Boolean {
+    val end = System.currentTimeMillis() + ms
+    while (!test()) {
+      if (System.currentTimeMillis() > end) return false
+      Thread.sleep(30)
+    }
+    return true
+  }
+
+  /** Called by every project screen: it obeys `close` and `reload`, and keeps Mate reachable. */
+  fun obey(screen: Activity, project: String, reload: () -> Unit = {}) {
+    val receiver = object : BroadcastReceiver() {
+      override fun onReceive(context: Context, intent: Intent) = if (intent.action == CLOSE) screen.finish() else reload()
+    }
+    val filter = IntentFilter(CLOSE).apply { addAction(RELOAD) }
+    ContextCompat.registerReceiver(screen, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    screen.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+      override fun onActivityPaused(activity: Activity) {
+        if (activity.isFinishing) backToMate(activity)
+      }
+
+      override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+      override fun onActivityStarted(activity: Activity) = Unit
+      override fun onActivityResumed(activity: Activity) = Unit
+      override fun onActivityStopped(activity: Activity) = Unit
+      override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+      override fun onActivityDestroyed(activity: Activity) = Unit
+    })
+    Report.start(screen, project)
+  }
+
+  /** Mate's screen is not under the project any more when Mate itself has crashed: open it, not the home screen. */
+  fun backToMate(from: Activity) {
+    if (from.isTaskRoot) from.startActivity(Intent().setClassName(from.packageName, MainActivity::class.java.name))
+  }
+
+  /**
+   * A WebView data folder for this project's process: without it projects see each other's web storage.
+   * Must run before anything in the process uses a WebView.
+   */
+  fun ownWebData(id: String) {
+    runCatching { WebView.setDataDirectorySuffix(id) }.onFailure { Log.w(TAG, "web data folder: $it") }
+  }
+
+  /** A project's process ends with its screen: nothing of it stays behind. */
+  fun ended(screen: Activity) {
+    if (!screen.isFinishing) return
+    if (!Report.failed) Report.closing()
+    Process.killProcess(Process.myPid())
+  }
+}

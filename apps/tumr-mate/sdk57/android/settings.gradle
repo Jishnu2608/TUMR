@@ -1,0 +1,30 @@
+// The second standard TUMR Mate, for Expo SDK 57 (OD-9, AP-05). The app is ../../android/app, the same
+// one as the newest Mate's; only the engines (../package.json) and the build tools differ: React
+// Native 0.86 and Expo 57 do not build with the newest Gradle and Kotlin.
+// See ../../android/settings.gradle for why this is Groovy.
+pluginManagement {
+  repositories {
+    google()
+    mavenCentral()
+    gradlePluginPortal()
+  }
+  def modules = new File(rootDir, "../node_modules")
+  if (!modules.isDirectory()) throw new GradleException("Run `npm ci --ignore-scripts` in ${rootDir.parent} first: Mate's engines come from there.")
+  def path = modules.toPath().toRealPath().toString()
+  includeBuild("$path/@react-native/gradle-plugin")
+  includeBuild("$path/expo-modules-autolinking/android/expo-gradle-plugin")
+}
+
+plugins {
+  id("com.facebook.react.settings")
+  id("expo-autolinking-settings")
+}
+
+expoAutolinking.projectRoot = rootDir.parentFile
+expoAutolinking.useExpoModules()
+expoAutolinking.useExpoVersionCatalog()
+
+rootProject.name = "tumr-mate-sdk57"
+include(":app")
+project(":app").projectDir = new File(rootDir, "../../android/app")
+includeBuild(expoAutolinking.reactNativeGradlePlugin)

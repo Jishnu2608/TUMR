@@ -1,0 +1,11 @@
+{
+  "name": "tumr-mate",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "description": "React Native and Expo as TUMR Mate ships them. The Android build links their native parts from node_modules; no JavaScript of this folder goes into Mate.",
+  "dependencies": {
+    "expo": "58.1.0",
+    "react": "19.3.0",
+    "react-native": "0.88.1"
+  }
+}

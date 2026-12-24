@@ -1,0 +1,71 @@
+name: Set up the TUMR Mate build
+description: JDK, Node.js, Expo's and React Native's packages, the parts of the Flutter SDK that Mate ships, Gradle's cache.
+inputs:
+  mate:
+    description: "Folder of the Mate under apps/tumr-mate: `.` (newest Expo SDK) or `sdk57` (AP-05)"
+    default: "."
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: 17
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: apps/tumr-mate/${{ inputs.mate }}/package-lock.json
+    # the Android build links their native parts; none of their scripts has to run
+    - name: npm packages
+      shell: pwsh
+      working-directory: apps/tumr-mate/${{ inputs.mate }}
+      run: npm ci --ignore-scripts --no-audit --no-fund
+    - name: Flutter version
+      id: flutter
+      shell: pwsh
+      run: |
+        $v = (Select-String -Path "apps/tumr-mate/${{ inputs.mate }}/android/gradle.properties" -Pattern '^mateFlutter=(.+)$').Matches[0].Groups[1].Value
+        "version=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+        "FLUTTER_ROOT=$env:RUNNER_TEMP\flutter-parts" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+    - id: parts
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/flutter-parts
+        key: mate-flutter-parts-1-${{ steps.flutter.outputs.version }}
+    # a few MB of the SDK are enough (EngineAssets and Notices in app/build.gradle.kts)
+    - name: Flutter's start data and licences
+      if: steps.parts.outputs.cache-hit != 'true'
+      shell: pwsh
+      env:
+        VERSION: ${{ steps.flutter.outputs.version }}
+      run: |
+        $ErrorActionPreference = "Stop"
+        $ProgressPreference = "SilentlyContinue"
+        $base = "https://storage.googleapis.com/flutter_infra_release/releases"
+        $release = (Invoke-RestMethod "$base/releases_windows.json").releases |
+          Where-Object { $_.version -eq $env:VERSION -and $_.channel -eq "stable" -and $_.dart_sdk_arch -ne "arm64" } | Select-Object -First 1
+        if (-not $release) { throw "Flutter $env:VERSION is not in Google's list" }
+        $zip = "$env:RUNNER_TEMP\flutter.zip"
+        Invoke-WebRequest "$base/$($release.archive)" -OutFile $zip
+        $have = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+        if ($have -ne $release.sha256) { throw "the Flutter archive has another SHA-256 than Google's list: $have" }
+        tar -xf $zip -C $env:RUNNER_TEMP
+        $sdk = "$env:RUNNER_TEMP\flutter"
+        # what the archive does not hold yet (Mate needs the engine's start data for this host)
+        & "$sdk\bin\flutter.bat" --suppress-analytics precache --universal
+        if ($LASTEXITCODE -ne 0) { throw "flutter precache failed" }
+        foreach ($f in "LICENSE", "bin/cache/engine.stamp", "bin/cache/dart-sdk/revision", "bin/cache/pkg/sky_engine/LICENSE",
+            "bin/cache/artifacts/engine/windows-x64/isolate_snapshot.bin", "bin/cache/artifacts/engine/windows-x64/vm_isolate_snapshot.bin") {
+          $to = Join-Path "$env:RUNNER_TEMP\flutter-parts" $f
+          New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+          Copy-Item (Join-Path $sdk $f) $to
+        }
+        Remove-Item $zip
+    # the Android Gradle plugin installs the SDK parts it misses; it needs their licences accepted
+    - name: Android SDK licences
+      shell: pwsh
+      run: |
+        $sdkmanager = Get-ChildItem "$env:ANDROID_HOME\cmdline-tools" -Recurse -Filter sdkmanager.bat | Select-Object -First 1
+        (1..40 | ForEach-Object { "y" }) | & $sdkmanager.FullName --licenses | Select-Object -Last 2
+    - uses: gradle/actions/setup-gradle@v4

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="empty_title">Ready for your project</string>
+    <string name="empty_text">On your PC, open a terminal in the project folder and run:</string>
+    <string name="empty_command">tumr mate start</string>
+    <string name="projects">Projects</string>
+    <string name="open_failed">%1$s did not open: %2$s</string>
+    <string name="broken">The project %1$s cannot be read. Send it again from your PC; your other projects are fine.</string>
+    <string name="shared">All projects run as one Android app. A permission you allow or refuse counts for all of them, and a project can read the files of the others. Open only projects you trust.</string>
+    <string name="shared_title">Projects share this app</string>
+    <string name="about">About TUMR Mate</string>
+    <string name="back">Back</string>
+    <string name="version">Version %1$s</string>
+    <string name="engines">Runs projects with</string>
+    <string name="own_licence">Licence of TUMR Mate</string>
+    <string name="own_licence_short">Free to use, also at work. Copying, changing or passing on the app or its code needs permission.</string>
+    <string name="notices">Open-source software in Mate</string>
+    <string name="part_in">in %1$s</string>
+    <string name="open_project">Open project</string>
+    <string name="is_open">%1$s is open</string>
+    <string name="stays_connected">Mate stays connected to TUMR on your PC</string>
+    <string name="crashed">%1$s crashed</string>
+    <string name="open_again">Open again</string>
+    <string name="details">Details</string>
+    <string name="hide_details">Hide details</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="opened_again">Live changes had stopped. Mate opened %1$s again.</string>
+</resources>

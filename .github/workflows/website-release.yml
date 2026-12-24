@@ -32,6 +32,8 @@ concurrency:
 jobs:
   update:
     name: Merge the release into the website's download data
+    # a TUMR Mate release (`mate-v…`, mate-release.yml) has no releases.json and changes no download
+    if: ${{ !startsWith(github.event.release.tag_name, 'mate-') }}
     runs-on: ubuntu-latest
     outputs:
       skip: ${{ steps.rel.outputs.skip }}
@@ -57,7 +59,7 @@ jobs:
           # drafts and pre-releases never reach the website
           info=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')
           echo "release $tag (draft prerelease: $info)"
-          if [ "$info" != "false false" ]; then
+          if [ "$info" != "false false" ] || [ "${tag#mate-}" != "$tag" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,138 @@
+name: TUMR Mate release
+
+# RD-1, RD-3: builds TUMR Mate, signs it with Mate's own key and makes a DRAFT GitHub release
+# `mate-v<version>`. Nothing is public until the owner presses Publish. Run by hand only.
+#
+# Mate's tags begin with `mate-`; the MCP Registry, website and winget workflows leave them alone.
+# A Mate release is never "latest": every installed TUMR looks for its update there.
+#
+# Repository secrets, set once by the owner (scripts/mate-key.ps1): MATE_KEYSTORE_BASE64 and
+# MATE_KEYSTORE_PASSWORD. The APK's certificate must be the one in apps/tumr-mate/release-key.sha256.
+on:
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: "Create the draft release (off: only build, sign and check)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mate-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $m = Select-String -Path apps/tumr-mate/android/app/build.gradle.kts -Pattern 'versionName = "(\d+\.\d+\.\d+)"'
+          if (-not $m) { throw "no versionName in Mate's build script" }
+          $v = $m.Matches[0].Groups[1].Value
+          if (-not (Test-Path apps/tumr-mate/release-key.sha256)) { throw "apps/tumr-mate/release-key.sha256 is missing: run scripts/mate-key.ps1 first" }
+          gh release view "mate-v$v" --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { throw "mate-v$v exists already: raise versionName and versionCode" }
+          "version=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          exit 0
+
+  build:
+    name: Build and sign ${{ matrix.file }}
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      matrix:
+        # the two standard Mates, one per Expo SDK (OD-9, AP-05), with the same key
+        include:
+          - { mate: ".", file: "tumr-mate" }
+          - { mate: "sdk57", file: "tumr-mate-sdk57" }
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      MATE: apps/tumr-mate/${{ matrix.mate }}/android
+      FILE: ${{ matrix.file }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mate-setup
+        with:
+          mate: ${{ matrix.mate }}
+      - name: Unit tests
+        shell: pwsh
+        working-directory: apps/tumr-mate/${{ matrix.mate }}/android
+        run: ./gradlew.bat :app:testDebugUnitTest --console=plain
+      - name: Build and sign
+        shell: pwsh
+        env:
+          KEY: ${{ secrets.MATE_KEYSTORE_BASE64 }}
+          MATE_KEYSTORE_PASSWORD: ${{ secrets.MATE_KEYSTORE_PASSWORD }}
+        run: |
+          if (-not $env:KEY -or -not $env:MATE_KEYSTORE_PASSWORD) { throw "the secrets MATE_KEYSTORE_BASE64 and MATE_KEYSTORE_PASSWORD are not set" }
+          $env:MATE_KEYSTORE = "$env:RUNNER_TEMP\mate.p12"
+          try {
+            [IO.File]::WriteAllBytes($env:MATE_KEYSTORE, [Convert]::FromBase64String($env:KEY))
+            Push-Location $env:MATE
+            # no daemon: it would keep the password in its environment for the later steps
+            ./gradlew.bat :app:assembleShipped --no-daemon --console=plain
+            $code = $LASTEXITCODE
+            Pop-Location
+          } finally {
+            Remove-Item $env:MATE_KEYSTORE -Force -ErrorAction SilentlyContinue
+          }
+          exit $code
+      - name: Check the signature
+        shell: pwsh
+        run: |
+          $apk = Get-ChildItem $env:MATE/app/build/outputs/apk/shipped -Filter *.apk | Select-Object -First 1
+          $tools = Get-ChildItem "$env:ANDROID_HOME\build-tools" -Directory | Sort-Object { [version]($_.Name -replace '-.*', '') } | Select-Object -Last 1
+          $out = & "$($tools.FullName)\apksigner.bat" verify --print-certs $apk.FullName | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "the APK's signature is not valid" }
+          $have = [regex]::Match($out, 'certificate SHA-256 digest: ([0-9a-f]{64})').Groups[1].Value
+          $want = (Get-Content apps/tumr-mate/release-key.sha256 -Raw).Trim()
+          if ($have -ne $want) { throw "signed with $have, Mate's key is $want" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item $apk.FullName "out/$env:FILE-$env:VERSION.apk"
+          $sum = (Get-FileHash "out/$env:FILE-$env:VERSION.apk" -Algorithm SHA256).Hash.ToLower()
+          "$sum  $env:FILE-$env:VERSION.apk" | Out-File -Encoding ascii "out/$env:FILE.sha256"
+          "$env:FILE-$env:VERSION.apk, SHA-256 $sum, signed with Mate's key" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.file }}
+          path: out/*
+          retention-days: 14
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    needs: [version, build]
+    if: ${{ inputs.draft_release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tumr-mate*
+          merge-multiple: true
+          path: out
+      - name: Create it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cat out/*.sha256 > out/SHA256SUMS && rm out/*.sha256
+          # pre-release and never latest: TUMR's own updates and downloads look at the latest release
+          gh release create "mate-v$VERSION" out/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "TUMR Mate $VERSION" \
+            --notes "TUMR Mate $VERSION, the Android app that opens your projects from TUMR. tumr-mate-sdk57 is for projects on Expo SDK 57 (React Native 0.86); both can be installed. Licence: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/apps/tumr-mate/LICENSE"
+          echo "### Draft release mate-v$VERSION is ready. Review it under Releases and press Publish." >> "$GITHUB_STEP_SUMMARY"

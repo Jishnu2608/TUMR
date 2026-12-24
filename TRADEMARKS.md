@@ -1,19 +1,20 @@
 # Trademark policy
 
-The code of Toolchain Universal Mobile Runtime is licensed under the [Apache License, Version 2.0](LICENSE). That licence covers the code only. Section 6 says it does not grant permission to use the project's names or logo. This policy says how you can use them.
+The code of Toolchain Universal Mobile Runtime is licensed under the [Apache License, Version 2.0](LICENSE); the Android app TUMR Mate has [its own licence](apps/tumr-mate/LICENSE). The Apache License covers the code only. Its section 6 says it does not grant permission to use the project's names or logo. This policy says how you can use them.
 
 The goal is simple: people should be able to tell the official project apart from other software. Everything else stays as open as the code.
 
 ## What this policy covers
 
 - The names **Toolchain Universal Mobile Runtime** and **T-UMR**, and **tumr** when it is used as the name of a product (not as the command you type).
-- The project logo and app icon.
+- The name **TUMR Mate**.
+- The project logo and the app icons, also the one of TUMR Mate.
 
 ## What you can do without asking
 
 - **Talk about the project.** Write articles, tutorials, videos, talks and reviews that name it.
 - **Say how your work relates to it.** For example: "works with Toolchain Universal Mobile Runtime", "a plugin for T-UMR" or "based on Toolchain Universal Mobile Runtime".
-- **Pass on unchanged copies.** Redistribute the official source or the official release files under the original name, with `LICENSE` and `NOTICE`.
+- **Pass on unchanged copies.** Redistribute the official source or the official release files under the original name, with `LICENSE` and `NOTICE`. This does not include TUMR Mate: link to its official releases instead.
 - **Package it.** Package managers and distributions (winget, Scoop, Chocolatey and others) can use the name for a package of the unchanged project. Changes that only make it build or install on that system are fine.
 - **Use the `tumr` command name** in scripts, configuration files, documentation and examples.
 - **Use the logo next to the name** to point to the official project, without changing the logo.
@@ -27,7 +28,7 @@ The goal is simple: people should be able to tell the official project apart fro
 
 ## Forks
 
-Forks are welcome; that is what the licence is for. Give your fork a different name and icon. Keep `LICENSE` and `NOTICE`, and add your own notices to `NOTICE` if you like.
+Forks are welcome; that is what the licence is for. TUMR Mate is the exception: leave `apps/tumr-mate` out of a fork that you distribute. Give your fork a different name and icon. Keep `LICENSE` and `NOTICE`, and add your own notices to `NOTICE` if you like.
 
 ## Asking for permission
 

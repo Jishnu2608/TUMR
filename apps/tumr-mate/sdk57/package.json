@@ -1,0 +1,11 @@
+{
+  "name": "tumr-mate-sdk57",
+  "private": true,
+  "license": "SEE LICENSE IN ../LICENSE",
+  "description": "React Native and Expo of the second standard TUMR Mate, one Expo SDK behind the newest (OD-9, AP-05). Used with -PmateSdk=57.",
+  "dependencies": {
+    "expo": "57.0.34",
+    "react": "19.2.3",
+    "react-native": "0.86.3"
+  }
+}

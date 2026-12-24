@@ -1,0 +1,31 @@
+// TUMR Mate. Expo's modules are linked into this Kotlin app by Expo's own settings plugin, from the
+// node_modules of the parent folder (package.json there pins the versions).
+// Groovy on purpose: with settings.gradle.kts Gradle did not find Expo's plugin (POC-04).
+//
+// This is the standard Mate for the newest Expo SDK. The one for the SDK before it is built from the
+// same sources in ../sdk57/android (OD-9, AP-05).
+pluginManagement {
+  repositories {
+    google()
+    mavenCentral()
+    gradlePluginPortal()
+  }
+  def modules = new File(rootDir, "../node_modules")
+  if (!modules.isDirectory()) throw new GradleException("Run `npm ci --ignore-scripts` in ${rootDir.parent} first: Mate's engines come from there.")
+  def path = modules.toPath().toRealPath().toString()
+  includeBuild("$path/@react-native/gradle-plugin")
+  includeBuild("$path/expo-modules-autolinking/android/expo-gradle-plugin")
+}
+
+plugins {
+  id("com.facebook.react.settings")
+  id("expo-autolinking-settings")
+}
+
+expoAutolinking.projectRoot = rootDir.parentFile
+expoAutolinking.useExpoModules()
+expoAutolinking.useExpoVersionCatalog()
+
+rootProject.name = "tumr-mate"
+include(":app")
+includeBuild(expoAutolinking.reactNativeGradlePlugin)
