@@ -1009,7 +1009,36 @@ pub fn run(state: &ApiState, id: Id, p: &RunParams) -> Response {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(normalise(&p.path), m.to_string());
     }
-    match run_inner(
+    let ended = match (
+        p.answer_after_ms,
+        state.self_ref.get().and_then(std::sync::Weak::upgrade),
+    ) {
+        (Some(ms), Some(shared)) => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let params = p.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(run_with(&shared, &params));
+            });
+            match rx.recv_timeout(std::time::Duration::from_millis(ms)) {
+                Ok(r) => r,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(json!({
+                    "status": "busy", "running": what_starts(state), "waited_s": ms / 1000 })),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(fail(
+                    codes::INTERNAL_ERROR,
+                    "the run ended without a result",
+                )),
+            }
+        }
+        _ => run_with(state, p),
+    };
+    match ended {
+        Ok(v) => ok(id, &v),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
+fn run_with(state: &ApiState, p: &RunParams) -> Result<Value, RpcError> {
+    run_inner(
         state,
         &p.path,
         p.profile.as_deref(),
@@ -1017,10 +1046,61 @@ pub fn run(state: &ApiState, id: Id, p: &RunParams) -> Response {
         p.cold,
         p.watch.unwrap_or(true),
         p.gpu.as_deref(),
-    ) {
-        Ok(v) => ok(id, &v),
-        Err(e) => Response::err(Some(id), e),
-    }
+    )
+}
+
+/// TB-74: what a starting run does now, for whoever waits for it: "the build and start of the app:
+/// build (:app:compileDebugKotlin), 312 s so far".
+pub(crate) fn what_starts(state: &ApiState) -> String {
+    const WHAT: &str = "the build and start of the app";
+    let step = state
+        .operations
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .current
+        .as_ref()
+        .map(|op| (op.state, op.started_ms));
+    let Some((step, started_ms)) = step else {
+        return WHAT.into();
+    };
+    let last = state
+        .run_events
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .since(0, 1)
+        .0;
+    // the events belong to the run before until this one builds
+    let detail = last
+        .first()
+        .filter(|e| e["event"] == "phase" && step == crate::operation::OpState::Building)
+        .and_then(|e| e["message"].as_str())
+        .map(|m| format!(" ({m})"))
+        .unwrap_or_default();
+    let seconds = crate::diag_api::now_ms().saturating_sub(started_ms) / 1000;
+    let booting = !state
+        .booting
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty();
+    let doing = match step {
+        crate::operation::OpState::Validating if booting => "starting the emulator",
+        crate::operation::OpState::Validating => "checking the project and the device",
+        other => crate::operation::step_noun(other),
+    };
+    format!("{WHAT}: {doing}{detail}, {seconds} s so far")
+}
+
+/// TB-74: why the last run failed, when nothing has run since.
+pub(crate) fn last_run_error(state: &ApiState) -> Option<String> {
+    let last = state
+        .operations
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .recent(1)
+        .pop()?;
+    last.error
+        .filter(|e| last.kind == "run" && e.code != "cancelled")
+        .map(|e| e.message)
 }
 
 /// TB-67: a failed install or start that only a fresh start of the emulator cures.

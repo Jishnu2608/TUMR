@@ -105,6 +105,20 @@ enum MateAction {
         #[arg(long)]
         json: bool,
     },
+    /// Install or update TUMR Mate on the device: shows what happens and asks first. An update
+    /// keeps the projects in Mate. Exit codes: 0 installed, 1 failed, 2 wrong use, 3 it was not
+    /// confirmed or cannot replace the Mate on the device.
+    Install {
+        /// Mate's APK file.
+        #[arg(long)]
+        apk: std::path::PathBuf,
+        /// Phone id or emulator serial (default: the device in use).
+        #[arg(long)]
+        device: Option<String>,
+        /// Install without asking.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Open a project in TUMR Mate.
     Start {
         /// Project folder.
@@ -298,6 +312,19 @@ enum Command {
         /// Sign the release with the debug key, to try it on a device (stores refuse it).
         #[arg(long, requires = "release")]
         debug_key: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a project's unit tests on this PC, without a device: Gradle (Kotlin, Java),
+    /// `flutter test`, or the `test` script of package.json (React Native, Expo, web). Lists each
+    /// failed test with file and line. Exit codes: 0 passed, 1 failed.
+    Test {
+        /// Project folder.
+        #[arg(default_value = ".")]
+        path: std::path::PathBuf,
+        /// Gradle projects: only this module's tests (e.g. `core:data`).
+        #[arg(long)]
+        module: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -1269,19 +1296,26 @@ fn run() -> ExitCode {
                 MateAction::Check { path, device, mate, json } => {
                     mate_cmd::check(&target, &path, device, mate, json).await
                 }
+                MateAction::Install { apk, device, yes } => mate_cmd::install(&target, &apk, device, yes).await,
                 MateAction::Start { path, device } => mate_cmd::start(&target, &path, device).await,
                 MateAction::Stop => mate_cmd::stop(),
                 MateAction::Send { path, engine, file, url, component, mate, device } => {
                     let path = std::path::PathBuf::from(session_cmd::absolute(&path));
                     let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
                     let params = serde_json::json!({
-                        "target": device, "package": mate, "file": file.map(|f| session_cmd::absolute(&f)),
+                        "target": device, "package": mate, "path": path, "file": file.map(|f| session_cmd::absolute(&f)),
                         "project": {
                             "id": tumr_mate::link::project_id(&path), "name": name, "engine": engine,
                             "url": url, "component": component,
                         },
                     });
-                    session_cmd::call_print(&target, methods::MATE_SEND, params).await
+                    match run_cmd::with_progress(&target, methods::MATE_SEND, params, false).await {
+                        Ok(v) => {
+                            println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+                            ExitCode::SUCCESS
+                        }
+                        Err(e) => fail(&e),
+                    }
                 }
             },
             Command::Build { path, module, release, debug_key, json } => {
@@ -1290,6 +1324,12 @@ fn run() -> ExitCode {
                     "release": release, "debug_key": debug_key,
                 });
                 run_cmd::build(&target, params, json).await
+            }
+            Command::Test { path, module, json } => {
+                let params = serde_json::json!({
+                    "path": session_cmd::absolute(&path), "module": module,
+                });
+                run_cmd::test(&target, params, json).await
             }
             Command::Key { action } => match action {
                 KeyAction::Show { path, json } => run_cmd::key(&target, &path, None, json).await,

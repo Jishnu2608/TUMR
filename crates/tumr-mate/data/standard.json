@@ -1,34 +1,79 @@
 {
-  "_": "What the standard TUMR Mate contains, for a check without a device. An installed Mate's own list wins.",
-  "react-native": "0.88.1",
-  "flutter": "3.50.0",
-  "modules": {
-    "@expo/dom-webview": "58.0.2",
-    "@expo/log-box": "58.0.15",
-    "expo": "58.1.0",
-    "expo-asset": "58.0.21",
-    "expo-constants": "58.0.16",
-    "expo-file-system": "58.0.15",
-    "expo-font": "58.0.12",
-    "expo-keep-awake": "58.0.4",
-    "expo-modules-core": "58.2.0"
-  },
-  "permissions": [
-    "android.permission.ACCESS_BACKGROUND_LOCATION",
-    "android.permission.ACCESS_COARSE_LOCATION",
-    "android.permission.ACCESS_FINE_LOCATION",
-    "android.permission.ACCESS_LOCAL_NETWORK",
-    "android.permission.BLUETOOTH",
-    "android.permission.BLUETOOTH_ADMIN",
-    "android.permission.BLUETOOTH_SCAN",
-    "android.permission.CAMERA",
-    "android.permission.INTERNET",
-    "android.permission.NFC",
-    "android.permission.POST_NOTIFICATIONS",
-    "android.permission.RECORD_AUDIO",
-    "android.permission.REQUEST_DELETE_PACKAGES",
-    "android.permission.REQUEST_INSTALL_PACKAGES",
-    "android.permission.USE_BIOMETRIC",
-    "android.permission.VIBRATE"
+  "_": "What the standard TUMR Mates contain, the newest Expo SDK first (OD-9), for a check without a device. An installed Mate's own list wins.",
+  "mates": [
+    {
+      "package": "com.tumr.mate",
+      "react-native": "0.88.1",
+      "flutter": "3.50.0",
+      "modules": {
+        "@expo/dom-webview": "58.0.2",
+        "@expo/log-box": "58.0.15",
+        "expo": "58.1.0",
+        "expo-asset": "58.0.21",
+        "expo-constants": "58.0.16",
+        "expo-file-system": "58.0.15",
+        "expo-font": "58.0.12",
+        "expo-keep-awake": "58.0.4",
+        "expo-modules-core": "58.2.0"
+      },
+      "permissions": [
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_LOCAL_NETWORK",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.CAMERA",
+        "android.permission.CHANGE_NETWORK_STATE",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+        "android.permission.INTERNET",
+        "android.permission.NFC",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.REQUEST_DELETE_PACKAGES",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.VIBRATE"
+      ]
+    },
+    {
+      "package": "com.tumr.mate.sdk57",
+      "react-native": "0.86.3",
+      "flutter": "3.50.0",
+      "modules": {
+        "@expo/dom-webview": "57.0.1",
+        "@expo/log-box": "57.0.5",
+        "expo": "57.0.34",
+        "expo-asset": "57.0.22",
+        "expo-constants": "57.0.25",
+        "expo-file-system": "57.0.7",
+        "expo-font": "57.0.4",
+        "expo-keep-awake": "57.0.2",
+        "expo-modules-core": "57.0.26"
+      },
+      "permissions": [
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_LOCAL_NETWORK",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.CAMERA",
+        "android.permission.CHANGE_NETWORK_STATE",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+        "android.permission.INTERNET",
+        "android.permission.NFC",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.REQUEST_DELETE_PACKAGES",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.VIBRATE"
+      ]
+    }
   ]
 }

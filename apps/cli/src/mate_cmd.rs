@@ -130,10 +130,97 @@ fn check_text(v: &Value) -> String {
         };
         lines.push(format!("  - {}{note}  [{}]", s("text"), s("file")));
     }
+    let expo = v["mate"]["expo"].as_str().unwrap_or("?");
+    let sdk = expo.split('.').next().unwrap_or(expo);
     if v["mate"]["package"].is_null() {
-        lines.push("Checked against the standard TUMR Mate; none is installed on a device.".into());
+        lines.push(format!(
+            "Checked against the standard TUMR Mate for Expo SDK {sdk}; none is installed on a device."
+        ));
+    } else if let Some(m) = v["needs_mate"].as_str() {
+        lines.push(format!(
+            "Another standard TUMR Mate has the project's version: {m}. It is not on the device."
+        ));
     }
     lines.join("\n") + "\n"
+}
+
+/// AP-04: `tumr mate install`: looks, shows, asks, installs.
+pub async fn install(
+    target: &CoreTarget,
+    apk: &Path,
+    device: Option<String>,
+    yes: bool,
+) -> ExitCode {
+    use std::io::{IsTerminal, Write};
+    if !apk.is_file() {
+        eprintln!("tumr: {} does not exist", apk.display());
+        return ExitCode::from(2);
+    }
+    let params = |confirmed: bool| json!({ "apk": crate::session_cmd::absolute(apk), "target": device, "confirmed": confirmed });
+    let plan = match call(target, methods::MATE_INSTALL, params(false)).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    if let Some(why) = plan["refused"].as_str() {
+        eprintln!("tumr: {why}");
+        return ExitCode::from(3);
+    }
+    println!("{}", install_text(&plan));
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            eprintln!("tumr: nobody can answer here; nothing was installed (`--yes` installs without asking)");
+            return ExitCode::from(3);
+        }
+        print!("Install it now? [y/N] ");
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+            println!("Nothing was installed.");
+            return ExitCode::from(3);
+        }
+    }
+    println!("Installing. A phone may ask you to allow it: look at its screen.");
+    match call(target, methods::MATE_INSTALL, params(true)).await {
+        Ok(v) if v["done"] == true => {
+            println!(
+                "TUMR Mate {} is on {}.",
+                v["version"].as_str().unwrap_or("?"),
+                v["device"].as_str().unwrap_or("the device")
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(v) => fail(v["refused"].as_str().unwrap_or("it was not installed")),
+        Err(e) => fail(&e),
+    }
+}
+
+fn install_text(v: &Value) -> String {
+    let s = |k: &str| v[k].as_str().unwrap_or("?");
+    let what = match v["installed"].as_str() {
+        Some(old) if old == s("version") => format!("install version {old} again"),
+        Some(old) => format!("update from {old} to {}", s("version")),
+        None => format!("install version {}", s("version")),
+    };
+    let key = match s("signed_by") {
+        "release" => "signed with TUMR Mate's release key".to_string(),
+        "tumr-debug" => "a test build, signed with TUMR's debug key on this PC".to_string(),
+        _ => format!(
+            "NOT signed by TUMR; its key has the SHA-256 {}",
+            s("sha256")
+        ),
+    };
+    let projects = if v["keeps_projects"] == true {
+        "the projects in it stay"
+    } else {
+        "a new app on the device"
+    };
+    let megabytes = v["bytes"].as_u64().unwrap_or(0) / 1_000_000;
+    format!(
+        "TUMR Mate ({}) on {}: {what}\n  {megabytes} MB, {key}\n  {projects}",
+        s("package"),
+        s("device")
+    )
 }
 
 /// `tumr mate start`: checks the folder, the device and Mate. Opening the project follows with
@@ -173,7 +260,7 @@ fn start_outcome(v: &Value, folder: &str) -> (u8, String) {
     if !usable {
         return (
             3,
-            format!("TUMR Mate is not installed on {device}. {own_app}"),
+            format!("TUMR Mate is not installed on {device}: `tumr mate install --apk <file>`. {own_app}"),
         );
     }
     (
@@ -212,6 +299,32 @@ mod tests {
         assert_eq!(code(&old), 3);
         let (_, m) = start_outcome(&on_device(&[]), "C:/my app");
         assert!(m.contains("tumr run \"C:/my app\""), "{m}");
+    }
+
+    #[test]
+    fn the_question_names_device_version_key_and_projects() {
+        let mut v = json!({ "device": "d-1", "package": "com.tumr.mate", "version": "0.2.0", "installed": null,
+            "bytes": 203_191_069, "signed_by": "release", "sha256": "ab", "keeps_projects": false });
+        let t = install_text(&v);
+        for part in [
+            "on d-1: install version 0.2.0",
+            "203 MB",
+            "release key",
+            "a new app",
+        ] {
+            assert!(t.contains(part), "{part} in {t}");
+        }
+        v["installed"] = "0.1.0".into();
+        v["keeps_projects"] = true.into();
+        v["signed_by"] = "other".into();
+        let t = install_text(&v);
+        for part in [
+            "update from 0.1.0 to 0.2.0",
+            "NOT signed by TUMR",
+            "projects in it stay",
+        ] {
+            assert!(t.contains(part), "{part} in {t}");
+        }
     }
 
     #[test]

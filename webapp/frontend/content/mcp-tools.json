@@ -132,6 +132,9 @@
               },
               "may_remain": {
                 "type": "boolean"
+              },
+              "severity": {
+                "type": "string"
               }
             }
           }
@@ -1339,6 +1342,9 @@
         "hint": {
           "type": "string"
         },
+        "error": {
+          "type": "string"
+        },
         "problems": {
           "type": "array",
           "items": {
@@ -1380,7 +1386,7 @@
   {
     "name": "run_project",
     "title": "Run project",
-    "description": "Build, install and launch a project folder on the device (stops what runs). Takes up to a few minutes. A folder the user has not granted yet waits for their approval. `device` (an id from list_devices) runs it on that phone or emulator.",
+    "description": "Build, install and launch a project folder on the device (stops what runs). A long build (the first one can take many minutes) answers `busy` with its step after 50 s and goes on: call wait_for_app until it is ready. A folder the user has not granted yet waits for their approval. `device` (an id from list_devices) runs it on that phone or emulator.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1466,11 +1472,106 @@
               }
             }
           }
+        },
+        "running": {
+          "type": "string"
+        },
+        "waited_s": {
+          "type": "number"
+        },
+        "hint": {
+          "type": "string"
         }
       }
     },
     "annotations": {
       "title": "Run project",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "run_tests",
+    "title": "Run unit tests",
+    "description": "Run a project folder's unit tests on the PC (Gradle, `flutter test`, or the package.json `test` script with Jest or Vitest): counts, and each failed test with `file:line`. No device needed; the running app stays. After 50 s it answers `busy` and the tests go on: call it again for the result. A folder the user has not granted yet waits for their approval.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Absolute project folder."
+        },
+        "module": {
+          "type": "string",
+          "description": "Gradle projects: only this module's tests; default: every module with tests."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "no_tests",
+            "build_failed",
+            "busy"
+          ]
+        },
+        "passed": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "skipped": {
+          "type": "integer"
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "failures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "msg": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "more": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "running": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "title": "Run unit tests",
       "readOnlyHint": false,
       "destructiveHint": false,
       "openWorldHint": false

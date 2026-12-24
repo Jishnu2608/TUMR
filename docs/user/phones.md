@@ -49,6 +49,9 @@ and whether it is switched on.
 tumr run --device <id>
 ```
 
+Or choose it in the window: while an app runs, open the device menu of the phone window. Your phone stands there under
+**Phone on the USB cable** within seconds after you plug it in. Choose it, and the running app moves to the phone.
+
 TUMR checks the phone first (Android version, CPU type, free space), builds for that phone,
 installs, launches and opens the preview. Saved changes then reach the phone by themselves:
 Flutter hot reload, React Native / Expo Fast Refresh, and for Kotlin / Java a quick rebuild and

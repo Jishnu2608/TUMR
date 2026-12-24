@@ -26,31 +26,7 @@ fn inner(state: &ApiState, p: &BuildParams) -> Result<Value, RpcError> {
     if crate::project_api::require_trusted(state, &p.path).is_err() {
         crate::project_api::require_trusted(state, &path)?;
     }
-    let starting = state
-        .run_starting
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_some();
-    if starting {
-        return Err(RpcError::new(
-            codes::UNAVAILABLE,
-            "an app is being started right now; build again when it runs",
-        ));
-    }
-    let running = state
-        .run_info
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
-        .map(|i| (i.project.clone(), i.group.clone()));
-    let tools = run_api::tools_group_for(&path);
-    // the running project's own build name, so that this build and one after a save take turns
-    let (own, other) = match running {
-        Some((project, group)) if project.eq_ignore_ascii_case(&path) => (Some(group), false),
-        Some(_) => (None, true),
-        None => (None, false),
-    };
-    let group = own.unwrap_or_else(|| tools.replacen("tools:", "build:", 1));
+    let (group, tools, other) = turn(state, &path, "build again when it runs")?;
     let (adapter, mut ctx) = run_api::context_for(state, &path, "", &group)?;
     if let Some(m) = p.module.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
         ctx.module = Some(m.to_string());
@@ -103,6 +79,41 @@ fn inner(state: &ApiState, p: &BuildParams) -> Result<Value, RpcError> {
     }
 }
 
+/// The process group and the build tools' group for work on a folder next to what runs, and
+/// whether another project's app runs. Refused while an app is being started (`later`: what to do).
+pub(crate) fn turn(
+    state: &ApiState,
+    path: &str,
+    later: &str,
+) -> Result<(String, String, bool), RpcError> {
+    let starting = state
+        .run_starting
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some();
+    if starting {
+        return Err(RpcError::new(
+            codes::UNAVAILABLE,
+            format!("an app is being started right now; {later}"),
+        ));
+    }
+    let running = state
+        .run_info
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|i| (i.project.clone(), i.group.clone()));
+    let tools = run_api::tools_group_for(path);
+    // the running project's own build name, so that this build and one after a save take turns
+    let (own, other) = match running {
+        Some((project, group)) if project.eq_ignore_ascii_case(path) => (Some(group), false),
+        Some(_) => (None, true),
+        None => (None, false),
+    };
+    let group = own.unwrap_or_else(|| tools.replacen("tools:", "build:", 1));
+    Ok((group, tools, other))
+}
+
 enum Made {
     Debug(Built),
     Release(Vec<PathBuf>),
@@ -136,7 +147,7 @@ fn release_key(
 }
 
 /// TB-40's rule: one project's build tools stay warm. The running app's have the first right.
-fn keep_tools(state: &ApiState, tools: &str, other_runs: bool) {
+pub(crate) fn keep_tools(state: &ApiState, tools: &str, other_runs: bool) {
     if other_runs {
         state.supervisor.stop_group(tools);
         return;

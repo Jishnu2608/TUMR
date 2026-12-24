@@ -972,6 +972,18 @@ impl Adapter for ReactNative {
         tumr_adapter_gradle::build_release(&g, &module, &sink)
     }
 
+    fn test(
+        &self,
+        ctx: &AdapterContext,
+        sink: &Sink,
+    ) -> Result<tumr_adapter::testing::Tested, AdapterError> {
+        let pm = package_manager(&ctx.project);
+        if !dependencies_installed(&ctx.project) {
+            run_tool(ctx, pm, &[pm, "install"], sink)?;
+        }
+        tumr_adapter::testing::run_script(ctx, env_for(ctx), pm, sink)
+    }
+
     fn start(&self, ctx: &AdapterContext, sink: Sink) -> Result<Box<dyn RunningApp>, AdapterError> {
         if let Some(i) = self.validate(ctx).into_iter().next() {
             return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));

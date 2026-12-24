@@ -39,6 +39,7 @@ fn forbidden() -> Vec<(String, &'static str)> {
             "display overrides are for emulators only",
         ),
         (j("svc", "bluetooth"), "TUMR never switches radios"),
+        (j("cmd", "bluetooth_manager"), "TUMR never switches radios"),
         (
             j("dumpsys", "fingerprint"),
             "USB-506: biometric records are never read",

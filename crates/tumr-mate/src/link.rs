@@ -21,6 +21,10 @@ const ANSWER: Duration = Duration::from_secs(10);
 const REFUSAL: Duration = Duration::from_millis(300);
 /// Sending the file, and Mate closing one project and opening the next.
 const OPEN: Duration = Duration::from_secs(90);
+/// A start that is faster needs no word.
+const NOTICED: Duration = Duration::from_secs(1);
+/// Mate sends at least an empty line every 15 s while events are read; after this it is gone.
+const SILENT: Duration = Duration::from_secs(40);
 
 /// What Mate has to know to open a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,7 +123,12 @@ impl std::fmt::Display for LinkError {
             Self::Refused(e) => write!(f, "TUMR Mate: {e}"),
             Self::Version(v) => write!(
                 f,
-                "TUMR Mate speaks version {v} of the link, this TUMR version {PROTOCOL}; update both"
+                "{} (it speaks version {v} of the link, TUMR version {PROTOCOL})",
+                if *v < PROTOCOL {
+                    "the TUMR Mate on this device is older than this TUMR needs: update TUMR Mate"
+                } else {
+                    "the TUMR Mate on this device is newer than this TUMR: update TUMR"
+                }
             ),
             Self::Local(e) => write!(f, "{e}"),
         }
@@ -133,7 +142,52 @@ impl std::error::Error for LinkError {}
 pub struct Hello {
     /// Works for one transfer.
     token: String,
+    /// Mate's own version, such as `0.1.0`.
+    pub mate: Option<String>,
     pub android: Option<u64>,
+}
+
+/// What happened to the open project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    /// Its screen exists.
+    Opened,
+    /// It has drawn its first picture.
+    Drawn,
+    /// It ended without an error; `text` says why when nobody asked for it.
+    Closed,
+    /// It ended with an error: `text` is the exception with its stack, or Android's reason.
+    Crashed,
+    /// It goes on after an error the device's log does not show elsewhere.
+    Error,
+    /// The user chose on a card.
+    Choice,
+    /// From a newer Mate.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One line of [`Link::events`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    /// Counts up while Mate runs.
+    pub seq: u64,
+    /// The device's clock, milliseconds since 1970.
+    #[serde(default)]
+    pub at: u64,
+    #[serde(rename = "event")]
+    pub kind: EventKind,
+    pub project: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// Up to where the events are read. The numbers belong to one `run` of Mate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cursor {
+    pub run: String,
+    pub seq: u64,
 }
 
 /// The Mate app of one device.
@@ -201,9 +255,10 @@ impl Link {
             None,
             ANSWER,
         )?;
-        // Mates before version 1 do not name one
-        if let Some(other) = v["protocol"].as_u64().filter(|p| *p != PROTOCOL) {
-            return Err(LinkError::Version(other));
+        // the experiments before version 1 do not name one
+        let theirs = v["protocol"].as_u64().unwrap_or(0);
+        if theirs != PROTOCOL {
+            return Err(LinkError::Version(theirs));
         }
         let token = v["token"].as_str().unwrap_or_default().to_string();
         if token.is_empty() {
@@ -211,19 +266,28 @@ impl Link {
         }
         Ok(Hello {
             token,
+            mate: v["mate"].as_str().map(Into::into),
             android: v["android"].as_u64(),
         })
     }
 
-    /// [`Self::hello`], repeated while Mate starts.
+    /// MATE-085: [`Self::hello`], repeated while Mate starts. After a fresh install Android checks
+    /// Mate's code first, which takes many seconds; the answer itself says that Mate is ready, no
+    /// fixed time does. `starting` is called once when there is no answer within a second.
     ///
     /// # Errors
     /// As [`Self::hello`], after `wait`.
-    pub fn wait_ready(&self, wait: Duration) -> Result<Hello, LinkError> {
+    pub fn wait_ready(&self, wait: Duration, starting: impl FnOnce()) -> Result<Hello, LinkError> {
         let start = Instant::now();
+        let mut starting = Some(starting);
         loop {
             match self.hello() {
                 Err(LinkError::NoAnswer(_)) if start.elapsed() < wait => {
+                    if start.elapsed() >= NOTICED {
+                        if let Some(tell) = starting.take() {
+                            tell();
+                        }
+                    }
                     std::thread::sleep(Duration::from_millis(250));
                 }
                 other => return other,
@@ -283,6 +347,71 @@ impl Link {
         self.ask(&request, Some(&mut body), OPEN).map(|_| size)
     }
 
+    /// Reads what happens to the open project, until `each` returns false. `from` continues after
+    /// an interruption without a gap (`None`: from now on). `open` gets the id of the project that
+    /// is open at the start.
+    ///
+    /// # Errors
+    /// The connection ended: Mate or the device is gone. The cursor says where to go on.
+    pub fn events(
+        &self,
+        from: Option<&Cursor>,
+        open: impl FnOnce(Option<&str>),
+        mut each: impl FnMut(Event) -> bool,
+    ) -> Result<Cursor, (LinkError, Option<Cursor>)> {
+        let no = |e: String| LinkError::NoAnswer(e);
+        let mut request = json!({ "cmd": "events" });
+        if let Some(c) = from {
+            request["run"] = c.run.clone().into();
+            request["since"] = c.seq.into();
+        }
+        let mut cursor = from.cloned();
+        let service = format!("localabstract:{}.link", self.package);
+        let connect = || {
+            let mut s = tumr_device::adb::service(self.adb_port, &self.serial, &service, SILENT)
+                .map_err(|e| no(e.to_string()))?;
+            writeln!(s, "{request}").map_err(|e| no(e.to_string()))?;
+            Ok(BufReader::new(s))
+        };
+        let mut lines = connect().map_err(|e| (e, cursor.clone()))?;
+        let mut open = Some(open);
+        loop {
+            let mut line = String::new();
+            match lines.read_line(&mut line) {
+                Ok(n) if n > 0 => {}
+                Ok(_) => return Err((no("it closed the connection".into()), cursor)),
+                Err(e) => return Err((no(e.to_string()), cursor)),
+            }
+            if line.trim().is_empty() {
+                continue; // still there
+            }
+            let v: Value = serde_json::from_str(&line)
+                .map_err(|e| (no(format!("unreadable answer ({e})")), cursor.clone()))?;
+            if let Some(tell) = open.take() {
+                if let Some(e) = v["error"].as_str() {
+                    return Err((LinkError::Refused(e.into()), cursor));
+                }
+                cursor = Some(Cursor {
+                    run: v["run"].as_str().unwrap_or_default().into(),
+                    seq: v["seq"].as_u64().unwrap_or(0),
+                });
+                tell(v["open"].as_str());
+                continue;
+            }
+            // a line this TUMR does not understand must not end the reading
+            let Ok(e) = serde_json::from_value::<Event>(v) else {
+                continue;
+            };
+            if let Some(c) = &mut cursor {
+                c.seq = e.seq;
+            }
+            if !each(e) {
+                break;
+            }
+        }
+        cursor.ok_or_else(|| (no("it said nothing".into()), None))
+    }
+
     /// Closes the open project.
     ///
     /// # Errors
@@ -328,6 +457,21 @@ mod tests {
                 let mut asked = String::new();
                 r.read_line(&mut asked).unwrap();
                 let q: Value = serde_json::from_str(&asked).unwrap();
+                if q["cmd"] == "events" {
+                    // seen up to 1 in this run: 2 to 4 follow; Mate goes away after them
+                    assert_eq!((&q["run"], &q["since"]), (&json!("r1"), &json!(1)));
+                    for l in [
+                        r#"{"ok":true,"run":"r1","seq":1,"open":"my-app"}"#,
+                        "",
+                        r#"{"seq":2,"at":5,"event":"drawn","project":"my-app"}"#,
+                        r#"{"seq":3,"event":"from-the-future","project":"my-app","more":1}"#,
+                        "{}",
+                        r#"{"seq":4,"event":"crashed","project":"my-app","text":"boom"}"#,
+                    ] {
+                        writeln!(r.get_mut(), "{l}").unwrap();
+                    }
+                    continue;
+                }
                 let answer = if q["cmd"] == "hello" {
                     n += 1;
                     token = Some(format!("t{n}"));
@@ -401,12 +545,75 @@ mod tests {
         let (link, _) = fake_mate(Some(2));
         assert_eq!(link.hello().unwrap_err(), LinkError::Version(2));
         let (old, _) = fake_mate(None);
-        assert!(old.hello().is_ok(), "a Mate from before version 1");
+        assert_eq!(old.hello().unwrap_err(), LinkError::Version(0));
+        let says = |v| LinkError::Version(v).to_string();
+        assert!(says(0).contains("update TUMR Mate"), "{}", says(0));
+        assert!(says(2).contains("update TUMR ("), "{}", says(2));
         let nobody = Link { adb_port: 1, ..old };
         assert!(matches!(
-            nobody.wait_ready(Duration::from_millis(10)),
+            nobody.wait_ready(Duration::from_millis(10), || panic!("too early")),
             Err(LinkError::NoAnswer(_))
         ));
+    }
+
+    /// MATE-085: nobody listens at first, as after a fresh install.
+    #[test]
+    fn a_mate_that_starts_slowly_is_waited_for_and_said() {
+        let (ready, _) = fake_mate(Some(1));
+        let front = TcpListener::bind("127.0.0.1:0").unwrap();
+        let link = Link {
+            adb_port: front.local_addr().unwrap().port(),
+            ..ready.clone()
+        };
+        let begun = Instant::now();
+        std::thread::spawn(move || {
+            for mut s in front.incoming().flatten() {
+                if begun.elapsed() < Duration::from_millis(1800) {
+                    continue; // hung up: Mate's socket does not exist yet
+                }
+                let mut to = std::net::TcpStream::connect(("127.0.0.1", ready.adb_port)).unwrap();
+                let (mut s2, mut to2) = (s.try_clone().unwrap(), to.try_clone().unwrap());
+                std::thread::spawn(move || std::io::copy(&mut s2, &mut to2));
+                std::thread::spawn(move || std::io::copy(&mut to, &mut s));
+            }
+        });
+        let said = std::cell::Cell::new(0);
+        link.wait_ready(Duration::from_secs(20), || said.set(said.get() + 1))
+            .unwrap();
+        assert_eq!(said.get(), 1);
+        assert!(begun.elapsed() < Duration::from_secs(10), "no fixed wait");
+    }
+
+    #[test]
+    fn events_go_on_where_they_stopped() {
+        let (link, _) = fake_mate(Some(1));
+        let from = Cursor {
+            run: "r1".into(),
+            seq: 1,
+        };
+        let (mut open, mut got) = (None, Vec::new());
+        let end = link.events(
+            Some(&from),
+            |p| open = p.map(str::to_string),
+            |e| {
+                got.push((e.seq, e.kind, e.text));
+                true
+            },
+        );
+        let (e, cursor) = end.unwrap_err();
+        assert!(matches!(e, LinkError::NoAnswer(_)), "{e:?}");
+        assert_eq!(cursor.unwrap().seq, 4);
+        assert_eq!(open.as_deref(), Some("my-app"));
+        assert_eq!(
+            got,
+            [
+                (2, EventKind::Drawn, String::new()),
+                (3, EventKind::Unknown, String::new()),
+                (4, EventKind::Crashed, "boom".into()),
+            ]
+        );
+        let last = link.events(Some(&from), |_| (), |e| e.kind != EventKind::Drawn);
+        assert_eq!(last.unwrap().seq, 2);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use tumr_mate::check::{check, Against, Answer, Contents, Report};
+use tumr_mate::check::{best, check, Against, Answer, Contents, Report};
 
 struct Folder(PathBuf);
 
@@ -510,4 +510,44 @@ fn the_samples_are_ready() {
         let r = check(&samples.join(s), &with());
         assert_eq!(r.answer, Answer::Ready, "{s}: {:?}", r.reasons);
     }
+}
+
+/// AP-05: two standard Mates; the project's own versions choose.
+#[test]
+fn the_mate_with_the_projects_engine_is_chosen() {
+    let mates: Vec<Contents> = Contents::standards().into_iter().map(|m| m.1).collect();
+    assert_eq!(mates.len(), 2);
+    let pick = |files: &dyn Fn(&Folder)| {
+        let f = Folder::new("two-mates");
+        files(&f);
+        let (i, r) = best(&f.0, &mates, Some(36), &[]).unwrap();
+        (i, r.answer)
+    };
+    let expo = |sdk: &'static str, rn: &'static str| {
+        move |f: &Folder| {
+            f.file(
+                "package.json",
+                &format!(r#"{{"dependencies":{{"expo":"~{sdk}","react-native":"{rn}"}}}}"#),
+            )
+            .package("expo", sdk)
+            .package("react-native", rn);
+        }
+    };
+    assert_eq!(pick(&expo("58.1.0", "0.88.1")), (0, Answer::Ready));
+    assert_eq!(pick(&expo("57.0.30", "0.86.3")), (1, Answer::Ready));
+    // no Mate has it: the newest one says why
+    assert_eq!(pick(&expo("56.0.0", "0.85.3")), (0, Answer::FullOnly));
+    let plain = |f: &Folder| {
+        f.file(
+            "package.json",
+            r#"{"dependencies":{"react-native":"0.86.0"}}"#,
+        )
+        .package("react-native", "0.86.0");
+    };
+    assert_eq!(pick(&plain), (1, Answer::Ready));
+    // a web project opens in both: the newest
+    let web = |f: &Folder| {
+        f.file("index.html", "<p>hi</p>");
+    };
+    assert_eq!(pick(&web), (0, Answer::Ready));
 }

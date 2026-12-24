@@ -23,7 +23,7 @@ use tumr_api::methods::{
     self, AgentCheckParams, AuditParams, DecideParams, DigestParams, GrantsParams,
 };
 use tumr_api::rpc::{codes, Id, Request, Response, RpcError};
-use tumr_diagnostics::{sanitize, Category, Origin};
+use tumr_diagnostics::{sanitize, Category, Origin, Severity};
 
 use crate::api_server::{ok, ApiState};
 use crate::auth::{Principal, Scope};
@@ -177,14 +177,14 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
                 format!("project:{}", folder_key(&path)),
             ))
         }
-        methods::PROJECT_RUN | methods::ADAPTER_CHECK => {
+        methods::PROJECT_RUN | methods::PROJECT_TEST | methods::ADAPTER_CHECK => {
             let raw = params["path"].as_str().unwrap_or("");
             let path = crate::run_api::normalise(raw);
             Some((
-                if method == methods::PROJECT_RUN {
-                    "run project"
-                } else {
-                    "check adapter on project"
+                match method {
+                    methods::PROJECT_RUN => "run project",
+                    methods::PROJECT_TEST => "run the tests of project",
+                    _ => "check adapter on project",
                 }
                 .into(),
                 path.clone(),
@@ -458,7 +458,9 @@ fn works_on(project: &str, agent: &str) -> bool {
 }
 
 /// The problems an agent's stop hook reports: open build problems, and runtime / crash problems
-/// after `since`; never the environment's (the agent cannot fix those in the code).
+/// after `since`; never the environment's (the agent cannot fix those in the code). TB-76: a warning
+/// (a deprecation note, for example) does not keep the app from working, so it never sends an agent
+/// back; only the user can send one.
 fn problems_for_agent(d: &crate::diag_api::DiagStore, since: u64) -> Vec<Value> {
     let mut picked: Vec<_> = d
         .problems
@@ -468,6 +470,7 @@ fn problems_for_agent(d: &crate::diag_api::DiagStore, since: u64) -> Vec<Value> 
             let g = &e.diagnostic;
             // AUD-P2-25: from before a build that is still running: not reported until it ends
             g.origin != Origin::Environment
+                && (g.severity == Severity::Error || d.flagged.contains(&g.fingerprint))
                 && !d.is_checking(&g.fingerprint)
                 && match g.category {
                     Category::Build => true,
@@ -497,6 +500,9 @@ fn problems_for_agent(d: &crate::diag_api::DiagStore, since: u64) -> Vec<Value> 
             }
             if d.may_remain(&g.fingerprint) {
                 v["may_remain"] = json!(true); // TB-48
+            }
+            if g.severity != Severity::Error {
+                v["severity"] = json!("warning");
             }
             v
         })
@@ -563,7 +569,7 @@ pub fn check(state: &ApiState, id: Id, p: &AgentCheckParams) -> Response {
     if let Some(waited_s) = wait_for_start(state, &p.project, start, deadline) {
         return ok(
             id,
-            &json!({ "status": "busy", "problems": [], "running": "the first build and start of the app",
+            &json!({ "status": "busy", "problems": [], "running": crate::run_api::what_starts(state),
                      "waited_s": waited_s }),
         );
     }
@@ -581,7 +587,12 @@ pub fn check(state: &ApiState, id: Id, p: &AgentCheckParams) -> Response {
             .as_ref()
             .is_some_and(|r| p.project.trim().is_empty() || works_on(&r.project, &p.project));
     if !running {
-        return ok(id, &json!({ "status": "not_running", "problems": [] }));
+        // TB-74: the caller of a long run no longer waits for its end: say here why it failed
+        let error = crate::run_api::last_run_error(state);
+        return ok(
+            id,
+            &json!({ "status": "not_running", "problems": [], "error": error }),
+        );
     }
     // the conditional timer: nothing building → answer after the debounce; a build or reload
     // running → wait for it however long it takes, up to the caller's limit
@@ -839,6 +850,19 @@ mod tests {
         d
     }
 
+    /// TB-76: Expo's deprecation note sent an agent back although the app ran.
+    #[test]
+    fn a_warning_never_sends_an_agent_back() {
+        let mut d = crate::diag_api::DiagStore::default();
+        let mut w = problem(Category::Build, Origin::Unknown, "Deprecated plugin usage");
+        w.severity = Severity::Warning;
+        d.problem(w);
+        assert_eq!(problems_for_agent(&d, 0), Vec::<Value>::new());
+        // the user sent it ("Send to agent"): then it says what it is
+        d.flagged.insert("fp-Deprecated plugin usage".into());
+        assert_eq!(problems_for_agent(&d, 0)[0]["severity"], "warning");
+    }
+
     #[test]
     fn hook_gets_open_build_problems_and_new_crashes_only() {
         let mut d = crate::diag_api::DiagStore::default();
@@ -972,6 +996,15 @@ mod tests {
     #[test]
     fn only_run_check_and_device_switch_need_consent() {
         assert!(needs_consent(methods::PROJECT_RUN, &json!({"path": "C:\\x"})).is_some());
+        // TB-77: tests run the project's code: the same yes as for running it
+        assert_eq!(
+            needs_consent(methods::PROJECT_TEST, &json!({"path": "C:\\x"}))
+                .unwrap()
+                .2,
+            needs_consent(methods::PROJECT_RUN, &json!({"path": "C:\\x"}))
+                .unwrap()
+                .2
+        );
         assert!(needs_consent(methods::SESSION_START, &json!({"profile": "large"})).is_some());
         assert!(needs_consent(methods::DEVICE_SELECT, &json!({"id": "d-0123456789ab"})).is_some());
         assert!(needs_consent(methods::PROJECT_RELOAD, &json!({})).is_none());

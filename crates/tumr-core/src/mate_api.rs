@@ -1,6 +1,7 @@
 //! TMW-01: `mate.status`: which TUMR Mate apps are on the device, the engines they carry, and the
 //! debug key TUMR signs builds with. Reads only: it starts no device, no app and installs nothing.
 //! TMW-02: `mate.check`: what of a project will not work in Preview (`tumr_mate::check`).
+//! AP-04: `mate.install`: puts Mate on the device, after a person said yes.
 //! TB-13: `mate.send`: hands a project to Mate through the link (`tumr_mate::link`).
 //!
 //! The engine versions come from `assets/native-modules.json` inside Mate's APK. Mate's build
@@ -10,17 +11,19 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde_json::{json, Value};
-use tumr_api::methods::{MateCheckParams, MateSendParams, MateStatusParams};
+use tumr_api::methods::{MateCheckParams, MateInstallParams, MateSendParams, MateStatusParams};
 use tumr_api::rpc::{codes, Id, Response, RpcError};
-use tumr_mate::check::{Against, Contents};
+use tumr_mate::check::{best, Contents, Report};
 use tumr_mate::link::{Link, LinkError, Project};
 
 use crate::api_server::{ok, ApiState};
 
-/// The standard Mate's package id; every other Mate's id continues it (`.custom`).
+/// The newest standard Mate's package id; every other Mate's id continues it (`.sdk57`, `.custom`).
 const MATE: &str = "com.tumr.mate";
 /// Preview needs Android 11; older phones run projects as their own app.
 const MIN_PREVIEW_API: u32 = 30;
+/// How long Mate may take to start; longest after a fresh install (MATE-085).
+const READY: std::time::Duration = std::time::Duration::from_secs(20);
 /// Engines named in the status, as they are called in `native-modules.json`.
 const ENGINES: &[&str] = &["react-native", "expo", "flutter"];
 
@@ -103,46 +106,78 @@ fn check_inner(state: &ApiState, p: &MateCheckParams) -> Result<Value, RpcError>
         tumr_device::adb::shell(state.adb_port, serial, cmd).ok()
     };
     let mates = sh(&format!("pm list packages {MATE}")).map(|l| mate_packages(&l));
-    let package = match &p.package {
-        Some(w) => Some(
-            mates
-                .iter()
-                .flatten()
-                .find(|m| *m == w)
-                .cloned()
-                .ok_or_else(|| {
-                    RpcError::new(codes::UNAVAILABLE, format!("{w} is not on the device"))
-                })?,
-        ),
-        None => mates.into_iter().flatten().find(|m| kind(m) == "standard"),
+    let mates = mates.unwrap_or_default();
+    let candidates = match &p.package {
+        Some(w) if mates.contains(w) => vec![w.clone()],
+        Some(w) => {
+            let e = format!("{w} is not on the device");
+            return Err(RpcError::new(codes::UNAVAILABLE, e));
+        }
+        None => standards(mates.into_iter()),
     };
-    let installed = package.as_deref().and_then(|m| {
-        let dump = sh(&format!("dumpsys package {m}"))?;
-        Contents::installed(
-            &sh(&module_list(m))?,
-            tumr_device::permissions::parse_package(&dump)
-                .requested
-                .into_iter()
-                .collect(),
-        )
-    });
-    let known = installed.is_some();
-    let with = Against {
-        mate: installed.unwrap_or_else(Contents::standard),
-        api: sh("getprop ro.build.version.sdk").and_then(|s| s.trim().parse().ok()),
-        pub_caches: pub_caches(&state.toolchains),
+    let api = sh("getprop ro.build.version.sdk").and_then(|s| s.trim().parse().ok());
+    let caches = pub_caches(&state.toolchains);
+    let installed: Vec<_> = candidates
+        .into_iter()
+        .filter_map(|m| Some((contents(&sh, &m)?, m)))
+        .map(|(c, m)| (m, c))
+        .collect();
+    let (standard, mate, r) = choose(folder, Contents::standards(), api, &caches);
+    let (package, mate, r, better) = if installed.is_empty() {
+        (None, mate, r, Some(standard))
+    } else {
+        let (here, contents, report) = choose(folder, installed, api, &caches);
+        let other = report.other_engine() && !r.other_engine() && here != standard;
+        (Some(here), contents, report, other.then_some(standard))
     };
-    let r = tumr_mate::check::check(folder, &with);
     Ok(json!({
         "project": path, "kind": r.kind, "answer": r.answer, "opens": r.answer.opens(),
         "reasons": r.reasons, "device": device.map(|d| d.shown),
         "mate": {
             // null: compared with the standard Mate of this TUMR, not with an installed one
-            "package": package.filter(|_| known),
-            "react-native": with.mate.react_native, "flutter": with.mate.flutter,
-            "expo": with.mate.modules.get("expo"),
+            "package": package,
+            "react-native": mate.react_native, "flutter": mate.flutter,
+            "expo": mate.modules.get("expo"),
         },
+        // AP-05: the standard Mate this project belongs in, when it is not on the device
+        "needs_mate": better,
     }))
+}
+
+/// Asks the device's shell; `None` when it did not answer.
+type Shell<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// The engines, modules and permissions of an installed Mate.
+fn contents(sh: Shell, package: &str) -> Option<Contents> {
+    let dump = sh(&format!("dumpsys package {package}"))?;
+    Contents::installed(
+        &sh(&module_list(package))?,
+        tumr_device::permissions::parse_package(&dump)
+            .requested
+            .into_iter()
+            .collect(),
+    )
+}
+
+/// The standard Mates among `installed`, the newest Expo SDK first.
+fn standards(installed: impl Iterator<Item = String>) -> Vec<String> {
+    let mut v: Vec<String> = installed.filter(|m| kind(m) == "standard").collect();
+    // `com.tumr.mate` is always the newest; then .sdk58 before .sdk57
+    v.sort_by(|a, b| (a != MATE).cmp(&(b != MATE)).then_with(|| b.cmp(a)));
+    v
+}
+
+/// The Mate for a project, out of these (at least one).
+fn choose(
+    folder: &Path,
+    mut mates: Vec<(String, Contents)>,
+    api: Option<u32>,
+    caches: &[std::path::PathBuf],
+) -> (String, Contents, Report) {
+    let contents: Vec<Contents> = mates.iter().map(|m| m.1.clone()).collect();
+    let (i, report) = best(folder, &contents, api, caches).expect("at least one Mate");
+    let (package, contents) = mates.swap_remove(i);
+    (package, contents, report)
 }
 
 /// Prints the module list inside an installed Mate's APK.
@@ -166,6 +201,101 @@ fn pub_caches(toolchains: &Path) -> Vec<std::path::PathBuf> {
     .collect()
 }
 
+/// The certificate of Mate's release key (RD-3), SHA-256.
+const RELEASE_KEY: &str = include_str!("../../../apps/tumr-mate/release-key.sha256");
+
+/// `mate.install`: looks first; installs only when `confirmed`.
+pub fn install(state: &ApiState, id: Id, p: &MateInstallParams) -> Response {
+    match install_inner(state, p) {
+        Ok(v) => ok(id, &v),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
+fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcError> {
+    let invalid = |e: String| RpcError::new(codes::INVALID_PARAMS, e);
+    let unavailable = |e: String| RpcError::new(codes::UNAVAILABLE, e);
+    let apk = Path::new(&p.apk);
+    if !apk.is_absolute() || !apk.is_file() {
+        return Err(invalid(format!("{} does not exist", p.apk)));
+    }
+    let sdk = state.toolchains.join("android-sdk");
+    let aapt2 = tumr_device::app::find_aapt2(&sdk)
+        .ok_or_else(|| unavailable("Android build-tools (aapt2) are not installed".into()))?;
+    let package = tumr_device::app::apk_package(&aapt2, apk).map_err(invalid)?;
+    if kind(&package) == "other" {
+        return Err(invalid(format!("{} is {package}, not TUMR Mate", p.apk)));
+    }
+    let (version, code) = tumr_device::app::apk_version(&aapt2, apk)
+        .ok_or_else(|| invalid(format!("{} names no version", p.apk)))?;
+    let cert = tumr_device::signing::apk_cert(apk)
+        .ok_or_else(|| invalid(format!("{} is not signed", p.apk)))?;
+    let t = crate::app_api::target(state, p.target.as_deref())?;
+    let (port, serial) = (state.adb_port, t.serial.as_str());
+    let here = tumr_device::app::package_info(port, serial, &package);
+    let now = Now {
+        version: here.as_ref().and_then(|i| i.version_name.clone()),
+        code: here.as_ref().and_then(|i| i.version_code),
+        signer: tumr_device::signing::installed_short(port, serial, &package),
+    };
+    let api = tumr_device::target_check::device_api(port, serial);
+    let refused = if let Some(a) = api.filter(|a| *a < MIN_PREVIEW_API) {
+        Some(format!(
+            "TUMR Mate needs Android 11 (API {MIN_PREVIEW_API}); {} has API {a}",
+            t.shown
+        ))
+    } else if let Ok(abis) = tumr_device::target_check::apk_abis(apk) {
+        let device = tumr_device::target_check::device_abis(port, serial);
+        tumr_device::target_check::abi_refusal(&abis, &device)
+    } else {
+        None
+    }
+    .or_else(|| now.refusal(&package, &version, code, cert.short()));
+    let sha256 = cert.sha256().replace(':', "").to_lowercase();
+    let signed_by = if sha256 == RELEASE_KEY.trim() {
+        "release"
+    } else if debug_key(&state.toolchains).is_some_and(|k| k == sha256) {
+        "tumr-debug"
+    } else {
+        "other"
+    };
+    let done = p.confirmed && refused.is_none();
+    if done {
+        let server = crate::device_api::adb_server(state).map_err(unavailable)?;
+        tumr_device::app::install(&server, serial, apk)
+            .map_err(|e| unavailable(format!("the install failed: {e}")))?;
+        tracing::info!(package = %package, version = %version, "TUMR Mate installed");
+    }
+    Ok(json!({
+        "device": t.shown, "package": package, "version": version, "installed": now.version,
+        "bytes": std::fs::metadata(apk).map_or(0, |m| m.len()),
+        "signed_by": signed_by, "sha256": sha256,
+        "keeps_projects": here.is_some(), "refused": refused, "done": done,
+    }))
+}
+
+/// The Mate that is on the device already, if any.
+struct Now {
+    version: Option<String>,
+    code: Option<u64>,
+    signer: Option<u32>,
+}
+
+impl Now {
+    /// Why the new one cannot take its place. Nothing is ever removed for it.
+    fn refusal(&self, package: &str, version: &str, code: u64, signer: u32) -> Option<String> {
+        let old = self.version.as_deref().unwrap_or("?");
+        if self.signer.is_some_and(|s| s != signer) {
+            return Some(format!(
+                "TUMR Mate {old} on the device was signed with another key, and Android updates an app only with the same one. To change over, uninstall {package} on the device first; the projects in it are lost and are sent again by TUMR"
+            ));
+        }
+        self.code
+            .filter(|c| *c > code)
+            .map(|_| format!("TUMR Mate {old} on the device is newer than this file ({version})"))
+    }
+}
+
 /// `mate.send`: brings Mate to the front, hands it the project and its file.
 pub fn send(state: &ApiState, id: Id, p: &MateSendParams) -> Response {
     match send_inner(state, p) {
@@ -184,9 +314,26 @@ fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
     let listed = tumr_device::adb::shell(state.adb_port, &t.serial, &list)
         .map_err(|e| unavailable(e.to_string()))?;
     let mates = mate_packages(&listed);
+    let standard = standards(mates.iter().cloned());
     let package = match &p.package {
         Some(w) => mates.iter().find(|m| *m == w),
-        None => mates.iter().find(|m| kind(m) != "other"),
+        // AP-05: with two standard Mates the project decides; a custom one only without them
+        None if standard.len() > 1 && p.path.is_some() => {
+            let sh = |cmd: &str| tumr_device::adb::shell(state.adb_port, &t.serial, cmd).ok();
+            let installed: Vec<_> = standard
+                .iter()
+                .filter_map(|m| Some((m.clone(), contents(&sh, m)?)))
+                .collect();
+            let path = crate::run_api::normalise(p.path.as_deref().unwrap_or_default());
+            let caches = pub_caches(&state.toolchains);
+            let right = (!installed.is_empty())
+                .then(|| choose(Path::new(&path), installed, None, &caches).0);
+            mates.iter().find(|m| Some(*m) == right.as_ref())
+        }
+        None => standard
+            .first()
+            .and_then(|s| mates.iter().find(|m| *m == s))
+            .or_else(|| mates.iter().find(|m| kind(m) == "custom")),
     }
     .ok_or_else(|| {
         let name = p.package.as_deref().unwrap_or("TUMR Mate");
@@ -200,7 +347,21 @@ fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
         package: package.clone(),
     };
     let sent = link
-        .wait_ready(std::time::Duration::from_secs(20))
+        .wait_ready(READY, || {
+            let message = format!("TUMR Mate is starting on {}", t.shown);
+            crate::run_api::events_sink(state)(tumr_adapter::Event::Phase {
+                phase: tumr_adapter::Phase::Launching,
+                message,
+            });
+        })
+        .map_err(|e| match e {
+            LinkError::NoAnswer(_) => LinkError::NoAnswer(format!(
+                "it did not start within {} s on {}. Open TUMR Mate there once, then try again",
+                READY.as_secs(),
+                t.shown
+            )),
+            e => e,
+        })
         .and_then(|hello| link.open(hello, &project, p.file.as_deref().map(Path::new)))
         .map_err(|e| match e {
             LinkError::Local(e) => invalid(e),
@@ -213,22 +374,29 @@ fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
     )
 }
 
-/// Android lets only the app in front open a screen, so Mate has to be there. Without a process
-/// of its own, another app's screen can still sit on Mate's old task (a sign-in page did in
-/// POC-13): Mate then starts on a clean one.
+/// Android lets only the app in front open a screen, so Mate has to be there.
 fn bring_to_front(port: u16, serial: &str, package: &str) -> Result<(), String> {
     let activity = tumr_device::app::launcher_activity(port, serial, package)?;
-    let fresh = if tumr_device::app::pid(port, serial, package).is_some() {
-        ""
-    } else {
-        "-S --activity-clear-task "
-    };
-    let out = tumr_device::adb::shell(port, serial, &format!("am start {fresh}-n {activity}"))
+    let runs = tumr_device::app::pid(port, serial, package).is_some();
+    let out = tumr_device::adb::shell(port, serial, &start_command(&activity, runs))
         .map_err(|e| e.to_string())?;
     match out.lines().find(|l| l.starts_with("Error")) {
         Some(e) => Err(format!("TUMR Mate did not start: {e}")),
         None => Ok(()),
     }
+}
+
+/// MATE-077: a plain start only brings Mate's task to the front, with whatever is on top of it: a
+/// sign-in page, a browser or a camera that a project opened, or the project itself. `clear-top`
+/// takes these away and shows Mate's screen; the open project closes, as it does for the next one.
+/// Without a process of its own Mate starts on a clean task.
+fn start_command(activity: &str, runs: bool) -> String {
+    let how = if runs {
+        "--activity-clear-top --activity-single-top"
+    } else {
+        "-S --activity-clear-task"
+    };
+    format!("am start {how} -n {activity}")
 }
 
 /// Mate's packages in `pm list packages` (which matches any part of a name), standard one first.
@@ -251,8 +419,15 @@ fn kind(package: &str) -> &'static str {
     match package.strip_prefix(MATE) {
         Some("") => "standard",
         Some(".custom") => "custom",
+        Some(sdk) if is_sdk(sdk) => "standard",
         _ => "other",
     }
+}
+
+/// `.sdk57`: the standard Mate for an older Expo SDK (AP-05).
+fn is_sdk(rest: &str) -> bool {
+    rest.strip_prefix(".sdk")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The engine versions in Mate's module list; empty when the list is missing or unreadable.
@@ -283,6 +458,42 @@ mod tests {
         assert_eq!(kind("com.tumr.mate"), "standard");
         assert_eq!(kind("com.tumr.mate.custom"), "custom");
         assert_eq!(kind("com.tumr.mate.poc"), "other");
+        assert_eq!(kind("com.tumr.mate.sdk57"), "standard");
+        assert_eq!(kind("com.tumr.mate.sdkx"), "other");
+        let all = ["sdk57", "custom", "sdk58"].map(|m| format!("{MATE}.{m}"));
+        let v = standards(all.into_iter().chain([MATE.to_string()]));
+        assert_eq!(
+            v,
+            [
+                "com.tumr.mate",
+                "com.tumr.mate.sdk58",
+                "com.tumr.mate.sdk57"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_update_needs_the_same_key_and_no_older_version() {
+        let now = |code, signer| Now {
+            version: Some("0.2.0".into()),
+            code,
+            signer,
+        };
+        let r = |n: Now| n.refusal("com.tumr.mate", "0.1.0", 1, 7);
+        assert_eq!(r(now(None, None)), None, "not installed yet");
+        assert_eq!(r(now(Some(1), Some(7))), None, "the same again");
+        assert!(r(now(Some(1), Some(8))).unwrap().contains("another key"));
+        assert!(r(now(Some(2), Some(7))).unwrap().contains("newer"));
+        assert_eq!(RELEASE_KEY.trim().len(), 64);
+    }
+
+    #[test]
+    fn nothing_stays_on_top_of_mates_screen() {
+        assert_eq!(
+            start_command("com.tumr.mate/.MainActivity", true),
+            "am start --activity-clear-top --activity-single-top -n com.tumr.mate/.MainActivity"
+        );
+        assert!(start_command("x/.Y", false).contains("-S --activity-clear-task "));
     }
 
     #[test]

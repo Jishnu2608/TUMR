@@ -196,7 +196,14 @@ fn forbidden(why: &str) -> ErrorResponse {
     r
 }
 
-/// Streams frames of `emu` at `size` into `out` until aborted or the stream ends.
+/// How long the emulator may stay away before the window says so, and how often it is tried.
+const AWAY: Duration = Duration::from_secs(3);
+const AGAIN: Duration = Duration::from_secs(1);
+/// Shown instead of the picture until the next one comes. The technical reason ("emulator gRPC on
+/// port 8554: transport error") goes to the Core's log only.
+const AWAY_TEXT: &str =
+    "The emulator does not answer yet. The picture comes by itself when it does.";
+
 /// What part of the screen the window shows: the whole screen, or the cover screen of a closed
 /// foldable (`screen` size, `view` rectangle).
 #[derive(Debug, Clone, Copy)]
@@ -205,6 +212,8 @@ struct Crop {
     view: (u32, u32, u32, u32),
 }
 
+/// Streams frames of `emu` at `size` into `out` until aborted. An emulator that is stopped, starts
+/// or restarts ends the stream: it is opened again until it works.
 fn spawn_frames(
     emu: Emulator,
     size: (u32, u32),
@@ -231,46 +240,62 @@ fn spawn_frames(
         )
     });
     tokio::spawn(async move {
-        let mut s = match emu.stream_screenshots(true, request.0, request.1).await {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = out
-                    .send(Message::Text(
-                        serde_json::json!({ "type": "note", "message": e }).to_string(),
-                    ))
-                    .await;
+        let mut seq = 0u32;
+        let (mut away, mut told) = (None::<Instant>, false);
+        loop {
+            let end = match emu.stream_screenshots(true, request.0, request.1).await {
+                Ok(mut s) => {
+                    while let Ok(Some(img)) = s.message().await {
+                        (away, told) = (None, false);
+                        if !forward(&img, request, crop, &mut seq, &out, &inner) {
+                            return;
+                        }
+                    }
+                    "the picture stream ended".to_string()
+                }
+                Err(e) => e,
+            };
+            if !told && away.get_or_insert_with(Instant::now).elapsed() >= AWAY {
+                told = true;
+                tracing::info!(reason = %end, "preview: the emulator does not answer");
+                note(&out, "paused", AWAY_TEXT).await;
+            }
+            if out.is_closed() {
                 return;
             }
-        };
-        let mut seq = 0u32;
-        while let Ok(Some(img)) = s.message().await {
-            let t0 = Instant::now();
-            let (w, h) = img.format.as_ref().map_or(request, |f| (f.width, f.height));
-            // the emulator sent the whole screen: cut out the cover screen here
-            let cut = crop.and_then(|c| protocol::crop_view(&img.image, (w, h), c.screen, c.view));
-            let bytes = match &cut {
-                Some((rgb, cw, ch)) => protocol::frame(*cw, *ch, seq, now_us(), rgb),
-                None => protocol::frame(w, h, seq, now_us(), &img.image),
-            };
-            seq = seq.wrapping_add(1);
-            match out.try_send(Message::Binary(bytes)) {
-                Ok(()) => inner
-                    .stats
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .frame(us(t0.elapsed())),
-                // the window is still busy with the previous frame: skip, never queue latency
-                Err(mpsc::error::TrySendError::Full(_)) => {
-                    inner
-                        .stats
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .dropped += 1;
-                }
-                Err(mpsc::error::TrySendError::Closed(_)) => return,
-            }
+            tokio::time::sleep(AGAIN).await;
         }
     })
+}
+
+/// Sends one picture to the window; false when the window is gone.
+fn forward(
+    img: &tumr_device::grpc::Image,
+    request: (u32, u32),
+    crop: Option<Crop>,
+    seq: &mut u32,
+    out: &mpsc::Sender<Message>,
+    inner: &Inner,
+) -> bool {
+    let t0 = Instant::now();
+    let (w, h) = img.format.as_ref().map_or(request, |f| (f.width, f.height));
+    // the emulator sent the whole screen: cut out the cover screen here
+    let cut = crop.and_then(|c| protocol::crop_view(&img.image, (w, h), c.screen, c.view));
+    let bytes = match &cut {
+        Some((rgb, cw, ch)) => protocol::frame(*cw, *ch, *seq, now_us(), rgb),
+        None => protocol::frame(w, h, *seq, now_us(), &img.image),
+    };
+    *seq = seq.wrapping_add(1);
+    let stats = |f: &dyn Fn(&mut crate::stats::Stats)| {
+        f(&mut inner.stats.lock().unwrap_or_else(PoisonError::into_inner));
+    };
+    match out.try_send(Message::Binary(bytes)) {
+        Ok(()) => stats(&|s| s.frame(us(t0.elapsed()))),
+        // the window is still busy with the previous frame: skip, never queue latency
+        Err(mpsc::error::TrySendError::Full(_)) => stats(&|s| s.dropped += 1),
+        Err(mpsc::error::TrySendError::Closed(_)) => return false,
+    }
+    true
 }
 
 #[allow(clippy::too_many_lines, clippy::result_large_err)] // one connection's life; tungstenite's handshake error type is large
@@ -420,7 +445,8 @@ async fn handle(stream: TcpStream, inner: Arc<Inner>) {
                                 // viewing-only windows cannot touch the sensor either
                                 if interact {
                                     if let Err(e) = emu.fingerprint_async(*down, *id).await {
-                                        let _ = out.send(Message::Text(serde_json::json!({ "type": "note", "message": e }).to_string())).await;
+                                        tracing::info!(reason = %e, "preview: fingerprint");
+                                        note(&out, "note", "The emulator did not take the fingerprint. Try again when its picture moves.").await;
                                     }
                                 }
                             }
@@ -739,5 +765,46 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(srv.clients(), 0);
+    }
+
+    /// A stopped emulator left "emulator gRPC on port 8554: transport error" in the window for good.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_emulator_that_is_away_is_said_in_plain_words() {
+        let srv = PreviewServer::start().await.unwrap();
+        // a port nobody listens on
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let grpc_port = free.local_addr().unwrap().port();
+        drop(free);
+        srv.set_target(Some(Target {
+            serial: "emulator-5554".into(),
+            grpc_port,
+            grpc_token: None,
+            width: 1080,
+            height: 2400,
+            view: None,
+            phone: None,
+        }));
+        let (mut ws, _) = tokio_tungstenite::connect_async(srv.url(&srv.grant(true)))
+            .await
+            .unwrap();
+        let mut heard = Vec::new();
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(20), ws.next()).await {
+            let v: serde_json::Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
+            heard.push(v["type"].as_str().unwrap().to_string());
+            let text = v["message"].as_str().unwrap_or_default();
+            assert!(!text.contains("gRPC") && !text.contains("port"), "{text}");
+            if v["type"] == "paused" {
+                break;
+            }
+        }
+        assert_eq!(heard, ["hello", "paused"]);
+        // the emulator was stopped by TUMR: the window waits for the next device
+        srv.set_target(None);
+        let next = tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.to_text().unwrap(), r#"{"type":"waiting"}"#);
     }
 }

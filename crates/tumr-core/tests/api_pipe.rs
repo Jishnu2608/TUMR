@@ -555,6 +555,47 @@ async fn sessions_and_device_interaction_reject_bad_requests() {
     assert!(sp["stopped"].is_null());
 }
 
+/// TB-74: a caller that does not wait for the end of a run learns how it ended from `agent.check`.
+#[tokio::test]
+async fn a_long_run_answers_early_and_its_failure_is_told_later() {
+    let f = Fixture::start("early-answer");
+    let mut c = f.client().await;
+    let proj = f.root.join("not-a-project");
+    std::fs::create_dir_all(&proj).unwrap();
+    let path = proj.display().to_string();
+    c.call_raw(methods::PROJECT_TRUST, serde_json::json!({ "path": path }))
+        .await
+        .unwrap();
+    let early = c
+        .call_raw(
+            methods::PROJECT_RUN,
+            serde_json::json!({ "path": path, "answer_after_ms": 0 }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        early["status"] == "busy" && early["running"].is_string(),
+        "{early}"
+    );
+    let mut after = Value::Null;
+    for _ in 0..50 {
+        after = c
+            .call_raw(
+                methods::AGENT_CHECK,
+                serde_json::json!({ "project": "", "probe": true, "timeout_ms": 1000 }),
+            )
+            .await
+            .unwrap();
+        if after["error"].is_string() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(after["status"], "not_running");
+    let error = after["error"].as_str().unwrap_or_default();
+    assert!(error.contains("no adapter"), "{after}");
+}
+
 #[tokio::test]
 async fn device_catalogue_and_lazy_creation() {
     let f = Fixture::start_with("device-catalogue", |root| {

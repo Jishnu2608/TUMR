@@ -29,6 +29,13 @@ When nothing native changed since the last build, `tumr run` reuses the last deb
 
 Dart compile errors appear with their file and line. Flutter framework errors ("EXCEPTION CAUGHT BY …") and unhandled Dart exceptions appear once each, located at the widget that caused them or the first frame in your own code.
 
+## Run your unit tests
+
+```powershell
+tumr test
+```
+No device is needed. It runs `flutter test`. Each failed test comes with its file and line, and your agent gets the same with its `run_tests` tool.
+
 ## Build the release files
 
 ```powershell

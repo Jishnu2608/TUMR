@@ -45,7 +45,7 @@ For Claude Code, Codex, Grok Build, Antigravity and GitHub Copilot in VS Code, s
 
 1. It waits until the rebuild or reload started by the agent's last saves has finished. The wait depends on what runs: with nothing building it answers within a second or two; while Gradle (or Flutter, or Metro) builds, it waits for the build, however long, for up to about ten minutes.
 2. If the app does not build, or a new runtime error or crash appeared, it hands the agent a short report — kind, `file:line`, message, and the fingerprint for `get_diagnostic` — and the agent keeps working on it instead of stopping. Claude Code, Codex and Copilot get it as the reason the stop was blocked; Grok Build as a follow-up message; Antigravity as a reason to continue.
-3. When everything builds and runs, the agent stops as usual.
+3. When everything builds and runs, the agent stops as usual. Build warnings stay in the Problems panel; **Send to agent** hands one over.
 
 **The loop belongs to your prompt.** You give a task, the agent writes code, the runtime shows it live. When the agent finishes and the app has a problem, the agent goes on fixing; when the task is done and the app is clean, it stops. The loop then rests until your next prompt changes the code. It also works when the app has never built: if the first build fails, the runtime keeps watching the folder and builds again on the next save. The runtime also notices when more send-backs would not help, and lets the agent stop:
 
@@ -118,7 +118,8 @@ The claude.ai website and mobile app cannot use the runtime: their connectors ru
 | `screenshot`, `ui_tree` | The screen (scaled image) and its elements with coordinates; on a phone only while your app is in front |
 | `tap`, `swipe`, `type_text`, `press_key`, `rotate` | Input in device pixels |
 | `fingerprint` | Touch the fingerprint sensor (enrolled finger 1): unlocks the lock screen or passes the app's `BiometricPrompt`; says whether the phone is still locked |
-| `reload`, `run_project`, `stop_app` | Hot / restart / full reload; run a project folder; stop the app |
+| `reload`, `run_project`, `stop_app` | Hot / restart / full reload; run a project folder (after 50 seconds `run_project` answers with the current build step, and the build goes on); stop the app |
+| `run_tests` | Run a project's unit tests on the PC, with no device needed: counts, and each failed test with file and line |
 | `switch_device`, `list_device_profiles` | Change the phone size |
 | `list_devices`, `device_info`, `device_capabilities` | Emulators and USB phones (opaque `d-` ids, never serial numbers), their details, and the hardware a phone reports and whether it is on |
 | `device_logs` | The whole device's log, read live while a session runs (`level` W = warnings and errors); says when a phone keeps only seconds of log |

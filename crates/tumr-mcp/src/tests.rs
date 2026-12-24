@@ -84,7 +84,7 @@ async fn the_catalogue_is_well_formed() {
         .await
         .unwrap();
     let list = r["result"]["tools"].as_array().unwrap();
-    assert_eq!(list.len(), 33);
+    assert_eq!(list.len(), 34);
     for t in list {
         let name = t["name"].as_str().unwrap();
         assert!(
@@ -180,7 +180,13 @@ async fn tools_map_onto_core_methods() {
             "run_project",
             json!({"path": "C:/p"}),
             "project.run",
-            json!({"path": "C:/p", "profile": null, "device": null, "module": null, "watch": true}),
+            json!({"path": "C:/p", "profile": null, "device": null, "module": null, "watch": true, "answer_after_ms": 50_000}),
+        ),
+        (
+            "run_tests",
+            json!({"path": "C:/p"}),
+            "project.test",
+            json!({"path": "C:/p", "module": null, "answer_after_ms": 50_000}),
         ),
         (
             "add_device_size",
@@ -213,6 +219,27 @@ async fn tools_map_onto_core_methods() {
         s.handle(&call(tool, args)).await.unwrap();
         assert_eq!(s.core.calls[0], (method.to_string(), params), "{tool}");
     }
+}
+
+/// TB-74: a first build of 22 minutes left the agent and the owner without a word.
+#[tokio::test]
+async fn a_long_first_build_is_reported_and_its_failure_too() {
+    let mut s = server(vec![
+        Ok(json!({ "status": "busy", "running": "build (:app:x), 50 s so far", "waited_s": 50 })),
+        Ok(json!({ "status": "not_running", "problems": [], "error": "'C:/p' has no app" })),
+    ]);
+    let r = s
+        .handle(&call("run_project", json!({"path": "C:/p"})))
+        .await
+        .unwrap();
+    assert_eq!(s.core.calls[0].1["answer_after_ms"], 50_000);
+    let v = &r["result"]["structuredContent"];
+    assert!(v["status"] == "busy" && v["running"].as_str().unwrap().contains(":app:x"));
+    assert!(v["hint"].as_str().unwrap().contains("wait_for_app"));
+    let r = s.handle(&call("wait_for_app", json!({}))).await.unwrap();
+    let v = &r["result"]["structuredContent"];
+    assert_eq!(v["error"], "'C:/p' has no app");
+    assert!(v["hint"].as_str().unwrap().contains("the last run failed"));
 }
 
 #[tokio::test]

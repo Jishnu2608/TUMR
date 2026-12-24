@@ -310,7 +310,7 @@ fn flutter_line(line: &str) -> &str {
 
 /// `file:///C:/p/lib/main.dart:58:14` or `(package:demo/home.dart:45:22)` in a line → path
 /// relative to the project and line. Framework packages and `dart:` frames are skipped.
-fn dart_location(line: &str, root: &Path) -> Option<(String, u32, Option<u32>)> {
+pub(crate) fn dart_location(line: &str, root: &Path) -> Option<(String, u32, Option<u32>)> {
     if let Some(at) = line.find("file:///") {
         let rest = line[at + 8..].trim_end_matches(')');
         let rest = rest.split_whitespace().next()?;

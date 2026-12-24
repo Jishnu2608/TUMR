@@ -26,6 +26,7 @@ pub mod anr;
 pub mod app;
 pub mod auth;
 pub mod avd;
+pub mod bluetooth;
 pub mod capabilities;
 pub mod catalog;
 pub mod console;

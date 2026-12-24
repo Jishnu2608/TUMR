@@ -6071,6 +6071,7 @@ name = "tumr-adapter"
 version = "0.1.40"
 dependencies = [
  "serde",
+ "serde_json",
  "tumr-device",
  "tumr-resolver",
  "tumr-supervisor",
@@ -6353,6 +6354,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-tungstenite",
+ "tracing",
  "tumr-device",
 ]
 

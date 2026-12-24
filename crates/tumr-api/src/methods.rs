@@ -162,6 +162,10 @@ pub const MATE_STATUS: &str = "mate.status";
 /// runs nothing of the project. Without a device or Mate it is checked against the standard Mate
 /// of this TUMR (`mate.package` is null). Scope: observe; agents only in folders they may read.
 pub const MATE_CHECK: &str = "mate.check";
+/// AP-04: `mate.install` [`MateInstallParams`] → `{ device, package, version, installed, bytes,
+/// signed_by, keeps_projects, refused, done }`: TUMR Mate on the device in use. Without `confirmed`
+/// it only looks and says what would happen, so that the person can be asked. Scope: admin.
+pub const MATE_INSTALL: &str = "mate.install";
 /// TB-13: `mate.send` [`MateSendParams`] → `{ device, package, project, bytes, seconds }`: hands a
 /// project (and its built file) to TUMR Mate, which opens it. Scope: admin (it reads a file of
 /// this PC; agents get projects opened by `project.run` instead).
@@ -220,6 +224,11 @@ pub const PROJECT_STOP: &str = "project.stop";
 /// with `release` `{ status, files: [{ file, bytes, signed: own|debug|no }], … }` (TB-01).
 /// Scope: admin.
 pub const PROJECT_BUILD: &str = "project.build";
+/// TB-77: `project.test` [`TestParams`] → `{ status: passed|failed|no_tests|build_failed|busy,
+/// passed, failed, skipped, failures: [problem], seconds }`: runs the project's unit tests on this
+/// PC; no device is used. While they run, another call for the folder waits for the same result.
+/// Scope: control.
+pub const PROJECT_TEST: &str = "project.test";
 /// TB-25: `project.debug_key` [`DebugKeyParams`] → `{ project, uses, keys, last_build }`: the
 /// debug keys on this PC with their fingerprints, and the choice for a project. Scope: admin
 /// (it decides what signs the user's builds).
@@ -453,6 +462,19 @@ pub struct BuildParams {
     /// With `release`: sign with the debug key, to try the release build on a device.
     #[serde(default)]
     pub debug_key: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestParams {
+    /// Absolute path of the project folder.
+    pub path: String,
+    /// Gradle projects: only this module's tests (missing: every module with tests).
+    #[serde(default)]
+    pub module: Option<String>,
+    /// Answer `status: "busy"` with the current step after this time; the tests go on and the next
+    /// call returns their result. Default: answer when they ended.
+    #[serde(default)]
+    pub answer_after_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -728,14 +750,29 @@ pub struct MateCheckParams {
 pub struct MateSendParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    /// Mate's package; default: the standard Mate, else the custom one.
+    /// Mate's package; default: the standard Mate with the project's Expo and React Native
+    /// (`path`), else the newest standard one, else the custom one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
+    /// The project's folder, to choose between two standard Mates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     /// `tumr_mate::link::Project`: id, name, engine, url, component.
     pub project: serde_json::Value,
     /// The built file (Kotlin / Java APK, Flutter assets as ZIP).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateInstallParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Absolute path of Mate's APK.
+    pub apk: String,
+    /// A person said yes to what the call without it answered.
+    #[serde(default)]
+    pub confirmed: bool,
 }
 
 /// Parameters of [`AGENT_CHECK`].
@@ -865,6 +902,10 @@ pub struct RunParams {
     /// remembered for the folder's later runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
+    /// TB-74: answer `status: "busy"` with the current step after this time; the run goes on, and
+    /// `agent.check` tells how it ends. Default: answer when the run ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_after_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

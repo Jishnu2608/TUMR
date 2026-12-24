@@ -65,6 +65,8 @@ Using Google sign-in, Firebase or Maps? `tumr key show` prints the SHA-1 and SHA
 
 `tumr build` makes the debug APK of a Kotlin or Java project and prints its path, with no device needed. `tumr build --release` makes the release APK and AAB of every Android project (Flutter, React Native and Expo too), signed as your project says; add `--debug-key` to try the release build on a device.
 
+`tumr test` runs a project's unit tests on your PC, with no device needed, and lists each failed test with its file and line. It works for Kotlin and Java (Gradle), Flutter (`flutter test`), and React Native, Expo and web projects (the `test` script of `package.json`, with Jest or Vitest).
+
 ![The Problems panel of the preview window, with a "How to fix" link for each category](images/preview-problems.png)
 
 `tumr session follow` prints the session's state each time it changes (device, app, problems) until you press Ctrl+C.

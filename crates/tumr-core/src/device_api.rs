@@ -1695,11 +1695,17 @@ fn watch_screen(state: &ApiState, serial: String) {
     let port = state.adb_port;
     std::thread::spawn(move || {
         let (mut lost, mut failed) = (0, 0);
+        let (mut bluetooth, mut healed) = (tumr_device::bluetooth::Watch::default(), false);
         loop {
             std::thread::sleep(CHECK);
             let Some(state) = weak.upgrade() else { break };
             if !running(&state).iter().any(|r| r.serial == serial) {
                 break;
+            }
+            let pid = tumr_device::bluetooth::pid(port, &serial);
+            if bluetooth.see(pid, std::time::Instant::now()) {
+                heal_bluetooth(&state, &serial, !healed);
+                healed = true;
             }
             match tumr_device::focus::state(port, &serial) {
                 tumr_device::focus::Focus::Lost => lost += 1,
@@ -1726,6 +1732,23 @@ fn watch_screen(state: &ApiState, serial: String) {
         }
         watched().retain(|s| *s != serial);
     });
+}
+
+/// TB-73: ends the crash loop of an emulator's Bluetooth service; the second time (`on` is false)
+/// Bluetooth stays off.
+fn heal_bluetooth(state: &ApiState, serial: &str, on: bool) {
+    tumr_device::bluetooth::switch_off(state.adb_port, serial, on);
+    tracing::warn!(serial = %serial, on, "the emulator's Bluetooth service kept crashing");
+    let text = if on {
+        "Bluetooth on the emulator kept crashing, which makes Android slow; TUMR switched it off and on"
+    } else {
+        "Bluetooth on the emulator crashed again and again; TUMR switched it off, so Android stays quick. Switch it on in the emulator's settings if your app needs it"
+    };
+    state
+        .diag
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .log("tumr", 'W', None, None, text);
 }
 
 /// HW-09: a successful boot in the render-check history.
@@ -1826,6 +1849,8 @@ fn stop_avd_as(state: &ApiState, name: &str, keep: bool) -> bool {
         .remove(name);
     let stopped = inst.is_some();
     if let Some(i) = inst {
+        // the phone windows wait for the next device instead of asking the one that stops
+        crate::preview_api::refresh_target(state);
         stop_instance(i, name, keep);
         drop_exact_snapshot(state, name);
     }

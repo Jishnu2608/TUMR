@@ -12,6 +12,7 @@
 //! | `fingerprint` | `device.fingerprint` (+ `device.auth_state` after the touch) | interact |
 //! | `fold` | `device.posture` (hinge angle; closed = cover screen) | interact |
 //! | `reload`, `run_project`, `stop_app`, `switch_device` | `project.reload`, `project.run`, `project.stop`, `session.start` | control (+ user approval for new folders / device switches) |
+//! | `run_tests` | `project.test` | control (+ user approval for new folders) |
 //! | USB-602: `select_device` | `device.select` | control + the user's approval |
 //! | USB-602: `start_app`, `restart_app` | `app.launch`, `app.restart` | control |
 //! | USB-602: `clear_app_data`, `uninstall_app` | `app.clear_data`, `app.uninstall` | control + the user's approval **every time** |
@@ -226,12 +227,22 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "run_project",
         title: "Run project",
-        description: "Build, install and launch a project folder on the device (stops what runs). Takes up to a few minutes. A folder the user has not granted yet waits for their approval. `device` (an id from list_devices) runs it on that phone or emulator.",
+        description: "Build, install and launch a project folder on the device (stops what runs). A long build (the first one can take many minutes) answers `busy` with its step after 50 s and goes on: call wait_for_app until it is ready. A folder the user has not granted yet waits for their approval. `device` (an id from list_devices) runs it on that phone or emulator.",
         schema: || json!({ "type": "object", "properties": {
             "path": { "type": "string", "description": "Absolute project folder." },
             "device": { "type": "string", "description": "id from list_devices; default: the active device" },
             "profile": { "type": "string", "description": "Device profile; default: the current one." },
             "module": { "type": "string", "description": "App module to build when the project has several (e.g. `wear`); default `app`, else the first app module. Kept for the folder's later runs." } },
+            "required": ["path"] }),
+        read_only: false,
+    },
+    Tool {
+        name: "run_tests",
+        title: "Run unit tests",
+        description: "Run a project folder's unit tests on the PC (Gradle, `flutter test`, or the package.json `test` script with Jest or Vitest): counts, and each failed test with `file:line`. No device needed; the running app stays. After 50 s it answers `busy` and the tests go on: call it again for the result. A folder the user has not granted yet waits for their approval.",
+        schema: || json!({ "type": "object", "properties": {
+            "path": { "type": "string", "description": "Absolute project folder." },
+            "module": { "type": "string", "description": "Gradle projects: only this module's tests; default: every module with tests." } },
             "required": ["path"] }),
         read_only: false,
     },
@@ -338,7 +349,7 @@ pub fn output_schema(name: &str) -> Value {
         })),
         "get_diagnostics" => o(json!({
             "total": i.clone(), "by_category": any_obj.clone(),
-            "problems": arr(o(json!({ "fp": s.clone(), "category": s.clone(), "origin": s.clone(), "at": nul("string"), "msg": s.clone(), "count": i.clone(), "stack_frames": i.clone(), "may_remain": b.clone() }))),
+            "problems": arr(o(json!({ "fp": s.clone(), "category": s.clone(), "origin": s.clone(), "at": nul("string"), "msg": s.clone(), "count": i.clone(), "stack_frames": i.clone(), "may_remain": b.clone(), "severity": s.clone() }))),
         })),
         "get_diagnostic" => o(json!({
             "fp": s.clone(), "category": s.clone(), "origin": s.clone(), "source": s.clone(), "count": i.clone(), "at": nul("string"),
@@ -374,12 +385,19 @@ pub fn output_schema(name: &str) -> Value {
         ),
         "wait_for_app" => o(json!({
             "status": json!({ "type": "string", "enum": ["ready", "busy", "not_running"] }),
-            "waited_s": n.clone(), "app_alive": nul("boolean"), "running": s.clone(), "hint": s.clone(),
+            "waited_s": n.clone(), "app_alive": nul("boolean"), "running": s.clone(), "hint": s.clone(), "error": s.clone(),
             "problems": arr(problem.clone()), "done": b.clone(), "next": s.clone(),
         })),
         "run_project" => o(json!({
             "status": s.clone(), "adapter": nul("string"), "package": nul("string"), "device": nul("string"),
             "seconds": nul("number"), "watching": nul("boolean"), "error": s.clone(), "problems": arr(problem.clone()),
+            "running": s.clone(), "waited_s": n.clone(), "hint": s.clone(),
+        })),
+        "run_tests" => o(json!({
+            "status": json!({ "type": "string", "enum": ["passed", "failed", "no_tests", "build_failed", "busy"] }),
+            "passed": nul("integer"), "failed": i.clone(), "skipped": i.clone(), "seconds": n.clone(),
+            "failures": arr(o(json!({ "at": nul("string"), "msg": s.clone() }))), "more": i.clone(),
+            "error": s.clone(), "running": s.clone(), "hint": s.clone(),
         })),
         "stop_app" => o(json!({ "stopped": b.clone() })),
         "switch_device" => o(
@@ -483,6 +501,12 @@ fn problems_brief(list: &Value, n: usize) -> Vec<Value> {
         .map(|p| json!({ "at": location(p), "msg": first_line(p["message"].as_str().unwrap_or(""), 160), "source": p["source"] }))
         .collect()
 }
+
+/// TB-74: `run_project` answers after this time at the latest, as `wait_for_app` does; some agents
+/// give up on a tool call after a minute, and no person knows whether a silent one still works.
+const RUN_ANSWER_MS: u64 = 50_000;
+/// Failed tests in one `run_tests` answer.
+const TEST_FAILURES: usize = 10;
 
 /// LOOP-09: for an agent without a working stop hook, what the app's state means: whether the
 /// task is finished and what to do next. The user's settings (Auto / Ask / Off, the most
@@ -594,6 +618,9 @@ pub async fn run<C: Core>(
                     let mut p = json!({ "fp": e["fingerprint"], "category": e["category"], "origin": e["origin"],
                         "at": location(e), "msg": first_line(e["message"].as_str().unwrap_or(""), 240),
                         "count": e["count"], "stack_frames": e["stack_frames"] });
+                    if e["severity"] == "warning" {
+                        p["severity"] = json!("warning"); // TB-76: the app works all the same
+                    }
                     if e["may_remain"] == true {
                         p["may_remain"] = json!(true); // TB-48
                     }
@@ -825,7 +852,13 @@ pub async fn run<C: Core>(
                     "hint": "still building: call wait_for_app again" })
                 }
                 Some("not_running") => {
-                    json!({ "status": "not_running", "hint": "nothing runs: use run_project" })
+                    let mut r =
+                        json!({ "status": "not_running", "hint": "nothing runs: use run_project" });
+                    if let Some(e) = v["error"].as_str() {
+                        r["error"] = json!(first_line(e, 300));
+                        r["hint"] = json!("the last run failed: see `error` and get_diagnostics, then run_project again");
+                    }
+                    r
                 }
                 _ => {
                     let (problems, verdict) = fix_step(s, &v).await;
@@ -851,14 +884,64 @@ pub async fn run<C: Core>(
                 .core
                 .call(
                     "project.run",
-                    json!({ "path": path, "profile": args["profile"].as_str(), "device": args["device"].as_str(), "module": args["module"].as_str(), "watch": true }),
+                    json!({ "path": path, "profile": args["profile"].as_str(), "device": args["device"].as_str(), "module": args["module"].as_str(), "watch": true, "answer_after_ms": RUN_ANSWER_MS }),
                 )
                 .await?;
+            if v["status"] == "busy" {
+                return Ok(vec![text(&compact(
+                    &json!({ "status": "busy", "running": v["running"], "waited_s": v["waited_s"],
+                    "hint": "the build goes on: call wait_for_app until it is ready; tell the user what is running if it takes long" }),
+                ))]);
+            }
             let mut r = json!({ "status": v["status"], "adapter": v["adapter"], "package": v["package"],
                 "device": v["serial"], "seconds": v["seconds"], "watching": v["watching"] });
             if let Some(e) = v["error"].as_str() {
                 r["error"] = json!(first_line(e, 300));
                 r["problems"] = json!(problems_brief(&v["problems"], 5));
+            }
+            Ok(vec![text(&compact(&r))])
+        }
+        "run_tests" => {
+            let path = args["path"]
+                .as_str()
+                .ok_or("[invalid_input] 'path' is required")?;
+            let v = s
+                .core
+                .call(
+                    "project.test",
+                    json!({ "path": path, "module": args["module"].as_str(), "answer_after_ms": RUN_ANSWER_MS }),
+                )
+                .await?;
+            let mut r = json!({ "status": v["status"], "seconds": v["seconds"] });
+            match v["status"].as_str() {
+                Some("busy") => {
+                    r["running"] = v["running"].clone();
+                    r["hint"] = json!("the tests go on: call run_tests again for the result");
+                }
+                Some("no_tests") => {
+                    r["hint"] = json!("the project has no unit tests yet");
+                }
+                _ => {
+                    for k in ["passed", "failed", "skipped"] {
+                        if !v[k].is_null() {
+                            r[k] = v[k].clone();
+                        }
+                    }
+                    let all = v["failures"].as_array().map_or(&[][..], Vec::as_slice);
+                    if !all.is_empty() {
+                        r["failures"] = all
+                            .iter()
+                            .take(TEST_FAILURES)
+                            .map(|p| json!({ "at": location(p), "msg": first_line(p["message"].as_str().unwrap_or(""), 300) }))
+                            .collect();
+                    }
+                    if all.len() > TEST_FAILURES {
+                        r["more"] = json!(all.len() - TEST_FAILURES);
+                    }
+                    if let Some(e) = v["error"].as_str() {
+                        r["error"] = json!(first_line(e, 600));
+                    }
+                }
             }
             Ok(vec![text(&compact(&r))])
         }

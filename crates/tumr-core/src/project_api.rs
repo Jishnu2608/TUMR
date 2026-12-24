@@ -78,6 +78,8 @@ pub fn trust(state: &ApiState, id: Id, client: Option<&str>, p: &TrustParams) ->
             };
             let _ = db.audit(now, client, action, Some(&p.path));
             tracing::info!(path = %p.path, trusted, "workspace trust changed");
+            drop(db);
+            forget_untrusted(state);
             ok(
                 id,
                 &TrustResult {
@@ -88,6 +90,30 @@ pub fn trust(state: &ApiState, id: Id, client: Option<&str>, p: &TrustParams) ->
         }
         Err(e) => internal(id, &e),
     }
+}
+
+/// What a refused run says after the folder's name.
+const NOT_TRUSTED: &str = "is not trusted yet";
+
+/// TB-75: "not trusted yet" of a refused run goes from the problems once its folder is trusted.
+fn forget_untrusted(state: &ApiState) {
+    state
+        .diag
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .problems
+        .retain(|e| {
+            refused_folder(&e.diagnostic.message)
+                .is_none_or(|folder| require_trusted(state, folder).is_err())
+        });
+}
+
+/// The folder in the message of [`require_trusted`].
+fn refused_folder(message: &str) -> Option<&str> {
+    message
+        .strip_prefix('\'')?
+        .split_once(&format!("' {NOT_TRUSTED}"))
+        .map(|(folder, _)| folder)
 }
 
 /// Gate for anything that runs project code. `Err` carries [`codes::UNTRUSTED`].
@@ -103,7 +129,7 @@ pub fn require_trusted(state: &ApiState, path: &str) -> Result<(), RpcError> {
     } else {
         Err(RpcError::new(
             codes::UNTRUSTED,
-            format!("'{path}' is not trusted yet. Building runs the project's own scripts (Gradle, npm, Flutter); trust the folder first (`tumr trust`)."),
+            format!("'{path}' {NOT_TRUSTED}. Building runs the project's own scripts (Gradle, npm, Flutter); trust the folder first (`tumr trust`)."),
         ))
     }
 }
@@ -146,10 +172,21 @@ mod tests {
         let proj = tmp.path().join("proj");
         std::fs::create_dir_all(&proj).unwrap();
         let path = proj.display().to_string();
-        assert_eq!(
-            require_trusted(&state, &path).unwrap_err().code,
-            codes::UNTRUSTED
-        );
+        let refused = require_trusted(&state, &path).unwrap_err();
+        assert_eq!(refused.code, codes::UNTRUSTED);
+        // TB-75: the refused run's message, and those of another folder and another kind
+        let other = require_trusted(&state, "C:/other").unwrap_err().message;
+        for m in [refused.message.as_str(), &other, "SDK missing"] {
+            state
+                .diag
+                .lock()
+                .unwrap()
+                .problem(tumr_diagnostics::from_message(
+                    "run",
+                    m,
+                    tumr_diagnostics::Category::Environment,
+                ));
+        }
         let r = trust(
             &state,
             Id::Num(1),
@@ -160,6 +197,16 @@ mod tests {
             },
         );
         assert!(r.error.is_none());
+        let left: Vec<String> = state
+            .diag
+            .lock()
+            .unwrap()
+            .problems
+            .entries()
+            .iter()
+            .map(|e| e.diagnostic.message.clone())
+            .collect();
+        assert_eq!(left, [other, "SDK missing".to_string()]);
         require_trusted(&state, &path).unwrap();
         require_trusted(&state, &proj.join("android").display().to_string()).unwrap();
         let r = trust(

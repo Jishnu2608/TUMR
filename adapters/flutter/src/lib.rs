@@ -510,6 +510,16 @@ fn pub_resolved(root: &Path) -> bool {
     }
 }
 
+/// The app's own Dart package (`name:` in `pubspec.yaml`), for stack lines like `package:app/a.dart`.
+fn package_name(root: &Path) -> String {
+    std::fs::read_to_string(root.join("pubspec.yaml"))
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| l.strip_prefix("name:"))
+        .map(|n| n.trim().trim_matches(['"', '\'']).to_string())
+        .unwrap_or_default()
+}
+
 /// `dart.exe` + arguments that run the Flutter tool snapshot directly, when the SDK has prepared
 /// it (`bin/cache/flutter_tools.stamp` is written after the snapshot is built).
 #[must_use]
@@ -1205,6 +1215,44 @@ impl Adapter for Flutter {
         .into_iter()
         .map(|(what, file)| flutter_build(ctx, sink, vec![what.into(), "--release".into()], file))
         .collect()
+    }
+
+    fn test(
+        &self,
+        ctx: &AdapterContext,
+        sink: &Sink,
+    ) -> Result<tumr_adapter::testing::Tested, AdapterError> {
+        if !ctx.project.join("test").is_dir() {
+            return Ok(tumr_adapter::testing::Tested::default());
+        }
+        let log = ctx
+            .log_dir
+            .join(format!("flutter-test-{}.log", ctx.group.replace(':', "-")));
+        let mut args = vec!["test".to_string(), "--machine".into()];
+        if pub_resolved(&ctx.project) {
+            args.push("--no-pub".into());
+        }
+        sink(Event::Phase {
+            phase: Phase::Building,
+            message: "flutter test".into(),
+        });
+        let spec = tool_spec(ctx, &format!("flutter-test:{}", ctx.group), &log, args)?;
+        let code = tumr_adapter::testing::run_to_end(ctx, spec)?;
+        let output = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
+        let tested =
+            tumr_adapter::testing::flutter(&output, &ctx.project, &package_name(&ctx.project));
+        let none = tested == tumr_adapter::testing::Tested::default();
+        if code == Some(0)
+            || !tested.failures.is_empty()
+            || none && output.contains("does not appear to contain any test files")
+        {
+            return Ok(tested);
+        }
+        let why = tumr_adapter::testing::tail(&log, 6);
+        Err(AdapterError::BuildFailed {
+            summary: format!("flutter test ended with {code:?}: {why}"),
+            problems: Vec::new(),
+        })
     }
 
     fn start(&self, ctx: &AdapterContext, sink: Sink) -> Result<Box<dyn RunningApp>, AdapterError> {

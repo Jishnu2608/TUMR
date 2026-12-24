@@ -220,6 +220,17 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       return { id: `custom-${(_params as any)?.name}`, size: `${(_params as any)?.width}×${(_params as any)?.height} · ${(_params as any)?.density} dpi${(_params as any)?.exact ? " · exact" : ""}`, mode: (_params as any)?.exact ? "exact" : "fast" };
     case "device.size_remove":
       return { removed: true };
+    case "device.list": {
+      // `?phone=ready` / `?phone=ask` plugs a phone in 4 s after the page opened (TB-79)
+      const want = new URLSearchParams(window.location.search).get("phone");
+      const there = want && performance.now() > 4000 && performance.now() < 30000;
+      return {
+        registry: [
+          { id: "d-0", kind: "emulator", status: "authorised", model: "sdk_gphone64_x86_64" },
+          ...(there ? [{ id: "d-1", kind: "usb", status: want === "ask" ? "unauthorized" : "authorised", model: "Pixel 11" }] : []),
+        ],
+      };
+    }
     case "device.profiles":
       return {
         profiles: [

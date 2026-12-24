@@ -22,6 +22,7 @@ Commands:
   trust       Trust a project folder so its build scripts may run (or `--revoke` the trust)
   device      Devices seen by the product's adb server
   build       Build a project without a device: the debug APK (Kotlin, Java), or with --release the APK and AAB for a store (every framework), signed as the project says. Prints the files. Nothing is installed or started. Exit codes: 0 built, 1 failed
+  test        Run a project's unit tests on this PC, without a device: Gradle (Kotlin, Java), `flutter test`, or the `test` script of package.json (React Native, Expo, web). Lists each failed test with file and line. Exit codes: 0 passed, 1 failed
   key         The debug key that signs a project's builds: fingerprints, and the choice of another
   serve       Start another project's dev server (web, React Native, Expo) next to the running app and link it to the same device, without building, installing or opening anything. For developing an app that hosts other projects, such as TUMR Mate
   run         Build, install and launch a project on the session's device (Kotlin/Java via Gradle, Flutter, React Native / Expo, web apps in the device's Chrome) and open the preview. The folder must be trusted and its toolchain installed
@@ -549,6 +550,22 @@ Options:
       --module <MODULE>  App module, when the project has more than one
       --release          The release APK and AAB
       --debug-key        Sign the release with the debug key, to try it on a device (stores refuse it)
+      --json             
+  -h, --help             Print help
+```
+
+## tumr test
+
+```text
+Run a project's unit tests on this PC, without a device: Gradle (Kotlin, Java), `flutter test`, or the `test` script of package.json (React Native, Expo, web). Lists each failed test with file and line. Exit codes: 0 passed, 1 failed
+
+Usage: tumr test [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Project folder [default: .]
+
+Options:
+      --module <MODULE>  Gradle projects: only this module's tests (e.g. `core:data`)
       --json             
   -h, --help             Print help
 ```

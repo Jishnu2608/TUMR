@@ -147,6 +147,7 @@ fn mate_commands_end_with_their_codes() {
     assert_eq!(code(&["mate", "start", "Z:/no/such/folder"]), Some(2));
     assert_eq!(code(&["mate", "fly"]), Some(2));
     assert_eq!(code(&["mate", "stop"]), Some(0));
+    assert_eq!(code(&["mate", "install", "--apk", "Z:/no.apk"]), Some(2));
     let o = h.tumr(&["mate", "status", "--json", "--device", "emulator-9998"]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");
     let v: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();

@@ -10,6 +10,13 @@ release it drafts, so add that section before you run it. Changes not released y
 - **An installer that looks like TUMR:** the logo and the name on each page, what setup does and what comes later in plain words, the Apache licence, and a link to the getting started guide at the end. Silent installs and updates work as before.
 - **Removing TUMR from the command line is silent:** `winget uninstall` now takes TUMR off without opening a window, and your data stays.
 - **Claude Desktop after an update:** when Claude Desktop was open while TUMR was installed or updated, the home screen, `tumr agent clients` and `tumr agent doctor` ask you to start it again, so its chats reach TUMR.
+- **Your agent always knows what a long build does:** `run_project` answers after 50 seconds with the current step and the time, and `wait_for_app` goes on from there until the app runs. When a run ends early, `wait_for_app` says why.
+- **Warnings stay warnings:** a running app with only build warnings lets your agent finish. The Problems panel still lists them, and **Send to agent** hands one over.
+- **`tumr trust` clears its own message:** "not trusted yet" leaves the problem list as soon as the folder is trusted.
+- **The emulator keeps Android quick:** when its Bluetooth service restarts again and again, TUMR switches Bluetooth off and on by itself.
+- **The phone window finds the emulator again by itself:** it waits in plain words while the emulator stops, starts or restarts, and the picture comes back without a click.
+- **Your phone appears when you plug it in:** the device menu of the phone window lists phones on the USB cable within seconds. Choose one, and your running app moves to it. A phone that still waits for "Allow USB debugging?" says so.
+- **`tumr test` runs your unit tests:** one command for Kotlin, Java, Flutter, React Native, Expo and web projects, with no device needed. Each failed test comes with its file and line, and your agent gets the same with the `run_tests` tool.
 
 ## 0.1.40
 

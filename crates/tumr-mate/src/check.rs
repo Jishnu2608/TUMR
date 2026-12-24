@@ -105,6 +105,14 @@ pub struct Report {
     pub reasons: Vec<Reason>,
 }
 
+impl Report {
+    /// Built for another React Native, Expo or Flutter than this Mate has.
+    #[must_use]
+    pub fn other_engine(&self) -> bool {
+        self.reasons.iter().any(|r| r.feature == "engine-version")
+    }
+}
+
 /// What a Mate contains.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Contents {
@@ -118,15 +126,36 @@ pub struct Contents {
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../data/rules.json")).expect("rules.json is tested")
 });
-static STANDARD: LazyLock<Contents> = LazyLock::new(|| {
+#[derive(Debug, Deserialize)]
+struct Standards {
+    mates: Vec<Standard>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Standard {
+    package: String,
+    #[serde(flatten)]
+    contents: Contents,
+}
+
+static STANDARDS: LazyLock<Standards> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../data/standard.json")).expect("standard.json is tested")
 });
 
 impl Contents {
-    /// The standard Mate this TUMR belongs to.
+    /// The standard Mate for the newest Expo SDK.
     #[must_use]
     pub fn standard() -> Self {
-        STANDARD.clone()
+        STANDARDS.mates[0].contents.clone()
+    }
+
+    /// AP-05: the standard Mates this TUMR belongs to, by package: one per Expo SDK of the newest
+    /// two, the newest first.
+    #[must_use]
+    pub fn standards() -> Vec<(String, Self)> {
+        let all = STANDARDS.mates.iter();
+        all.map(|m| (m.package.clone(), m.contents.clone()))
+            .collect()
     }
 
     /// An installed Mate: its `assets/native-modules.json`, and the permissions Android lists for
@@ -138,15 +167,48 @@ impl Contents {
             react_native: modules.remove("react-native")?,
             flutter: modules
                 .remove("flutter")
-                .unwrap_or_else(|| STANDARD.flutter.clone()),
+                .unwrap_or_else(|| Self::standard().flutter),
             modules,
             permissions: if permissions.is_empty() {
-                STANDARD.permissions.clone()
+                Self::standard().permissions
             } else {
                 permissions
             },
         })
     }
+}
+
+/// AP-05: the Mate a project belongs in: the first of `mates` with the best answer, so the newest
+/// one when several can open it (Kotlin, Java, web, Flutter). Returns its place and the report.
+/// `None` without any Mate.
+#[must_use]
+pub fn best(
+    folder: &Path,
+    mates: &[Contents],
+    api: Option<u32>,
+    pub_caches: &[PathBuf],
+) -> Option<(usize, Report)> {
+    let rank = |a: Answer| match a {
+        Answer::Ready => 0,
+        Answer::Limited => 1,
+        Answer::CustomMate => 2,
+        Answer::NotKnownYet => 3,
+        Answer::FullOnly => 4,
+        Answer::NotOnThisDevice => 5,
+    };
+    mates
+        .iter()
+        .map(|m| {
+            let with = Against {
+                mate: m.clone(),
+                api,
+                pub_caches: pub_caches.to_vec(),
+            };
+            check(folder, &with)
+        })
+        .enumerate()
+        // the engine decides first: its version, not a missing module, makes the other Mate the right one
+        .min_by_key(|(_, r)| (r.other_engine(), rank(r.answer)))
 }
 
 /// What the check needs besides the project.

@@ -10,6 +10,8 @@
 //! * Capabilities: incremental build only. No hot reload / restart outside Android Studio, so a
 //!   reload is always a full (incremental) rebuild + reinstall + relaunch.
 
+mod unit_tests;
+
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -328,6 +330,17 @@ impl Adapter for GradleAndroid {
             return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
         }
         build_release(ctx, &named_module(ctx, sink)?, sink)
+    }
+
+    fn test(
+        &self,
+        ctx: &AdapterContext,
+        sink: &Sink,
+    ) -> Result<tumr_adapter::testing::Tested, AdapterError> {
+        if let Some(i) = self.validate(ctx).into_iter().next() {
+            return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
+        }
+        unit_tests::run(ctx, sink)
     }
 
     fn start(&self, ctx: &AdapterContext, sink: Sink) -> Result<Box<dyn RunningApp>, AdapterError> {
@@ -689,6 +702,8 @@ enum Goal {
     Debug,
     /// The release APK and AAB, for a store.
     Release,
+    /// TB-77: unit tests; the tasks are the extra arguments ([`unit_tests`]).
+    Tests,
 }
 
 impl Goal {
@@ -699,6 +714,7 @@ impl Goal {
                 format!(":{module}:assembleRelease"),
                 format!(":{module}:bundleRelease"),
             ],
+            Self::Tests => Vec::new(),
         }
     }
 }
@@ -945,7 +961,15 @@ fn build_once(
     wait_for_warm_up(ctx, sink);
     sink(Event::Phase {
         phase: Phase::Building,
-        message: format!("gradlew {}", goal.tasks(module).join(" ")),
+        message: format!(
+            "gradlew {}",
+            if goal == Goal::Tests {
+                extra.to_vec()
+            } else {
+                goal.tasks(module)
+            }
+            .join(" ")
+        ),
     });
     if first {
         // a phase, not a log line: `tumr run`, the app and VS Code show phases
@@ -1034,8 +1058,16 @@ fn build_once(
         return Err(AdapterError::Stopped);
     }
     let code = status.and_then(|s| s.exit_code);
-    if code != Some(0) {
-        let text = std::fs::read_to_string(&log).unwrap_or_default();
+    let text = if code == Some(0) {
+        String::new()
+    } else {
+        std::fs::read_to_string(&log).unwrap_or_default()
+    };
+    // TB-77: failed tests are a result, read from the reports, as long as everything compiled
+    let tests_ran = goal == Goal::Tests
+        && text.contains("There were failing tests")
+        && !problems.iter().any(|p| p.severity == Severity::Error);
+    if code != Some(0) && !tests_ran {
         // TB-34: a part Gradle may no longer download by itself: name it and the way to get it
         if let Some(part) = tumr_adapter::problems::missing_sdk_part(&text) {
             let p = Problem {
@@ -1073,7 +1105,7 @@ fn build_once(
             start.elapsed().as_secs_f64()
         ),
     });
-    if goal == Goal::Release {
+    if goal != Goal::Debug {
         return Ok(root.join(module).join("build").join("outputs"));
     }
     let apk = debug_apk(root, module).ok_or_else(|| {

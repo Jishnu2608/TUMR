@@ -549,6 +549,18 @@ impl Adapter for Web {
         v
     }
 
+    fn test(
+        &self,
+        ctx: &AdapterContext,
+        sink: &Sink,
+    ) -> Result<tumr_adapter::testing::Tested, AdapterError> {
+        let pm = package_manager(&ctx.project);
+        if server::has_dependencies(&ctx.project) && !dependencies_installed(&ctx.project) {
+            run_tool(ctx, pm, sink)?;
+        }
+        tumr_adapter::testing::run_script(ctx, env_for(ctx, 0), pm, sink)
+    }
+
     fn start(&self, ctx: &AdapterContext, sink: Sink) -> Result<Box<dyn RunningApp>, AdapterError> {
         if let Some(i) = self.validate(ctx).into_iter().next() {
             return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));

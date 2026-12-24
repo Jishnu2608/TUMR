@@ -78,6 +78,25 @@ interface Profile {
   preparing?: boolean;
 }
 
+/** TB-79: a phone on the USB cable, as `device.list` names it (opaque id, never the serial). */
+interface Phone {
+  id: string;
+  kind: string;
+  status: string;
+  model?: string;
+}
+
+/** What to do before a phone can be used; empty when it is ready. */
+const PHONE_HINT: Record<string, string> = {
+  authorised: "",
+  authorizing: "connecting…",
+  unauthorized: "allow USB debugging on the phone",
+  offline: "not answering: unlock it or plug it in again",
+  detached: "plug it in again",
+};
+const phoneHint = (p: Phone) => PHONE_HINT[p.status] ?? "not ready";
+const phoneName = (p: Phone) => (p.model ? `USB phone ${p.model}` : "USB phone");
+
 const FRAME_HEADER = 21;
 const SPECIAL_KEYS = new Set([
   "Enter", "Backspace", "Delete", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
@@ -130,6 +149,9 @@ export function Preview() {
   // sends no frames then, and "0 fps" read like a broken stream)
   const [fps, setFps] = useState<number | null>(null);
   const [note, setNote] = useState("");
+  const [phones, setPhones] = useState<Phone[]>([]);
+  /** The emulator does not answer: the status says so until its next picture. */
+  const paused = useRef(false);
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState(false);
   // AUD-P2-26: "Open the Problems panel" in the setup window (a fresh request, under 30 s old)
@@ -380,13 +402,19 @@ export function Preview() {
             helloRef.current = m;
             setDevice(m);
             setStatus("");
+            paused.current = false;
             // USB-302: a phone sends H.264; without WebCodecs this window asks for screenshots
             if (m.codec === "h264" && typeof VideoDecoder === "undefined" && !fallbackRef.current) {
               fallbackRef.current = true;
               send({ t: "fallback" });
               setNote("This PC's window cannot decode video: showing screenshots (slower).");
             }
+          } else if (m.type === "paused") {
+            // the emulator is away (stopped, starting again): ends with the next picture
+            paused.current = true;
+            setStatus(m.message);
           } else if (m.type === "waiting") {
+            paused.current = false;
             setDevice(null);
             setStatus("No device is running. Start one with `tumr run` or pick a device above.");
           } else if (m.type === "note") {
@@ -408,6 +436,10 @@ export function Preview() {
           return;
         }
         if (buf.byteLength < FRAME_HEADER) return;
+        if (paused.current) {
+          paused.current = false;
+          setStatus("");
+        }
         const dv = new DataView(buf);
         const w = dv.getUint32(1, true);
         const h = dv.getUint32(5, true);
@@ -596,6 +628,46 @@ export function Preview() {
     e.preventDefault();
   };
 
+  // TB-79: phones appear in the device menu when they are plugged in, and go when they are not.
+  // Asked often instead of one long `device.wait`: this window's calls share one connection. Only
+  // while a device is on screen or somebody works in this window: each question keeps TUMR's adb
+  // running, and a phone it holds is not free for Android Studio (USB-D12 a).
+  const onScreen = useRef(false);
+  onScreen.current = !!device;
+  useEffect(() => {
+    let known: Map<string, string> | null = null;
+    let asking = false;
+    const ask = () => {
+      if (asking || document.hidden || !(onScreen.current || document.hasFocus())) return;
+      asking = true;
+      call<{ registry?: Phone[] }>("device.list")
+        .then((v) => {
+          const now = (v.registry ?? []).filter((d) => d.kind !== "emulator" && d.status !== "disconnected");
+          setPhones((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
+          const news = known && now.find((p) => known?.get(p.id) !== p.status && ["authorised", "unauthorized"].includes(p.status));
+          if (news) {
+            setNote(
+              news.status === "authorised"
+                ? `${phoneName(news)} is connected: choose it in the device menu`
+                : `${phoneName(news)} is connected: accept "Allow USB debugging?" on it`,
+            );
+          }
+          known = new Map(now.map((p) => [p.id, p.status]));
+        })
+        .catch(() => undefined)
+        .finally(() => (asking = false));
+    };
+    ask();
+    const id = window.setInterval(ask, 2500);
+    window.addEventListener("focus", ask);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", ask);
+    };
+  }, []);
+  /** The menu's entry for what is on screen: a phone goes by its id, an emulator by its size. */
+  const chosen = profile === "phone" && phones.some((p) => p.id === device?.serial) ? `phone:${device?.serial}` : profile;
+
   const act = async (label: string, f: () => Promise<unknown>) => {
     setBusy(true);
     setNote(`${label}…`);
@@ -777,7 +849,7 @@ export function Preview() {
       <div className="pv-bar">
         <select
           className="pv-select pv-sizes"
-          value={profile}
+          value={chosen}
           disabled={busy}
           title="Device"
           onChange={(e) => {
@@ -793,6 +865,14 @@ export function Preview() {
               setSizeChoice(true);
               return;
             }
+            const phone = phones.find((p) => `phone:${p.id}` === id);
+            if (phone) {
+              // the running project follows to the phone
+              setProfile("phone");
+              setSwitching({ to: phoneName(phone), t0: Date.now(), cold: false });
+              act(`Switching to ${phoneName(phone)}`, () => call("session.start", { device: phone.id })).finally(() => setSwitching(null));
+              return;
+            }
             const cold = profiles.find((p) => p.profile.id === id)?.warm === false;
             setProfile(id);
             setSwitching({ to: id, t0: Date.now(), cold });
@@ -801,7 +881,16 @@ export function Preview() {
         >
           {/* TB-55: a USB phone has no size here; without its own entry the menu showed the first
               size ("compact") as if it were the device on screen */}
-          {!profiles.some((p) => p.profile.id === profile) && (
+          {phones.length > 0 && (
+            <optgroup label="Phone on the USB cable">
+              {phones.map((p) => (
+                <option key={p.id} value={`phone:${p.id}`} disabled={!!phoneHint(p)}>
+                  {phoneName(p) + (phoneHint(p) ? ` (${phoneHint(p)})` : "")}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {chosen === profile && !profiles.some((p) => p.profile.id === profile) && (
             <option value={profile}>{profile === "phone" ? "USB phone" : "device…"}</option>
           )}
           <optgroup label={profile === "phone" ? "Switch to an emulator" : "Emulator"}>

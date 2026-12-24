@@ -27,6 +27,7 @@ use tumr_supervisor::Supervisor;
 pub mod contract;
 pub mod problems;
 pub mod signing;
+pub mod testing;
 
 pub use tumr_resolver::project::Framework;
 
@@ -246,6 +247,17 @@ pub trait Adapter: Send + Sync {
     ) -> Result<Vec<PathBuf>, AdapterError> {
         Err(AdapterError::Unsupported(format!(
             "{} projects have no Android release build",
+            self.display_name()
+        )))
+    }
+    /// TB-77: runs the project's unit tests on this PC; touches no device. Failed tests are part of
+    /// the answer, not an error.
+    ///
+    /// # Errors
+    /// The tests did not compile or could not run, or this framework has none.
+    fn test(&self, _ctx: &AdapterContext, _sink: &Sink) -> Result<testing::Tested, AdapterError> {
+        Err(AdapterError::Unsupported(format!(
+            "{} projects have no unit tests TUMR can run",
             self.display_name()
         )))
     }

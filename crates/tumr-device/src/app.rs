@@ -119,6 +119,31 @@ fn wait_install(mut child: Child, port: u16, serial: &str) -> Result<Output, Str
     child.wait_with_output().map_err(|e| e.to_string())
 }
 
+/// The version an APK carries: its name and its number, which decides what is newer.
+#[must_use]
+pub fn apk_version(aapt2: &Path, apk: &Path) -> Option<(String, u64)> {
+    let out = Command::new(aapt2)
+        .args(["dump", "badging"])
+        .arg(apk)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    parse_version(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `package: name='x' versionCode='7' versionName='1.2' …`
+fn parse_version(badging: &str) -> Option<(String, u64)> {
+    let line = badging.lines().find(|l| l.starts_with("package:"))?;
+    let get = |key: &str| {
+        let rest = &line[line.find(&format!(" {key}='"))? + key.len() + 3..];
+        rest.split('\'').next()
+    };
+    Some((
+        get("versionName").unwrap_or_default().to_string(),
+        get("versionCode")?.parse().ok()?,
+    ))
+}
+
 /// Installs (or updates) an APK; debuggable test builds allowed (`-t`).
 pub fn install(server: &AdbServer, serial: &str, apk: &Path) -> Result<(), String> {
     if !apk.is_file() {

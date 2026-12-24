@@ -86,44 +86,7 @@ pub fn kind(root: &Path, port: u16) -> Kind {
     }
 }
 
-/// `cmd.exe` arguments that run the script with the package manager.
-#[must_use]
-pub fn script_args(pm: &str, script: &str, args: &[String]) -> Vec<String> {
-    let mut a: Vec<String> = ["/d", "/c", pm, "run", script]
-        .into_iter()
-        .map(String::from)
-        .collect();
-    if !args.is_empty() {
-        // npm and bun need `--` before the script's own arguments; pnpm and yarn pass them on
-        if matches!(pm, "npm" | "bun") {
-            a.push("--".into());
-        }
-        a.extend(args.iter().cloned());
-    }
-    a
-}
-
-/// Removes ANSI colour sequences (Vite prints the port in bold).
-#[must_use]
-pub fn strip_ansi(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut it = s.chars().peekable();
-    while let Some(c) = it.next() {
-        if c == '\u{1b}' {
-            if it.peek() == Some(&'[') {
-                it.next();
-                for d in it.by_ref() {
-                    if d.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
+pub use tumr_adapter::testing::{script_args, strip_ansi};
 
 /// The local port a dev server's output line announces (`http://localhost:5173/`).
 #[must_use]

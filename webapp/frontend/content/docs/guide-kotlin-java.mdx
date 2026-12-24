@@ -33,6 +33,13 @@ The Gradle daemon stays warm between runs and the configuration cache is on, so 
 
 Compile errors from `kotlinc`, `javac` and Android resources (AAPT) appear in `tumr problems` with their file and line; Gradle failures without a location appear with Gradle's own summary.
 
+## Run your unit tests
+
+```powershell
+tumr test
+```
+No device is needed. It runs the Gradle unit tests of every module that has some; `--module core:data` runs one module's. Each failed test comes with its file and line, and your agent gets the same with its `run_tests` tool.
+
 ## Build the release files
 
 ```powershell

@@ -37,6 +37,13 @@ Native C++ builds of some React Native modules hit Windows' 260-character path l
 
 A syntax error appears as soon as you save the file, with file and line. A runtime error names the line that threw it, with the functions that led there. It stays listed until its own file changes; after you save another file it is marked "may still happen".
 
+## Run your unit tests
+
+```powershell
+tumr test
+```
+No device is needed. It runs the `test` script of your `package.json`, with Jest or Vitest. Each failed test comes with its file and line, and your agent gets the same with its `run_tests` tool.
+
 ## Build the release files
 
 ```powershell

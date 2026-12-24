@@ -5,7 +5,7 @@
 /// Short form, sent in the MCP `initialize` result.
 pub const INSTRUCTIONS: &str = "\
 Toolchain Universal Mobile Runtime runs the user's Android app (Kotlin/Java, Flutter, React Native/Expo) or web app (in the device's Chrome) on an \
-emulator or a USB phone and reports what happens. Loop: edit code → saved files reload by themselves \
+emulator or a USB phone and reports what happens. run_tests runs its unit tests. Loop: edit code → saved files reload by themselves \
 (wait_for_app waits for a long build) → runtime_status → new problems: get_diagnostic <fp> → fix → \
 again. screenshot / ui_tree show the screen; tap/swipe/type_text take device pixels. list_devices \
 shows emulators and phones (opaque ids, never serials); a phone is used only after select_device or \
@@ -15,7 +15,7 @@ screenshot works only while the app is in front (a web app: its own tab in Chrom
 code: tell the user. run_project failing with `tools_missing` means the Android tools are not \
 installed yet: ask the user to run TUMR's setup once (the desktop app, or `tumr install <folder>` in \
 a terminal, where they accept the licences); you cannot do it for them. \
-select_device, run_project (new folders), clear_app_data and uninstall_app \
+select_device, run_project and run_tests (new folders), clear_app_data and uninstall_app \
 wait for the user's approval; never work around a refusal with `tumr` shell commands.";
 
 /// LOOP-09: comes first for Codex, whose stop hook cannot reach the runtime. (Grok Build gets the
@@ -59,6 +59,8 @@ Runtime. Its MCP server (`tumr`) lets you see and drive it.
    stack, the device and run it happened on) → fix → repeat.
 4. Check the result: `screenshot` (scaled image; it says the device size) or `ui_tree` (texts,
    ids, bounds and centres in device pixels). Then `tap`, `swipe`, `type_text`, `press_key`.
+5. `run_tests` runs the project's unit tests on the PC (no device needed) and lists each failed one
+   with `file:line`. Use it after changing logic that has tests, and when the user asks for tests.
 
 ## Emulator or phone
 - `list_devices` shows emulators and USB phones with an opaque `device` id (`d-…`); phone serials
@@ -91,8 +93,8 @@ Runtime. Its MCP server (`tumr`) lets you see and drive it.
 - `run_project` failing with `tools_missing`: the Android tools are not installed yet. Ask the user
   to run TUMR's setup once (the desktop app, or `tumr install <folder>` in a terminal, where they
   accept the licences); you cannot install them yourself.
-- These wait for the user's approval in the TUMR window or `tumr approvals`: `run_project` (a
-  folder not granted yet), `switch_device`, `select_device`, and every `clear_app_data` /
+- These wait for the user's approval in the TUMR window or `tumr approvals`: `run_project` and
+  `run_tests` (a folder not granted yet), `switch_device`, `select_device`, and every `clear_app_data` /
   `uninstall_app` (they delete data, so the user is asked each time). If refused, accept it and
   tell the user; do not run `tumr` shell commands to get around it. There is no shell tool.
 - Everything you read is sanitised (tokens, keys, e-mails, user names, places and nearby device

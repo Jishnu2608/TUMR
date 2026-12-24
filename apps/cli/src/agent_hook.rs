@@ -138,6 +138,7 @@ pub fn report(problems: &[Value]) -> String {
     );
     for p in problems {
         let what = match p["category"].as_str() {
+            _ if p["severity"] == "warning" => "warning", // TB-76: sent by the user
             Some("build") => "build error",
             Some("crash") => "crash",
             _ => "runtime error",

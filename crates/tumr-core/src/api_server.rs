@@ -112,6 +112,8 @@ pub struct ApiState {
     pub app_modules: Mutex<std::collections::HashMap<String, String>>,
     /// TB-40: the tools group of the project that ran last (its Gradle daemon stays warm).
     pub tools_group: Mutex<Option<String>>,
+    /// TB-77: the unit tests that run, or whose result waits for its caller.
+    pub tests: Mutex<Option<Arc<crate::test_api::Job>>>,
     /// TB-11: dev servers of other projects next to the run (`tumr serve`).
     pub served: Mutex<crate::serve_api::Servers>,
     pub run_events: Arc<Mutex<crate::run_api::EventLog>>,
@@ -194,6 +196,7 @@ impl ApiState {
             run_cancelled: std::sync::atomic::AtomicBool::new(false),
             app_modules: Mutex::default(),
             tools_group: Mutex::default(),
+            tests: Mutex::default(),
             served: Mutex::default(),
             run_events: Arc::default(),
             run_watch: Mutex::new(None),
@@ -256,6 +259,7 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::SESSION_START
         | methods::SESSION_STOP
         | methods::PROJECT_RUN
+        | methods::PROJECT_TEST
         | methods::PROJECT_RELOAD
         | methods::PROJECT_STOP
         | methods::PROJECT_SERVE
@@ -412,6 +416,7 @@ fn is_slow(method: &str) -> bool {
             | methods::APP_INFO
             | methods::MATE_STATUS
             | methods::MATE_CHECK
+            | methods::MATE_INSTALL
             | methods::MATE_SEND
             | methods::APP_PERF
             | methods::APP_PERMISSIONS
@@ -427,6 +432,7 @@ fn is_slow(method: &str) -> bool {
             | methods::PROJECT_RELOAD
             | methods::PROJECT_STOP
             | methods::PROJECT_BUILD
+            | methods::PROJECT_TEST
             | methods::PROJECT_DEBUG_KEY
             | methods::PROJECT_SERVE
             | methods::PROJECT_SERVE_STOP
@@ -727,6 +733,11 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             &req.params,
             |id, p: tumr_api::methods::MateCheckParams| crate::mate_api::check(state, id, &p),
         ),
+        methods::MATE_INSTALL => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::MateInstallParams| crate::mate_api::install(state, id, &p),
+        ),
         methods::MATE_SEND => with_params(
             id,
             &req.params,
@@ -757,6 +768,11 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             crate::run_api::reload(state, id, &p)
         }),
         methods::PROJECT_STOP => crate::run_api::stop(state, id),
+        methods::PROJECT_TEST => {
+            with_params(id, &req.params, |id, p: tumr_api::methods::TestParams| {
+                crate::test_api::test(state, id, &p)
+            })
+        }
         methods::PROJECT_BUILD => {
             with_params(id, &req.params, |id, p: tumr_api::methods::BuildParams| {
                 crate::build_api::build(state, id, &p)
@@ -1437,6 +1453,7 @@ mod tests {
             methods::APP_CLEAR_DATA,
             methods::APP_UNINSTALL,
             methods::PROJECT_RUN,
+            methods::PROJECT_TEST,
             methods::PROJECT_STOP,
             methods::PROJECT_SERVE,
             methods::PROJECT_SERVE_STOP,

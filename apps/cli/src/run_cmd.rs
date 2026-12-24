@@ -58,7 +58,7 @@ fn event_line(e: &Value) -> Option<String> {
 }
 
 /// Prints adapter events from a second connection while `call` runs.
-async fn with_progress(
+pub(crate) async fn with_progress(
     target: &CoreTarget,
     method: &str,
     params: Value,
@@ -199,6 +199,59 @@ pub async fn build(target: &CoreTarget, params: Value, json: bool) -> ExitCode {
         print_problems(&v);
     }
     if built {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// TB-77: `tumr test`.
+pub async fn test(target: &CoreTarget, params: Value, json: bool) -> ExitCode {
+    if !json {
+        println!(
+            "Testing {} ...",
+            params["path"].as_str().unwrap_or_default()
+        );
+    }
+    let v = match with_progress(target, methods::PROJECT_TEST, params, json).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    let status = v["status"].as_str().unwrap_or_default();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+    } else {
+        for p in v["failures"].as_array().into_iter().flatten() {
+            let mut e = p.clone();
+            e["event"] = "problem".into();
+            if let Some(l) = event_line(&e) {
+                println!("{l}");
+            }
+        }
+        let skipped = match v["skipped"].as_u64() {
+            Some(n) if n > 0 => format!(", {n} skipped"),
+            _ => String::new(),
+        };
+        let seconds = &v["seconds"];
+        match (status, v["passed"].as_u64()) {
+            // the errors with file and line stand above
+            ("build_failed", _) if v["failures"].as_array().is_some_and(|f| !f.is_empty()) => {
+                println!("The tests did not build ({seconds} s)");
+            }
+            ("build_failed", _) => {
+                println!("{}", v["error"].as_str().unwrap_or("the tests did not run"));
+            }
+            ("no_tests", _) => println!("This project has no unit tests yet."),
+            ("failed", passed) => println!(
+                "{} failed, {} passed{skipped} ({seconds} s)",
+                v["failed"],
+                passed.unwrap_or(0)
+            ),
+            (_, Some(n)) => println!("All {n} tests passed{skipped} ({seconds} s)"),
+            (_, None) => println!("The project's test script passed ({seconds} s)"),
+        }
+    }
+    if matches!(status, "passed" | "no_tests") {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
