@@ -122,7 +122,11 @@ jobs:
           $arp = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Toolchain Universal Mobile Runtime"
           if ($arp.DisplayVersion -ne $env:VERSION) { throw "uninstall entry says $($arp.DisplayVersion)" }
           Invoke-Winget uninstall @("uninstall", "--manifest", $env:MANIFESTS, "--silent", "--accept-source-agreements", "--disable-interactivity")
-          if (Test-Path $tumr) { throw "tumr.exe is still there after the uninstall" }
+          # the uninstaller goes on from a copy in the temp folder, so winget returns before the files are gone
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          while ((Test-Path $tumr) -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep 1 }
+          if (Test-Path $tumr) { throw "tumr.exe is still there 60 seconds after the uninstall" }
+          "removed after $([int]$clock.Elapsed.TotalSeconds) s"
 
       - name: Keep what a hang left
         if: failure()
