@@ -45,6 +45,7 @@ export async function mockAgent(req: { action: string; client?: string; remove?:
       default_scope: cid === "claude-code" ? "local" : userScoped.has(cid) ? "user" : "project",
       project_connected: !!connected[cid] && cid !== "claude-code" && !userScoped.has(cid),
       user_connected: !!connected[cid] && userScoped.has(cid),
+      restart_needed: cid === "claude-desktop" && new URLSearchParams(location.search).has("restart"),
       project_config: cid === "claude-desktop" ? null : `${project}\\.config`,
       user_config: String.raw`C:\Users\you\.config`,
     }));

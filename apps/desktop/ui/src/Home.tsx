@@ -77,9 +77,30 @@ export function useHome(): HomeSummary | null {
   return h;
 }
 
+/** TB-72: apps that were open while TUMR was installed or updated and must be started again. */
+function useRestartNeeded(): string[] {
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    let stop = false;
+    const look = () =>
+      agentCli<{ name: string; restart_needed?: boolean }[]>({ action: "clients" })
+        .then((rows) => !stop && setNames(rows.filter((r) => r.restart_needed).map((r) => r.name)))
+        .catch(() => undefined);
+    look();
+    // the restart happens in another window: look again when this one comes back
+    window.addEventListener("focus", look);
+    return () => {
+      stop = true;
+      window.removeEventListener("focus", look);
+    };
+  }, []);
+  return names;
+}
+
 export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { summary: HomeSummary | null; onSetup: (path: string) => void; onNewProject: () => void; onCreate: () => void; onAgents: () => void }) {
   const [running, setRunning] = useState<string | null>(null);
   const [result, setResult] = useState<Record<string, string>>({});
+  const restart = useRestartNeeded();
   if (!summary) return <p className="busy">Loading…</p>;
   const { session, run, problems, feed, recent } = summary;
   const live = !!run && !!session && !["stopped", "idle"].includes(session.state);
@@ -126,6 +147,12 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
           </button>
         )}
       </div>
+      {restart.map((app) => (
+        <div key={app} className="note" role="status">
+          <strong>Start {app} again to use the new TUMR.</strong>
+          <p>Right-click its icon in the Windows tray, choose Quit, then open it. Its chats reach your app again after that.</p>
+        </div>
+      ))}
       <div className="card home-now">
         <div className="home-row">
           <Smartphone aria-hidden />

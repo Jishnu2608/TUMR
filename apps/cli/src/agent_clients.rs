@@ -391,6 +391,8 @@ args = [\"mcp\", \"--client\", \"{}\"]",
                     Instructions::File(f) | Instructions::Section(f) => Some(f),
                     Instructions::McpOnly => None,
                 },
+                // TB-72: TUMR was installed or updated while this app was open
+                "restart_needed": user.as_deref().is_some_and(|p| c.configured_in(p)) && crate::agent_restart::needed(c),
                 "notes": c.notes,
                 "verified": c.verified,
             })
@@ -418,6 +420,9 @@ args = [\"mcp\", \"--client\", \"{}\"]",
                 "manual setup (see docs)".into()
             }
         );
+        if r["restart_needed"] == true {
+            println!("{:25}restart it: {}", "", crate::agent_restart::FIX);
+        }
     }
     println!("\nStates: ready = installed and connected · not-configured = installed, `tumr agent setup` connects it · not-installed · unsupported = found, but TUMR cannot start it.");
     println!("Config files and how each one is started: tumr agent clients --json");

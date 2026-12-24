@@ -12,6 +12,7 @@ mod agent_hook;
 mod agent_local;
 mod agent_open;
 mod agent_repair;
+mod agent_restart;
 mod agent_setup;
 mod agy_plugin;
 mod core_process;

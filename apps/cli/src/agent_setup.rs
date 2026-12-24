@@ -1718,6 +1718,20 @@ fn scopes_check(c: &Client, used: Scope, scopes: usize) -> Option<Check> {
     Some(check(Mark::Ok, what, None))
 }
 
+/// TB-72: an app that was open while TUMR was installed or updated has lost its connection.
+fn restart_check(c: &Client) -> Option<Check> {
+    crate::agent_restart::needed(c).then(|| {
+        check(
+            Mark::Warn,
+            format!(
+                "{} has been open since before TUMR was installed or updated: its chats cannot reach TUMR yet",
+                c.name
+            ),
+            Some(crate::agent_restart::FIX.into()),
+        )
+    })
+}
+
 /// Checks for one client. `None` when it is not connected anywhere and was not asked for.
 async fn doctor_client(
     target: &CoreTarget,
@@ -1779,6 +1793,7 @@ async fn doctor_client(
     if let Some((used, ..)) = found.first().filter(|_| found.len() > 1) {
         checks.extend(scopes_check(c, *used, found.len()));
     }
+    checks.extend(restart_check(c));
     let mut stale = Vec::new();
     for (scope, path, (command, args)) in &found {
         let (more, is_stale) =

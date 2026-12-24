@@ -101,6 +101,7 @@ When you create a project with TUMR Create ([Create a new project](create-projec
 | Doctor says | What to do |
 |---|---|
 | no `tumr` server in its config | `tumr agent setup <agent>` |
+| Claude Desktop has been open since before TUMR was installed or updated | Quit Claude Desktop from the Windows tray and open it again |
 | program not found / points at another tumr.exe | `tumr agent doctor <agent> --fix` |
 | no token for client | `tumr agent setup <agent>` (or `tumr agent add <name>`) |
 | is not plain JSON | The file has comments or a syntax error. Fix it in the editor (VS Code allows comments in `mcp.json`; the runtime does not edit such a file), then run setup again |

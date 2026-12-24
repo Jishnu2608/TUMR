@@ -9,6 +9,7 @@ release it drafts, so add that section before you run it. Changes not released y
 
 - **An installer that looks like TUMR:** the logo and the name on each page, what setup does and what comes later in plain words, the Apache licence, and a link to the getting started guide at the end. Silent installs and updates work as before.
 - **Removing TUMR from the command line is silent:** `winget uninstall` now takes TUMR off without opening a window, and your data stays.
+- **Claude Desktop after an update:** when Claude Desktop was open while TUMR was installed or updated, the home screen, `tumr agent clients` and `tumr agent doctor` ask you to start it again, so its chats reach TUMR.
 
 ## 0.1.40
 

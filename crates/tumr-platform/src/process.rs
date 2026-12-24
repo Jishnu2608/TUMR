@@ -1,8 +1,10 @@
 //! Process inspection.
 
 use std::io;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
-use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -42,6 +44,64 @@ pub fn list_processes() -> io::Result<Vec<ProcessInfo>> {
     // SAFETY: closes the snapshot handle exactly once.
     unsafe { CloseHandle(snap) };
     Ok(out)
+}
+
+/// Runs `f` with a handle that may only ask for basic facts about the process.
+fn with_process<T>(pid: u32, f: impl FnOnce(HANDLE) -> io::Result<T>) -> io::Result<T> {
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: plain call; the result is checked below.
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if h.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let r = f(h);
+    // SAFETY: closes the handle opened above exactly once.
+    unsafe { CloseHandle(h) };
+    r
+}
+
+/// The full path of a running process's program.
+pub fn image_path(pid: u32) -> io::Result<PathBuf> {
+    use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
+    with_process(pid, |h| {
+        let mut buf = vec![0u16; 32_768];
+        let mut len = u32::try_from(buf.len()).unwrap_or(0);
+        // SAFETY: `h` is valid; `buf` holds `len` characters.
+        if unsafe { QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &raw mut len) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(PathBuf::from(crate::wide::from_wide_buf(&buf)))
+    })
+}
+
+/// When a running process started.
+pub fn started_at(pid: u32) -> io::Result<SystemTime> {
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    /// 1601-01-01 to 1970-01-01 in the 100 ns steps of a FILETIME.
+    const TO_UNIX: u64 = 116_444_736_000_000_000;
+    with_process(pid, |h| {
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        // SAFETY: `h` is valid and all four results point at local values.
+        if unsafe {
+            GetProcessTimes(
+                h,
+                &raw mut created,
+                &raw mut exited,
+                &raw mut kernel,
+                &raw mut user,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+        let unix = ticks.saturating_sub(TO_UNIX);
+        Ok(SystemTime::UNIX_EPOCH + Duration::from_micros(unix / 10))
+    })
 }
 
 /// All descendants (children, grandchildren, …) of `pid`.
@@ -107,6 +167,17 @@ mod tests {
         let all = list_processes().unwrap();
         assert!(all.iter().any(|p| p.pid == me));
         assert!(is_running(me).unwrap());
+    }
+
+    #[test]
+    fn program_and_start_time_of_a_process() {
+        let me = std::process::id();
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(image_path(me).unwrap().file_name(), exe.file_name());
+        let age = SystemTime::now()
+            .duration_since(started_at(me).unwrap())
+            .unwrap();
+        assert!(age < Duration::from_secs(3600), "{age:?}");
     }
 
     #[test]

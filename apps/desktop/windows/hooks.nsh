@@ -22,7 +22,8 @@
   nsExec::Exec 'taskkill /F /IM tumr-core.exe'
   ; UPD-003: other tumr.exe processes from this folder (the VS Code extension's `tumr rpc` bridge,
   ; agents' `tumr mcp` servers) keep tumr.exe locked, and the silent installer would leave the old
-  ; one in place. They restart on their own after the update. Only this folder's copy is ended;
+  ; one in place. Claude Desktop starts the one behind its chats again only when the app itself is
+  ; started again; TUMR tells the person (TB-72, `agent_restart.rs`). Only this folder's copy is ended;
   ; the updater itself has exited by now (it starts the installer and returns).
   ; The installer is 32-bit, so plain `powershell` is the 32-bit one, which cannot read the path
   ; of a 64-bit process (`Path` is empty): the filter never matched and tumr.exe stayed locked
