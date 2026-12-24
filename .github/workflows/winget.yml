@@ -21,6 +21,10 @@ on:
         description: "Open the pull request in microsoft/winget-pkgs (needs the secret WINGET_TOKEN)"
         type: boolean
         default: false
+      trust_download:
+        description: "Trust the release address on the runner (off: shows what Windows asks without it)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -40,7 +44,7 @@ jobs:
     name: Write, check and submit the manifests
     if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -63,13 +67,53 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      # winget keeps the "from the internet" mark on a package from a local manifest (it takes it off
+      # for its own catalogue), so Windows may ask before it runs the unsigned installer, and on the
+      # runner nobody can answer. The hash was checked by winget. Only this temporary machine.
+      - name: Trust the release address on this machine
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.trust_download }}
+        shell: pwsh
+        run: |
+          $map = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap"
+          foreach ($set in "Domains", "EscDomains") {
+            New-Item "$map\$set\github.com" -Force | Out-Null
+            Set-ItemProperty "$map\$set\github.com" -Name https -Value 2 -Type DWord
+          }
+
       - name: Install, run and remove it with winget
         shell: pwsh
         run: |
+          # Runs winget with a time limit. When it hangs: keep a screenshot, the processes and
+          # winget's own log, so the reason can be seen, then fail.
+          function Invoke-Winget([string]$What, [string[]]$Arguments) {
+            $hang = New-Item -ItemType Directory -Force winget-hang
+            $p = Start-Process winget -ArgumentList $Arguments -PassThru -NoNewWindow -RedirectStandardOutput "$hang\$What.txt"
+            $null = $p.Handle # keeps the exit code readable
+            $ended = $p.WaitForExit(300000)
+            Get-Content "$hang\$What.txt" -Encoding utf8 | Where-Object { $_ -match '\w' -and $_ -notmatch '[\u2588\u2592]' }
+            if ($ended) {
+              if ($p.ExitCode -ne 0) { throw "winget $What failed ($($p.ExitCode))" }
+              return
+            }
+            Get-CimInstance Win32_Process | Sort-Object CreationDate | Select-Object -Last 25 ProcessId, ParentProcessId, Name, CommandLine |
+              Format-List | Out-String -Width 300 | Tee-Object "$hang\processes.txt"
+            Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle -AutoSize |
+              Out-String -Width 300 | Tee-Object "$hang\windows.txt"
+            try {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $bmp = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+              [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $bmp.Save("$hang\screen.png")
+            } catch { "no screenshot: $_" }
+            Copy-Item "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir\*.log" $hang -ErrorAction SilentlyContinue
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "winget $What did not end within 5 minutes: see the artifact winget-hang"
+          }
+
           winget settings --enable LocalManifestFiles
           if ($LASTEXITCODE -ne 0) { throw "cannot allow local manifests ($LASTEXITCODE)" }
-          winget install --manifest $env:MANIFESTS --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-          if ($LASTEXITCODE -ne 0) { throw "winget install failed ($LASTEXITCODE)" }
+          Invoke-Winget install @("install", "--manifest", $env:MANIFESTS, "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity")
           $tumr = Join-Path $env:LOCALAPPDATA "Toolchain Universal Mobile Runtime\tumr.exe"
           $shown = (& $tumr --version | Out-String).Trim()
           if ($shown -notmatch "\b$([regex]::Escape($env:VERSION))\b") { throw "installed tumr says '$shown', expected $env:VERSION" }
@@ -77,9 +121,17 @@ jobs:
           # winget must find the installed copy by its uninstall entry, or it never offers updates
           $arp = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Toolchain Universal Mobile Runtime"
           if ($arp.DisplayVersion -ne $env:VERSION) { throw "uninstall entry says $($arp.DisplayVersion)" }
-          winget uninstall --manifest $env:MANIFESTS --silent --disable-interactivity
-          if ($LASTEXITCODE -ne 0) { throw "winget uninstall failed ($LASTEXITCODE)" }
+          Invoke-Winget uninstall @("uninstall", "--manifest", $env:MANIFESTS, "--silent", "--disable-interactivity")
           if (Test-Path $tumr) { throw "tumr.exe is still there after the uninstall" }
+
+      - name: Keep what a hang left
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winget-hang
+          path: winget-hang
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Open the pull request in winget-pkgs
         if: ${{ github.event_name == 'release' || inputs.submit }}
