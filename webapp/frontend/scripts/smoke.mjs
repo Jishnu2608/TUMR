@@ -73,6 +73,7 @@ for (const f of ["favicon.ico", "llms.txt", "images/share.png"]) check(existsSyn
 // Google Search Console: the owner's file must stay, at its exact address, or Google drops the site's owner
 const google = "googlebc32f6a84f33bab9";
 check(existsSync(join(out, `${google}.html`)) && read("_redirects").includes(`/${google}.html /${google} 200`), "Google's verification file is missing or redirected");
+check(existsSync(join(out, "BingSiteAuth.xml")), "Bing Webmaster Tools' verification file is missing");
 check(listed.size === 0, `sitemap.xml lists pages that do not exist: ${[...listed].join(", ")}`);
 check(/<meta name="robots" content="noindex/.test(read("404.html")), "the 404 page may be listed");
 
