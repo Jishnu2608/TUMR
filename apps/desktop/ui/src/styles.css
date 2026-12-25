@@ -424,6 +424,7 @@ pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var
 @media (max-width: 559px) {
   .pv-main { flex-direction: column; }
   .pv-main .dg { flex: 0 0 42%; max-width: none; border-left: 0; border-top: 1px solid var(--line); }
+  .mate-panel { flex: 0 0 55%; border-left: 0; border-top: 1px solid var(--line); order: 1; }
 }
 .dg-file { font: inherit; padding: 0; }
 .tool-role { margin-left: 8px; font-size: 12px; }
@@ -629,3 +630,11 @@ input.field.num::-webkit-inner-spin-button, input.field.num::-webkit-outer-spin-
 .pv-sizeway { border-top: 1px solid var(--line); padding: 10px 0; }
 .pv-sizeway h4 { margin: 0 0 4px; }
 .pv-sizeway ul { margin: 2px 0 6px; }
+
+/* MATE-082: the code that installs TUMR Mate */
+.qr { display: block; width: min(100%, 240px); border-radius: 6px; }
+.mate-code { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.mate-code h3, .mate-code p { margin: 0; }
+.mate-panel { flex: 0 0 300px; max-width: 100%; overflow: auto; padding: 14px 16px; border-left: 1px solid var(--line); background: var(--panel); }
+.mate-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.mate-panel-head h2 { margin: 0; font-size: 15px; }

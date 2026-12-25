@@ -30,6 +30,7 @@ pub mod launcher;
 pub mod logging;
 pub mod manage_api;
 pub mod mate_api;
+pub mod mate_host;
 pub mod operation;
 pub mod paths;
 pub mod preview_api;

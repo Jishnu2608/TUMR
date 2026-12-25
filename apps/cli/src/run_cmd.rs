@@ -17,7 +17,7 @@ fn abs(p: &Path) -> String {
 }
 
 /// One event as a terminal line (progress and problems; plain log lines are left out).
-fn event_line(e: &Value) -> Option<String> {
+pub(crate) fn event_line(e: &Value) -> Option<String> {
     match e["event"].as_str()? {
         "phase" => Some(format!(
             "  [{}] {}",
@@ -375,14 +375,19 @@ pub async fn run(
         }
         ExitCode::SUCCESS
     } else {
-        println!(
-            "{}: {}",
-            v["status"].as_str().unwrap_or("failed"),
-            v["error"].as_str().unwrap_or("")
-        );
-        print_problems(&v);
+        print_failure(&v);
         ExitCode::FAILURE
     }
+}
+
+/// How a run that did not come up ended.
+pub(crate) fn print_failure(v: &Value) {
+    println!(
+        "{}: {}",
+        v["status"].as_str().unwrap_or("failed"),
+        v["error"].as_str().unwrap_or("")
+    );
+    print_problems(v);
 }
 
 pub async fn stop(target: &CoreTarget) -> ExitCode {

@@ -1,0 +1,394 @@
+//! TMW-03: TUMR Mate as the place where a run's project opens (`route: "preview"`). The adapter
+//! says what to open ([`PreviewProject`]); this hands it to Mate through the link and follows what
+//! Mate tells about it: a crash becomes a problem of the project, and a project that the user
+//! closed on the device ends its run.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, PoisonError, Weak};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tumr_adapter::{AdapterError, PreviewHost, PreviewProject, Sink};
+use tumr_diagnostics::Category;
+use tumr_mate::link::{Cursor, Engine, Event, EventKind, Link, LinkError, Project};
+
+use crate::api_server::ApiState;
+
+/// The end of the old project and the start of the same one arrive as two events.
+const FOLLOWS: Duration = Duration::from_millis(1500);
+/// The device's log is read every 1.5 s, and it has the exception with its stack.
+const LOG_FIRST: Duration = Duration::from_secs(4);
+
+/// One project, in one Mate, on one device.
+#[derive(Clone)]
+pub struct MateHost {
+    link: Link,
+    id: String,
+    name: String,
+    engine: Engine,
+    state: Weak<ApiState>,
+    flags: Arc<Flags>,
+}
+
+#[derive(Debug, Default)]
+struct Flags {
+    /// The project is open.
+    open: AtomicBool,
+    /// `open` is being asked for: the end of the project before it is wanted.
+    busy: AtomicBool,
+    /// The run is over: nobody follows any more.
+    done: AtomicBool,
+    following: AtomicBool,
+    /// The project has drawn something of its own since it was opened.
+    shown: AtomicBool,
+}
+
+impl std::fmt::Debug for MateHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // the serial stays out of logs (USB-D10)
+        f.debug_struct("MateHost")
+            .field("package", &self.link.package)
+            .field("project", &self.id)
+            .field("flags", &self.flags)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What Mate opens for each kind of project the check knows.
+pub(crate) fn engine_of(kind: &str) -> Engine {
+    match kind {
+        "android" => Engine::Apk,
+        "flutter" => Engine::Flutter,
+        "web" => Engine::Web,
+        _ => Engine::ReactNative,
+    }
+}
+
+impl MateHost {
+    pub(crate) fn new(
+        state: &ApiState,
+        link: Link,
+        project: &std::path::Path,
+        engine: Engine,
+    ) -> Self {
+        Self {
+            link,
+            id: tumr_mate::link::project_id(project),
+            name: shown_name(project),
+            engine,
+            state: state.self_ref.get().cloned().unwrap_or_default(),
+            flags: Arc::default(),
+        }
+    }
+
+    /// The project as `mate.status` and the session show it.
+    #[must_use]
+    pub fn view(&self) -> Value {
+        json!({ "mate": self.link.package, "id": self.id, "name": self.name })
+    }
+
+    /// Reads Mate's events from now on, until the run ends. Two threads: one reads, one acts, as
+    /// acting can take longer than Mate waits.
+    fn follow(&self) {
+        if self.flags.following.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (tx, rx) = channel();
+        let (reader, actor) = (self.clone(), self.clone());
+        std::thread::spawn(move || reader.read(&tx));
+        std::thread::spawn(move || actor.act(&rx));
+    }
+
+    fn read(&self, tx: &Sender<Event>) {
+        let mut cursor: Option<Cursor> = None;
+        while !self.flags.done.load(Ordering::SeqCst) {
+            let open_now = |id: Option<&str>| {
+                // Mate or the device was started again meanwhile, and nobody could tell
+                if id != Some(self.id.as_str())
+                    && self.flags.open.load(Ordering::SeqCst)
+                    && !self.flags.busy.load(Ordering::SeqCst)
+                {
+                    let _ = tx.send(Event {
+                        seq: 0,
+                        at: 0,
+                        kind: EventKind::Closed,
+                        project: self.id.clone(),
+                        text: "TUMR Mate was started again".into(),
+                    });
+                }
+            };
+            let each = |e: Event| {
+                if e.project == self.id {
+                    let _ = tx.send(e);
+                }
+                !self.flags.done.load(Ordering::SeqCst)
+            };
+            match self.link.events(cursor.as_ref(), open_now, each) {
+                Ok(_) => return,
+                Err((_, at)) => {
+                    cursor = at.or(cursor);
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+        }
+    }
+
+    fn act(&self, rx: &Receiver<Event>) {
+        let mut next: Option<Event> = None;
+        while !self.flags.done.load(Ordering::SeqCst) {
+            let e = match next.take() {
+                Some(e) => e,
+                None => match rx.recv_timeout(Duration::from_secs(1)) {
+                    Ok(e) => e,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                },
+            };
+            match e.kind {
+                EventKind::Opened => {
+                    self.flags.shown.store(false, Ordering::SeqCst);
+                    self.log('I', "the project's screen is open");
+                }
+                EventKind::Drawn => {
+                    self.flags.shown.store(true, Ordering::SeqCst);
+                    self.log('I', "the project has drawn its first picture");
+                }
+                EventKind::Closed => {
+                    // closed to be opened again, by TUMR itself: `opened` follows at once
+                    if let Ok(f) = rx.recv_timeout(FOLLOWS) {
+                        if f.kind == EventKind::Opened {
+                            next = Some(f);
+                            continue;
+                        }
+                        next = Some(f);
+                    }
+                    if self.wanted() {
+                        continue;
+                    }
+                    self.closed(&e.text);
+                }
+                EventKind::Crashed => {
+                    if !self.wanted() {
+                        self.crashed(&e.text);
+                    }
+                }
+                EventKind::Error => self.log('E', &e.text),
+                EventKind::Choice | EventKind::Unknown => {}
+            }
+        }
+    }
+
+    /// Its end was asked for: by the end of the run, or to open it again.
+    fn wanted(&self) -> bool {
+        self.flags.done.load(Ordering::SeqCst) || self.flags.busy.load(Ordering::SeqCst)
+    }
+
+    /// The project has reported an error since `from` (the device's clock): its own screen may never
+    /// come. Asked of the device, as the run reads its log only once the project is open.
+    fn has_error(&self, from: &str) -> bool {
+        let cmd = format!("logcat -d -T '{from}' -s ReactNativeJS:E");
+        tumr_device::adb::shell(self.link.adb_port, &self.link.serial, &cmd)
+            .is_ok_and(|log| log.contains("E ReactNativeJS"))
+    }
+
+    fn log(&self, level: char, text: &str) {
+        if let Some(state) = self.state.upgrade() {
+            state
+                .diag
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .log("tumr", level, Some("mate".into()), None, text);
+        }
+    }
+
+    /// Closed on the device. By the user: the run is over. By Android (`why`): the next saved
+    /// change opens it again.
+    fn closed(&self, why: &str) {
+        self.flags.open.store(false, Ordering::SeqCst);
+        if !why.is_empty() {
+            self.log(
+                'W',
+                &format!("{why}. The next saved change, or `tumr reload restart`, opens it again"),
+            );
+            return;
+        }
+        self.log('I', "the project was closed on the device; the run ends");
+        self.flags.done.store(true, Ordering::SeqCst);
+        if let Some(state) = self.state.upgrade() {
+            crate::run_api::closed_on_device(&state, &self.link.package);
+        }
+    }
+
+    fn crashed(&self, text: &str) {
+        self.flags.open.store(false, Ordering::SeqCst);
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let known = |state: &ApiState| {
+            let d = state.diag.lock().unwrap_or_else(PoisonError::into_inner);
+            d.problems
+                .entries()
+                .iter()
+                .filter(|e| e.diagnostic.category == Category::Crash)
+                .map(|e| e.seq)
+                .max()
+                .unwrap_or(0)
+        };
+        let before = known(&state);
+        self.log('E', "the project crashed; a saved change opens it again");
+        crate::run_api::preview_crashed(&state, &self.link.package);
+        // Android closes Mate's own screen too after two native crashes in a minute, and lets Mate
+        // open nothing: the card with the reason waits there (MATE-053)
+        if at_home(self.link.adb_port, &self.link.serial) {
+            let _ = crate::mate_api::bring_to_front(
+                self.link.adb_port,
+                &self.link.serial,
+                &self.link.package,
+            );
+        }
+        let begun = std::time::Instant::now();
+        while begun.elapsed() < LOG_FIRST {
+            if known(&state) != before {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        // no exception in the device's log: React Native gave up, or Android ended the process
+        let mut lines = text.lines();
+        let mut d = tumr_diagnostics::from_message(
+            "mate",
+            lines
+                .next()
+                .filter(|l| !l.is_empty())
+                .unwrap_or("it crashed"),
+            Category::Crash,
+        );
+        d.stack = lines.map(|l| l.trim().to_string()).collect();
+        state
+            .diag
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .problem(d);
+    }
+}
+
+/// The folder's name: what the list in Mate shows.
+fn shown_name(project: &std::path::Path) -> String {
+    project
+        .file_name()
+        .map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned())
+}
+
+/// Whether the device shows its home screen. Mate never jumps in front of another app.
+fn at_home(port: u16, serial: &str) -> bool {
+    let sh = |cmd: &str| tumr_device::adb::shell(port, serial, cmd).unwrap_or_default();
+    let home = sh("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -1");
+    let home = home
+        .trim()
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    !home.is_empty() && sh("dumpsys window | grep mCurrentFocus").contains(&format!("{home}/"))
+}
+
+impl PreviewHost for MateHost {
+    fn package(&self) -> &str {
+        &self.link.package
+    }
+
+    fn open(&self, p: &PreviewProject, sink: &Sink) -> Result<(), AdapterError> {
+        sink(tumr_adapter::Event::Phase {
+            phase: tumr_adapter::Phase::Launching,
+            message: format!("open {} in TUMR Mate", self.name),
+        });
+        let project = Project {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            engine: self.engine,
+            url: p.url.clone(),
+            component: p.component.clone(),
+            entry: p.entry.clone(),
+            config: p.config.clone(),
+        };
+        self.flags.busy.store(true, Ordering::SeqCst);
+        self.flags.shown.store(false, Ordering::SeqCst);
+        self.follow();
+        let sent = crate::mate_api::bring_to_front(
+            self.link.adb_port,
+            &self.link.serial,
+            &self.link.package,
+        )
+        .map_err(AdapterError::LaunchFailed)
+        .and_then(|()| {
+            self.link
+                .wait_ready(crate::mate_api::READY, || {
+                    sink(tumr_adapter::Event::Log {
+                        line: "TUMR Mate is starting".into(),
+                    });
+                })
+                .and_then(|hello| self.link.open(hello, &project, p.file.as_deref()))
+                .map_err(|e| match e {
+                    LinkError::Local(e) => AdapterError::Failed(e),
+                    e => AdapterError::LaunchFailed(e.to_string()),
+                })
+        });
+        self.flags.open.store(sent.is_ok(), Ordering::SeqCst);
+        self.flags.busy.store(false, Ordering::SeqCst);
+        // also when it failed: the project may have crashed at its start, and its crash is wanted
+        sink(tumr_adapter::Event::AppStarted {
+            package: self.link.package.clone(),
+            pid: None,
+        });
+        sent.map(|_| ())
+    }
+
+    fn reload(&self) -> Result<(), AdapterError> {
+        self.link
+            .reload()
+            .map_err(|e| AdapterError::Failed(e.to_string()))
+    }
+
+    fn close(&self) {
+        self.flags.done.store(true, Ordering::SeqCst);
+        if self.flags.open.swap(false, Ordering::SeqCst) {
+            if let Err(e) = self.link.close() {
+                tracing::warn!(error = %e, "closing the project in TUMR Mate");
+            }
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.flags.open.load(Ordering::SeqCst)
+    }
+
+    fn wait_shown(&self, limit: Duration) -> bool {
+        let clock = "date '+%m-%d %H:%M:%S.000'";
+        let from = tumr_device::adb::shell(self.link.adb_port, &self.link.serial, clock);
+        let begun = std::time::Instant::now();
+        let mut looked = begun;
+        while begun.elapsed() < limit && self.is_open() && !self.flags.done.load(Ordering::SeqCst) {
+            if self.flags.shown.load(Ordering::SeqCst) {
+                return true;
+            }
+            if looked.elapsed() > Duration::from_secs(1) {
+                looked = std::time::Instant::now();
+                if from.as_ref().is_ok_and(|t| self.has_error(t)) {
+                    return false;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+
+    fn still_open(&self) -> bool {
+        let there = self
+            .link
+            .open_now()
+            .is_ok_and(|id| id.as_deref() == Some(self.id.as_str()));
+        self.flags.open.store(there, Ordering::SeqCst);
+        there
+    }
+}

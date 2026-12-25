@@ -75,6 +75,8 @@ const ALLOWED: &[&str] = &[
     methods::SETTINGS_RUN_ON,
     methods::SETTINGS_SET_RUN_ON,
     methods::DEVICE_LIST,
+    // MATE-082: the QR code that installs TUMR Mate
+    methods::MATE_RELEASE,
     // AG-01: fix-loop settings in the Agents screen
     methods::AGENT_LOOP,
     methods::AGENT_LOOP_SET,

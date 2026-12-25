@@ -138,9 +138,21 @@ fn start_idle_watch(state: &ApiState) {
     };
     let _ = std::thread::Builder::new()
         .name("tumr-adb-idle".into())
-        .spawn(move || loop {
+        .spawn(move || {
+            let mut ended = 0;
+            loop {
             std::thread::sleep(Duration::from_secs(30));
             let Some(state) = weak.upgrade() else { return };
+            let now = state
+                .adb
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map_or(ended, |t| t.snapshot().stuck_ended);
+            if now > ended {
+                ended = now;
+                tracing::warn!(port = state.adb_port, "TUMR's adb server no longer answered; ended and started again");
+            }
             let idle = state
                 .adb_last_use
                 .lock()
@@ -166,6 +178,7 @@ fn start_idle_watch(state: &ApiState) {
                 );
             }
             return;
+            }
         });
 }
 

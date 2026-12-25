@@ -136,6 +136,9 @@ fn refresh(state: &ApiState) -> Option<Session> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .is_some();
+    if preview_runs(state) {
+        return Some(refresh_preview(state, s, starting));
+    }
     if s.state == State::Running && !starting {
         if let (Some(app), Some(serial)) = (s.app.clone(), s.device_serial().map(str::to_string)) {
             if tumr_device::app::pid(state.adb_port, &serial, &app).is_none() {
@@ -164,6 +167,32 @@ fn refresh(state: &ApiState) -> Option<Session> {
         }
     }
     Some(s)
+}
+
+/// TMW-03: whether the run is a project inside TUMR Mate.
+fn preview_runs(state: &ApiState) -> bool {
+    state
+        .run_info
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|i| i.route == crate::run_api::Route::Preview)
+}
+
+/// Mate's own process says nothing about the project in it: the run knows, as Mate tells it.
+/// A crash is told by Mate itself (`mate_host`); here the project is found open again.
+fn refresh_preview(state: &ApiState, mut s: Session, starting: bool) -> Session {
+    let gone = matches!(s.state, State::Crashed | State::AppStopped);
+    // a reload holds the lock; it moves the session on by itself
+    let open = state
+        .run_app
+        .try_lock()
+        .is_ok_and(|mut a| a.as_mut().is_some_and(|a| a.is_alive()));
+    if gone && open && !starting {
+        let why = "the project is open again";
+        let _ = apply(state, &mut s, Event::AppForeground, Some(why));
+    }
+    s
 }
 
 struct Busy<'a>(&'a ApiState);
@@ -228,6 +257,7 @@ pub fn start(state: &ApiState, id: Id, p: &StartSessionParams) -> Response {
                     false,
                     true,
                     None,
+                    (run.route, true),
                 );
                 return ok(
                     id,

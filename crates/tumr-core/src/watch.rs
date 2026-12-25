@@ -192,6 +192,7 @@ fn spawn(
                         false,
                         true,
                         None,
+                        (r.route, true),
                     ) {
                         Ok(v) => tracing::info!(status = %v["status"], "retried run"),
                         Err(e) => tracing::warn!(error = %e.message, "retried run"),

@@ -14,18 +14,22 @@
 //! Capabilities: Fast Refresh (hot reload) is Metro's own — it applies saved files by itself, so
 //! a `hot` reload only confirms it; `restart` reloads the JS bundle (`R R` on the device); `full`
 //! restarts Metro (Expo Go) or rebuilds and reinstalls the native app.
+//!
+//! TMW-03: `preview` opens the project inside TUMR Mate instead; nothing is compiled.
 
 pub mod bundler;
 pub mod logged;
+mod preview;
 mod saved;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tumr_adapter::problems::{parse_line, LogFollower};
 use tumr_adapter::{
-    Adapter, AdapterContext, AdapterError, Capabilities, Event, Framework, Issue, Phase, Problem,
-    ReloadKind, RunningApp, Severity, Sink,
+    Adapter, AdapterContext, AdapterError, Capabilities, Event, Framework, Issue, Phase,
+    PreviewHost, Problem, ReloadKind, RunningApp, Severity, Sink,
 };
 use tumr_supervisor::{ProcessSpec, RunState};
 
@@ -206,6 +210,10 @@ fn metro_port() -> Result<u16, AdapterError> {
 #[must_use]
 pub fn bundled(line: &str) -> bool {
     let l = line.trim();
+    // progress of a bundle that is still being made: `BUNDLE  ./index.js ░░░ 0% (0/1)`
+    if l.contains("% (") && !l.contains("100") {
+        return false;
+    }
     (l.contains("Bundled") && !l.contains("Bundling failed")) || l.starts_with("BUNDLE ")
 }
 
@@ -312,6 +320,13 @@ struct Metro {
     log: PathBuf,
     follower: LogFollower,
     port: u16,
+}
+
+/// Ends Metro and its link to the device.
+fn end_metro(ctx: &AdapterContext, m: &Metro) {
+    ctx.supervisor.stop(&m.name);
+    let _ = ctx.supervisor.wait_exit(&m.name, Duration::from_secs(5));
+    let _ = adb(ctx, &["reverse", "--remove", &format!("tcp:{}", m.port)]);
 }
 
 /// TB-11: Metro alone, linked to the device; no app is built, installed or opened.
@@ -834,29 +849,12 @@ fn open_dev_client(
     Ok(())
 }
 
-impl Adapter for ReactNative {
-    fn id(&self) -> &'static str {
-        "react-native"
-    }
-    fn display_name(&self) -> &'static str {
-        "React Native / Expo"
-    }
-    fn frameworks(&self) -> &'static [Framework] {
-        &[Framework::ReactNative, Framework::Expo]
-    }
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            hot_reload: true,
-            hot_restart: true,
-            incremental_build: true,
-            structured_build_events: false,
-        }
-    }
-
-    fn validate(&self, ctx: &AdapterContext) -> Vec<Issue> {
+impl ReactNative {
+    /// What every way to run the project needs: its `package.json` and Node.js.
+    #[allow(clippy::unused_self)]
+    fn needs_node(self, ctx: &AdapterContext) -> Vec<Issue> {
         let mut v = Vec::new();
-        let root = &ctx.project;
-        if !root.join("package.json").is_file() {
+        if !ctx.project.join("package.json").is_file() {
             v.push(Issue {
                 message: "no package.json in the project folder".into(),
                 fix: "open the app's root folder".into(),
@@ -877,6 +875,32 @@ impl Adapter for ReactNative {
                 fix: "run `tumr install` for this project".into(),
             });
         }
+        v
+    }
+}
+
+impl Adapter for ReactNative {
+    fn id(&self) -> &'static str {
+        "react-native"
+    }
+    fn display_name(&self) -> &'static str {
+        "React Native / Expo"
+    }
+    fn frameworks(&self) -> &'static [Framework] {
+        &[Framework::ReactNative, Framework::Expo]
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            hot_reload: true,
+            hot_restart: true,
+            incremental_build: true,
+            structured_build_events: false,
+        }
+    }
+
+    fn validate(&self, ctx: &AdapterContext) -> Vec<Issue> {
+        let root = &ctx.project;
+        let mut v = self.needs_node(ctx);
         if mode(root) == Mode::Native {
             // TB-33: a folder deeper than MAX_NATIVE_PATH no longer stops the run: the Gradle
             // adapter builds such a project through a short link to the same folder
@@ -920,6 +944,20 @@ impl Adapter for ReactNative {
         ) || bundler::CONFIG.contains(&name);
         let config = config && !rel.contains('/');
         (config || rel.starts_with("android/")).then_some(ReloadKind::Full)
+    }
+
+    /// Nothing is compiled for a preview: no JDK, no `android` folder.
+    fn validate_preview(&self, ctx: &AdapterContext) -> Vec<Issue> {
+        self.needs_node(ctx)
+    }
+
+    fn preview(
+        &self,
+        ctx: &AdapterContext,
+        host: Arc<dyn PreviewHost>,
+        sink: Sink,
+    ) -> Result<Box<dyn RunningApp>, AdapterError> {
+        preview::start(*self, ctx, host, &sink)
     }
 
     fn serve(
@@ -1006,24 +1044,19 @@ impl Adapter for ReactNative {
         let mut metro = start_metro(ctx, mode, true, &sink)?;
         // a failed build or start ends Metro and its adb reverse, so the next run can start
         // them again (USB-204: seen as "metro:… is already running" after a failed build)
-        let end_metro = |m: &Metro| {
-            ctx.supervisor.stop(&m.name);
-            let _ = ctx.supervisor.wait_exit(&m.name, Duration::from_secs(5));
-            let _ = adb(ctx, &["reverse", "--remove", &format!("tcp:{}", m.port)]);
-        };
         let package = match mode {
             // Expo CLI opens Expo Go itself (`--android`); it is installed only with consent
             Mode::ExpoGo => EXPO_GO.to_string(),
             Mode::Native => match native_build(ctx, metro.port, &sink) {
                 Ok(p) => p,
                 Err(e) => {
-                    end_metro(&metro);
+                    end_metro(ctx, &metro);
                     return Err(e);
                 }
             },
         };
         if let Err(e) = wait_ready(ctx, &mut metro, &package, mode == Mode::Native, &sink) {
-            end_metro(&metro);
+            end_metro(ctx, &metro);
             return Err(e);
         }
         if mode == Mode::ExpoGo {
@@ -1120,15 +1153,7 @@ impl RnApp {
 
     fn stop_metro(&mut self) {
         if let Some(m) = self.metro.take() {
-            self.ctx.supervisor.stop(&m.name);
-            let _ = self
-                .ctx
-                .supervisor
-                .wait_exit(&m.name, Duration::from_secs(5));
-            let _ = adb(
-                &self.ctx,
-                &["reverse", "--remove", &format!("tcp:{}", m.port)],
-            );
+            end_metro(&self.ctx, &m);
         }
     }
 }
@@ -1314,6 +1339,19 @@ pub fn runtime_problem(message: &str) -> Problem {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_bundle_in_progress_is_not_done() {
+        assert!(!bundled(" BUNDLE  ./index.js ░░░░░░░░░░░░░░░░ 0% (0/1)"));
+        assert!(!bundled(
+            " BUNDLE  ./index.js ▓▓▓▓▓▓▓░░░░░░░░░ 43.1% (420/873)"
+        ));
+        assert!(bundled(
+            " BUNDLE  ./index.js ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ 100.0% (873/873)"
+        ));
+        assert!(bundled(" BUNDLE  ./index.js "));
+        assert!(bundled("Android Bundled 45ms index.ts (1 module)"));
+    }
+
     #[test]
     fn the_debug_host_is_merged_into_the_apps_preferences() {
         // TB-42: other settings of the app stay; an old value is replaced

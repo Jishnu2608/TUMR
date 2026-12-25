@@ -39,6 +39,12 @@ pub struct Project {
     /// React Native and Expo: the registered component; Kotlin and Java: nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<String>,
+    /// React Native and Expo: the entry's path on the dev server; default `index`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    /// Expo: the project's own app config, JSON as text (MATE-017).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<String>,
 }
 
 /// What runs the project inside Mate.
@@ -325,11 +331,18 @@ impl Link {
             "project": {
                 "id": project.id, "name": project.name, "framework": project.engine.wire(),
                 // Mate names the project's files and React Native's entry with it
-                "entry": if project.engine == Engine::ReactNative { "index" } else { &project.id },
+                "entry": if project.engine == Engine::ReactNative {
+                    project.entry.as_deref().unwrap_or("index")
+                } else {
+                    &project.id
+                },
                 "component": project.component.as_deref().unwrap_or(&project.name),
                 "url": project.url.as_deref().unwrap_or_default(),
             },
         });
+        if let Some(c) = &project.config {
+            request["project"]["config"] = c.clone().into();
+        }
         let Some(path) = file else {
             return self.ask(&request, None, OPEN).map(|_| 0);
         };
@@ -410,6 +423,24 @@ impl Link {
             }
         }
         cursor.ok_or_else(|| (no("it said nothing".into()), None))
+    }
+
+    /// The id of the project that is open now.
+    ///
+    /// # Errors
+    /// Mate does not answer.
+    pub fn open_now(&self) -> Result<Option<String>, LinkError> {
+        let v = self.ask(&json!({ "cmd": "events" }), None, ANSWER)?;
+        Ok(v["open"].as_str().map(str::to_string))
+    }
+
+    /// Loads the open project's code again.
+    ///
+    /// # Errors
+    /// Mate does not answer.
+    pub fn reload(&self) -> Result<(), LinkError> {
+        self.ask(&json!({ "cmd": "reload" }), None, ANSWER)
+            .map(|_| ())
     }
 
     /// Closes the open project.
@@ -505,6 +536,8 @@ mod tests {
             engine,
             url: None,
             component: None,
+            entry: None,
+            config: None,
         }
     }
 

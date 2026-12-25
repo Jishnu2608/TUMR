@@ -92,6 +92,18 @@ pub struct RetryRun {
     pub profile: Option<String>,
     /// USB-106: the phone the run was on.
     pub device: Option<String>,
+    pub route: Route,
+}
+
+/// TMW-03: how a project gets on the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Route {
+    /// Built and installed as its own app.
+    #[default]
+    App,
+    /// Opened inside TUMR Mate.
+    Preview,
 }
 
 /// What runs now.
@@ -107,6 +119,7 @@ pub struct RunInfo {
     #[serde(rename = "serial")]
     pub shown: String,
     pub group: String,
+    pub route: Route,
 }
 
 fn fail(code: i64, msg: impl Into<String>) -> RpcError {
@@ -145,6 +158,9 @@ pub(crate) fn events_sink(state: &ApiState) -> Sink {
                 Event::Problem(p) => d.problem(tumr_diagnostics::from_problem(p)),
                 Event::Log { line } => d.log("tool", 'I', None, None, line),
                 Event::Phase { phase, message } => {
+                    if *phase == tumr_adapter::Phase::Launching {
+                        d.app_starts();
+                    }
                     d.log(
                         "tumr",
                         'I',
@@ -213,8 +229,11 @@ fn watch_system_dialogs(state: &ApiState, serial: String) {
                 continue;
             };
             let Some(state) = weak.upgrade() else { return };
-            let (title, [x, y]) = found;
-            if emulator && tumr_device::ui::tap(port, &serial, x, y).is_ok() {
+            let (title, at) = found;
+            if emulator {
+                if !tumr_device::anr::tap_wait(port, &serial, at) {
+                    continue; // it closed itself meanwhile (TB-85)
+                }
                 tracing::info!(dialog = %title, "Android dialog over the app: tapped Wait");
                 state
                     .diag
@@ -261,10 +280,18 @@ fn check_drawn_later(state: &ApiState, serial: String) {
         return;
     };
     let port = state.adb_port;
+    let count = |s: &ApiState| s.runs.load(std::sync::atomic::Ordering::SeqCst);
+    let run = count(state);
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(8));
+        let same = || weak.upgrade().is_some_and(|s| count(&s) == run);
+        if !same() {
+            return; // another run has its own look
+        }
         let problem = tumr_device::health::check_app_drawn(port, &serial);
-        let Some(state) = weak.upgrade() else { return };
+        let Some(state) = weak.upgrade().filter(|_| same()) else {
+            return;
+        };
         let gpu = crate::device_api::running(&state)
             .into_iter()
             .find(|r| r.serial == serial)
@@ -362,6 +389,11 @@ fn recover_render(state: &ApiState, serial: &str) -> bool {
         Recovery::Restart => None,
         Recovery::Software(sw) => Some(*sw),
     };
+    // TB-83: a run that has begun meanwhile is the user's: it goes first
+    let Ok(_turn) = state.run_turn.try_lock() else {
+        return true;
+    };
+    state.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     tracing::warn!(avd = %session.avd, ?step, "recovering an emulator that stopped drawing");
     crate::render_log::record(
         state,
@@ -377,7 +409,7 @@ fn recover_render(state: &ApiState, serial: &str) -> bool {
         .is_some();
     stop_app(state);
     crate::device_api::stop_broken_avd(state, &session.avd);
-    let result = run_inner(
+    let result = run_now(
         state,
         &run.project,
         Some(&session.profile),
@@ -385,6 +417,7 @@ fn recover_render(state: &ApiState, serial: &str) -> bool {
         true,
         watching,
         gpu,
+        (run.route, true),
     );
     crate::preview_api::refresh_target(state);
     if let Err(e) = &result {
@@ -527,7 +560,17 @@ pub(crate) fn check_saved(state: &ApiState, files: &std::collections::BTreeSet<S
     let sink = events_sink(state);
     let mut slot = state.run_app.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(app) = slot.as_mut() {
+        let ran = app.is_alive();
         app.check_saved(&files, &sink);
+        // TMW-03: a crashed project was opened again with the saved change: a crash that is not
+        // repaired comes again
+        if !ran && app.is_alive() {
+            state
+                .diag
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .started_again();
+        }
     }
 }
 
@@ -818,6 +861,7 @@ fn runnable_subfolders(adapters: &[Box<dyn Adapter>], root: &Path) -> Vec<(Strin
 }
 
 /// Picks the adapter, checks the toolchain, makes sure the device runs; returns the pieces.
+#[allow(clippy::too_many_arguments)]
 fn prepare(
     state: &ApiState,
     raw: &str,
@@ -826,6 +870,7 @@ fn prepare(
     device: Option<&str>,
     cold: bool,
     gpu: Option<&str>,
+    route: Route,
 ) -> Result<(Box<dyn Adapter>, u8, AdapterContext, tumr_session::Session), RpcError> {
     // trust is recorded as the user wrote the path; accept that spelling or the canonical one
     if crate::project_api::require_trusted(state, raw).is_err() {
@@ -895,7 +940,7 @@ fn prepare(
             .map_err(|e| fail(codes::INTERNAL_ERROR, e.to_string()))?;
     }
     // USB-201: the project must fit the device before anything is built
-    device_fits(state, path, &serial, tools.flutter.as_deref())?;
+    device_fits(state, path, &serial, tools.flutter.as_deref(), route)?;
     let group = format!("run:{}", s.id);
     let ctx = context(state, path, &serial, &group, tools)?;
     // from here Cancel stops the run's processes (the build); before, it stops at this point
@@ -903,7 +948,10 @@ fn prepare(
         .run_starting
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = Some(group.clone());
-    let issues = adapter.validate(&ctx);
+    let issues = match route {
+        Route::App => adapter.validate(&ctx),
+        Route::Preview => adapter.validate_preview(&ctx),
+    };
     if !issues.is_empty() {
         let text: Vec<String> = issues
             .iter()
@@ -947,6 +995,7 @@ fn device_fits(
     project: &str,
     serial: &str,
     flutter_root: Option<&Path>,
+    route: Route,
 ) -> Result<(), RpcError> {
     use tumr_device::target_check as tc;
     let shown = crate::device_api::display_name(state, serial);
@@ -963,6 +1012,9 @@ fn device_fits(
         if let Some(why) = tc::api_refusal(min, api, &shown) {
             return Err(fail(codes::UNAVAILABLE, why));
         }
+    }
+    if route == Route::Preview {
+        return Ok(()); // nothing is installed; Mate says it when its few kilobytes do not fit
     }
     let free = tumr_device::adb::shell(state.adb_port, serial, "df /data")
         .ok()
@@ -1038,6 +1090,14 @@ pub fn run(state: &ApiState, id: Id, p: &RunParams) -> Response {
 }
 
 fn run_with(state: &ApiState, p: &RunParams) -> Result<Value, RpcError> {
+    let route = match p.route.as_deref() {
+        None | Some("app") => Route::App,
+        Some("preview") => Route::Preview,
+        Some(other) => {
+            let m = format!("unknown route '{other}'; use app or preview");
+            return Err(fail(codes::INVALID_PARAMS, m));
+        }
+    };
     run_inner(
         state,
         &p.path,
@@ -1046,6 +1106,7 @@ fn run_with(state: &ApiState, p: &RunParams) -> Result<Value, RpcError> {
         p.cold,
         p.watch.unwrap_or(true),
         p.gpu.as_deref(),
+        (route, p.accept_limits),
     )
 }
 
@@ -1113,7 +1174,10 @@ fn emulator_hangs(serial: &str, e: &AdapterError) -> bool {
 }
 
 /// `project.run` (also used when a device switch takes the running project along).
-#[allow(clippy::too_many_lines)] // the run in order: device, build, launch, watch, result
+/// TB-83: one run at a time. A newer one ends the one that is still starting and waits until it
+/// has let go of the device and of its tools: two at once both started Metro, for example.
+/// `how`: the route, and whether its limits are accepted (always after the first start).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_inner(
     state: &ApiState,
     raw_path: &str,
@@ -1122,7 +1186,36 @@ pub(crate) fn run_inner(
     cold: bool,
     watch: bool,
     gpu: Option<&str>,
+    how: (Route, bool),
 ) -> Result<Value, RpcError> {
+    let _turn = match state.run_turn.try_lock() {
+        Ok(t) => t,
+        Err(std::sync::TryLockError::Poisoned(t)) => t.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            cancel_starting(state);
+            state
+                .run_turn
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        }
+    };
+    state.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    run_now(state, raw_path, profile, device, cold, watch, gpu, how)
+}
+
+#[allow(clippy::too_many_lines)] // the run in order: device, build, launch, watch, result
+#[allow(clippy::too_many_arguments)]
+fn run_now(
+    state: &ApiState,
+    raw_path: &str,
+    profile: Option<&str>,
+    device: Option<&str>,
+    cold: bool,
+    watch: bool,
+    gpu: Option<&str>,
+    how: (Route, bool),
+) -> Result<Value, RpcError> {
+    let (route, limits) = how;
     // AUD-P2-27: one clock for the whole run, from the request to the app on screen (the result
     // showed only the build-and-launch part: 74.4 s while the user waited 99 s)
     let begun = std::time::Instant::now();
@@ -1150,7 +1243,7 @@ pub(crate) fn run_inner(
         .reset();
     // missing toolchain, untrusted folder, device that does not boot: shown as problems too
     let (adapter, confidence, ctx, mut s) =
-        match prepare(state, raw_path, &path, profile, device, cold, gpu) {
+        match prepare(state, raw_path, &path, profile, device, cold, gpu, route) {
             Ok(v) => v,
             Err(e) => {
                 record_message(state, &e.message);
@@ -1197,6 +1290,26 @@ pub(crate) fn run_inner(
         return Ok(json!({ "status": "cancelled", "adapter": adapter.id(), "session": s }));
     }
     crate::preview_api::refresh_target(state);
+    // TMW-03: before anything is started: does it open in Mate, and in which one?
+    let host = match route {
+        Route::App => None,
+        Route::Preview => {
+            match crate::mate_api::place(state, Path::new(&path), &ctx.device.serial, limits) {
+                Ok(crate::mate_api::Place::Here(h)) => Some(h),
+                Ok(crate::mate_api::Place::Choice(why)) => {
+                    let m = why["message"].as_str().unwrap_or_default().to_string();
+                    end_operation(state, |op| op.fail("needs_choice", &m, true));
+                    return Ok(json!({ "status": "needs_choice", "adapter": adapter.id(),
+                        "error": m, "choice": why, "session": s }));
+                }
+                Err(e) => {
+                    record_message(state, &e.message);
+                    end_operation(state, |op| op.fail("unavailable", &e.message, true));
+                    return Err(e);
+                }
+            }
+        }
+    };
     let since_ms =
         crate::diag_api::device_now_ms(ctx.device.adb.port, &ctx.device.serial).unwrap_or(0);
     let log = state.run_events.clone();
@@ -1218,7 +1331,12 @@ pub(crate) fn run_inner(
     let device_s = begun.elapsed().as_secs_f64();
     let start = std::time::Instant::now();
     tracing::info!(adapter = adapter.id(), project = %path, "run");
-    match adapter.start(&ctx, sink) {
+    let shown_in = host.as_ref().map(crate::mate_host::MateHost::view);
+    let started = match host {
+        None => adapter.start(&ctx, sink),
+        Some(h) => adapter.preview(&ctx, Arc::new(h), sink),
+    };
+    match started {
         Ok(app) => {
             let package = app.package().to_string();
             s.app = Some(package.clone());
@@ -1250,6 +1368,7 @@ pub(crate) fn run_inner(
                 serial: ctx.device.serial.clone(),
                 shown: crate::device_api::display_name(state, &ctx.device.serial),
                 group: ctx.group.clone(),
+                route,
             };
             let bundler = app.bundler_port();
             *state.run_app.lock().unwrap_or_else(PoisonError::into_inner) = Some(app);
@@ -1264,6 +1383,7 @@ pub(crate) fn run_inner(
                 since_ms,
                 Path::new(&path),
                 bundler,
+                route,
             ));
             let watching = if watch {
                 match crate::watch::start(state, Path::new(&path), adapter.id()) {
@@ -1291,7 +1411,7 @@ pub(crate) fn run_inner(
                 "status": "running", "adapter": adapter.id(), "confidence": confidence,
                 "operation": operation,
                 "capabilities": adapter.capabilities(), "package": package, "watching": watching,
-                "serial": info.shown,
+                "serial": info.shown, "route": route, "shown_in": shown_in,
                 "seconds": round1(begun.elapsed().as_secs_f64()),
                 "device_seconds": round1(device_s),
                 "gpu": gpu_view(state),
@@ -1314,7 +1434,16 @@ pub(crate) fn run_inner(
             );
             state.supervisor.stop_group(&ctx.group);
             crate::device_api::stop_broken_avd(state, &s.avd);
-            run_inner(state, raw_path, profile, device, true, watch, gpu)
+            run_now(
+                state,
+                raw_path,
+                profile,
+                device,
+                true,
+                watch,
+                gpu,
+                (route, true),
+            )
         }
         Err(e) => {
             // TB-50: the app was started and closed at once: its crash, with file and line, says
@@ -1369,6 +1498,7 @@ pub(crate) fn run_inner(
                         adapter: adapter.id().to_string(),
                         profile: profile.map(String::from),
                         device: device.map(String::from),
+                        route,
                     },
                 );
             // USB-204: an app started behind a locked screen never comes to the front (it does
@@ -1615,6 +1745,35 @@ pub fn stop(state: &ApiState, id: Id) -> Response {
     )
 }
 
+/// TMW-03: the user closed the project in Mate: its run ends as with `tumr mate stop`.
+pub(crate) fn closed_on_device(state: &ApiState, package: &str) {
+    stop_run(state);
+    session_event(
+        state,
+        package,
+        SessionEvent::AppStop,
+        "closed on the device",
+    );
+}
+
+/// TMW-03: the project crashed; Mate itself goes on.
+pub(crate) fn preview_crashed(state: &ApiState, package: &str) {
+    session_event(
+        state,
+        package,
+        SessionEvent::ProcessDied,
+        "the project crashed in TUMR Mate",
+    );
+}
+
+fn session_event(state: &ApiState, package: &str, event: SessionEvent, why: &str) {
+    if let Some(mut s) = session_api::current(state) {
+        if s.state == tumr_session::State::Running && s.app.as_deref() == Some(package) {
+            let _ = session_api::apply(state, &mut s, event, Some(why));
+        }
+    }
+}
+
 pub fn status(state: &ApiState, id: Id, p: &RunStatusParams) -> Response {
     let info = state
         .run_info
@@ -1673,6 +1832,7 @@ pub fn check(state: &ApiState, id: Id, p: &AdapterCheckParams) -> Response {
         None,
         false,
         None,
+        Route::App,
     ) {
         Ok(v) => v,
         Err(e) => return Response::err(Some(id), e),

@@ -45,5 +45,6 @@ pub use js::{
 };
 
 pub use crash::{
-    collect_crash_buffer, parse_anr, parse_crash_buffer, AnrEvent, CrashEvent, CrashKind,
+    collect_crash_buffer, device_was_busy, parse_anr, parse_crash_buffer, AnrEvent, CrashEvent,
+    CrashKind,
 };

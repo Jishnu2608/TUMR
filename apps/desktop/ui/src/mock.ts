@@ -220,6 +220,11 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       return { id: `custom-${(_params as any)?.name}`, size: `${(_params as any)?.width}×${(_params as any)?.height} · ${(_params as any)?.density} dpi${(_params as any)?.exact ? " · exact" : ""}`, mode: (_params as any)?.exact ? "exact" : "fast" };
     case "device.size_remove":
       return { removed: true };
+    // `?mate=1`: as after Mate's first release (MATE-082); the squares are a stand-in
+    case "mate.release":
+      return new URLSearchParams(window.location.search).get("mate")
+        ? { url: "https://github.com/Jishnu2608/TUMR/releases/download/mate-v0.1.0/tumr-mate-0.1.0.apk", version: "0.1.0", bytes: 208_000_000, rows: Array.from({ length: 33 }, (_, y) => Array.from({ length: 33 }, (_, x) => ((x * 7 + y * 13 + x * y) % 3 ? "0" : "1")).join("")) }
+        : { url: null };
     case "device.list": {
       // `?phone=ready` / `?phone=ask` plugs a phone in 4 s after the page opened (TB-79)
       const want = new URLSearchParams(window.location.search).get("phone");

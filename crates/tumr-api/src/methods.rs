@@ -166,6 +166,8 @@ pub const MATE_CHECK: &str = "mate.check";
 /// signed_by, keeps_projects, refused, done }`: TUMR Mate on the device in use. Without `confirmed`
 /// it only looks and says what would happen, so that the person can be asked. Scope: admin.
 pub const MATE_INSTALL: &str = "mate.install";
+/// MATE-082: the address of TUMR Mate's release and its QR code; nothing before the first release.
+pub const MATE_RELEASE: &str = "mate.release";
 /// TB-13: `mate.send` [`MateSendParams`] → `{ device, package, project, bytes, seconds }`: hands a
 /// project (and its built file) to TUMR Mate, which opens it. Scope: admin (it reads a file of
 /// this PC; agents get projects opened by `project.run` instead).
@@ -768,7 +770,8 @@ pub struct MateSendParams {
 pub struct MateInstallParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    /// Absolute path of Mate's APK.
+    /// Absolute path of Mate's APK. Empty: its release, downloaded and checked first.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub apk: String,
     /// A person said yes to what the call without it answered.
     #[serde(default)]
@@ -902,6 +905,12 @@ pub struct RunParams {
     /// remembered for the folder's later runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
+    /// TMW-03: `preview` opens the project inside TUMR Mate; default: as its own app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    /// TMW-03: with `preview`: open it also when parts of it will not work in TUMR Mate.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accept_limits: bool,
     /// TB-74: answer `status: "busy"` with the current step after this time; the run goes on, and
     /// `agent.check` tells how it ends. Default: answer when the run ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]

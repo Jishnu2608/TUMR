@@ -5,11 +5,12 @@
 // in-display fingerprint sensor while the lock screen or an app's biometric prompt waits for one.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, Power, RefreshCw, RotateCwSquare, ScrollText, Square, TriangleAlert, Volume1, Volume2 } from "lucide-react";
+import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, Power, RefreshCw, RotateCwSquare, ScrollText, Smartphone, Square, TriangleAlert, Volume1, Volume2 } from "lucide-react";
 import { call, inApp, inTauri, setWindowTitle, widenWindow } from "./api";
 import { createRenderer, FrameRenderer, percentiles, type Renderer } from "./gl";
 import { Approvals, DiagnosticsPanel, RunBanner, useProblems } from "./Problems";
 import { UpdateToast } from "./Update";
+import { InstallMate, useMateRelease } from "./MatePhone";
 
 interface Hello {
   type: "hello";
@@ -154,6 +155,8 @@ export function Preview() {
   const paused = useRef(false);
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState(false);
+  const mate = useMateRelease();
+  const [matePanel, setMatePanel] = useState(false);
   // AUD-P2-26: "Open the Problems panel" in the setup window (a fresh request, under 30 s old)
   useEffect(() => {
     const check = () => {
@@ -958,6 +961,10 @@ export function Preview() {
             <Square />
           </IconButton>
         </span>
+        {/* MATE-082: from Mate's first release on */}
+        {mate && (
+          <IconButton label="Phone: install TUMR Mate with a code" pressed={matePanel} onClick={() => setMatePanel(!matePanel)}><Smartphone /></IconButton>
+        )}
         {inTauri && <ProjectMenu disabled={busy} onRun={(path, name) => act(`Running ${name}`, async () => {
           const r = await call<{ status: string; package?: string; error?: string }>("project.run", { path, watch: true });
           return r.status === "running" ? `Running ${r.package ?? name}` : `${name}: ${r.error ?? r.status}`;
@@ -1153,6 +1160,15 @@ export function Preview() {
           )}
         </div>
       </div>
+      {mate && matePanel && (
+        <aside className="mate-panel" aria-label="Use your phone">
+          <div className="mate-panel-head">
+            <h2>Use your phone</h2>
+            <button type="button" className="secondary" onClick={() => setMatePanel(false)}>Close</button>
+          </div>
+          <InstallMate release={mate} />
+        </aside>
+      )}
       {panel && (
         <DiagnosticsPanel
           problems={problems}

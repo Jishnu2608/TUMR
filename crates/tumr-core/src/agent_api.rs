@@ -472,6 +472,8 @@ fn problems_for_agent(d: &crate::diag_api::DiagStore, since: u64) -> Vec<Value> 
             g.origin != Origin::Environment
                 && (g.severity == Severity::Error || d.flagged.contains(&g.fingerprint))
                 && !d.is_checking(&g.fingerprint)
+                // TB-78: an error of a project that Mate hosts is not Mate's
+                && (d.of_the_run(g) || d.flagged.contains(&g.fingerprint))
                 && match g.category {
                     Category::Build => true,
                     // new since the last report, or sent by the user ("Send to agent")

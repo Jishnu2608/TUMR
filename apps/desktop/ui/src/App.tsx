@@ -10,6 +10,7 @@ import { STEP_WHY, Why } from "./why";
 import { Approvals, CopyAll } from "./Problems";
 // the product mark, shared with the website and the app icon (brand/)
 import logo from "../../../../brand/logo-mark.svg";
+import { InstallMate, useMateRelease } from "./MatePhone";
 
 const STEPS: { id: Step; label: string }[] = [
   { id: "scan", label: "Scan" },
@@ -1122,6 +1123,9 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
 
 function TargetStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const [chosen, setChosen] = useState(false);
+  const mate = useMateRelease();
+  // MATE-082: a phone is part of it: offer TUMR Mate, waiting for nothing
+  const [offer, setOffer] = useState(false);
   useEffect(() => {
     call<any>("settings.run_on").then((v) => setChosen(!!v?.chosen)).catch(() => undefined);
   }, []);
@@ -1129,7 +1133,21 @@ function TargetStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
     <section>
       <h2>Where will you run your app?</h2>
       <Why step="target" />
-      <TargetChooser onSaved={() => onNext()} />
+      <TargetChooser
+        onSaved={(runOn) => {
+          setChosen(true);
+          if (mate && runOn !== "emulator") setOffer(true);
+          else onNext();
+        }}
+      />
+      {mate && offer && (
+        <div className="card">
+          <h3>Put TUMR Mate on your phone</h3>
+          <p className="small">TUMR Mate opens your projects without installing each one.</p>
+          <InstallMate release={mate} />
+          <button type="button" className="secondary" onClick={onNext}>Skip</button>
+        </div>
+      )}
       <p className="small muted">You can change this later in Settings. The plan then adds what is missing.</p>
       <Nav onBack={onBack} onNext={onNext} nextDisabled={!chosen} nextLabel="Next" />
     </section>

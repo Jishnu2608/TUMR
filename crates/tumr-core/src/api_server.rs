@@ -79,6 +79,9 @@ pub struct ApiState {
     pub gpu_choice: Mutex<Option<(String, crate::gpu_mode::Choice)>>,
     /// HW-01: automatic recoveries in a row of an emulator that stopped drawing the app.
     pub render_recoveries: Mutex<u32>,
+    /// One run at a time (TB-83), and how many there were.
+    pub run_turn: Mutex<()>,
+    pub runs: std::sync::atomic::AtomicU64,
     /// HW-09: serialises writes of `render-checks.json`.
     pub render_log_lock: Mutex<()>,
     /// AVDs being booted right now (a second `device.boot` for one of them is refused as busy).
@@ -179,6 +182,8 @@ impl ApiState {
             operations: Mutex::new(crate::operation::Operations::default()),
             device_logs: Mutex::new(crate::device_logs::DeviceLogs::default()),
             render_recoveries: Mutex::new(0),
+            run_turn: Mutex::new(()),
+            runs: std::sync::atomic::AtomicU64::new(0),
             render_log_lock: Mutex::new(()),
             booting: Mutex::new(std::collections::HashSet::new()),
             supervisor: tumr_supervisor::Supervisor::new(),
@@ -415,6 +420,7 @@ fn is_slow(method: &str) -> bool {
             | methods::APP_RESTART
             | methods::APP_INFO
             | methods::MATE_STATUS
+            | methods::MATE_RELEASE
             | methods::MATE_CHECK
             | methods::MATE_INSTALL
             | methods::MATE_SEND
@@ -733,6 +739,7 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             &req.params,
             |id, p: tumr_api::methods::MateCheckParams| crate::mate_api::check(state, id, &p),
         ),
+        methods::MATE_RELEASE => crate::mate_api::release_info(id),
         methods::MATE_INSTALL => with_params(
             id,
             &req.params,

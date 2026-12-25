@@ -239,6 +239,21 @@ pub struct AnrEvent {
     pub package: String,
     pub component: Option<String>,
     pub reason: Option<String>,
+    /// Device time when read with `-v epoch` (milliseconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch_ms: Option<u64>,
+}
+
+/// TB-81: another app did not answer at the same time, one of Android's own: the whole device was
+/// busy (an emulator right after a cold start), and the app can do nothing about it.
+#[must_use]
+pub fn device_was_busy(anr: &AnrEvent, all: &[AnrEvent]) -> bool {
+    const TOGETHER_MS: u64 = 60_000;
+    all.iter().any(|o| {
+        o.package != anr.package
+            && (o.package.starts_with("com.android.") || o.package.starts_with("com.google.android."))
+            && matches!((o.epoch_ms, anr.epoch_ms), (Some(a), Some(b)) if a.abs_diff(b) <= TOGETHER_MS)
+    })
 }
 
 /// `ANR in com.pkg (com.pkg/.Activity)` (+ a following `Reason: …` line) from the main log.
@@ -266,6 +281,7 @@ pub fn parse_anr(text: &str) -> Vec<AnrEvent> {
             package,
             component,
             reason,
+            epoch_ms: epoch_of(line),
         });
     }
     out
@@ -403,6 +419,28 @@ mod tests {
         assert_eq!(
             events[0].reason.as_deref(),
             Some("Input dispatching timed out")
+        );
+    }
+
+    /// TB-81: a cold emulator: System UI hung, and the app with it.
+    #[test]
+    fn an_anr_next_to_androids_own_is_the_devices() {
+        let line =
+            |at: &str, p: &str| format!("{at}.000   300   300 E ActivityManager: ANR in {p}\n");
+        let busy = parse_anr(
+            &(line("1798153000", "com.android.systemui") + &line("1798153020", "com.example.app")),
+        );
+        assert!(device_was_busy(&busy[1], &busy));
+        let later = parse_anr(
+            &(line("1798153000", "com.android.systemui") + &line("1798153400", "com.example.app")),
+        );
+        assert!(!device_was_busy(&later[1], &later));
+        let other = parse_anr(
+            &(line("1798153000", "com.other.app") + &line("1798153001", "com.example.app")),
+        );
+        assert!(
+            !device_was_busy(&other[1], &other),
+            "only Android's own say it"
         );
     }
 

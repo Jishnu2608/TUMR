@@ -186,6 +186,24 @@ pub struct Pack {
     pub components: BTreeMap<String, Component>,
     pub licences: BTreeMap<String, Licence>,
     pub defaults: Defaults,
+    /// TUMR Mate's current release; absent until there is one (MATE-082).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mate: Option<MateRelease>,
+}
+
+/// The signed APK of TUMR Mate on GitHub Releases: what the QR code opens and TUMR downloads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MateRelease {
+    pub version: String,
+    pub url: String,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
+impl MateRelease {
+    /// Where every release of Mate lies.
+    pub const PLACE: &str = "https://github.com/Jishnu2608/TUMR/releases/download/mate-v";
 }
 
 /// Why a pack was rejected.
@@ -243,6 +261,14 @@ impl Pack {
             }
             if s.checked.len() != 10 {
                 e.push(format!("source {id}: checked must be YYYY-MM-DD"));
+            }
+        }
+        if let Some(m) = &self.mate {
+            if !m.url.starts_with(MateRelease::PLACE) {
+                e.push(format!("mate: url must start with {}", MateRelease::PLACE));
+            }
+            if m.sha256.len() != 64 || !m.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                e.push("mate: sha256 must be 64 hex digits".into());
             }
         }
         let sources = &self.sources;

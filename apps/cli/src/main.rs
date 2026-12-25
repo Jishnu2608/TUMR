@@ -105,13 +105,16 @@ enum MateAction {
         #[arg(long)]
         json: bool,
     },
-    /// Install or update TUMR Mate on the device: shows what happens and asks first. An update
-    /// keeps the projects in Mate. Exit codes: 0 installed, 1 failed, 2 wrong use, 3 it was not
+    /// The QR code that installs TUMR Mate on a phone without a cable: scan it with the phone's
+    /// camera. Exit codes: 0 shown, 1 TUMR Mate has no release yet.
+    Qr,
+    /// Install or update TUMR Mate on the device: downloads its release (or takes `--apk`), shows
+    /// what happens and asks first. An update keeps the projects in Mate. Exit codes: 0 installed, 1 failed, 2 wrong use, 3 it was not
     /// confirmed or cannot replace the Mate on the device.
     Install {
-        /// Mate's APK file.
+        /// Mate's APK file (default: its release).
         #[arg(long)]
-        apk: std::path::PathBuf,
+        apk: Option<std::path::PathBuf>,
         /// Phone id or emulator serial (default: the device in use).
         #[arg(long)]
         device: Option<String>,
@@ -119,14 +122,26 @@ enum MateAction {
         #[arg(long)]
         yes: bool,
     },
-    /// Open a project in TUMR Mate.
+    /// Open a React Native or Expo project in TUMR Mate: no build, no install; saved changes show
+    /// at once. Stays and says what happens until Ctrl+C, which closes the project; without a
+    /// person at the terminal it ends when the project is open. Exit codes: 0 opened, 1 failed,
+    /// 2 wrong use, 3 a choice is needed (limits, its own app, no TUMR Mate on the device).
     Start {
         /// Project folder.
         #[arg(default_value = ".")]
         path: std::path::PathBuf,
-        /// Phone id or emulator serial (default: the device in use).
+        /// Phone id (`d-…`); default: the emulator.
         #[arg(long)]
         device: Option<String>,
+        /// Emulator size class, as in `tumr run`.
+        #[arg(long)]
+        profile: Option<String>,
+        /// Open it also when parts of it will not work in TUMR Mate.
+        #[arg(long)]
+        preview: bool,
+        /// Print the result as JSON and end.
+        #[arg(long)]
+        json: bool,
     },
     /// Close the project that is open in TUMR Mate.
     Stop,
@@ -1296,9 +1311,12 @@ fn run() -> ExitCode {
                 MateAction::Check { path, device, mate, json } => {
                     mate_cmd::check(&target, &path, device, mate, json).await
                 }
-                MateAction::Install { apk, device, yes } => mate_cmd::install(&target, &apk, device, yes).await,
-                MateAction::Start { path, device } => mate_cmd::start(&target, &path, device).await,
-                MateAction::Stop => mate_cmd::stop(),
+                MateAction::Install { apk, device, yes } => mate_cmd::install(&target, apk.as_deref(), device, yes).await,
+                MateAction::Qr => mate_cmd::qr(&target).await,
+                MateAction::Start { path, device, profile, preview, json } => {
+                    mate_cmd::start(&target, mate_cmd::Start { path, device, profile, preview, json }).await
+                }
+                MateAction::Stop => mate_cmd::stop(&target).await,
                 MateAction::Send { path, engine, file, url, component, mate, device } => {
                     let path = std::path::PathBuf::from(session_cmd::absolute(&path));
                     let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());

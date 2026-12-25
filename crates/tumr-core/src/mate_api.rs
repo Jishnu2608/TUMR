@@ -13,7 +13,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 use tumr_api::methods::{MateCheckParams, MateInstallParams, MateSendParams, MateStatusParams};
 use tumr_api::rpc::{codes, Id, Response, RpcError};
-use tumr_mate::check::{best, Contents, Report};
+use tumr_mate::check::{best, Answer, Contents, Report};
 use tumr_mate::link::{Link, LinkError, Project};
 
 use crate::api_server::{ok, ApiState};
@@ -23,7 +23,7 @@ const MATE: &str = "com.tumr.mate";
 /// Preview needs Android 11; older phones run projects as their own app.
 const MIN_PREVIEW_API: u32 = 30;
 /// How long Mate may take to start; longest after a fresh install (MATE-085).
-const READY: std::time::Duration = std::time::Duration::from_secs(20);
+pub(crate) const READY: std::time::Duration = std::time::Duration::from_secs(20);
 /// Engines named in the status, as they are called in `native-modules.json`.
 const ENGINES: &[&str] = &["react-native", "expo", "flutter"];
 
@@ -74,6 +74,10 @@ pub fn status(state: &ApiState, id: Id, p: &MateStatusParams) -> Response {
             "device": t.shown, "api": api,
             "preview_supported": api.map(|a| a >= MIN_PREVIEW_API),
             "mates": mates, "debug_key_sha256": debug_key,
+            // the folder that is open in Mate, if TUMR opened it
+            "open": state.run_info.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
+                .filter(|i| i.route == crate::run_api::Route::Preview && i.serial == t.serial)
+                .map(|i| i.project.clone()),
         }),
     )
 }
@@ -144,6 +148,82 @@ fn check_inner(state: &ApiState, p: &MateCheckParams) -> Result<Value, RpcError>
     }))
 }
 
+/// TMW-03: where a folder can open, or why not.
+pub(crate) enum Place {
+    Here(crate::mate_host::MateHost),
+    /// A person has to choose: no Mate, a project that needs its own app, or limits to accept.
+    Choice(Value),
+}
+
+/// The Mate on the run's device for this folder. `limits`: open it also when parts of it will not
+/// work there.
+pub(crate) fn place(
+    state: &ApiState,
+    folder: &Path,
+    serial: &str,
+    limits: bool,
+) -> Result<Place, RpcError> {
+    let shown = crate::device_api::display_name(state, serial);
+    let asked = |cmd: &str| tumr_device::adb::shell(state.adb_port, serial, cmd);
+    let sh = |cmd: &str| asked(cmd).ok();
+    let api: Option<u32> = sh("getprop ro.build.version.sdk").and_then(|s| s.trim().parse().ok());
+    let choice = |reason: &str, message: String, report: Option<&Report>| {
+        Place::Choice(json!({
+            "reason": reason, "message": message,
+            "answer": report.map(|r| r.answer), "reasons": report.map(|r| &r.reasons),
+        }))
+    };
+    if let Some(a) = api.filter(|a| *a < MIN_PREVIEW_API) {
+        let m = format!("TUMR Mate needs Android 11 or newer; {shown} has API {a}");
+        return Ok(choice("android", m, None));
+    }
+    let listed = asked(&format!("pm list packages {MATE}")).map_err(|e| {
+        let m = format!("{shown} did not answer: {e}");
+        RpcError::new(codes::UNAVAILABLE, m)
+    })?;
+    let mut mates = standards(mate_packages(&listed).into_iter());
+    if mates.is_empty() {
+        mates = mate_packages(&listed);
+        mates.retain(|m| kind(m) == "custom");
+    }
+    let installed: Vec<_> = mates
+        .into_iter()
+        .filter_map(|m| Some((contents(&sh, &m)?, m)))
+        .map(|(c, m)| (m, c))
+        .collect();
+    if installed.is_empty() {
+        let m = format!("TUMR Mate is not installed on {shown}");
+        return Ok(choice("no-mate", m, None));
+    }
+    let caches = pub_caches(&state.toolchains);
+    let (package, _, report) = choose(folder, installed, api, &caches);
+    if !report.answer.opens() {
+        let m = if report.other_engine() {
+            let (standard, _, better) = choose(folder, Contents::standards(), api, &caches);
+            if better.other_engine() {
+                "TUMR Mate has another version of the project's framework".into()
+            } else {
+                format!("this project belongs in {standard}, which is not on {shown}")
+            }
+        } else {
+            "this project does not open in TUMR Mate".into()
+        };
+        return Ok(choice("not-in-mate", m, Some(&report)));
+    }
+    if report.answer == Answer::Limited && !limits {
+        let m = "the project opens in TUMR Mate, but parts of it will not work there".into();
+        return Ok(choice("limits", m, Some(&report)));
+    }
+    let link = Link {
+        adb_port: state.adb_port,
+        serial: serial.to_string(),
+        package,
+    };
+    let engine = crate::mate_host::engine_of(report.kind);
+    let host = crate::mate_host::MateHost::new(state, link, folder, engine);
+    Ok(Place::Here(host))
+}
+
 /// Asks the device's shell; `None` when it did not answer.
 type Shell<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -201,6 +281,95 @@ fn pub_caches(toolchains: &Path) -> Vec<std::path::PathBuf> {
     .collect()
 }
 
+/// MATE-082: Mate's release, from the signed Knowledge Pack.
+struct Release {
+    release: tumr_resolver::pack::MateRelease,
+    /// A local file server stands in for GitHub (tests, before the first release).
+    test: bool,
+}
+
+/// `TUMR_MATE_TEST_RELEASE` names a JSON file with a release on this PC, as an emulator reaches it
+/// (`http://10.0.2.2:<port>/…`); any other address in it is ignored.
+fn release() -> Option<Release> {
+    let bundled = tumr_resolver::pack::Pack::bundled()
+        .ok()
+        .and_then(|p| p.mate);
+    if let Some(release) = bundled {
+        return Some(Release {
+            release,
+            test: false,
+        });
+    }
+    let file = std::env::var_os("TUMR_MATE_TEST_RELEASE")?;
+    let text = std::fs::read_to_string(file).ok()?;
+    let release: tumr_resolver::pack::MateRelease = serde_json::from_str(&text).ok()?;
+    release
+        .url
+        .starts_with("http://10.0.2.2:")
+        .then_some(Release {
+            release,
+            test: true,
+        })
+}
+
+/// `mate.release`: `url` is null before Mate's first release.
+pub fn release_info(id: Id) -> Response {
+    let Some(r) = release() else {
+        return ok(id, &json!({ "url": null }));
+    };
+    let code = tumr_mate::qr::Qr::new(&r.release.url);
+    ok(
+        id,
+        &json!({
+            "url": r.release.url, "version": r.release.version, "bytes": r.release.bytes,
+            "test": r.test,
+            "rows": code.as_ref().map(tumr_mate::qr::Qr::rows),
+            "terminal": code.as_ref().map(tumr_mate::qr::Qr::terminal),
+        }),
+    )
+}
+
+/// Mate's release on this PC, downloaded once and checked against the pack's SHA-256.
+fn fetch(state: &ApiState) -> Result<std::path::PathBuf, RpcError> {
+    let unavailable = |e: String| RpcError::new(codes::UNAVAILABLE, e);
+    let r = release().ok_or_else(|| {
+        unavailable("TUMR Mate has no release yet; name its file with `--apk`".into())
+    })?;
+    let folder = state.data_root.join("cache").join("mate");
+    std::fs::create_dir_all(&folder).map_err(|e| unavailable(e.to_string()))?;
+    let file = folder.join(format!("tumr-mate-{}.apk", r.release.version));
+    let mut policy = tumr_installer::http::Policy::official();
+    policy.allow_loopback_http = r.test;
+    // the emulator's name for this PC
+    let url = if r.test {
+        r.release.url.replacen("10.0.2.2", "127.0.0.1", 1)
+    } else {
+        r.release.url.clone()
+    };
+    let http = tumr_installer::http::Http::new(policy).map_err(|e| unavailable(e.to_string()))?;
+    let sink = crate::run_api::events_sink(state);
+    let mut said = 0;
+    http.download(
+        &url,
+        &file,
+        &tumr_installer::verify::Checksum::Sha256(r.release.sha256.clone()),
+        Some(r.release.bytes),
+        &mut |done, all| {
+            let percent = done * 100 / all.unwrap_or(r.release.bytes).max(1);
+            if percent >= said + 10 {
+                said = percent - percent % 10;
+                sink(tumr_adapter::Event::Phase {
+                    phase: tumr_adapter::Phase::Building,
+                    message: format!("downloading TUMR Mate {}: {said} %", r.release.version),
+                });
+            }
+        },
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .map_err(|e| unavailable(format!("TUMR Mate was not downloaded: {e}")))?;
+    Ok(file)
+}
+
 /// The certificate of Mate's release key (RD-3), SHA-256.
 const RELEASE_KEY: &str = include_str!("../../../apps/tumr-mate/release-key.sha256");
 
@@ -215,7 +384,12 @@ pub fn install(state: &ApiState, id: Id, p: &MateInstallParams) -> Response {
 fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcError> {
     let invalid = |e: String| RpcError::new(codes::INVALID_PARAMS, e);
     let unavailable = |e: String| RpcError::new(codes::UNAVAILABLE, e);
-    let apk = Path::new(&p.apk);
+    let (from_release, file) = if p.apk.is_empty() {
+        (true, fetch(state)?)
+    } else {
+        (false, std::path::PathBuf::from(&p.apk))
+    };
+    let apk = file.as_path();
     if !apk.is_absolute() || !apk.is_file() {
         return Err(invalid(format!("{} does not exist", p.apk)));
     }
@@ -259,6 +433,11 @@ fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcEr
     } else {
         "other"
     };
+    let refused = refused.or_else(|| {
+        let own = release().is_some_and(|r| r.test) || signed_by == "release";
+        (from_release && !own)
+            .then(|| "the downloaded file is not signed with TUMR Mate's own key".to_string())
+    });
     let done = p.confirmed && refused.is_none();
     if done {
         let server = crate::device_api::adb_server(state).map_err(unavailable)?;
@@ -340,6 +519,15 @@ fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
         unavailable(format!("{name} is not installed on {}", t.shown))
     })?;
     let begun = std::time::Instant::now();
+    // TB-78: a crash in Mate's project process from now on is this project's
+    state
+        .diag
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .hosted = Some(crate::diag_api::Hosted {
+        name: project.name.clone(),
+        path: p.path.as_deref().map(crate::run_api::normalise),
+    });
     bring_to_front(state.adb_port, &t.serial, package).map_err(unavailable)?;
     let link = Link {
         adb_port: state.adb_port,
@@ -375,7 +563,7 @@ fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
 }
 
 /// Android lets only the app in front open a screen, so Mate has to be there.
-fn bring_to_front(port: u16, serial: &str, package: &str) -> Result<(), String> {
+pub(crate) fn bring_to_front(port: u16, serial: &str, package: &str) -> Result<(), String> {
     let activity = tumr_device::app::launcher_activity(port, serial, package)?;
     let runs = tumr_device::app::pid(port, serial, package).is_some();
     let out = tumr_device::adb::shell(port, serial, &start_command(&activity, runs))
@@ -413,6 +601,11 @@ fn mate_packages(listed: &str) -> Vec<String> {
         .collect();
     v.sort();
     v
+}
+
+/// Whether the package is a TUMR Mate, of any kind.
+pub(crate) fn is_mate(package: &str) -> bool {
+    package == MATE || package.starts_with(&format!("{MATE}."))
 }
 
 fn kind(package: &str) -> &'static str {

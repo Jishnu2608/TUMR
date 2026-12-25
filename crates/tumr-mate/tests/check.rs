@@ -223,6 +223,15 @@ fn react_native_projects() {
         Answer::FullOnly,
         &["engine-version"],
     );
+    // a patch newer than Mate's opens, and is said
+    react_native(&f, "0.88.3", "");
+    expect(
+        "r-patch",
+        &check(&f.0, &with()),
+        "react-native",
+        Answer::Limited,
+        &["older-patch"],
+    );
     // the installed version counts, as long as package.json allows it
     react_native(&f, "0.88.1", "");
     for (range, answer, finds) in [

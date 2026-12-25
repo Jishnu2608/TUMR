@@ -44,6 +44,8 @@ fn main() {
         engine,
         url: arg(4).filter(|_| !from_file).map(Into::into),
         component: arg(5).map(Into::into),
+        entry: None,
+        config: None,
     };
     let start = Instant::now();
     let answer = link

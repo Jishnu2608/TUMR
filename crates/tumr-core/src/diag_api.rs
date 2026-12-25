@@ -153,6 +153,10 @@ pub struct DiagStore {
     /// running ("checking the fix"). They stay listed until that build ends; the ones it does
     /// not report again are dropped then. Fingerprint → when the check started.
     pub checking: HashMap<String, u64>,
+    /// TB-82: whether the new app was started during this check, and the crashes repeated before
+    /// that: Android restarts a crashed app by itself, so they come from the old build.
+    launched: bool,
+    old_app: HashSet<String>,
     /// TB-63: when the last reload or rebuild ended, and when the last look at the device that
     /// is finished had begun.
     pub reloaded: Option<std::time::Instant>,
@@ -161,7 +165,49 @@ pub struct DiagStore {
     remaining: HashSet<String>,
     /// USB-402: the current run's context, attached to every problem it reports.
     pub context: Option<tumr_diagnostics::Context>,
+    /// TB-78: kept over runs, as Mate keeps its open project.
+    pub hosted: Option<Hosted>,
 }
+
+/// TB-78: the project that TUMR Mate was last given while Mate itself is the running app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hosted {
+    pub name: String,
+    pub path: Option<String>,
+}
+
+/// Whose processes the collector reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// The app is the project.
+    App,
+    /// Mate is the project; what runs in its project processes is another one (TB-78).
+    Mate,
+    /// The project runs inside Mate (TMW-03).
+    InMate,
+}
+
+/// Whether an exception in a project's process of Mate comes from Mate's own code: the first
+/// frame that is no library's.
+fn mates_own(stack: &[String]) -> bool {
+    stack
+        .iter()
+        .find(|f| {
+            f.trim_start().starts_with("at ")
+                && tumr_diagnostics::classify::is_app_frame(f)
+                && !LIBRARIES.iter().any(|l| f.trim().starts_with(l))
+        })
+        .is_some_and(|f| f.trim().starts_with("at com.tumr.mate."))
+}
+
+/// Libraries inside Mate that a project uses, next to the ones no app contains itself.
+const LIBRARIES: [&str; 5] = [
+    "at com.facebook.",
+    "at expo.",
+    "at okhttp3.",
+    "at okio.",
+    "at com.swmansion.",
+];
 
 /// One line of the agent-fix feed on the home screen.
 #[derive(Debug, Clone, Serialize)]
@@ -201,10 +247,13 @@ impl Default for DiagStore {
             told: HashMap::new(),
             feed: VecDeque::new(),
             checking: HashMap::new(),
+            launched: false,
+            old_app: HashSet::new(),
             remaining: HashSet::new(),
             reloaded: None,
             looked: None,
             context: None,
+            hosted: None,
         }
     }
 }
@@ -222,6 +271,7 @@ impl DiagStore {
         self.flagged.clear();
         self.told.clear();
         self.checking.clear();
+        self.old_app.clear();
         self.remaining.clear();
         self.context = None;
     }
@@ -310,9 +360,50 @@ impl DiagStore {
         // the Core log is a file on disk: sanitised like everything else that leaves the store
         tracing::info!(category = ?d.category, origin = ?d.origin, line = ?d.line, "diagnostic: {} ({})", sanitize(&d.message), d.file.as_deref().map(sanitize).unwrap_or_default());
         // reported again by the new build: still a problem, no longer "checking"
-        self.checking.remove(&d.fingerprint);
+        if d.category == Category::Crash
+            && !self.launched
+            && self.checking.contains_key(&d.fingerprint)
+        {
+            self.old_app.insert(d.fingerprint.clone());
+        } else {
+            self.checking.remove(&d.fingerprint);
+        }
         self.remaining.remove(&d.fingerprint);
         self.problems.add(d, now_ms());
+    }
+
+    /// TB-78: a problem of the project that Mate hosts while Mate itself is developed: it carries
+    /// that project's name and folder, so nobody looks for it in Mate's code.
+    fn hosted_problem(&mut self, mut d: Diagnostic) {
+        let (name, path) = self.hosted.as_ref().map_or_else(
+            || ("a project".to_string(), None),
+            |h| (h.name.clone(), h.path.clone()),
+        );
+        let mut c = self.context.clone().unwrap_or_default();
+        c.project = Some(path.unwrap_or_else(|| name.clone()));
+        d.context = Some(c);
+        d.message = format!("[{name}, open in TUMR Mate] {}", d.message);
+        // the same crash in Mate's own process is another problem
+        d.fingerprint = d.fingerprint.chars().rev().collect();
+        self.problem(d);
+    }
+
+    /// An error from a script engine's log. Mate itself has no scripts: they are the hosted project's.
+    fn log_problem(&mut self, whose: Whose, d: Diagnostic) {
+        match whose {
+            Whose::Mate => self.hosted_problem(d),
+            _ => self.problem(d),
+        }
+    }
+
+    /// TB-78: whether the problem belongs to the project that runs, not to one inside it.
+    #[must_use]
+    pub fn of_the_run(&self, d: &Diagnostic) -> bool {
+        let project = |c: &Option<tumr_diagnostics::Context>| c.as_ref()?.project.clone();
+        match (project(&d.context), project(&self.context)) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(&b),
+            _ => true,
+        }
     }
 
     /// Adds `d` unless that problem is already known (an adapter error repeats what its events
@@ -337,6 +428,8 @@ impl DiagStore {
     /// earlier error is checked, so an error whose cause was elsewhere can be cleared.
     pub fn reload_started(&mut self, saved: Option<&BTreeSet<String>>) {
         let now = now_ms();
+        self.launched = false;
+        self.old_app.clear();
         for e in self.problems.entries() {
             let d = &e.diagnostic;
             // TB-64: a crash is history, until the file it happened in was saved: then the new
@@ -355,10 +448,20 @@ impl DiagStore {
         }
     }
 
+    /// TB-82: the adapter starts the app: from now on a crash is the new build's.
+    pub fn app_starts(&mut self) {
+        self.launched = true;
+    }
+
     /// The reload or rebuild ended (well or not): what it did not report again is fixed.
     pub fn reload_finished(&mut self) {
         self.reloaded = Some(std::time::Instant::now());
-        let gone = std::mem::take(&mut self.checking);
+        let mut gone = std::mem::take(&mut self.checking);
+        let old_app = std::mem::take(&mut self.old_app);
+        if !self.launched {
+            // a hot reload or a failed build: the app that crashed is still the one there is
+            gone.retain(|fp, _| !old_app.contains(fp));
+        }
         if !gone.is_empty() {
             self.problems
                 .retain(|e| !gone.contains_key(&e.diagnostic.fingerprint));
@@ -386,6 +489,12 @@ impl DiagStore {
     #[must_use]
     pub fn is_checking(&self, fingerprint: &str) -> bool {
         self.checking.contains_key(fingerprint)
+    }
+
+    /// The app was started anew with other code: its earlier crashes are over.
+    pub fn started_again(&mut self) {
+        self.problems
+            .retain(|e| e.diagnostic.category != Category::Crash);
     }
 
     /// A successful reload or rebuild compiled the code: its earlier build problems are fixed.
@@ -589,6 +698,7 @@ struct Poll {
     /// Metro's port (TB-49); it stays the same while the app runs.
     bundler: Option<u16>,
     polls: u64,
+    whose: Whose,
     /// Metro's answers per bundle position (`None`: not in the project / no answer), so an error
     /// that repeats on every render is mapped once.
     mapped: HashMap<tumr_diagnostics::JsFrame, Option<(String, u32, Option<u32>)>>,
@@ -699,7 +809,7 @@ impl Poll {
                 if !self.locate_thrown(at, &mut e, &mut logged) {
                     self.locate_js(&mut e);
                 }
-                lock(store).problem(tumr_diagnostics::from_js_error(&e));
+                lock(store).log_problem(self.whose, tumr_diagnostics::from_js_error(&e));
             }
         }
     }
@@ -802,6 +912,33 @@ impl Poll {
             .map(|b| String::from_utf8_lossy(&b).into_owned())
     }
 
+    /// One crash from the device: whose it is, and where in the source.
+    fn crash(&self, store: &Mutex<DiagStore>, c: &tumr_diagnostics::CrashEvent) {
+        let mut d = tumr_diagnostics::from_crash(c);
+        let in_project = c.package.as_deref().is_some_and(|p| p.contains(':'));
+        let hosted = self.whose == Whose::Mate && in_project && !mates_own(&c.stack);
+        // TB-07: after the fingerprint, so a crash known from before stays the same problem
+        let place = (!hosted)
+            .then(|| crate::source_path::of_stack(&self.project, &c.stack))
+            .flatten();
+        if let Some((file, line)) = place {
+            d.file = Some(file);
+            d.line = Some(line);
+        }
+        let mut s = lock(store);
+        s.log("logcat", 'F', Some("crash".into()), c.pid, &c.message);
+        match self.whose {
+            _ if hosted => s.hosted_problem(d),
+            Whose::InMate if !in_project || mates_own(&c.stack) => {
+                // nothing the project's code could repair
+                d.origin = tumr_diagnostics::Origin::Environment;
+                d.message = format!("TUMR Mate itself crashed: {}", d.message);
+                s.problem(d);
+            }
+            _ => s.problem(d),
+        }
+    }
+
     fn run(&mut self, store: &Mutex<DiagStore>) {
         // AUD-P1-9: every 10th poll (~15 s), Android's own "isn't responding" dialog
         self.polls += 1;
@@ -828,28 +965,29 @@ impl Poll {
             self.crashes = 0; // the buffer was cleared
         }
         for c in &crashes[self.crashes..] {
-            let mut d = tumr_diagnostics::from_crash(c);
-            // TB-07: after the fingerprint, so a crash known from before stays the same problem
-            if let Some((file, line)) = crate::source_path::of_stack(&self.project, &c.stack) {
-                d.file = Some(file);
-                d.line = Some(line);
-            }
-            let mut s = lock(store);
-            s.log("logcat", 'F', Some("crash".into()), c.pid, &c.message);
-            s.problem(d);
+            self.crash(store, c);
         }
         self.crashes = crashes.len();
         // ANR reports
         let text = self.shell(&format!("logcat -d -v epoch -s ActivityManager -t {since}"));
-        let anrs: Vec<_> = tumr_diagnostics::parse_anr(&text)
-            .into_iter()
+        let all = tumr_diagnostics::parse_anr(&text);
+        let anrs: Vec<_> = all
+            .iter()
             .filter(|a| tumr_device::app::is_app_process(&a.package, &self.package))
             .collect();
         if anrs.len() < self.anrs {
             self.anrs = 0;
         }
         for a in &anrs[self.anrs..] {
-            lock(store).problem(tumr_diagnostics::from_anr(a));
+            let mut d = tumr_diagnostics::from_anr(a);
+            if tumr_diagnostics::device_was_busy(a, &all) {
+                d.origin = tumr_diagnostics::Origin::Environment;
+                d.message = format!(
+                    "{}; Android's own apps did not respond at that moment either: the device was overloaded, not the app at fault. Run it again when the device is calm",
+                    d.message
+                );
+            }
+            lock(store).problem(d);
         }
         self.anrs = anrs.len();
         // the app's own log lines, from every process of the app (TB-12: `:rn1`, `:apk`, …)
@@ -897,7 +1035,7 @@ impl Poll {
         }
         drop(s);
         self.js_errors(store, &fresh);
-        embedded_errors(store, &fresh);
+        embedded_errors(store, &fresh, self.whose);
         // EXPO-003: an Expo native module missing from the build (once per module)
         for (_, level, _, msg) in &fresh {
             if matches!(level, 'E' | 'W' | 'F') {
@@ -911,27 +1049,33 @@ impl Poll {
 
 /// TB-09: errors of a web page in a `WebView` (Android logs them as `chromium`), placed on the
 /// source line through the page's dev server source map; and Flutter errors.
-fn embedded_errors(store: &Mutex<DiagStore>, fresh: &[(u64, char, String, String)]) {
+fn embedded_errors(store: &Mutex<DiagStore>, fresh: &[(u64, char, String, String)], whose: Whose) {
     for (_, _, tag, msg) in fresh {
         if let Some(e) = tumr_diagnostics::embedded::parse_page_error(tag, msg) {
             let (file, line) = page_source(&e)
                 .map_or((Some(e.url.clone()), Some(e.line)), |(f, l)| {
                     (Some(f), Some(l))
                 });
-            lock(store).problem(tumr_diagnostics::from_embedded_error(
-                "webview",
-                &e.message,
-                file,
-                line,
-                None,
-                Vec::new(),
-            ));
+            lock(store).log_problem(
+                whose,
+                tumr_diagnostics::from_embedded_error(
+                    "webview",
+                    &e.message,
+                    file,
+                    line,
+                    None,
+                    Vec::new(),
+                ),
+            );
         }
     }
     for e in tumr_diagnostics::embedded::flutter_errors(fresh) {
-        lock(store).problem(tumr_diagnostics::from_embedded_error(
-            "flutter", &e.message, e.file, e.line, e.column, e.stack,
-        ));
+        lock(store).log_problem(
+            whose,
+            tumr_diagnostics::from_embedded_error(
+                "flutter", &e.message, e.file, e.line, e.column, e.stack,
+            ),
+        );
     }
 }
 
@@ -978,6 +1122,7 @@ pub fn collect_crash(
         bundler: None,
         mapped: HashMap::new(),
         polls: 0,
+        whose: Whose::App,
     };
     poll.run(store);
     lock(store)
@@ -989,6 +1134,7 @@ pub fn collect_crash(
 
 /// Starts reading `package`'s crashes, ANRs and log lines on the device.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn start_collector(
     store: Arc<Mutex<DiagStore>>,
     port: u16,
@@ -997,6 +1143,7 @@ pub fn start_collector(
     since_ms: u64,
     project: &Path,
     bundler: Option<u16>,
+    route: crate::run_api::Route,
 ) -> Collector {
     // TB-63: the first start counts like a reload
     lock(&store).reloaded = Some(std::time::Instant::now());
@@ -1016,6 +1163,11 @@ pub fn start_collector(
         bundler,
         mapped: HashMap::new(),
         polls: 0,
+        whose: match route {
+            crate::run_api::Route::Preview => Whose::InMate,
+            crate::run_api::Route::App if crate::mate_api::is_mate(package) => Whose::Mate,
+            crate::run_api::Route::App => Whose::App,
+        },
     };
     let _ = std::thread::Builder::new()
         .name("tumr-diagnostics".into())
@@ -1405,6 +1557,73 @@ mod tests {
         assert_eq!(s.problems.len(), 2);
     }
 
+    /// TB-78: working on Mate, a crash of the project in it is named and never sent to the agent.
+    #[test]
+    fn a_hosted_projects_crash_is_not_mates() {
+        let own = |f: &[&str]| mates_own(&f.iter().map(|s| (*s).to_string()).collect::<Vec<_>>());
+        assert!(own(&[
+            "at android.app.Activity.performCreate(Activity.java:1)",
+            "at com.tumr.mate.engine.ReactActivity.onCreate(ReactActivity.kt:40)",
+        ]));
+        assert!(!own(&[
+            "at com.example.live.MainActivity.boom(MainActivity.kt:9)",
+            "at com.tumr.mate.engine.HostedApk.start(HostedApk.kt:80)",
+        ]));
+        assert!(!own(&["at com.facebook.react.bridge.X.y(X.java:3)"]));
+        let mut s = DiagStore {
+            context: Some(tumr_diagnostics::Context {
+                project: Some("D:\\mate".into()),
+                ..Default::default()
+            }),
+            hosted: Some(Hosted {
+                name: "shop".into(),
+                path: Some("D:\\work\\shop".into()),
+            }),
+            ..Default::default()
+        };
+        s.hosted_problem(tumr_diagnostics::from_message(
+            "logcat",
+            "boom",
+            Category::Crash,
+        ));
+        s.problem(tumr_diagnostics::from_message(
+            "logcat",
+            "boom",
+            Category::Crash,
+        ));
+        let e = s.problems.entries();
+        assert_eq!(e[0].diagnostic.message, "[shop, open in TUMR Mate] boom");
+        assert!(!s.of_the_run(&e[0].diagnostic));
+        assert!(s.of_the_run(&e[1].diagnostic));
+    }
+
+    /// TB-82: Android restarted the old app while the repair was built, and it crashed again.
+    #[test]
+    fn a_crash_of_the_old_app_does_not_outlive_the_repair() {
+        let crash = || {
+            let mut d = tumr_diagnostics::from_message("logcat", "boom", Category::Crash);
+            d.file = Some("app/src/Main.kt".into());
+            d
+        };
+        let saved: BTreeSet<_> = ["app/src/Main.kt".to_string()].into();
+        let mut s = DiagStore::default();
+        s.problem(crash());
+        s.reload_started(Some(&saved));
+        s.problem(crash());
+        assert!(s.is_checking(&crash().fingerprint));
+        s.app_starts();
+        s.reload_finished();
+        assert!(s.problems.is_empty());
+        // the new app crashes too: listed, also when the old one had before
+        s.problem(crash());
+        s.reload_started(Some(&saved));
+        s.problem(crash());
+        s.app_starts();
+        s.problem(crash());
+        s.reload_finished();
+        assert_eq!(s.problems.len(), 1);
+    }
+
     /// TB-63: right after a reload nothing is known yet; one look a second later settles it.
     #[test]
     fn a_reload_is_unseen_until_the_device_was_looked_at() {
@@ -1527,6 +1746,7 @@ mod tests {
             bundler: None,
             mapped: HashMap::new(),
             polls: 0,
+            whose: Whose::App,
         }
     }
 

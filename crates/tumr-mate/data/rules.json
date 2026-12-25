@@ -15,6 +15,7 @@
     "android-version": {"route": "none", "text": "The app needs Android API {what}; this device is older. It does not run as its own app here either", "proven": false},
     "module-missing": {"route": "custom", "text": "Mate does not contain the native module {what}", "proven": true},
     "module-version": {"route": "full", "text": "Another version of a native module: {what}", "proven": true},
+    "older-patch": {"route": "limited", "text": "Newer by the last number than what Mate has: {what}. It opens; if something behaves differently, run it as its own app", "proven": true},
     "engine-version": {"route": "full", "text": "Built for another version: {what}", "proven": true},
     "push": {"route": "limited", "text": "Push messages ({what}) are tied to the app's own identity", "proven": true},
     "google-sign-in": {"route": "limited", "text": "Google sign-in ({what}) is tied to the app's own identity and signature", "proven": true},

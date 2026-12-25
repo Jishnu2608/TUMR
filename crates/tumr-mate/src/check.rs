@@ -258,6 +258,16 @@ fn fits(needed: &str, has: &str) -> bool {
     }
 }
 
+/// Only the last number differs, and Mate has the older one: a project with a newer patch of the
+/// same version. Expo and React Native publish them every few days; a new project with five of
+/// them ran in Mate, with live changes (2026-12-25). Said, not refused.
+fn older_patch(needed: &str, has: &str) -> bool {
+    match (version(needed), version(has)) {
+        (Some(n), Some(h)) => (n.0, n.1) == (h.0, h.1) && h.2 < n.2,
+        _ => false,
+    }
+}
+
 /// A Dart or npm range: `>=3.0.0 <4.0.0`, `^3.1.0`, `~3.1.0`, `3.50.0`, `any`.
 fn allows(range: &str, has: &str) -> bool {
     let Some(h) = version(has) else { return true };
@@ -526,7 +536,12 @@ impl Check<'_> {
             unclear.push("react-native");
         } else if !same_minor || !fits(&rn, &mate.react_native) {
             let what = format!("React Native {rn}, Mate has {}", mate.react_native);
-            self.add("engine-version", what, &file);
+            let how = if older_patch(&rn, &mate.react_native) {
+                "older-patch"
+            } else {
+                "engine-version"
+            };
+            self.add(how, what, &file);
         }
         if expo {
             let has = mate.modules.get("expo").map_or("none", String::as_str);
@@ -612,7 +627,11 @@ impl Check<'_> {
                 None => self.add("module-missing", format!("{name} {has}"), file),
                 Some(m) if !fits(&has, &m) => {
                     self.add(
-                        "module-version",
+                        if older_patch(&has, &m) {
+                            "older-patch"
+                        } else {
+                            "module-version"
+                        },
                         format!("{name} {has}, Mate has {m}"),
                         file,
                     );
@@ -972,6 +991,8 @@ mod tests {
         assert!(f("1.0.0", "1.2.0") && f("0.5.0", "0.5.2") && f("~58.0.2", "58.0.16"));
         assert!(!f("1.3.0", "1.2.0") && !f("2.0.0", "1.2.0") && !f("0.4.1", "0.5.0"));
         assert!(!f("workspace:*", "1.0.0"), "unknown is not a fit");
+        assert!(older_patch("58.2.4", "58.2.0") && older_patch("0.88.2", "0.88.1"));
+        assert!(!older_patch("58.3.0", "58.2.0") && !older_patch("58.2.0", "58.2.0"));
     }
 
     #[test]

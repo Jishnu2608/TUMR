@@ -272,12 +272,73 @@ pub trait Adapter: Send + Sync {
             self.display_name()
         )))
     }
+    /// TMW-03: problems to fix before [`Adapter::preview`]. Default: as for a run.
+    fn validate_preview(&self, ctx: &AdapterContext) -> Vec<Issue> {
+        self.validate(ctx)
+    }
+    /// TMW-03: opens the project inside `host` (TUMR Mate) instead of installing it as its own app.
+    /// The answer is a running app like any other: saved changes, problems and stopping work alike.
+    ///
+    /// # Errors
+    /// The project did not build or open, or this framework cannot be previewed yet.
+    fn preview(
+        &self,
+        _ctx: &AdapterContext,
+        _host: Arc<dyn PreviewHost>,
+        _sink: Sink,
+    ) -> Result<Box<dyn RunningApp>, AdapterError> {
+        Err(AdapterError::Unsupported(format!(
+            "{} projects do not open in TUMR Mate yet; use `tumr run`",
+            self.display_name()
+        )))
+    }
     /// ADP-006: what a saved file needs (`rel` is relative to the project, `/`-separated).
     /// `None`: nothing (not a source file, or the framework applies it by itself).
     /// Generated folders are filtered out before (see [`ignored`]).
     fn change_kind(&self, _rel: &str) -> Option<ReloadKind> {
         None
     }
+}
+
+/// TMW-03: what an app that shows projects needs to open one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreviewProject {
+    /// The dev server as the device reaches it (`localhost:8081`).
+    pub url: Option<String>,
+    /// React Native and Expo: the component the entry registers.
+    pub component: Option<String>,
+    /// React Native and Expo: the entry's path on the dev server, without its extension.
+    pub entry: Option<String>,
+    /// Expo: the project's own app config as JSON (`Constants.expoConfig`).
+    pub config: Option<String>,
+    /// The built file, for frameworks without a dev server.
+    pub file: Option<PathBuf>,
+}
+
+/// TMW-03: the app that shows projects (TUMR Mate) on the run's device. It holds one at a time.
+pub trait PreviewHost: Send + Sync + std::fmt::Debug {
+    /// The host's Android package.
+    fn package(&self) -> &str;
+    /// Opens the project; one that is open there closes first.
+    ///
+    /// # Errors
+    /// The host refused it or did not answer.
+    fn open(&self, project: &PreviewProject, sink: &Sink) -> Result<(), AdapterError>;
+    /// Loads the project's code again, with the project open.
+    ///
+    /// # Errors
+    /// The host did not answer.
+    fn reload(&self) -> Result<(), AdapterError>;
+    /// Closes the project; the host stays.
+    fn close(&self);
+    /// Whether the project is open, as far as the host has told (not closed, not crashed).
+    fn is_open(&self) -> bool;
+    /// Waits until the project shows something of its own on the device, at most `limit`: large
+    /// projects start for many seconds after their code has arrived (MATE-113). `false` when it does
+    /// not (yet): still starting, closed, or stopped by an error, which is reported by itself.
+    fn wait_shown(&self, limit: Duration) -> bool;
+    /// Asks the host itself: after a restart of the device it could tell nothing.
+    fn still_open(&self) -> bool;
 }
 
 /// TB-18: what [`Adapter::build`] made.
