@@ -91,19 +91,18 @@ pub fn app_not_drawn(frame: &Health, nodes: &[crate::ui::UiNode]) -> bool {
 /// content is not drawn. Errors (no device, no tree) are not a finding.
 #[must_use]
 pub fn check_app_drawn(adb_port: u16, serial: &str) -> Option<&'static str> {
-    let raw = crate::adb::shell_bytes(
-        adb_port,
-        serial,
-        "screencap",
-        std::time::Duration::from_secs(20),
-    )
-    .ok()?;
-    let frame = assess(&raw);
-    if frame.ok {
+    let look = || {
+        let time = std::time::Duration::from_secs(20);
+        let raw = crate::adb::shell_bytes(adb_port, serial, "screencap", time).ok()?;
+        Some(assess(&raw))
+    };
+    if look()?.ok {
         return None;
     }
     let nodes = crate::ui::dump(adb_port, serial).ok()?;
-    app_not_drawn(&frame, &nodes).then_some(APP_NOT_DRAWN)
+    // TB-83: reading the tree takes seconds, and the first picture may have been a screen on its
+    // way in: only what is black before and after counts
+    app_not_drawn(&look()?, &nodes).then_some(APP_NOT_DRAWN)
 }
 
 /// Checks `w × h` RGBA pixels (gRPC `RGBA8888` screenshot or a screencap body).

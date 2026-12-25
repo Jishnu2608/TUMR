@@ -144,34 +144,49 @@ fn parse_version(badging: &str) -> Option<(String, u64)> {
     ))
 }
 
+const NO_COMPILING: [&str; 2] = ["--dexopt-compiler-filter", "skip"];
+
+/// The device refused [`NO_COMPILING`] itself, not the app.
+fn knows_no_option(answer: &str) -> bool {
+    let a = answer.to_ascii_lowercase();
+    a.contains("unknown option") || a.contains("dexopt-compiler-filter")
+}
+
 /// Installs (or updates) an APK; debuggable test builds allowed (`-t`).
 pub fn install(server: &AdbServer, serial: &str, apk: &Path) -> Result<(), String> {
     if !apk.is_file() {
         return Err(format!("{} does not exist", apk.display()));
     }
-    let child = Command::new(&server.adb_exe)
-        .args([
-            "-P",
-            &server.port.to_string(),
-            "-s",
-            serial,
-            "install",
-            "-r",
-            "-t",
-        ])
-        .arg(apk)
-        .envs(&server.env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot run adb: {e}"))?;
-    let out = wait_install(child, server.port, serial)?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let run = |more: &[&str]| -> Result<(Output, String), String> {
+        let child = Command::new(&server.adb_exe)
+            .args(["-P", &server.port.to_string(), "-s", serial])
+            .args(["install", "-r", "-t"])
+            .args(more)
+            .arg(apk)
+            .envs(&server.env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot run adb: {e}"))?;
+        let out = wait_install(child, server.port, serial)?;
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok((out, text))
+    };
+    // TB-88: some phones compile the whole app while they install it, for minutes with a large test
+    // build that is replaced at the next change anyway. Older Androids do not know the option.
+    let (mut out, mut text) = if serial.starts_with("emulator-") {
+        run(&[])?
+    } else {
+        run(&NO_COMPILING)?
+    };
+    if knows_no_option(&text) {
+        (out, text) = run(&[])?;
+    }
     if out.status.success() && text.contains("Success") {
         Ok(())
     } else if serial.starts_with("emulator-") && no_reason(&text) {
@@ -827,6 +842,17 @@ mod tests {
     }
 
     /// TB-67: seen when Android's services ended during the install (2026-12-23).
+    #[test]
+    fn an_android_without_the_compiling_option() {
+        assert!(knows_no_option(
+            "Error: java.lang.IllegalArgumentException: Unknown option --dexopt-compiler-filter"
+        ));
+        assert!(!knows_no_option("Performing Streamed Install\nSuccess"));
+        assert!(!knows_no_option(
+            "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"
+        ));
+    }
+
     #[test]
     fn an_install_that_ends_without_a_reason() {
         assert!(no_reason(

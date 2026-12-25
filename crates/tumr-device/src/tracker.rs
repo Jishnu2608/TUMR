@@ -33,8 +33,14 @@ pub struct Snapshot {
     /// [`DROP_WINDOW_SECS`], by full serial. Core-internal: never serialised (USB-D10).
     #[serde(skip)]
     pub usb_drops: Vec<(String, u64)>,
+    /// TB-87: times TUMR ended its own adb server because it no longer answered.
+    #[serde(default)]
+    pub stuck_ended: u64,
     pub updated_unix: u64,
 }
+
+/// TB-87: how often the adb server is asked whether it still answers.
+const WATCH_EVERY: Duration = Duration::from_secs(10);
 
 /// USB-104: how long phone drop-outs are remembered (unstable cable detection).
 pub const DROP_WINDOW_SECS: u64 = 600;
@@ -89,6 +95,20 @@ impl Tracker {
         std::thread::Builder::new()
             .name("adb-tracker".into())
             .spawn(move || run(&sv, &st, &sp, &keep))
+            .ok();
+        // TB-87: a stuck server keeps the tracking connection open and just says nothing, so it is
+        // asked by itself; ending it ends that connection too, and `run` starts a new one
+        let (sp, sv, st) = (stop.clone(), server.clone(), state.clone());
+        std::thread::Builder::new()
+            .name("adb-watch".into())
+            .spawn(move || {
+                while !sp.load(Ordering::SeqCst) {
+                    std::thread::sleep(WATCH_EVERY);
+                    if !sp.load(Ordering::SeqCst) && sv.end_stuck() {
+                        update(&st, |s| s.stuck_ended += 1);
+                    }
+                }
+            })
             .ok();
         Self {
             state,

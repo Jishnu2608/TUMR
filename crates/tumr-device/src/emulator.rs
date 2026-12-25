@@ -403,6 +403,9 @@ impl Instance {
         }
         // a quiet state: no app in front or in the background, everything written to the disk
         let _ = adb::shell(keep.adb_port, &serial, "input keyevent KEYCODE_HOME");
+        // TB-84: `kill-all` leaves an app with a running service (TUMR Mate). A state saved with one
+        // that had drawn often comes back with a broken picture: the next app is black.
+        let _ = adb::shell(keep.adb_port, &serial, &stop_apps(&apps));
         let _ = adb::shell(keep.adb_port, &serial, "am kill-all");
         let grpc = self
             .report
@@ -543,6 +546,15 @@ fn own_apps(adb_port: u16, serial: &str) -> Result<Vec<String>, String> {
     adb::shell(adb_port, serial, "pm list packages -3")
         .map(|t| packages(&t))
         .map_err(|e| e.to_string())
+}
+
+/// Ends these apps with their services. `stop-app` (Android 12 and newer) keeps their alarms and
+/// planned work, `force-stop` is for older ones.
+fn stop_apps(apps: &[String]) -> String {
+    format!(
+        "for p in {}; do am stop-app $p >/dev/null 2>&1 || am force-stop $p; done",
+        apps.join(" ")
+    )
 }
 
 fn packages(listed: &str) -> Vec<String> {
@@ -943,6 +955,11 @@ fn launch_saved(opts: &BootOptions, spare: bool) -> Result<Instance, String> {
                 last = "the saved state did not work".into();
                 inst.kill();
             }
+            // the spare is of the same moment: it would be as black
+            Ok(inst) if inst.report.health.ok && !draws_apps(opts.adb_port, &inst.report) => {
+                inst.kill();
+                return Err("apps stayed black after its state was loaded".into());
+            }
             Ok(inst) => return Ok(inst),
             Err(e) => last = format!("loading the snapshot failed: {e}"),
         }
@@ -953,6 +970,33 @@ fn launch_saved(opts: &BootOptions, spare: bool) -> Result<Instance, String> {
 /// Whether a started emulator is of use: its disk finishes writes, and Android starts apps.
 fn works(adb_port: u16, serial: &str) -> bool {
     disk_settles(adb_port, serial, DISK) && !starts_no_apps(adb_port, serial)
+}
+
+/// TB-84: some states come back with a broken picture: Android's home screen still draws, and with
+/// the first app that opens everything is black until a cold boot. So one of Android's own pages is
+/// opened and looked at (about a second); what cannot be looked at counts as drawn.
+fn draws_apps(adb_port: u16, report: &BootReport) -> bool {
+    let shell = |c: &str| adb::shell(adb_port, &report.serial, c);
+    if shell("am start -W -n com.android.settings/.Settings").is_err() {
+        return true;
+    }
+    let grpc = report
+        .grpc_port
+        .map(|p| crate::grpc::Emulator::new(p, report.grpc_token.clone()));
+    // the home screen slides away first, and that one draws
+    std::thread::sleep(Duration::from_millis(800));
+    let mut drawn = false;
+    // an app may need a moment to appear; the broken picture stays black, or of one colour
+    for _ in 0..20 {
+        let seen = grab(adb_port, &report.serial, grpc.as_ref());
+        drawn = seen.width == 0 || seen.ok;
+        if drawn {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    let _ = shell("am force-stop com.android.settings; input keyevent KEYCODE_HOME");
+    drawn
 }
 
 /// Boots the AVD: warm when the recorded snapshot matches, cold otherwise; always health-checked.
@@ -1053,6 +1097,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn every_installed_app_is_stopped_before_a_save() {
+        let c = stop_apps(&["com.tumr.mate".into(), "com.x.app".into()]);
+        assert!(
+            c.starts_with("for p in com.tumr.mate com.x.app; do am stop-app $p"),
+            "{c}"
+        );
     }
 
     /// SNAP-004: what counts as unused, and that only the saved state goes.

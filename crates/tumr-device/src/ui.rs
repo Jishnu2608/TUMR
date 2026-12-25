@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use base64::Engine as _;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::adb;
 
@@ -117,6 +119,31 @@ pub fn chrome_page_origin(nodes: &[UiNode], height: i32) -> Option<[i32; 2]> {
 
 const DUMP_PATH: &str = "/data/local/tmp/tumr_ui.xml";
 
+/// TB-86: TUMR's own reader (`screen/Screen.java`). Android's `uiautomator dump` gives up on a screen
+/// that never stands still, such as the first page of a new Expo project.
+const READER: &[u8] = include_bytes!("../screen/screen.dex");
+
+/// Puts the reader on the device once (named after its content, so a newer TUMR brings its own) and
+/// reads the screen with it.
+fn read_command() -> String {
+    static COMMAND: OnceLock<String> = OnceLock::new();
+    COMMAND
+        .get_or_init(|| {
+            let name = Sha256::digest(READER)[..6]
+                .iter()
+                .fold(String::new(), |s, b| format!("{s}{b:02x}"));
+            let dir = "/data/local/tmp";
+            let file = format!("{dir}/tumr_screen_{name}.dex");
+            let code = base64::engine::general_purpose::STANDARD.encode(READER);
+            format!(
+                "[ -s {file} ] || {{ rm -f {dir}/tumr_screen_*; echo {code} | base64 -d > {file}.new && chmod 444 {file}.new && mv {file}.new {file}; }}; \
+                 CLASSPATH={file}:/system/framework/uiautomator.jar app_process / com.tumr.device.Screen {DUMP_PATH} >/dev/null 2>&1; \
+                 cat {DUMP_PATH}; rm -f {DUMP_PATH}"
+            )
+        })
+        .clone()
+}
+
 /// One dump at a time per device: Android runs a single `uiautomator`, and a second one ends with
 /// no file. TUMR's own checks (dialogs over the app, phone health) read the screen too.
 fn turn(serial: &str) -> Arc<Mutex<()>> {
@@ -143,7 +170,7 @@ pub fn has_empty_web_view(xml: &str) -> bool {
     })
 }
 
-/// Dumps the current UI tree (1–3 s; fails while the screen animates, then retried once).
+/// Dumps the current UI tree (1–3 s; a screen that keeps moving is read as it is after 3 s).
 pub fn dump(port: u16, serial: &str) -> Result<Vec<UiNode>, String> {
     dump_xml(port, serial).map(|xml| parse_dump(&xml))
 }
@@ -153,16 +180,12 @@ pub fn dump_xml(port: u16, serial: &str) -> Result<String, String> {
     let turn = turn(serial);
     let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
     let mut last = String::new();
-    for _ in 0..2 {
-        let out = adb::shell_bytes(
-            port,
-            serial,
-            &format!(
-                "uiautomator dump {DUMP_PATH} >/dev/null 2>&1; cat {DUMP_PATH}; rm -f {DUMP_PATH}"
-            ),
-            Duration::from_secs(30),
-        )
-        .map_err(|e| e.to_string())?;
+    // Android's own tool second, for a device on which TUMR's reader does not run
+    let androids =
+        format!("uiautomator dump {DUMP_PATH} >/dev/null 2>&1; cat {DUMP_PATH}; rm -f {DUMP_PATH}");
+    for command in [&read_command(), &androids] {
+        let out = adb::shell_bytes(port, serial, command, Duration::from_secs(30))
+            .map_err(|e| e.to_string())?;
         let xml = String::from_utf8_lossy(&out).into_owned();
         if xml.contains("<hierarchy") {
             return Ok(xml);
@@ -170,8 +193,13 @@ pub fn dump_xml(port: u16, serial: &str) -> Result<String, String> {
         last = xml;
         std::thread::sleep(Duration::from_millis(500));
     }
+    if last.trim().is_empty() || last.contains("No such file") {
+        return Err(
+            "the device did not describe its screen: it is busy or the screen keeps moving; try again in a moment".into(),
+        );
+    }
     Err(format!(
-        "uiautomator could not dump the screen: {}",
+        "the device could not describe its screen: {}",
         last.trim().chars().take(200).collect::<String>()
     ))
 }

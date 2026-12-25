@@ -12,3 +12,4 @@
 knowledge-pack/pack.json -text
 knowledge-pack/pack.json.sig -text
 *.jar binary
+*.dex binary
