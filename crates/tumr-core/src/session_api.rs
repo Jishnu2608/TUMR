@@ -295,6 +295,12 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
             device_api::stop_avd(state, &avd.name);
         }
     }
+    // TB-90: `--cold` means a fresh start, also when the emulator runs: that is what cures one whose
+    // Android hangs
+    if p.cold && device_api::running(state).iter().any(|r| r.avd == avd.name) {
+        crate::run_api::stop_app(state);
+        device_api::stop_avd(state, &avd.name);
+    }
     let mut s = match refresh(state) {
         // the same device is already up and nothing new to launch (whatever the app's state:
         // a crashed or failed app does not mean the device has to go)
