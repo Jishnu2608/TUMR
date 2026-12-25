@@ -49,6 +49,7 @@ class Memory(mate: File, private val disk: Disk = Disk()) {
   private val apps = File(mate, "own-apps.json")
   private val ways = File(mate, "ways.json")
   private val stays = File(mate, "stays.json")
+  private val grants = File(mate, "grants.json")
 
   fun ownApps(): List<OwnApp> = try {
     val all = JSONArray(apps.readText())
@@ -77,7 +78,12 @@ class Memory(mate: File, private val disk: Disk = Disk()) {
     disk.write(stays, all.put(id, (all.optJSONArray(id) ?: JSONArray()).put(limit)).toString())
   }
 
-  fun forget(id: String) = listOf(ways, stays).forEach { f -> read(f).let { if (it.has(id)) disk.write(f, it.apply { remove(id) }.toString()) } }
+  /** What a web project may use in Mate: `camera`, `microphone` (MATE-067). Only a yes is kept. */
+  fun allowed(id: String): Set<String> = read(grants).optJSONArray(id)?.let { a -> (0 until a.length()).mapTo(HashSet()) { a.getString(it) } }.orEmpty()
+
+  fun allow(id: String, what: Set<String>) = disk.write(grants, read(grants).put(id, JSONArray((allowed(id) + what).sorted())).toString())
+
+  fun forget(id: String) = listOf(ways, stays, grants).forEach { f -> read(f).let { if (it.has(id)) disk.write(f, it.apply { remove(id) }.toString()) } }
 
   private fun read(file: File) = try {
     JSONObject(file.readText())

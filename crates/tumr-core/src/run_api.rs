@@ -1369,6 +1369,7 @@ fn run_now(
         let front = std::sync::Once::new();
         let weak = state.self_ref.get().cloned().unwrap_or_default();
         let (folder, serial) = (path.clone(), ctx.device.serial.clone());
+        let kind = adapter.id();
         Arc::new(move |e| {
             let installs = matches!(
                 &e,
@@ -1386,6 +1387,9 @@ fn run_now(
             }
             if let tumr_adapter::Event::AppStarted { package, .. } = &e {
                 *launched.lock().unwrap_or_else(PoisonError::into_inner) = Some(package.clone());
+                if let Some(state) = weak.upgrade().filter(|_| route == Route::Full) {
+                    crate::mate_full::installed_as(&state, &folder, kind, &serial, package);
+                }
             }
             inner(e);
         })

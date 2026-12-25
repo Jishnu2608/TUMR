@@ -28,6 +28,8 @@ pub struct MateHost {
     name: String,
     folder: String,
     engine: Engine,
+    /// Kotlin and Java with a start screen: the screen after it.
+    next_screen: Option<String>,
     state: Weak<ApiState>,
     flags: Arc<Flags>,
 }
@@ -41,6 +43,8 @@ struct Flags {
     /// The run is over: nobody follows any more.
     done: Arc<AtomicBool>,
     following: AtomicBool,
+    /// Mate comes to the front for the next project.
+    waking: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
     /// The project has drawn something of its own since it was opened.
     shown: AtomicBool,
 }
@@ -72,6 +76,7 @@ impl MateHost {
         link: Link,
         project: &std::path::Path,
         engine: Engine,
+        next_screen: Option<String>,
     ) -> Self {
         Self {
             link,
@@ -79,9 +84,19 @@ impl MateHost {
             name: shown_name(project),
             folder: project.display().to_string(),
             engine,
+            next_screen,
             state: state.self_ref.get().cloned().unwrap_or_default(),
             flags: Arc::default(),
         }
+    }
+
+    /// MATE-117: the screen Mate opens: the one after a start screen, else the one with the icon.
+    fn first_screen(&self, p: &PreviewProject) -> Option<String> {
+        if self.engine != Engine::Apk || self.next_screen.is_some() {
+            return self.next_screen.clone();
+        }
+        let sdk = self.state.upgrade()?.toolchains.join("android-sdk");
+        tumr_device::app::apk_activity(&tumr_device::app::find_aapt2(&sdk)?, p.file.as_deref()?)
     }
 
     /// The project as `mate.status` and the session show it.
@@ -311,7 +326,34 @@ impl PreviewHost for MateHost {
         &self.link.package
     }
 
+    fn wake(&self) {
+        // it would close the project that is open; that one stays until its new version is ready
+        if self.is_open() {
+            return;
+        }
+        let link = self.link.clone();
+        let waking = std::thread::spawn(move || {
+            // whatever fails here is said when the project is opened
+            let _ = crate::mate_api::bring_to_front(link.adb_port, &link.serial, &link.package);
+        });
+        *self
+            .flags
+            .waking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(waking);
+    }
+
     fn open(&self, p: &PreviewProject, sink: &Sink) -> Result<(), AdapterError> {
+        // a late one would close the project again
+        let waking = self
+            .flags
+            .waking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(w) = waking {
+            let _ = w.join();
+        }
         sink(tumr_adapter::Event::Phase {
             phase: tumr_adapter::Phase::Launching,
             message: format!("open {} in TUMR Mate", self.name),
@@ -324,6 +366,7 @@ impl PreviewHost for MateHost {
             component: p.component.clone(),
             entry: p.entry.clone(),
             config: p.config.clone(),
+            activity: self.first_screen(p),
         };
         self.flags.busy.store(true, Ordering::SeqCst);
         self.flags.shown.store(false, Ordering::SeqCst);

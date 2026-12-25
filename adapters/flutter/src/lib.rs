@@ -31,10 +31,12 @@ use serde_json::{json, Value};
 use tumr_adapter::problems::{flutter_exception, parse_line};
 use tumr_adapter::signing;
 use tumr_adapter::{
-    Adapter, AdapterContext, AdapterError, Capabilities, Event, Framework, Issue, Phase, Problem,
-    ReloadKind, RunningApp, Severity, Sink,
+    Adapter, AdapterContext, AdapterError, Capabilities, Event, Framework, Issue, Phase,
+    PreviewHost, Problem, ReloadKind, RunningApp, Severity, Sink,
 };
 use tumr_supervisor::{ProcessSpec, RunState};
+
+mod preview;
 
 /// Longest first run (Gradle build of the Android shell, pub get).
 pub const START_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -507,6 +509,82 @@ fn pub_resolved(root: &Path) -> bool {
             .flatten()
             .all(|x| *x <= cfg),
         None => false,
+    }
+}
+
+/// MATE-086: `pub get` hung for 10 minutes once after it had downloaded everything; the second try
+/// took a second. So a silent one is ended and tried once more.
+const PUB_SILENT: Duration = Duration::from_secs(180);
+
+/// `flutter pub get`, when the packages are not resolved yet.
+fn pub_get(ctx: &AdapterContext, sink: &Sink) -> Result<(), AdapterError> {
+    if pub_resolved(&ctx.project) {
+        return Ok(());
+    }
+    let name = format!("flutter-pub:{}", ctx.group);
+    let log = ctx
+        .log_dir
+        .join(format!("flutter-pub-{}.log", ctx.group.replace(':', "-")));
+    for again in [false, true] {
+        sink(Event::Phase {
+            phase: Phase::Building,
+            message: if again {
+                "flutter pub get, second try: the first one did not go on"
+            } else {
+                "flutter pub get"
+            }
+            .into(),
+        });
+        let spec = tool_spec(ctx, &name, &log, vec!["pub".into(), "get".into()])?;
+        match run_while_it_talks(&ctx.supervisor, spec, &log, PUB_SILENT)? {
+            Some(0) => return Ok(()),
+            Some(code) => {
+                let why = tumr_adapter::testing::tail(&log, 12);
+                return Err(AdapterError::BuildFailed {
+                    summary: format!("flutter pub get ended with {code}: {why}"),
+                    problems: Vec::new(),
+                });
+            }
+            None => {}
+        }
+    }
+    Err(AdapterError::Failed(format!(
+        "`flutter pub get` stopped answering twice, for {} s each time; look at the internet connection and at {}",
+        PUB_SILENT.as_secs(),
+        log.display()
+    )))
+}
+
+/// Runs a tool to its end: its exit code, or `None` when it wrote nothing for `silent` and was ended.
+fn run_while_it_talks(
+    supervisor: &tumr_supervisor::Supervisor,
+    spec: ProcessSpec,
+    log: &Path,
+    silent: Duration,
+) -> Result<Option<i32>, AdapterError> {
+    let name = spec.name.clone();
+    let _ = std::fs::write(log, b"");
+    supervisor
+        .start(spec)
+        .map_err(|e| AdapterError::Failed(format!("cannot start {name}: {e}")))?;
+    let size = || std::fs::metadata(log).map_or(0, |m| m.len());
+    let (mut last, mut since) = (size(), Instant::now());
+    loop {
+        let st = supervisor.status(&name);
+        match st.as_ref().map(|s| s.state) {
+            Some(RunState::Running | RunState::Restarting) => {}
+            _ if tumr_adapter::was_stopped(st.as_ref()) => return Err(AdapterError::Stopped),
+            _ => return Ok(Some(st.and_then(|s| s.exit_code).unwrap_or(-1))),
+        }
+        if size() != last {
+            (last, since) = (size(), Instant::now());
+        }
+        if since.elapsed() > silent {
+            supervisor.stop(&name);
+            let _ = supervisor.wait_exit(&name, Duration::from_secs(5));
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -1186,8 +1264,11 @@ fn run_build(ctx: &AdapterContext, sink: &Sink, what: Vec<String>) -> Result<(),
         message: format!("flutter build {}", what[..2.min(what.len())].join(" ")),
     });
     let mut args = vec!["build".to_string()];
+    let gradle = what.first().is_some_and(|w| w != "bundle");
     args.extend(what);
-    args.extend(gradle_properties(ctx));
+    if gradle {
+        args.extend(gradle_properties(ctx));
+    }
     if pub_resolved(&ctx.project) {
         args.push("--no-pub".into());
     }
@@ -1374,6 +1455,7 @@ impl Adapter for Flutter {
         let package = application_id(&ctx.project).ok_or_else(|| {
             AdapterError::Missing("applicationId in android/app/build.gradle(.kts)".into())
         })?;
+        pub_get(ctx, &sink)?;
         let s = run_app(ctx, &sink, &package)?;
         let mut app = FlutterApp {
             ctx: ctx.clone(),
@@ -1385,6 +1467,19 @@ impl Adapter for Flutter {
         let pid = tumr_device::app::pid(ctx.device.adb.port, &ctx.device.serial, &package);
         sink(Event::AppStarted { package, pid });
         Ok(Box::new(app))
+    }
+
+    fn validate_preview(&self, ctx: &AdapterContext) -> Vec<Issue> {
+        preview::validate(ctx)
+    }
+
+    fn preview(
+        &self,
+        ctx: &AdapterContext,
+        host: Arc<dyn PreviewHost>,
+        sink: Sink,
+    ) -> Result<Box<dyn RunningApp>, AdapterError> {
+        preview::start(ctx, host, &sink)
     }
 }
 
@@ -1630,6 +1725,29 @@ impl RunningApp for FlutterApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MATE-086: a tool that says nothing any more is ended; one that ends by itself is not.
+    #[test]
+    fn a_silent_tool_is_ended() {
+        let dir = std::env::temp_dir().join(format!("tumr-silent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sup = tumr_supervisor::Supervisor::default();
+        let run = |name: &str, command: &str| {
+            let log = dir.join(format!("{name}.log"));
+            let spec = ProcessSpec::new(name, "cmd.exe", &log).args(["/c", command]);
+            let begun = Instant::now();
+            let end = run_while_it_talks(&sup, spec, &log, Duration::from_secs(2)).unwrap();
+            (end, begun.elapsed())
+        };
+        assert_eq!(run("quick", "echo done").0, Some(0));
+        assert_eq!(run("fails", "exit 7").0, Some(7));
+        let (end, took) = run("hangs", "echo began & ping -n 30 127.0.0.1 >nul");
+        assert_eq!(end, None);
+        assert!(took < Duration::from_secs(20), "{took:?}");
+        // a line each second is work, also when it takes longer than the limit
+        assert_eq!(run("talks", "ping -n 5 127.0.0.1").0, Some(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// TB-25: Dart upper-cases variable names, so Gradle's properties travel as arguments.
     /// TB-52, TB-50: the tool may wait for an app it will never find.

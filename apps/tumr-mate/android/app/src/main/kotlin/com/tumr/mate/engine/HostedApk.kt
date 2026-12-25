@@ -48,6 +48,21 @@ class HostedApk private constructor(
     DexClassLoader(file.path, null, "${file.path}!/lib/$abi", Activity::class.java.classLoader)
   }
 
+  /**
+   * What Android and Android's own classes use to find a class by its name in this process: a
+   * fragment or a view that a layout names, for example (MATE-092). The project's classes first.
+   */
+  fun classes(mate: ClassLoader): ClassLoader = object : ClassLoader(mate.parent) {
+    override fun loadClass(name: String, resolve: Boolean): Class<*> {
+      if (name.startsWith("com.tumr.mate.")) return mate.loadClass(name)
+      return try {
+        loader.loadClass(name)
+      } catch (_: ClassNotFoundException) {
+        mate.loadClass(name)
+      }
+    }
+  }
+
   fun newActivity() = loader.loadClass(activity).getDeclaredConstructor().newInstance() as Activity
 
   fun newApplication() = loader.loadClass(appClass).getDeclaredConstructor().newInstance() as Application
@@ -97,7 +112,8 @@ class HostedApk private constructor(
       val file = File(Projects(screen).folder(project.id), "app.apk")
       val packages = screen.packageManager
       val info = requireNotNull(packages.getPackageArchiveInfo(file.path, PackageManager.GET_ACTIVITIES)) { "its APK cannot be read" }
-      val activity = requireNotNull(info.activities?.firstOrNull { it.name.endsWith(".MainActivity") }) { "it has no MainActivity" }
+      val wanted = project.activity.ifEmpty { "MainActivity" }
+      val activity = requireNotNull(info.activities?.firstOrNull { it.name == wanted || it.name.endsWith(".$wanted") || it.name.endsWith("$$wanted") }) { "it has no $wanted" }
       // the label is a resource of the APK, so Android has to be told where that is
       val app = info.applicationInfo!!.apply { sourceDir = file.path; publicSourceDir = file.path }
       activity.applicationInfo = app
@@ -131,7 +147,7 @@ class MateComponentFactory : AppComponentFactory() {
       CrashNote.install(File(aInfo.dataDir, "mate"))
       HostedApk.running = runCatching { HostedApk.read(aInfo.dataDir) }.onFailure { Log.e("MateApk", "no project to start", it) }.getOrNull()
     }
-    return super.instantiateClassLoader(cl, aInfo)
+    return super.instantiateClassLoader(HostedApk.running?.classes(cl) ?: cl, aInfo)
   }
 
   override fun instantiateApplicationCompat(cl: ClassLoader, className: String): Application {

@@ -19,6 +19,9 @@ release it drafts, so add that section before you run it. Changes not released y
 - **Your app stays open when Android itself was slow:** TUMR answers Android's "isn't responding" message only while the message is on the screen.
 - **Your agent reads screens that move:** `ui_tree` and `tumr ui` now describe a page with a running animation too, such as the start page of a new Expo project.
 - **Quick starts you can rely on:** after a quick start TUMR looks whether apps are really drawn, and starts the emulator fresh by itself if they are not.
+- **Web projects keep their port:** each project gets the same address at every start, so what the page has saved in the browser is there again.
+- **Errors in Next.js server code come with file and line:** TUMR reads them from the dev server and points to your own source.
+- **`flutter pub get` gets a second try:** when it stops answering, TUMR starts it again by itself.
 - **`--cold` always starts fresh:** `tumr device use standard --cold` and `tumr run --cold` now also restart an emulator that is already running.
 - **TUMR frees itself from a frozen adb:** when its own adb server stops answering, TUMR restarts it within a minute.
 - **Quicker installs on phones:** some phones compile a whole app while they install it, which took minutes with large test builds. TUMR asks them to leave that out.

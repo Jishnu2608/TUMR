@@ -319,6 +319,8 @@ pub struct PreviewProject {
 pub trait PreviewHost: Send + Sync + std::fmt::Debug {
     /// The host's Android package.
     fn package(&self) -> &str;
+    /// The host starts and comes to the front while the project is still being prepared.
+    fn wake(&self) {}
     /// Opens the project; one that is open there closes first.
     ///
     /// # Errors

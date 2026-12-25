@@ -167,6 +167,8 @@ pub struct DiagStore {
     pub context: Option<tumr_diagnostics::Context>,
     /// TB-78: kept over runs, as Mate keeps its open project.
     pub hosted: Option<Hosted>,
+    /// Errors a web project's own server has printed, with their place; the last ones.
+    server_errors: VecDeque<Diagnostic>,
 }
 
 /// TB-78: the project that TUMR Mate was last given while Mate itself is the running app.
@@ -254,6 +256,7 @@ impl Default for DiagStore {
             looked: None,
             context: None,
             hosted: None,
+            server_errors: VecDeque::new(),
         }
     }
 }
@@ -274,6 +277,7 @@ impl DiagStore {
         self.old_app.clear();
         self.remaining.clear();
         self.context = None;
+        self.server_errors.clear();
     }
 
     /// Records what an agent check found: problems it reports now are "told"; problems told
@@ -340,6 +344,12 @@ impl DiagStore {
         // USB-402: device, session, operation, project and app of the run
         if d.context.is_none() {
             d.context.clone_from(&self.context);
+        }
+        if d.source == "web" && d.file.is_some() {
+            self.server_errors.push_back(d.clone());
+            if self.server_errors.len() > 20 {
+                self.server_errors.pop_front();
+            }
         }
         // EXPO-006: a warning inside a dependency is not a problem of the project: Logs view only
         if tumr_diagnostics::is_dependency_warning(&d) {
@@ -1035,7 +1045,7 @@ impl Poll {
         }
         drop(s);
         self.js_errors(store, &fresh);
-        embedded_errors(store, &fresh, self.whose);
+        embedded_errors(store, &fresh, self.whose, &self.project);
         // EXPO-003: an Expo native module missing from the build (once per module)
         for (_, level, _, msg) in &fresh {
             if matches!(level, 'E' | 'W' | 'F') {
@@ -1049,10 +1059,27 @@ impl Poll {
 
 /// TB-09: errors of a web page in a `WebView` (Android logs them as `chromium`), placed on the
 /// source line through the page's dev server source map; and Flutter errors.
-fn embedded_errors(store: &Mutex<DiagStore>, fresh: &[(u64, char, String, String)], whose: Whose) {
+fn embedded_errors(
+    store: &Mutex<DiagStore>,
+    fresh: &[(u64, char, String, String)],
+    whose: Whose,
+    project: &Path,
+) {
     for (_, _, tag, msg) in fresh {
         if let Some(e) = tumr_diagnostics::embedded::parse_page_error(tag, msg) {
-            let (file, line) = page_source(&e)
+            // React shows an error of the server in the page too, with an address inside the
+            // server. The server's own output has named the project's file; it came before the
+            // save was counted, so its problem may be off the list again
+            if e.url.starts_with("about://React/") {
+                let bare = e.message.trim_start_matches("Uncaught ");
+                let mut d = lock(store);
+                let mut known = d.server_errors.iter().rev();
+                if let Some(k) = known.find(|p| p.message.contains(bare)).cloned() {
+                    d.problem(k);
+                    continue;
+                }
+            }
+            let (file, line) = page_source(&e, project)
                 .map_or((Some(e.url.clone()), Some(e.line)), |(f, l)| {
                     (Some(f), Some(l))
                 });
@@ -1081,21 +1108,33 @@ fn embedded_errors(store: &Mutex<DiagStore>, fresh: &[(u64, char, String, String
 
 /// TB-09: the source file and line of a page error, from the dev server's source map (the page's
 /// URL names the port; on a phone it is the PC's port through `adb reverse`).
-fn page_source(e: &tumr_diagnostics::embedded::PageError) -> Option<(String, u32)> {
+fn page_source(e: &tumr_diagnostics::embedded::PageError, project: &Path) -> Option<(String, u32)> {
     use tumr_adapter_web::sourcemap::{map_ref, source_path, MapRef, SourceMap};
     let port = tumr_diagnostics::embedded::dev_port(&e.url)?;
     let path = e.url.splitn(4, '/').nth(3).map(|p| format!("/{p}"))?;
+    let plain = path.split('?').next().unwrap_or(&path);
     let script = tumr_adapter_web::cdp::http_get(port, &path)?;
-    let text = match map_ref(&script, path.split('?').next().unwrap_or(&path))? {
+    let Some(map) = map_ref(&script, plain) else {
+        // served as it is
+        let rel = plain.trim_matches('/');
+        let rel = if rel.is_empty() { "index.html" } else { rel };
+        return (!rel.contains("..") && project.join(rel).is_file())
+            .then(|| (rel.to_string(), e.line));
+    };
+    let text = match map {
         MapRef::Inline(t) => t,
         MapRef::Url(u) => tumr_adapter_web::cdp::http_get(port, &u)?,
     };
     let map = SourceMap::parse(&serde_json::from_str(&text).ok()?)?;
     let (src, line, _) = map.lookup(e.line.checked_sub(1)?, 0)?;
-    Some((
-        source_path(src)?.trim_start_matches('/').to_string(),
-        line + 1,
-    ))
+    let src = source_path(src)?.trim_start_matches('/').to_string();
+    // some servers (Vite) name the source as seen from the script's own folder
+    let beside = plain
+        .trim_start_matches('/')
+        .rsplit_once('/')
+        .map(|(folder, _)| format!("{folder}/{src}"))
+        .filter(|p| !project.join(&src).is_file() && project.join(p).is_file());
+    Some((beside.unwrap_or(src), line + 1))
 }
 
 /// TB-50: the crashes of an app that was started by a run which then failed (no [`Collector`]

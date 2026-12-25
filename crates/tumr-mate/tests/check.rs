@@ -90,7 +90,7 @@ fn kotlin_and_java() {
         ("k-clean", "MainActivity", no, no, main, no, Answer::Ready, &[]),
         ("k-screens", "MainActivity", no, r#"<activity android:name=".DetailActivity" />"#, detail, no, Answer::Limited, &["activities"]),
         ("k-service", "MainActivity", &sync, r#"<service android:name=".Sync" />"#, main, no, Answer::Limited, &["services"]),
-        ("k-splash", "SplashActivity", no, r#"<activity android:name=".MainActivity" />"#, splash, no, Answer::FullOnly, &["start"]),
+        ("k-splash", "SplashActivity", no, r#"<activity android:name=".MainActivity" />"#, splash, no, Answer::Limited, &["start"]),
         ("k-key", "MainActivity", no, r#"<meta-data android:name="com.example.API_KEY" android:value="abc" />"#, main, no, Answer::Limited, &["manifest-values"]),
         ("k-library", "MainActivity", no, no, main, library, Answer::Limited, &["self-starting"]),
         ("k-unused", "MainActivity", no, r#"<activity android:name=".OldActivity" />"#, old_one, no, Answer::Ready, &[]),
@@ -99,7 +99,7 @@ fn kotlin_and_java() {
         ("j-reminder", "MainActivity", no, r#"<receiver android:name=".MainActivity$Remind" />"#, main, no, Answer::Limited, &["receivers"]),
         ("j-permission", "MainActivity", &contacts, no, main, no, Answer::Limited, &["permissions"]),
         ("j-link", "MainActivity", no, link, main, no, Answer::Limited, &["activities", "links"]),
-        ("j-splash", "SplashActivity", no, r#"<activity android:name=".SplashActivity$Home" />"#, splash, no, Answer::FullOnly, &["start"]),
+        ("j-splash", "SplashActivity", no, r#"<activity android:name=".SplashActivity$Home" />"#, splash, no, Answer::Limited, &["start"]),
         ("camera, which Mate has", "MainActivity", &camera, no, main, no, Answer::Ready, &[]),
         ("a permission for older Android versions", "MainActivity", &old, no, main, no, Answer::Ready, &[]),
         ("a start screen only in a comment", "MainActivity", no, no, "class MainActivity { /* startActivity(x); finish() */ }", no, Answer::Ready, &[]),
@@ -442,7 +442,7 @@ fn web_projects() {
         (
             "w-camera",
             "navigator.mediaDevices.getUserMedia({ audio: true })",
-            Some("web-camera"),
+            None, // Mate asks the person (MATE-067)
         ),
         (
             "w-push",
@@ -459,10 +459,7 @@ fn web_projects() {
         f.file("package.json", r#"{"name":"w"}"#)
             .file("app.js", js)
             // other people's code does not count
-            .file(
-                "node_modules/x/index.js",
-                "navigator.bluetooth; getUserMedia()",
-            );
+            .file("node_modules/x/index.js", "navigator.bluetooth");
         let answer = finds.map_or(Answer::Ready, |_| Answer::Limited);
         expect(name, &check(&f.0, &with()), "web", answer, finds.as_slice());
     }
@@ -655,4 +652,35 @@ fn libraries_that_start_themselves_are_found_after_a_build() {
         let r = check(&f.0, &with());
         assert_eq!(r.reasons[0].what, ["androidx.work:work-runtime"]);
     }
+}
+
+#[test]
+fn a_start_screen_leads_to_the_next_one() {
+    let manifest = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>
+        <activity android:name=".Splash"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+        <activity android:name=".Home"/></application></manifest>"#;
+    let run = |body: &str| {
+        let f = Folder::new("start");
+        f.file("gradlew.bat", "")
+            .file("settings.gradle.kts", "include(\":app\")")
+            .file(
+                "app/build.gradle.kts",
+                "plugins { id(\"com.android.application\") }",
+            )
+            .file("app/src/main/AndroidManifest.xml", manifest)
+            .file("app/src/main/java/Splash.kt", body);
+        check(&f.0, &with())
+    };
+    let r = run(
+        "class Splash { fun go() { startActivity(Intent(this, Home::class.java)); finish() } }",
+    );
+    assert_eq!(r.next_screen.as_deref(), Some("Home"));
+    assert_eq!(r.answer, Answer::Limited);
+    let r = run("class Splash { fun go() { startActivity(next()); finish() } }");
+    assert_eq!((r.next_screen, r.answer), (None, Answer::FullOnly));
+    let r = run("class Splash { fun go() { startActivity(Intent(this, Home::class.java)) } }");
+    assert_eq!(
+        r.next_screen, None,
+        "it stays on the screen: no start screen"
+    );
 }

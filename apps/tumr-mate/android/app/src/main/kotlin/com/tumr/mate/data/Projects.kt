@@ -30,9 +30,11 @@ data class Project(
   val entry: String,
   /** React Native: the component the entry registers. */
   val component: String,
+  /** Kotlin and Java: the screen to open, its class name or the last part of it; empty: `MainActivity`. */
+  val activity: String = "",
 ) {
   fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("framework", engine.wire)
-    .put("url", url).put("entry", entry).put("component", component)
+    .put("url", url).put("entry", entry).put("component", component).put("activity", activity)
 
   companion object {
     private val ID = Regex("[a-z0-9-]{1,60}")
@@ -49,6 +51,7 @@ data class Project(
         o.optString("url"),
         o.optString("entry", "index"),
         o.optString("component"),
+        o.optString("activity"),
       )
     }
   }
@@ -88,6 +91,13 @@ class Projects(context: Context) {
 
   fun describe(folder: File, project: Project) = disk.write(File(folder, DESCRIPTION), project.toJson().toString())
 
+  /** MATE-056: the hash of the file a project came as, so that TUMR does not send it again. */
+  fun remember(folder: File, sha256: String) = disk.write(File(folder, HASH), sha256)
+
+  fun hashes(): Map<String, String> = folders.ids().mapNotNull { id ->
+    runCatching { id to File(folder(id), HASH).readText() }.getOrNull()
+  }.toMap()
+
   /** It is the last one that was open: the first in the list. */
   fun opened(id: String) {
     File(folder(id), DESCRIPTION).setLastModified(System.currentTimeMillis())
@@ -105,6 +115,7 @@ class Projects(context: Context) {
 
   private companion object {
     const val DESCRIPTION = "project.json"
+    const val HASH = "sha256"
     const val CONFIG = "assets/app.config"
   }
 }

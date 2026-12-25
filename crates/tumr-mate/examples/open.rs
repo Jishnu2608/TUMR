@@ -46,6 +46,7 @@ fn main() {
         component: arg(5).map(Into::into),
         entry: None,
         config: None,
+        activity: None,
     };
     let start = Instant::now();
     let answer = link

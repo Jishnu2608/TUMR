@@ -45,6 +45,9 @@ pub struct Project {
     /// Expo: the project's own app config, JSON as text (MATE-017).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<String>,
+    /// Kotlin and Java: the screen to open, its class name or the last part of it (MATE-117).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
 }
 
 /// Where the card of a limit is.
@@ -175,6 +178,8 @@ pub struct Hello {
     /// Mate's own version, such as `0.1.0`.
     pub mate: Option<String>,
     pub android: Option<u64>,
+    /// MATE-056: the files of projects Mate has: project id → SHA-256.
+    files: std::collections::HashMap<String, String>,
 }
 
 /// What happened to the open project.
@@ -298,6 +303,12 @@ impl Link {
             token,
             mate: v["mate"].as_str().map(Into::into),
             android: v["android"].as_u64(),
+            files: v["files"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(id, h)| Some((id.clone(), h.as_str()?.to_string())))
+                .collect(),
         })
     }
 
@@ -362,6 +373,7 @@ impl Link {
                 },
                 "component": project.component.as_deref().unwrap_or(&project.name),
                 "url": project.url.as_deref().unwrap_or_default(),
+                "activity": project.activity.as_deref().unwrap_or_default(),
             },
         });
         if let Some(c) = &project.config {
@@ -376,8 +388,13 @@ impl Link {
         if size == 0 {
             return Err(LinkError::Local(format!("{} is empty", path.display())));
         }
+        let hash = hex(&hash.finalize());
+        // MATE-056: Mate has this very file
+        if hello.files.get(&project.id) == Some(&hash) {
+            return self.ask(&request, None, OPEN).map(|_| 0);
+        }
         request["size"] = size.into();
-        request["sha256"] = hex(&hash.finalize()).into();
+        request["sha256"] = hash.into();
         // never more than announced, also when a build writes the file at this moment; the hash
         // then differs and Mate refuses it
         let mut body = open()?.take(size);
@@ -615,6 +632,7 @@ mod tests {
             component: None,
             entry: None,
             config: None,
+            activity: None,
         }
     }
 

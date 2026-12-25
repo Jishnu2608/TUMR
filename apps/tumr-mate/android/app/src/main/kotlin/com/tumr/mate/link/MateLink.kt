@@ -149,6 +149,7 @@ object MateLink {
     token = next
     return answer.put("token", next).put("android", Build.VERSION.SDK_INT)
       .put("flutter", asset("flutter_assets/sdk_hash")).put("modules", JSONObject(asset("native-modules.json")))
+      .put("files", JSONObject(Projects(app).hashes()))
   }
 
   /** Sends what happens to the open project until TUMR hangs up. */
@@ -193,6 +194,7 @@ object MateLink {
         return problem
       }
       projects.describe(folder, project)
+      if (project.engine.needsFile) projects.remember(folder, request.getString("sha256"))
       projects.configure(folder, request.getJSONObject("project").optString("config"))
       // while the open project is still in front: without it Android lets Mate open nothing
       if (screen(app) == null) {

@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.util.Log
 import android.webkit.WebView
@@ -36,6 +38,9 @@ object OpenProject {
   const val RELOAD = "com.tumr.mate.RELOAD"
   private const val ID = "project"
   private const val CLOSES_MS = 6000L
+  private const val STOPS_MS = 1200L
+  private const val STORES_MS = 400L
+  private val main by lazy { Handler(Looper.getMainLooper()) }
   private const val ASK_AGAIN_MS = 400L
   private const val STARTS_MS = 20_000L // the first time after a fresh install Android checks the code
 
@@ -155,8 +160,11 @@ object OpenProject {
     return true
   }
 
-  /** Called by every project screen: it obeys `close` and `reload`, and keeps Mate reachable. */
-  fun obey(screen: Activity, project: String, reload: () -> Unit = {}) {
+  /**
+   * Called by every project screen: it obeys `close` and `reload`, and keeps Mate reachable.
+   * [lastWords] runs before the end of the process when Android did not get to `onDestroy`.
+   */
+  fun obey(screen: Activity, project: String, lastWords: () -> Unit = {}, reload: () -> Unit = {}) {
     val receiver = object : BroadcastReceiver() {
       override fun onReceive(context: Context, intent: Intent) = when (intent.action) {
         CLOSE -> screen.finish()
@@ -171,7 +179,11 @@ object OpenProject {
     ContextCompat.registerReceiver(screen, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     screen.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
       override fun onActivityPaused(activity: Activity) {
-        if (activity.isFinishing) backToMate(activity)
+        if (!activity.isFinishing) return
+        backToMate(activity)
+        // Android stops a finished screen only when its closing animation is over, which took more
+        // than 6 s on an emulator (measured): every change of the project waited for that
+        main.postDelayed({ if (!activity.isDestroyed) lastWords(); ended(activity) }, STOPS_MS)
       }
 
       override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -201,6 +213,7 @@ object OpenProject {
   fun ended(screen: Activity) {
     if (!screen.isFinishing) return
     if (!Report.failed) Report.closing()
-    Process.killProcess(Process.myPid())
+    // a web view that was just closed writes the page's storage now
+    main.postDelayed({ Process.killProcess(Process.myPid()) }, if (screen is WebActivity) STORES_MS else 0)
   }
 }

@@ -35,12 +35,13 @@ use std::time::{Duration, Instant};
 
 use tumr_adapter::problems::{parse_line, LogFollower};
 use tumr_adapter::{
-    Adapter, AdapterContext, AdapterError, Capabilities, Event, Framework, Issue, Phase, Problem,
-    ReloadKind, RunningApp, Severity, Sink,
+    Adapter, AdapterContext, AdapterError, Capabilities, Event, Framework, Issue, Phase,
+    PreviewHost, Problem, ReloadKind, RunningApp, Severity, Sink,
 };
 use tumr_supervisor::{ProcessSpec, RunState};
 
 pub mod cdp;
+mod preview;
 pub mod server;
 pub mod sourcemap;
 
@@ -231,6 +232,50 @@ impl AdbTarget {
     }
 }
 
+/// MATE-083: the project's port, the same at every start: for a browser another port is another
+/// address, with empty storage. Kept in `file`; another one only while a program holds it.
+fn own_port(file: &Path, root: &Path, sink: &Sink) -> Result<u16, AdapterError> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut known: std::collections::BTreeMap<String, u16> = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    // Windows does not tell upper from lower case
+    let key = root.display().to_string().to_lowercase();
+    if let Some(p) = known.get(&key) {
+        // the server of the run before may need a moment to end
+        for _ in 0..10 {
+            if tumr_supervisor::ports::bindable(*p) {
+                return Ok(*p);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let other = free_port(PORTS, "web app")?;
+        sink(Event::Log {
+            line: format!(
+                "port {p} of this project is in use by another program; port {other} this time, where the page finds its saved data (localStorage and the like) empty"
+            ),
+        });
+        return Ok(other);
+    }
+    // first those that no project has
+    let port = PORTS
+        .filter(|p| !known.values().any(|k| k == p))
+        .find(|p| tumr_supervisor::ports::bindable(*p))
+        .map_or_else(|| free_port(PORTS, "web app"), Ok)?;
+    known.insert(key, port);
+    let _ = std::fs::write(
+        file,
+        serde_json::to_string_pretty(&known).unwrap_or_default(),
+    );
+    Ok(port)
+}
+
+const PORTS: std::ops::RangeInclusive<u16> = 8200..=8999;
+
 fn free_port(range: std::ops::RangeInclusive<u16>, what: &str) -> Result<u16, AdapterError> {
     range
         .clone()
@@ -336,7 +381,7 @@ fn start_serving(ctx: &AdapterContext, sink: &Sink) -> Result<(Serving, u16, boo
     if server::has_dependencies(root) && !dependencies_installed(root) {
         run_tool(ctx, package_manager(root), sink)?;
     }
-    let port = free_port(8200..=8299, "web app")?;
+    let port = own_port(&ctx.log_dir.with_file_name("web-ports.json"), root, sink)?;
     let kind = server::kind(root, port);
     let (serving, listen) = match &kind {
         server::Kind::Static => {
@@ -435,6 +480,7 @@ fn start_dev_server(
         let mut follower = LogFollower::from_end(&log);
         std::thread::spawn(move || {
             let mut seen = Vec::new();
+            let mut server_error = None;
             while !st.load(Ordering::Relaxed) {
                 for line in follower.new_lines() {
                     let clean = server::strip_ansi(&line);
@@ -449,7 +495,8 @@ fn start_dev_server(
                             *a = Some(p);
                         }
                     }
-                    if let Some(p) = parse_line(&clean, &root) {
+                    let from_server = server_error_line(&clean, &root, &mut server_error);
+                    if let Some(p) = parse_line(&clean, &root).or(from_server) {
                         if !seen.contains(&p) {
                             sink(Event::Problem(p.clone()));
                             seen.push(p);
@@ -495,6 +542,39 @@ fn start_dev_server(
         }
         std::thread::sleep(Duration::from_millis(300));
     }
+}
+
+/// An error in code that runs on the dev server (Next.js): `⨯ ReferenceError: x is not defined`,
+/// then its stack. `open`: the message until the first line of the stack in the project's own code.
+fn server_error_line(line: &str, root: &Path, open: &mut Option<String>) -> Option<Problem> {
+    if let Some(m) = line.trim_start().strip_prefix("⨯ ") {
+        *open = m.contains("Error").then(|| m.trim().to_string());
+        return None;
+    }
+    open.as_ref()?;
+    let Some(at) = line.trim_start().strip_prefix("at ") else {
+        *open = None;
+        return None;
+    };
+    let place = at
+        .rsplit_once('(')
+        .map_or(at, |(_, p)| p)
+        .trim_end_matches(')');
+    let mut parts = place.rsplitn(3, ':');
+    let (column, row) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    let file = parts.next()?.replace('\\', "/");
+    let file = file.trim_start_matches("./");
+    if file.contains("node_modules") || file.contains("..") || !root.join(file).is_file() {
+        return None; // the next line may be the project's
+    }
+    Some(Problem {
+        severity: Severity::Error,
+        message: open.take()?,
+        file: Some(file.to_string()),
+        line: Some(row),
+        column: Some(column),
+        source: "web".into(),
+    })
 }
 
 impl Adapter for Web {
@@ -664,6 +744,16 @@ impl Adapter for Web {
         Ok(served)
     }
 
+    /// The page opens in the host's own web view: no Chrome.
+    fn preview(
+        &self,
+        ctx: &AdapterContext,
+        host: Arc<dyn PreviewHost>,
+        sink: Sink,
+    ) -> Result<Box<dyn RunningApp>, AdapterError> {
+        preview::start(*self, ctx, host, &sink)
+    }
+
     fn change_kind(&self, rel: &str) -> Option<ReloadKind> {
         let rel = rel.replace('\\', "/");
         if rel.split('/').any(|s| OUTPUT_DIRS.contains(&s)) {
@@ -812,6 +902,50 @@ impl RunningApp for WebApp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_project_keeps_its_port() {
+        use std::path::Path;
+        let file = std::env::temp_dir().join(format!("tumr-ports-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let quiet: super::Sink = std::sync::Arc::new(|_| {});
+        let port = |p: &str| super::own_port(&file, Path::new(p), &quiet).unwrap();
+        let (a, b) = (port("D:/work/a"), port("D:/work/b"));
+        assert_ne!(a, b);
+        assert_eq!((port("D:/work/A"), port("D:/work/b")), (a, b), "also later");
+        // another program has it: a run goes on with another one, and the port stays the project's
+        let held = std::net::TcpListener::bind(("127.0.0.1", a)).unwrap();
+        assert_ne!(port("D:/work/a"), a);
+        drop(held);
+        assert_eq!(port("D:/work/a"), a);
+        std::fs::write(&file, "{ damaged").unwrap();
+        assert!(super::PORTS.contains(&port("D:/work/a")));
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn an_error_on_the_dev_server_is_placed_in_the_project() {
+        let root = std::env::temp_dir().join(format!("tumr-next-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        std::fs::write(root.join("app/page.tsx"), "").unwrap();
+        let mut open = None;
+        let found: Vec<_> = [
+            "✓ Compiled in 20ms",
+            "    at Other (app\\page.tsx:1:1)",
+            "⨯ ReferenceError: nothere is not defined",
+            "    at next (node_modules\\next\\x.js:1:1)",
+            "    at Home (app\\page.tsx:5:3)",
+            "    at Again (app\\page.tsx:9:9)",
+        ]
+        .iter()
+        .filter_map(|l| super::server_error_line(l, &root, &mut open))
+        .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].message, "ReferenceError: nothere is not defined");
+        assert_eq!(found[0].file.as_deref(), Some("app/page.tsx"));
+        assert_eq!((found[0].line, found[0].column), (Some(5), Some(3)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn a_chrome_dialog_over_the_page_is_named() {
         // TB-26: the dump of the emulator with Chrome's notification question (2026-12-17)

@@ -136,6 +136,25 @@ pub(crate) fn accept(state: &ApiState, path: &str, met: &[&str]) {
     }
 }
 
+/// The project's own app is on the device: from here on TUMR knows it, also when the run is stopped
+/// in the same moment.
+pub(crate) fn installed_as(
+    state: &ApiState,
+    path: &str,
+    adapter: &str,
+    serial: &str,
+    package: &str,
+) {
+    let found = tumr_device::app::launcher_activity(state.adb_port, serial, package);
+    let activity = match found.as_deref().map(|c| c.split_once('/')) {
+        Ok(Some((_, a))) if a.starts_with('.') => format!("{package}{a}"),
+        Ok(Some((_, a))) => a.to_string(),
+        _ => String::new(),
+    };
+    let app = Some((package, activity.as_str()));
+    opened(state, path, adapter, serial, None, app);
+}
+
 /// A run has started: remembers it, tells Mate, and returns what a person should know.
 pub(crate) fn after(state: &ApiState, run: &crate::run_api::RunInfo) -> Option<String> {
     use crate::run_api::Route;
@@ -147,19 +166,11 @@ pub(crate) fn after(state: &ApiState, run: &crate::run_api::RunInfo) -> Option<S
             None
         }
         Route::Full => {
-            let port = state.adb_port;
-            let found = tumr_device::app::launcher_activity(port, &run.serial, &run.package);
-            let activity = match found.as_deref().map(|c| c.split_once('/')) {
-                Ok(Some((_, a))) if a.starts_with('.') => format!("{}{a}", run.package),
-                Ok(Some((_, a))) => a.to_string(),
-                _ => String::new(),
-            };
             let id = project_id(Path::new(&run.project));
             let in_mate = places(state, &device_key(state, &run.serial))
                 .iter()
                 .any(|p| p.id == id && !p.mate.is_empty());
-            let app = Some((run.package.as_str(), activity.as_str()));
-            opened(state, &run.project, &run.adapter, &run.serial, None, app);
+            installed_as(state, &run.project, &run.adapter, &run.serial, &run.package);
             in_mate.then(|| first_note(state, &run.project)).flatten()
         }
     };

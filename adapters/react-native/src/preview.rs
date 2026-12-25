@@ -68,10 +68,17 @@ struct RnPreview {
 impl RnPreview {
     /// The dev server, then the project in the host, then its first bundle.
     fn start(&mut self, sink: &Sink) -> Result<(), AdapterError> {
+        self.host.wake();
         let m = start_metro(&self.ctx, mode(&self.ctx.project), false, sink)?;
         let port = m.port;
         let log = m.log.clone();
         self.metro = Some(m);
+        // MATE-056: the project's screen waits for Metro itself, so both start at once. An Expo
+        // project's own config comes from the server, so that one has to be there first
+        let early = !uses_expo(&self.ctx.project) && !self.host.is_open();
+        if early {
+            self.host.open(&describe(&self.ctx.project, port), sink)?;
+        }
         wait_for_metro(&self.ctx, port, sink);
         if !metro_ready(port) {
             let text = std::fs::read_to_string(&log).unwrap_or_default();
@@ -81,12 +88,21 @@ impl RnPreview {
                 last.unwrap_or("no output").trim()
             )));
         }
+        if early {
+            return self.show(sink);
+        }
         self.open(sink)
     }
 
     fn open(&mut self, sink: &Sink) -> Result<(), AdapterError> {
         let port = self.port()?;
+        warm(&self.ctx.project, port, self.host.package());
         self.host.open(&describe(&self.ctx.project, port), sink)?;
+        self.show(sink)
+    }
+
+    /// Until the open project shows something of its own.
+    fn show(&mut self, sink: &Sink) -> Result<(), AdapterError> {
         self.wait_bundle(sink)?;
         // MATE-113: "open" means that the project can be seen, not that its code was sent
         if !self.host.wait_shown(SHOWN) && self.host.is_open() {
@@ -286,6 +302,29 @@ impl RunningApp for RnPreview {
             end_metro(&self.ctx, &m);
         }
     }
+}
+
+/// MATE-056: Metro makes the project's code while the project's screen still opens. The same
+/// question as React Native's own, so that Metro answers it with the same work.
+fn warm(root: &Path, port: u16, package: &str) {
+    let entry = if uses_expo(root) { EXPO_ENTRY } else { "index" };
+    let path = format!("/{entry}.bundle?platform=android&dev=true&lazy=true&minify=false&app={package}&modulesOnly=false&runModule=true&excludeSource=true&sourcePaths=url-server");
+    std::thread::spawn(move || {
+        let at = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let ask = || -> std::io::Result<()> {
+            let mut s = std::net::TcpStream::connect_timeout(&at, Duration::from_secs(2))?;
+            s.set_read_timeout(Some(SLOW))?;
+            write!(
+                s,
+                "GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n"
+            )?;
+            // only the work counts, not the answer
+            std::io::copy(&mut s, &mut std::io::sink())?;
+            Ok(())
+        };
+        // the project asks itself in any case
+        let _ = ask();
+    });
 }
 
 fn describe(root: &Path, port: u16) -> PreviewProject {

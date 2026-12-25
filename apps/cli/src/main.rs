@@ -122,8 +122,9 @@ enum MateAction {
         #[arg(long)]
         yes: bool,
     },
-    /// Open a React Native or Expo project in TUMR Mate: no build, no install; saved changes show
-    /// at once. With `--full` any Android project runs as its own app, which TUMR Mate's list
+    /// Open a project in TUMR Mate, without installing it: React Native, Expo, Flutter, web, Kotlin
+    /// or Java. Saved changes show in the open project; Kotlin and Java are built and opened
+    /// again. With `--full` any Android project runs as its own app, which TUMR Mate's list
     /// opens too. Without either, the way chosen last. Stays and says what happens until Ctrl+C,
     /// which closes the project; without a person at the terminal it ends when the project is
     /// open. Exit codes: 0 opened, 1 failed, 2 wrong use, 3 a choice is needed (limits, its own

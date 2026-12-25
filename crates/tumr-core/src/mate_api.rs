@@ -235,7 +235,7 @@ pub(crate) fn place(
         package,
     };
     let engine = crate::mate_host::engine_of(report.kind);
-    let host = crate::mate_host::MateHost::new(state, link, folder, engine);
+    let host = crate::mate_host::MateHost::new(state, link, folder, engine, report.next_screen);
     Ok(Place::Here(host, report.reasons))
 }
 

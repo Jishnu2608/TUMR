@@ -2,7 +2,8 @@
   "_": "Rules of the check (TMW-02, POC-14). route: limited | custom | full | none | unknown. {what} is filled in by the check. proven: false = not seen in a test yet. silent: true = TUMR cannot notice it while the project runs (MATE-073). \"signs\" are for limits while a project runs (TMW-09).",
   "features": {
     "activities": {"route": "limited", "text": "More screens as Android activities ({what}) may not open in TUMR Mate", "proven": true},
-    "start": {"route": "full", "text": "The app starts with {what}, which opens another activity at once; TUMR Mate would stop there", "proven": true},
+    "start": {"route": "limited", "text": "The app's start screen ({what}) is skipped in TUMR Mate: the project opens at the screen after it", "proven": true},
+    "start-unknown": {"route": "full", "text": "The app starts with {what}, which opens another activity at once; TUMR Mate would stop there", "proven": true},
     "services": {"route": "limited", "text": "Background services ({what}) do not start in TUMR Mate", "proven": true},
     "receivers": {"route": "limited", "text": "Events and reminders ({what}) do not arrive in TUMR Mate", "proven": true, "silent": true},
     "providers": {"route": "limited", "text": "Content providers ({what}) do not answer in TUMR Mate", "proven": true},
@@ -22,7 +23,6 @@
     "google-sign-in": {"route": "limited", "text": "Google sign-in ({what}) is tied to the app's own identity and signature", "proven": true},
     "maps": {"route": "limited", "text": "Google Maps ({what}) needs a key tied to the app's own identity", "proven": false},
     "payments": {"route": "limited", "text": "In-app payments ({what}) work only in the app from the store", "proven": false},
-    "web-camera": {"route": "limited", "text": "Camera and microphone in web pages ({what}): Mate does not pass the question on yet", "proven": true},
     "web-notifications": {"route": "limited", "text": "Web notifications ({what}) do not exist in TUMR Mate; `tumr run` opens the project in Chrome", "proven": true},
     "web-bluetooth": {"route": "limited", "text": "Bluetooth and USB for web pages ({what}) do not exist in TUMR Mate; `tumr run` opens the project in Chrome", "proven": true},
     "preview-android": {"route": "full", "text": "TUMR Mate needs Android 11 (API 30) or newer; this device has API {what}", "proven": true},
@@ -74,7 +74,6 @@
   },
   "start_themselves_without_harm": ["androidx.emoji2.", "androidx.profileinstaller.", "androidx.lifecycle.ProcessLifecycleInitializer", "androidx.tracing.", "androidx.compose.", "androidx.test.", "leakcanary.", "com.facebook.react.", "com.facebook.flipper.", "expo.modules.", "io.flutter.", "com.swmansion.", "com.reactnativecommunity.", "com.squareup.", "coil3.", "kotlinx.", "org.jetbrains.compose."],
   "web": {
-    "getUserMedia": "web-camera",
     "PushManager|window\\.Notification|new Notification\\(": "web-notifications",
     "navigator\\.(bluetooth|usb|serial)": "web-bluetooth"
   },

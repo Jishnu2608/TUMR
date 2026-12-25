@@ -12,6 +12,8 @@ import io.flutter.embedding.engine.FlutterEngine
 
 /** One Flutter project in an engine of its own; its process ends with it. */
 class FlutterProjectActivity : FlutterActivity() {
+  private var loading: Loading? = null
+
   override fun provideFlutterEngine(context: Context): FlutterEngine? =
     Projects(this).find(OpenProject.idIn(intent))?.let { (application as MateApplication).flutterEngines.start(it) }
 
@@ -21,12 +23,14 @@ class FlutterProjectActivity : FlutterActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     OpenProject.ownWebData(OpenProject.idIn(intent))
     super.onCreate(savedInstanceState)
+    Projects(this).find(OpenProject.idIn(intent))?.let { loading = Loading(this, it.name) }
     OpenProject.obey(this, OpenProject.idIn(intent))
     FlutterErrors.watch()
   }
 
   override fun onFlutterUiDisplayed() {
     super.onFlutterUiDisplayed()
+    loading?.done()
     Report.drawn()
   }
 

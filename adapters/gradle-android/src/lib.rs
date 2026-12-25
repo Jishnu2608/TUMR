@@ -14,13 +14,14 @@ mod unit_tests;
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tumr_adapter::problems::{gradle_failure, parse_line};
 use tumr_adapter::signing;
 use tumr_adapter::{
     Adapter, AdapterContext, AdapterError, Built, Capabilities, Event, Framework, Issue, Phase,
-    Problem, ReloadKind, RunningApp, Severity, Sink,
+    PreviewHost, PreviewProject, Problem, ReloadKind, RunningApp, Severity, Sink,
 };
 use tumr_supervisor::{ProcessSpec, RunState};
 
@@ -359,6 +360,104 @@ impl Adapter for GradleAndroid {
             module,
             package,
         }))
+    }
+
+    /// The app is built as for a run and opened from its APK, without installing it.
+    fn preview(
+        &self,
+        ctx: &AdapterContext,
+        host: Arc<dyn PreviewHost>,
+        sink: Sink,
+    ) -> Result<Box<dyn RunningApp>, AdapterError> {
+        if let Some(i) = self.validate(ctx).into_iter().next() {
+            return Err(AdapterError::Missing(format!("{} ({})", i.message, i.fix)));
+        }
+        let module = named_module(ctx, &sink)?;
+        let (apk, reused) = build_or_reuse(ctx, &module, &sink)?;
+        let app = GradlePreview {
+            ctx: ctx.clone(),
+            module,
+            host,
+        };
+        app.open(&apk, &sink)?;
+        if reused {
+            warm_up(ctx, &app.module);
+        }
+        Ok(Box::new(app))
+    }
+}
+
+/// How long a project may take from its start to its first picture.
+const SHOWN: Duration = Duration::from_secs(60);
+
+/// A Kotlin or Java project inside TUMR Mate.
+#[derive(Debug)]
+struct GradlePreview {
+    ctx: AdapterContext,
+    module: String,
+    host: Arc<dyn PreviewHost>,
+}
+
+impl GradlePreview {
+    fn open(&self, apk: &Path, sink: &Sink) -> Result<(), AdapterError> {
+        let project = PreviewProject {
+            file: Some(apk.to_path_buf()),
+            ..PreviewProject::default()
+        };
+        self.host.open(&project, sink)?;
+        self.host.wait_shown(SHOWN);
+        Ok(())
+    }
+}
+
+impl RunningApp for GradlePreview {
+    fn package(&self) -> &str {
+        self.host.package()
+    }
+
+    fn reload(&mut self, kind: ReloadKind, sink: &Sink) -> Result<Duration, AdapterError> {
+        let start = Instant::now();
+        // `restart` opens the build that is there; every change needs a new one
+        let apk = if kind == ReloadKind::Full {
+            sink(Event::Phase {
+                phase: Phase::Reloading,
+                message: "full reload: incremental build, then the project opens again".into(),
+            });
+            build(&self.ctx, &self.module, sink)?
+        } else {
+            build_or_reuse(&self.ctx, &self.module, sink)?.0
+        };
+        let built = start.elapsed();
+        self.open(&apk, sink)?;
+        let took = start.elapsed();
+        sink(Event::Log {
+            line: format!(
+                "the build took {:.1} s, sending and opening {:.1} s",
+                built.as_secs_f64(),
+                took.saturating_sub(built).as_secs_f64()
+            ),
+        });
+        sink(Event::Reloaded {
+            kind,
+            ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
+        });
+        Ok(took)
+    }
+
+    fn device_back(&mut self, sink: &Sink) -> Result<(), AdapterError> {
+        if self.host.still_open() {
+            return Ok(());
+        }
+        let (apk, _) = build_or_reuse(&self.ctx, &self.module, sink)?;
+        self.open(&apk, sink)
+    }
+
+    fn is_alive(&mut self) -> bool {
+        self.host.is_open()
+    }
+
+    fn stop(self: Box<Self>) {
+        self.host.close();
     }
 }
 

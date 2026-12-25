@@ -52,6 +52,22 @@ pub fn parse_badging_package(text: &str) -> Option<String> {
     Some(line[at..end].to_string())
 }
 
+/// The class of the activity an APK opens with, also in a build without an icon.
+#[must_use]
+pub fn apk_activity(aapt2: &Path, apk: &Path) -> Option<String> {
+    let out = Command::new(aapt2)
+        .args(["dump", "badging"])
+        .arg(apk)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text
+        .lines()
+        .find_map(|l| l.strip_prefix("launchable-activity: name='"))?;
+    line.split('\'').next().map(str::to_string)
+}
+
 /// Package name of an APK (`<build-tools>/aapt2 dump badging`).
 pub fn apk_package(aapt2: &Path, apk: &Path) -> Result<String, String> {
     let out = Command::new(aapt2)

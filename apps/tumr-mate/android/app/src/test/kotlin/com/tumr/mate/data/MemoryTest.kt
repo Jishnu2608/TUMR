@@ -38,6 +38,16 @@ class MemoryTest {
     assertEquals(Way.MATE, Entry.all(listOf(project("a")), m.ownApps(), m::way).first().way)
   }
 
+  @Test fun `a yes counts for one project and goes with it`() {
+    val m = Memory(folder.root)
+    m.allow("a", setOf("camera"))
+    m.allow("a", setOf("microphone"))
+    assertEquals(setOf("camera", "microphone"), Memory(folder.root).allowed("a"))
+    assertEquals(emptySet<String>(), m.allowed("b"))
+    m.forget("a")
+    assertEquals(emptySet<String>(), m.allowed("a"))
+  }
+
   @Test fun `damaged files are no reason to stop`() {
     folder.newFile("own-apps.json").writeText("[{")
     folder.newFile("stays.json").writeText("no")

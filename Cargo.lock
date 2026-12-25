@@ -6086,6 +6086,7 @@ dependencies = [
  "tumr-adapter",
  "tumr-device",
  "tumr-supervisor",
+ "zip",
 ]
 
 [[package]]

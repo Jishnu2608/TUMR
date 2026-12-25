@@ -111,6 +111,9 @@ pub struct Report {
     pub kind: &'static str,
     pub answer: Answer,
     pub reasons: Vec<Reason>,
+    /// MATE-117: Kotlin and Java with a start screen: the activity it opens, which Mate shows first.
+    #[serde(skip)]
+    pub next_screen: Option<String>,
 }
 
 impl Report {
@@ -349,6 +352,7 @@ struct Check<'a> {
     folder: &'a Path,
     with: &'a Against,
     found: Vec<(String, Vec<String>, PathBuf)>,
+    next_screen: Option<String>,
 }
 
 impl Check<'_> {
@@ -369,6 +373,7 @@ impl Check<'_> {
     }
 
     fn report(self, kind: &'static str) -> Report {
+        let next_screen = self.next_screen;
         let reasons: Vec<Reason> = self
             .found
             .into_iter()
@@ -408,6 +413,7 @@ impl Check<'_> {
             kind,
             answer,
             reasons,
+            next_screen,
         }
     }
 
@@ -582,7 +588,16 @@ impl Check<'_> {
             let text = code(&read(&f));
             if text.contains("startActivity(") && re!(r"\bfinish\(\)").is_match(&text) {
                 self.found.retain(|f| f.0 != "activities");
-                self.add("start", launcher, &f);
+                self.next_screen = re!(r"(\w+)(?:::class\.java|\.class)\s*\)")
+                    .captures(&text)
+                    .map(|c| c[1].to_string())
+                    .filter(|n| n != launcher);
+                let feature = if self.next_screen.is_some() {
+                    "start"
+                } else {
+                    "start-unknown"
+                };
+                self.add(feature, launcher, &f);
             }
         }
     }
@@ -1130,6 +1145,7 @@ pub fn check(folder: &Path, with: &Against) -> Report {
         folder,
         with,
         found: Vec::new(),
+        next_screen: None,
     };
     let package = json(&folder.join("package.json"));
     let (deps, dev) = (
