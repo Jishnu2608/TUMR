@@ -15,6 +15,13 @@ release it drafts, so add that section before you run it. Changes not released y
 - **`tumr trust` clears its own message:** "not trusted yet" leaves the problem list as soon as the folder is trusted.
 - **The emulator keeps Android quick:** when its Bluetooth service restarts again and again, TUMR switches Bluetooth off and on by itself.
 - **The phone window finds the emulator again by itself:** it waits in plain words while the emulator stops, starts or restarts, and the picture comes back without a click.
+- **A slow emulator is named as one:** when Android itself stops answering right after the emulator starts, TUMR says that the device was overloaded and leaves your app out of it.
+- **Your app stays open when Android itself was slow:** TUMR answers Android's "isn't responding" message only while the message is on the screen.
+- **Your agent reads screens that move:** `ui_tree` and `tumr ui` now describe a page with a running animation too, such as the start page of a new Expo project.
+- **Quick starts you can rely on:** after a quick start TUMR looks whether apps are really drawn, and starts the emulator fresh by itself if they are not.
+- **TUMR frees itself from a frozen adb:** when its own adb server stops answering, TUMR restarts it within a minute.
+- **Quicker installs on phones:** some phones compile a whole app while they install it, which took minutes with large test builds. TUMR asks them to leave that out.
+- **A repaired crash leaves the list:** when Android restarts the old app while your fix is being built, that second crash no longer counts against the fix.
 - **Your phone appears when you plug it in:** the device menu of the phone window lists phones on the USB cable within seconds. Choose one, and your running app moves to it. A phone that still waits for "Allow USB debugging?" says so.
 - **`tumr test` runs your unit tests:** one command for Kotlin, Java, Flutter, React Native, Expo and web projects, with no device needed. Each failed test comes with its file and line, and your agent gets the same with the `run_tests` tool.
 
