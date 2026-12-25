@@ -1,30 +1,53 @@
 package com.tumr.mate
 
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.tumr.mate.data.Entry
+import com.tumr.mate.data.Memory
+import com.tumr.mate.data.OwnApp
 import com.tumr.mate.data.Project
-import com.tumr.mate.data.ProjectList
 import com.tumr.mate.data.Projects
+import com.tumr.mate.data.Way
+import com.tumr.mate.data.mateDir
+import com.tumr.mate.link.Choice
+import com.tumr.mate.link.Limit
+import com.tumr.mate.link.Limits
 import com.tumr.mate.link.MateLink
 import com.tumr.mate.link.OpenProject
 import com.tumr.mate.link.Running
 import com.tumr.mate.ui.AboutScreen
+import com.tumr.mate.ui.HomeActions
 import com.tumr.mate.ui.HomeScreen
 import com.tumr.mate.ui.MateTheme
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
-  private var list by mutableStateOf(ProjectList(emptyList(), emptyList()))
+  private var list by mutableStateOf<List<Entry>>(emptyList())
+  private var broken by mutableStateOf<List<String>>(emptyList())
   private var busy by mutableStateOf(false)
+  private val memory by lazy { Memory(mateDir) }
+
+  /** The own apps a person wants removed; Android asks about each. */
+  private val removing = ArrayDeque<OwnApp>()
+  private val androidAsked = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { answer ->
+    val app = removing.removeFirstOrNull()
+    if (app != null && answer.resultCode == RESULT_OK) memory.removed(app.id)
+    refresh()
+    removeNext()
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -38,10 +61,11 @@ class MainActivity : ComponentActivity() {
         if (about) {
           AboutScreen { about = false }
         } else {
-          HomeScreen(list, busy, ::open, ::forget, onRead = { Running.crash = null }, onAbout = { about = true })
+          HomeScreen(list, broken, busy, actions, onAbout = { about = true })
         }
         // a crash is more important than the notices
-        LaunchedEffect(Running.crash) { if (Running.crash != null) about = false }
+        LaunchedEffect(Running.crash, Running.limit) { if (Running.crash != null || Running.limit != null) about = false }
+        LaunchedEffect(Running.changes) { refresh() }
       }
     }
   }
@@ -54,7 +78,54 @@ class MainActivity : ComponentActivity() {
   // not in onStart: a project that crashes at once comes and goes before Android stops this screen
   override fun onResume() {
     super.onResume()
-    list = Projects(this).all()
+    refresh()
+  }
+
+  private val actions = object : HomeActions {
+    override fun open(entry: Entry, way: Way) = if (way == Way.OWN) openOwn(entry) else entry.project?.let(::open) ?: Unit
+
+    override fun forget(project: Project) = this@MainActivity.forget(project)
+
+    override fun remove(apps: List<OwnApp>) {
+      removing.clear()
+      removing += apps
+      removeNext()
+    }
+
+    override fun chosen(limit: Limit, choice: Choice) {
+      Running.limit = null
+      Limits.chosen(applicationContext, limit.id, limit.limit, choice)
+    }
+
+    override fun read() {
+      Running.crash = null
+    }
+  }
+
+  private fun refresh() {
+    val all = Projects(this).all()
+    broken = all.broken
+    list = Entry.all(all.projects, memory.ownApps(), memory::way)
+  }
+
+  private fun openOwn(entry: Entry) {
+    val app = entry.own ?: return
+    try {
+      startActivity(Intent(Intent.ACTION_MAIN).setComponent(ComponentName(app.packageName, app.activity)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      OpenProject.usedAsOwnApp(this, app.id)
+      Running.failure = null
+    } catch (_: ActivityNotFoundException) { // removed in Android's settings
+      memory.removed(app.id)
+      Running.failure = getString(R.string.own_gone, app.name)
+    }
+    refresh()
+  }
+
+  private fun removeNext() {
+    val app = removing.firstOrNull() ?: return
+    @Suppress("DEPRECATION") // the one that says whether the person agreed
+    val ask = Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.fromParts("package", app.packageName, null))
+    androidAsked.launch(ask.putExtra(Intent.EXTRA_RETURN_RESULT, true))
   }
 
   private fun open(project: Project) = work { OpenProject.open(this, project) }
@@ -71,10 +142,9 @@ class MainActivity : ComponentActivity() {
         Log.e("Mate", "it failed", e)
         Running.failure = e.message ?: e.javaClass.simpleName
       }
-      val now = Projects(this).all()
       runOnUiThread {
         busy = false
-        list = now
+        refresh()
       }
     }
   }

@@ -47,6 +47,30 @@ pub struct Project {
     pub config: Option<String>,
 }
 
+/// Where the card of a limit is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Card {
+    /// Over the open project.
+    Shown,
+    /// The project has ended: on Mate's own screen.
+    Ended,
+    /// The project is still being opened: ask again.
+    Opening,
+    /// A person chose to stay before, or another project is open.
+    None,
+}
+
+/// A project that TUMR installed as its own app (TMW-04).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnApp {
+    pub id: String,
+    pub name: String,
+    pub engine: Engine,
+    pub package: String,
+    /// The activity that opens it: `com.x/.MainActivity` or a full class name.
+    pub activity: String,
+}
+
 /// What runs the project inside Mate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -358,6 +382,59 @@ impl Link {
         // then differs and Mate refuses it
         let mut body = open()?.take(size);
         self.ask(&request, Some(&mut body), OPEN).map(|_| size)
+    }
+
+    /// Shows the card at a limit of a project.
+    ///
+    /// # Errors
+    /// Mate does not answer.
+    pub fn limit(&self, project: &str, limit: &str, text: &str) -> Result<Card, LinkError> {
+        let v = self.ask(
+            &json!({ "cmd": "limit", "project": project, "limit": limit, "text": text }),
+            None,
+            ANSWER,
+        )?;
+        Ok(match v["card"].as_str() {
+            Some("shown") => Card::Shown,
+            Some("ended") => Card::Ended,
+            Some("opening") => Card::Opening,
+            _ => Card::None,
+        })
+    }
+
+    /// Tells Mate which projects are installed as their own app: always the whole list. `started`:
+    /// the id of the project that runs as its own app now, which a tap opens again; `failed`:
+    /// the name of a project whose own app was asked for and did not start.
+    ///
+    /// # Errors
+    /// Mate does not answer, or refused.
+    #[allow(clippy::needless_pass_by_value)] // used up: its token works once
+    pub fn own_apps(
+        &self,
+        hello: Hello,
+        apps: &[OwnApp],
+        started: Option<&str>,
+        failed: Option<&str>,
+    ) -> Result<(), LinkError> {
+        let apps: Vec<Value> = apps
+            .iter()
+            .map(|a| {
+                json!({ "id": a.id, "name": a.name, "framework": a.engine.wire(),
+                    "package": a.package, "activity": a.activity })
+            })
+            .collect();
+        let request = json!({ "cmd": "full", "token": hello.token, "apps": apps, "started": started, "failed": failed });
+        self.ask(&request, None, ANSWER).map(|_| ())
+    }
+
+    /// Deletes a project's files and data in Mate.
+    ///
+    /// # Errors
+    /// Mate does not answer, or refused.
+    #[allow(clippy::needless_pass_by_value)] // used up: its token works once
+    pub fn forget(&self, hello: Hello, project: &str) -> Result<(), LinkError> {
+        let request = json!({ "cmd": "forget", "token": hello.token, "project": project });
+        self.ask(&request, None, OPEN).map(|_| ())
     }
 
     /// Reads what happens to the open project, until `each` returns false. `from` continues after

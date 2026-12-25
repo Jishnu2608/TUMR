@@ -123,9 +123,11 @@ enum MateAction {
         yes: bool,
     },
     /// Open a React Native or Expo project in TUMR Mate: no build, no install; saved changes show
-    /// at once. Stays and says what happens until Ctrl+C, which closes the project; without a
-    /// person at the terminal it ends when the project is open. Exit codes: 0 opened, 1 failed,
-    /// 2 wrong use, 3 a choice is needed (limits, its own app, no TUMR Mate on the device).
+    /// at once. With `--full` any Android project runs as its own app, which TUMR Mate's list
+    /// opens too. Without either, the way chosen last. Stays and says what happens until Ctrl+C,
+    /// which closes the project; without a person at the terminal it ends when the project is
+    /// open. Exit codes: 0 opened, 1 failed, 2 wrong use, 3 a choice is needed (limits, its own
+    /// app, no TUMR Mate on the device).
     Start {
         /// Project folder.
         #[arg(default_value = ".")]
@@ -136,12 +138,42 @@ enum MateAction {
         /// Emulator size class, as in `tumr run`.
         #[arg(long)]
         profile: Option<String>,
-        /// Open it also when parts of it will not work in TUMR Mate.
-        #[arg(long)]
+        /// In TUMR Mate, also when parts of it will not work there.
+        #[arg(long, conflicts_with = "full")]
         preview: bool,
+        /// As its own app, without an icon on the home screen: TUMR Mate's list opens it.
+        #[arg(long)]
+        full: bool,
+        /// With `--full`: with its icon (`--show-icon=false`: without it again).
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true, requires = "full")]
+        show_icon: Option<bool>,
+        /// Install a missing TUMR Mate without asking.
+        #[arg(long)]
+        yes: bool,
         /// Print the result as JSON and end.
         #[arg(long)]
         json: bool,
+    },
+    /// The projects that TUMR opened in TUMR Mate or installed as their own app on the device.
+    List {
+        /// Phone id or emulator serial (default: the device in use).
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove own apps that TUMR installed, with their data on the device. With project names or
+    /// folders: those projects only, also their data in TUMR Mate. The projects on this PC stay.
+    /// Shows what goes and asks first. Exit codes: 0 done, 1 failed, 3 not confirmed.
+    Clean {
+        /// Folders or names as in `tumr mate list` (default: every own app).
+        projects: Vec<String>,
+        /// Phone id or emulator serial (default: the device in use).
+        #[arg(long)]
+        device: Option<String>,
+        /// Remove without asking.
+        #[arg(long)]
+        yes: bool,
     },
     /// Close the project that is open in TUMR Mate.
     Stop,
@@ -1313,9 +1345,13 @@ fn run() -> ExitCode {
                 }
                 MateAction::Install { apk, device, yes } => mate_cmd::install(&target, apk.as_deref(), device, yes).await,
                 MateAction::Qr => mate_cmd::qr(&target).await,
-                MateAction::Start { path, device, profile, preview, json } => {
-                    mate_cmd::start(&target, mate_cmd::Start { path, device, profile, preview, json }).await
+                MateAction::Start { path, device, profile, preview, full, show_icon, yes, json } => {
+                    let route = if full { "full" } else if preview { "preview" } else { "auto" };
+                    let a = mate_cmd::Start { path, device, profile, route, show_icon, yes, json };
+                    mate_cmd::start(&target, a).await
                 }
+                MateAction::List { device, json } => mate_cmd::list(&target, device, json).await,
+                MateAction::Clean { projects, device, yes } => mate_cmd::clean(&target, projects, device, yes).await,
                 MateAction::Stop => mate_cmd::stop(&target).await,
                 MateAction::Send { path, engine, file, url, component, mate, device } => {
                     let path = std::path::PathBuf::from(session_cmd::absolute(&path));

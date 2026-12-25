@@ -38,4 +38,23 @@
     <string name="hide_details">Hide details</string>
     <string name="dismiss">Dismiss</string>
     <string name="opened_again">Live changes had stopped. Mate opened %1$s again.</string>
+    <string name="limit_title">This does not work in TUMR Mate</string>
+    <string name="limit_ended">%1$s stopped at something TUMR Mate cannot do</string>
+    <string name="limit_more">It works when the project runs as its own app. TUMR installs that app next to TUMR Mate. It starts empty: the data the project has here stays here.</string>
+    <string name="limit_own">Run as its own app</string>
+    <string name="limit_stay">Stay in TUMR Mate</string>
+    <string name="in_mate">in Mate</string>
+    <string name="own_app">own app</string>
+    <string name="both_mate">in Mate, also as its own app</string>
+    <string name="both_own">own app, also in Mate</string>
+    <string name="open_mate">Open in Mate</string>
+    <string name="open_own">Open its own app</string>
+    <string name="remove_own">Remove its own app</string>
+    <string name="own_builds">TUMR builds %1$s as its own app on your PC and opens it here.</string>
+    <string name="own_failed">%1$s did not start as its own app. TUMR shows the reason on your PC.</string>
+    <string name="own_gone">%1$s is no longer installed as its own app.</string>
+    <string name="clean_up">Remove own apps…</string>
+    <string name="clean_title">Remove own apps</string>
+    <string name="clean_text">These apps were installed by TUMR. Removing one deletes its data on this phone; the project on your PC and what it has in Mate stay. Android asks about each.</string>
+    <string name="remove">Remove</string>
 </resources>

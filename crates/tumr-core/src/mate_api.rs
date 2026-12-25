@@ -13,7 +13,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 use tumr_api::methods::{MateCheckParams, MateInstallParams, MateSendParams, MateStatusParams};
 use tumr_api::rpc::{codes, Id, Response, RpcError};
-use tumr_mate::check::{best, Answer, Contents, Report};
+use tumr_mate::check::{best, Answer, Contents, Reason, Report};
 use tumr_mate::link::{Link, LinkError, Project};
 
 use crate::api_server::{ok, ApiState};
@@ -150,7 +150,8 @@ fn check_inner(state: &ApiState, p: &MateCheckParams) -> Result<Value, RpcError>
 
 /// TMW-03: where a folder can open, or why not.
 pub(crate) enum Place {
-    Here(crate::mate_host::MateHost),
+    /// With what will not work there, which a person has accepted.
+    Here(crate::mate_host::MateHost, Vec<Reason>),
     /// A person has to choose: no Mate, a project that needs its own app, or limits to accept.
     Choice(Value),
 }
@@ -171,6 +172,7 @@ pub(crate) fn place(
         Place::Choice(json!({
             "reason": reason, "message": message,
             "answer": report.map(|r| r.answer), "reasons": report.map(|r| &r.reasons),
+            "lost": 0,
         }))
     };
     if let Some(a) = api.filter(|a| *a < MIN_PREVIEW_API) {
@@ -192,8 +194,19 @@ pub(crate) fn place(
         .map(|(c, m)| (m, c))
         .collect();
     if installed.is_empty() {
-        let m = format!("TUMR Mate is not installed on {shown}");
-        return Ok(choice("no-mate", m, None));
+        // MATE-066: it was there: a wiped device, or a person removed it
+        let there = mate_packages(&listed);
+        let lost = crate::mate_full::lost(state, serial, &there);
+        let m = if lost == 0 {
+            format!("TUMR Mate is not installed on {shown}")
+        } else {
+            format!("TUMR Mate was on {shown} and is not there any more. The project on this PC is unchanged; what it had saved in TUMR Mate is gone")
+        };
+        let Place::Choice(mut c) = choice("no-mate", m, None) else {
+            unreachable!("a choice");
+        };
+        c["lost"] = lost.into();
+        return Ok(Place::Choice(c));
     }
     let caches = pub_caches(&state.toolchains);
     let (package, _, report) = choose(folder, installed, api, &caches);
@@ -210,7 +223,9 @@ pub(crate) fn place(
         };
         return Ok(choice("not-in-mate", m, Some(&report)));
     }
-    if report.answer == Answer::Limited && !limits {
+    let known = crate::mate_full::project(state, &folder.display().to_string()).limits;
+    let new = |r: &Reason| !known.split(',').any(|k| k == r.feature);
+    if report.answer == Answer::Limited && !limits && report.reasons.iter().any(new) {
         let m = "the project opens in TUMR Mate, but parts of it will not work there".into();
         return Ok(choice("limits", m, Some(&report)));
     }
@@ -221,7 +236,7 @@ pub(crate) fn place(
     };
     let engine = crate::mate_host::engine_of(report.kind);
     let host = crate::mate_host::MateHost::new(state, link, folder, engine);
-    Ok(Place::Here(host))
+    Ok(Place::Here(host, report.reasons))
 }
 
 /// Asks the device's shell; `None` when it did not answer.
@@ -384,10 +399,18 @@ pub fn install(state: &ApiState, id: Id, p: &MateInstallParams) -> Response {
 fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcError> {
     let invalid = |e: String| RpcError::new(codes::INVALID_PARAMS, e);
     let unavailable = |e: String| RpcError::new(codes::UNAVAILABLE, e);
-    let (from_release, file) = if p.apk.is_empty() {
-        (true, fetch(state)?)
-    } else {
+    // before Mate's first release: the file a person named last (MATE-066)
+    let last = state.data_root.join("mate-apk.txt");
+    let (from_release, file) = if !p.apk.is_empty() {
         (false, std::path::PathBuf::from(&p.apk))
+    } else if let Some(f) = std::fs::read_to_string(&last)
+        .ok()
+        .map(|t| std::path::PathBuf::from(t.trim()))
+        .filter(|f| release().is_none() && f.is_file())
+    {
+        (false, f)
+    } else {
+        (true, fetch(state)?)
     };
     let apk = file.as_path();
     if !apk.is_absolute() || !apk.is_file() {
@@ -444,6 +467,12 @@ fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcEr
         tumr_device::app::install(&server, serial, apk)
             .map_err(|e| unavailable(format!("the install failed: {e}")))?;
         tracing::info!(package = %package, version = %version, "TUMR Mate installed");
+        if here.is_none() {
+            crate::mate_full::mate_is_new(state, serial, &package);
+        }
+        if !from_release {
+            let _ = std::fs::write(&last, file.display().to_string());
+        }
     }
     Ok(json!({
         "device": t.shown, "package": package, "version": version, "installed": now.version,
@@ -534,6 +563,16 @@ fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
         serial: t.serial.clone(),
         package: package.clone(),
     };
+    // before it opens: the first screen may meet a limit at once
+    if let Some(weak) = state.self_ref.get() {
+        let folder = p.path.as_deref().map(crate::run_api::normalise);
+        crate::mate_limits::start_sent(crate::mate_limits::Watch {
+            state: weak.clone(),
+            link: link.clone(),
+            id: project.id.clone(),
+            folder: folder.unwrap_or_else(|| project.name.clone()),
+        });
+    }
     let sent = link
         .wait_ready(READY, || {
             let message = format!("TUMR Mate is starting on {}", t.shown);

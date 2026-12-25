@@ -172,6 +172,13 @@ pub const MATE_RELEASE: &str = "mate.release";
 /// project (and its built file) to TUMR Mate, which opens it. Scope: admin (it reads a file of
 /// this PC; agents get projects opened by `project.run` instead).
 pub const MATE_SEND: &str = "mate.send";
+/// TMW-04: `mate.list` [`MateListParams`] → `{ device, projects }`: the projects TUMR opened in Mate
+/// or installed as their own app on the device, the last used first. Scope: admin.
+pub const MATE_LIST: &str = "mate.list";
+/// TMW-04: `mate.clean` [`MateCleanParams`] → `{ device, items, done }`: removes own apps that TUMR
+/// installed, and with `forget` the projects' files and data in Mate. Without `confirmed` it only
+/// says what would go. Scope: admin.
+pub const MATE_CLEAN: &str = "mate.clean";
 /// `app.perf` [`AppParams`] → `{ serial, perf, startup_ms, limits }` (USB-404): a basic snapshot
 /// of an app (the session's app when `package` is empty): memory (PSS/RSS, heaps) from `dumpsys
 /// meminfo`, CPU from one `top` sample, the last start-up time Android logged. Not a profiler.
@@ -766,6 +773,28 @@ pub struct MateSendParams {
     pub file: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateListParams {
+    /// A phone's id or an emulator's serial; the device in use without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateCleanParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Folders, names or ids; empty: every project with an own app.
+    #[serde(default)]
+    pub projects: Vec<String>,
+    /// Also delete the projects' files and data in Mate.
+    #[serde(default)]
+    pub forget: bool,
+    /// A person has said yes; without it nothing is removed.
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MateInstallParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -905,12 +934,18 @@ pub struct RunParams {
     /// remembered for the folder's later runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
-    /// TMW-03: `preview` opens the project inside TUMR Mate; default: as its own app.
+    /// TMW-03: `preview` opens the project inside TUMR Mate; default: as its own app. TMW-04: `full`:
+    /// as its own app that belongs to Mate's list, without an icon on the home screen; `auto`: the
+    /// way chosen last for this project, else `preview`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
     /// TMW-03: with `preview`: open it also when parts of it will not work in TUMR Mate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub accept_limits: bool,
+    /// TMW-04: with `full`: the app keeps its icon on the home screen (`false`: no icon again).
+    /// Remembered for the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_icon: Option<bool>,
     /// TB-74: answer `status: "busy"` with the current step after this time; the run goes on, and
     /// `agent.check` tells how it ends. Default: answer when the run ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]

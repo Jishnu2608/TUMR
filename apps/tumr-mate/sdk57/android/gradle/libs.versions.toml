@@ -8,6 +8,7 @@ androidxActivity = "1.10.1"
 androidxAppcompat = "1.7.0"
 androidxComposeBom = "2024.12.01"
 junit = "4.13.2"
+json = "20180813"
 # React Native and Hermes: the versions of ../package.json or ../sdk57/package.json (build.gradle.kts)
 
 [libraries]
@@ -21,6 +22,7 @@ androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 react-android = { module = "com.facebook.react:react-android" }
 hermes-android = { module = "com.facebook.hermes:hermes-android" }
 junit = { module = "junit:junit", version.ref = "junit" }
+json = { module = "org.json:json", version.ref = "json" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }

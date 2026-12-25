@@ -104,6 +104,9 @@ pub enum Route {
     App,
     /// Opened inside TUMR Mate.
     Preview,
+    /// TMW-04: its own app like `App`, but known to Mate's list and without an icon on the home
+    /// screen, unless a person wants one.
+    Full,
 }
 
 /// What runs now.
@@ -942,14 +945,18 @@ fn prepare(
     // USB-201: the project must fit the device before anything is built
     device_fits(state, path, &serial, tools.flutter.as_deref(), route)?;
     let group = format!("run:{}", s.id);
-    let ctx = context(state, path, &serial, &group, tools)?;
+    let mut ctx = context(state, path, &serial, &group, tools)?;
+    if route == Route::Full && !crate::mate_full::project(state, path).icon {
+        ctx.env
+            .insert(tumr_adapter::signing::NO_ICON.into(), "1".into());
+    }
     // from here Cancel stops the run's processes (the build); before, it stops at this point
     *state
         .run_starting
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = Some(group.clone());
     let issues = match route {
-        Route::App => adapter.validate(&ctx),
+        Route::App | Route::Full => adapter.validate(&ctx),
         Route::Preview => adapter.validate_preview(&ctx),
     };
     if !issues.is_empty() {
@@ -1093,12 +1100,27 @@ fn run_with(state: &ApiState, p: &RunParams) -> Result<Value, RpcError> {
     let route = match p.route.as_deref() {
         None | Some("app") => Route::App,
         Some("preview") => Route::Preview,
+        Some("full") => Route::Full,
+        // the choice of last time
+        Some("auto") => {
+            let known = crate::mate_full::project(state, &normalise(&p.path));
+            if known.route == "full" {
+                Route::Full
+            } else {
+                Route::Preview
+            }
+        }
         Some(other) => {
-            let m = format!("unknown route '{other}'; use app or preview");
+            let m = format!("unknown route '{other}'; use app, preview, full or auto");
             return Err(fail(codes::INVALID_PARAMS, m));
         }
     };
-    run_inner(
+    if let Some(icon) = p.show_icon {
+        let mut known = crate::mate_full::project(state, &normalise(&p.path));
+        known.icon = icon;
+        crate::mate_full::save(state, &known);
+    }
+    let ran = run_inner(
         state,
         &p.path,
         p.profile.as_deref(),
@@ -1107,7 +1129,15 @@ fn run_with(state: &ApiState, p: &RunParams) -> Result<Value, RpcError> {
         p.watch.unwrap_or(true),
         p.gpu.as_deref(),
         (route, p.accept_limits),
-    )
+    );
+    // a person has read these limits: the next start does not ask about them again
+    if p.accept_limits {
+        if let Some(met) = ran.as_ref().ok().and_then(|v| v["limits"].as_array()) {
+            let met: Vec<&str> = met.iter().filter_map(Value::as_str).collect();
+            crate::mate_full::accept(state, &normalise(&p.path), &met);
+        }
+    }
+    ran
 }
 
 /// TB-74: what a starting run does now, for whoever waits for it: "the build and start of the app:
@@ -1291,11 +1321,29 @@ fn run_now(
     }
     crate::preview_api::refresh_target(state);
     // TMW-03: before anything is started: does it open in Mate, and in which one?
+    let mut met = Vec::new();
     let host = match route {
-        Route::App => None,
+        Route::Full if !crate::mate_full::has_own_app(adapter.id(), Path::new(&path)) => {
+            let m = if adapter.id() == "web" {
+                "a web project has no app of its own; `tumr run` opens it in the browser"
+            } else {
+                "to run as its own app this project needs its android folder (fix: run `npx expo prebuild --platform android` in it once; TUMR never does that by itself)"
+            };
+            record_message(state, m);
+            end_operation(state, |op| op.fail("unavailable", m, true));
+            return Err(fail(codes::INVALID_PARAMS, m));
+        }
+        Route::App | Route::Full => None,
         Route::Preview => {
             match crate::mate_api::place(state, Path::new(&path), &ctx.device.serial, limits) {
-                Ok(crate::mate_api::Place::Here(h)) => Some(h),
+                Ok(crate::mate_api::Place::Here(h, reasons)) => {
+                    // MATE-073: nothing will tell when the project meets one of these
+                    for r in reasons.iter().filter(|r| r.silent) {
+                        say(state, &format!("not in TUMR Mate: {}", r.text));
+                    }
+                    met = reasons.into_iter().map(|r| r.feature).collect();
+                    Some(h)
+                }
                 Ok(crate::mate_api::Place::Choice(why)) => {
                     let m = why["message"].as_str().unwrap_or_default().to_string();
                     end_operation(state, |op| op.fail("needs_choice", &m, true));
@@ -1318,7 +1366,24 @@ fn run_now(
     let launched: Arc<Mutex<Option<String>>> = Arc::default();
     let sink: tumr_adapter::Sink = {
         let (inner, launched) = (events_sink(state), launched.clone());
+        let front = std::sync::Once::new();
+        let weak = state.self_ref.get().cloned().unwrap_or_default();
+        let (folder, serial) = (path.clone(), ctx.device.serial.clone());
         Arc::new(move |e| {
+            let installs = matches!(
+                &e,
+                tumr_adapter::Event::Phase {
+                    phase: tumr_adapter::Phase::Installing,
+                    ..
+                }
+            );
+            if route == Route::Full && installs {
+                front.call_once(|| {
+                    if let Some(state) = weak.upgrade() {
+                        crate::mate_full::mate_to_front(&state, &folder, &serial);
+                    }
+                });
+            }
             if let tumr_adapter::Event::AppStarted { package, .. } = &e {
                 *launched.lock().unwrap_or_else(PoisonError::into_inner) = Some(package.clone());
             }
@@ -1407,7 +1472,9 @@ fn run_now(
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = Some(info.clone());
             let operation = end_operation(state, crate::operation::Operation::succeed);
+            let note = crate::mate_full::after(state, &info);
             Ok(json!({
+                "note": note, "limits": met,
                 "status": "running", "adapter": adapter.id(), "confidence": confidence,
                 "operation": operation,
                 "capabilities": adapter.capabilities(), "package": package, "watching": watching,
@@ -1485,6 +1552,14 @@ fn run_now(
             }
             state.supervisor.stop_group(&ctx.group);
             tracing::warn!(adapter = adapter.id(), error = %e, "run failed");
+            if route == Route::Full {
+                // Mate says that it is being built: that is over
+                crate::mate_full::tell_later(
+                    state,
+                    &ctx.device.serial,
+                    Some(crate::mate_full::News::Failed(path.clone())),
+                );
+            }
             let status = cancelled_or(state, status);
             // PLUG-003: a build error in the app's code: keep the folder watched and run again
             // on the next save, so the fix is picked up (and the agent's stop hook sees it)

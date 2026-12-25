@@ -18,6 +18,7 @@ import android.os.Message
 import android.os.Messenger
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.tumr.mate.R
@@ -121,6 +122,15 @@ object Running {
   /** Why the last one did not open, in words, or null. */
   var failure by mutableStateOf<String?>(null)
 
+  /** The name of the project that TUMR builds as its own app now (MATE-040). */
+  var building by mutableStateOf<String?>(null)
+
+  /** A limit that ended the project, for Mate's own screen (TMW-09). */
+  var limit by mutableStateOf<Limit?>(null)
+
+  /** Goes up when TUMR has changed the list, so that an open list shows it at once (MATE-063). */
+  var changes by mutableIntStateOf(0)
+
   /** From now on its end is wanted. */
   fun closing() {
     here?.closing = true
@@ -142,6 +152,10 @@ object Running {
       Report.DRAWN -> here?.let { events.add(EventKind.DRAWN, it.id) }
       Report.ERROR -> here?.let { events.add(EventKind.ERROR, it.id, text) }
       Report.CLOSING -> closing()
+      Report.CHOSE -> here?.let { h ->
+        val limit = m.data.getString(Report.LIMIT).orEmpty()
+        Choice.entries.find { it.name == text }?.let { Limits.chosen(app, h.id, limit, it) }
+      }
     }
   }
 

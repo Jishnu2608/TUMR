@@ -2,5 +2,6 @@
 //! (TB-13). Preview joins them with TMW-03.
 
 pub mod check;
+pub mod limits;
 pub mod link;
 pub mod qr;

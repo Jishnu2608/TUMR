@@ -247,18 +247,26 @@ pub fn explain_install_failure(reason: &str) -> String {
 /// The launcher activity (`pkg/.MainActivity`) of an installed package.
 pub fn launcher_activity(port: u16, serial: &str, package: &str) -> Result<String, String> {
     check_package(package)?;
-    let out = adb::shell(
-        port,
-        serial,
-        &format!("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER {package}"),
-    )
-    .map_err(|e| e.to_string())?;
-    out.lines()
-        .map(str::trim)
-        .rfind(|l| valid_component(l))
-        .map(ToString::to_string)
-        .ok_or_else(|| format!("{package} has no launcher activity (is it installed?)"))
+    for category in ["android.intent.category.LAUNCHER", FULL_CATEGORY] {
+        let out = adb::shell(
+            port,
+            serial,
+            &format!("cmd package resolve-activity --brief -a android.intent.action.MAIN -c {category} {package}"),
+        )
+        .map_err(|e| e.to_string())?;
+        let found = out.lines().map(str::trim).rfind(|l| valid_component(l));
+        if let Some(l) = found {
+            return Ok(l.to_string());
+        }
+    }
+    Err(format!(
+        "{package} has no launcher activity (is it installed?)"
+    ))
 }
+
+/// TMW-04: takes the launcher entry's place in a build that TUMR made without an icon
+/// (`no-icon.init.gradle`).
+pub const FULL_CATEGORY: &str = "com.tumr.mate.category.FULL";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Launched {

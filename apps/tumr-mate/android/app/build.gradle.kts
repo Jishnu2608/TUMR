@@ -297,4 +297,5 @@ dependencies {
   implementation("io.flutter:arm64_v8a_debug:$flutterEngine")
 
   testImplementation(libs.junit)
+  testImplementation(libs.json) // android.jar has only its outline
 }

@@ -26,6 +26,7 @@ pub struct MateHost {
     link: Link,
     id: String,
     name: String,
+    folder: String,
     engine: Engine,
     state: Weak<ApiState>,
     flags: Arc<Flags>,
@@ -38,7 +39,7 @@ struct Flags {
     /// `open` is being asked for: the end of the project before it is wanted.
     busy: AtomicBool,
     /// The run is over: nobody follows any more.
-    done: AtomicBool,
+    done: Arc<AtomicBool>,
     following: AtomicBool,
     /// The project has drawn something of its own since it was opened.
     shown: AtomicBool,
@@ -76,6 +77,7 @@ impl MateHost {
             link,
             id: tumr_mate::link::project_id(project),
             name: shown_name(project),
+            folder: project.display().to_string(),
             engine,
             state: state.self_ref.get().cloned().unwrap_or_default(),
             flags: Arc::default(),
@@ -94,6 +96,15 @@ impl MateHost {
         if self.flags.following.swap(true, Ordering::SeqCst) {
             return;
         }
+        crate::mate_limits::start(
+            crate::mate_limits::Watch {
+                state: self.state.clone(),
+                link: self.link.clone(),
+                id: self.id.clone(),
+                folder: self.folder.clone(),
+            },
+            self.flags.done.clone(),
+        );
         let (tx, rx) = channel();
         let (reader, actor) = (self.clone(), self.clone());
         std::thread::spawn(move || reader.read(&tx));
@@ -174,6 +185,7 @@ impl MateHost {
                     }
                 }
                 EventKind::Error => self.log('E', &e.text),
+                // `mate_limits` waits for the choice, also when the run is over
                 EventKind::Choice | EventKind::Unknown => {}
             }
         }
@@ -240,13 +252,7 @@ impl MateHost {
         crate::run_api::preview_crashed(&state, &self.link.package);
         // Android closes Mate's own screen too after two native crashes in a minute, and lets Mate
         // open nothing: the card with the reason waits there (MATE-053)
-        if at_home(self.link.adb_port, &self.link.serial) {
-            let _ = crate::mate_api::bring_to_front(
-                self.link.adb_port,
-                &self.link.serial,
-                &self.link.package,
-            );
-        }
+        back_from_home(&self.link);
         let begun = std::time::Instant::now();
         while begun.elapsed() < LOG_FIRST {
             if known(&state) != before {
@@ -278,6 +284,13 @@ fn shown_name(project: &std::path::Path) -> String {
     project
         .file_name()
         .map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned())
+}
+
+/// Brings Mate back when the end of a project has left the device at its home screen.
+pub(crate) fn back_from_home(link: &Link) {
+    if at_home(link.adb_port, &link.serial) {
+        let _ = crate::mate_api::bring_to_front(link.adb_port, &link.serial, &link.package);
+    }
 }
 
 /// Whether the device shows its home screen. Mate never jumps in front of another app.

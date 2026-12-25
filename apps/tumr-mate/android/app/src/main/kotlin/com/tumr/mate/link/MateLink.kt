@@ -6,11 +6,17 @@ import android.content.Intent
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import com.tumr.mate.R
 import com.tumr.mate.MainActivity
 import com.tumr.mate.data.Engine
+import com.tumr.mate.data.Memory
+import com.tumr.mate.data.OwnApp
 import com.tumr.mate.data.Project
 import com.tumr.mate.data.Projects
+import com.tumr.mate.data.mateDir
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -28,6 +34,7 @@ import kotlin.concurrent.thread
  * names the caller, and only adb itself is let in (no app on the phone can be it); each transfer
  * needs a token that works once; the file must have the announced hash, checked before anything is
  * loaded. One request per connection: a line of JSON, then the file, then a line of JSON back.
+ * `limit`, `full` and `forget` are for the card at a limit, the list of own apps and "Forget project".
  * `events` stays open instead and sends a line per event ([Events]); an empty line means "still here".
  */
 object MateLink {
@@ -38,6 +45,7 @@ object MateLink {
   private const val STILL_HERE_MS = 15_000L
   private const val SCREEN_MS = 5_000L
   private const val NO_SCREEN = "Mate's screen is not open"
+  private const val WRONG_TOKEN = "refused: wrong token"
   private val ADB = setOf(0, 2000) // root (some emulators) and shell
 
   @Volatile private var token: String? = null
@@ -85,6 +93,14 @@ object MateLink {
 
   private fun error(text: String) = JSONObject().put("error", text)
 
+  /** Whether the request has the token of the last `hello`, which works once. */
+  private fun spend(request: JSONObject): Boolean {
+    val expected = synchronized(this) { token.also { token = null } }
+    return expected != null && request.optString("token") == expected
+  }
+
+  private fun changed() = Handler(Looper.getMainLooper()).post { Running.changes += 1 }
+
   private fun handle(app: Context, socket: LocalSocket): JSONObject? {
     if (socket.peerCredentials.uid !in ADB) return error("refused: not TUMR")
     val input = socket.inputStream
@@ -94,9 +110,28 @@ object MateLink {
       "events" -> return events(request, socket).let { null }
       "reload" -> OpenProject.reload(app)
       "close" -> OpenProject.close(app)
+      "limit" -> {
+        val card = Limits.met(app, request.getString("project"), request.getString("limit"), request.getString("text"))
+        return JSONObject().put("ok", true).put("card", card)
+      }
+      "full" -> {
+        if (!spend(request)) return error(WRONG_TOKEN)
+        val apps = request.getJSONArray("apps")
+        Memory(app.mateDir).setOwnApps((0 until apps.length()).map { OwnApp.from(apps.getJSONObject(it)) })
+        if (!request.isNull("started")) OpenProject.usedAsOwnApp(app, request.getString("started"))
+        Running.building = null
+        if (!request.isNull("failed")) Running.failure = app.getString(R.string.own_failed, request.getString("failed"))
+        changed()
+      }
+      "forget" -> {
+        if (!spend(request)) return error(WRONG_TOKEN)
+        val id = request.getString("project")
+        val project = Projects(app).find(id) ?: return JSONObject().put("ok", true).put("known", false)
+        synchronized(turn) { OpenProject.forget(app, project) }
+        changed()
+      }
       "open" -> {
-        val expected = synchronized(this) { token.also { token = null } }
-        if (expected == null || request.optString("token") != expected) return error("refused: wrong token")
+        if (!spend(request)) return error(WRONG_TOKEN)
         synchronized(turn) { open(app, request, input) }?.let { return error(it) }
       }
       else -> return error("unknown command")

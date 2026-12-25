@@ -1,5 +1,6 @@
 package com.tumr.mate.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,11 +16,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -46,19 +50,35 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.tumr.mate.R
 import com.tumr.mate.data.Engine
+import com.tumr.mate.data.Entry
+import com.tumr.mate.data.OwnApp
 import com.tumr.mate.data.Project
-import com.tumr.mate.data.ProjectList
+import com.tumr.mate.data.Way
+import com.tumr.mate.link.Choice
 import com.tumr.mate.link.Crash
+import com.tumr.mate.link.Limit
 import com.tumr.mate.link.Running
+
+/** What a person can do in Mate's list. */
+interface HomeActions {
+  fun open(entry: Entry, way: Way)
+  fun forget(project: Project)
+  fun remove(apps: List<OwnApp>)
+  fun chosen(limit: Limit, choice: Choice)
+  fun read()
+}
 
 /** Mate's own screen: the projects TUMR has sent, or how to send the first one. */
 @Composable
-fun HomeScreen(list: ProjectList, working: Boolean, onOpen: (Project) -> Unit, onForget: (Project) -> Unit, onRead: () -> Unit, onAbout: () -> Unit) {
+fun HomeScreen(list: List<Entry>, broken: List<String>, working: Boolean, act: HomeActions, onAbout: () -> Unit) {
   val crash = Running.crash
   val opening = Running.opening
   val busy = working || opening != null
   var forget by remember { mutableStateOf<Project?>(null) }
-  forget?.let { p -> ForgetDialog(p, onNo = { forget = null }) { forget = null; onForget(p) } }
+  forget?.let { p -> ForgetDialog(p, onNo = { forget = null }) { forget = null; act.forget(p) } }
+  val own = list.mapNotNull { it.own }
+  var cleaning by remember { mutableStateOf(false) }
+  if (cleaning) CleanDialog(own, onNo = { cleaning = false }) { cleaning = false; act.remove(it) }
   Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(
       Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
@@ -67,24 +87,30 @@ fun HomeScreen(list: ProjectList, working: Boolean, onOpen: (Project) -> Unit, o
       Text(LocalContext.current.run { applicationInfo.loadLabel(packageManager).toString() }, style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
       Spacer(Modifier.height(12.dp))
       if (crash != null) {
-        CrashCard(crash, busy, onOpen = list.projects.find { it.id == crash.id }?.let { { onOpen(it) } }, onRead)
+        CrashCard(crash, busy, onOpen = list.find { it.id == crash.id && it.project != null }?.let { { act.open(it, Way.MATE) } }, act::read)
       }
+      Running.limit?.let { LimitCard(it) { choice -> act.chosen(it, choice) } }
       if (opening != null) {
         Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
           Text(stringResource(R.string.opening, opening), style = MaterialTheme.typography.titleLarge)
           LinearProgressIndicator(Modifier.fillMaxWidth())
         }
       } else {
+        Running.building?.let {
+          Text(stringResource(R.string.own_builds, it), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+          LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         Running.failure?.let {
           Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, color = MaterialTheme.colorScheme.error)
         }
       }
-      list.broken.forEach { Text(stringResource(R.string.broken, it), color = MaterialTheme.colorScheme.error) }
-      if (list.projects.isEmpty()) {
+      broken.forEach { Text(stringResource(R.string.broken, it), color = MaterialTheme.colorScheme.error) }
+      if (list.isEmpty()) {
         Text(stringResource(R.string.empty_title), style = MaterialTheme.typography.titleLarge)
       } else {
         Text(stringResource(R.string.projects), style = MaterialTheme.typography.titleLarge)
-        list.projects.forEach { ProjectRow(it, enabled = !busy, onForget = { forget = it }) { onOpen(it) } }
+        list.forEach { e -> ProjectRow(e, enabled = !busy, onForget = { forget = e.project }, act) }
+        if (own.isNotEmpty()) TextButton({ cleaning = true }, enabled = !busy, contentPadding = PaddingValues(0.dp)) { Text(stringResource(R.string.clean_up)) }
         Spacer(Modifier.height(12.dp))
       }
       Text(stringResource(R.string.empty_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -138,20 +164,50 @@ private fun CrashCard(crash: Crash, busy: Boolean, onOpen: (() -> Unit)?, onRead
   }
 }
 
+/** The project ended at something that does not work in Mate: what, and the way out (MATE-040). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ProjectRow(project: Project, enabled: Boolean, onForget: () -> Unit, onOpen: () -> Unit) {
+private fun LimitCard(limit: Limit, onChoice: (Choice) -> Unit) = Surface(
+  Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+  shape = RoundedCornerShape(10.dp),
+  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+) {
+  Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text(stringResource(R.string.limit_ended, limit.name), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    Text(limit.text)
+    Text(stringResource(R.string.limit_more), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      TextButton({ onChoice(Choice.OWN_APP) }) { Text(stringResource(R.string.limit_own)) }
+      TextButton({ onChoice(Choice.STAY) }) { Text(stringResource(R.string.limit_stay)) }
+    }
+  }
+}
+
+@Composable
+private fun ProjectRow(entry: Entry, enabled: Boolean, onForget: () -> Unit, act: HomeActions) {
   var menu by remember { mutableStateOf(false) }
-  val more = stringResource(R.string.more, project.name)
-  Surface(onClick = onOpen, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
+  val more = stringResource(R.string.more, entry.name)
+  val place = stringResource(
+    when {
+      entry.own == null -> R.string.in_mate
+      entry.project == null -> R.string.own_app
+      entry.way == Way.OWN -> R.string.both_own
+      else -> R.string.both_mate
+    },
+  )
+  Surface(onClick = { act.open(entry, entry.way) }, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Text(project.name, style = MaterialTheme.typography.titleMedium)
-        Text(engineName(project.engine), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(entry.name, style = MaterialTheme.typography.titleMedium)
+        Text("${engineName(entry.engine)} · $place", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       TextButton({ menu = true }, Modifier.semantics { contentDescription = more }, enabled = enabled) {
         Text("⋮", style = MaterialTheme.typography.titleLarge)
         DropdownMenu(menu, { menu = false }) {
-          DropdownMenuItem({ Text(stringResource(R.string.forget)) }, onClick = { menu = false; onForget() })
+          if (entry.project != null) DropdownMenuItem({ Text(stringResource(R.string.open_mate)) }, onClick = { menu = false; act.open(entry, Way.MATE) })
+          if (entry.own != null) DropdownMenuItem({ Text(stringResource(R.string.open_own)) }, onClick = { menu = false; act.open(entry, Way.OWN) })
+          if (entry.project != null) DropdownMenuItem({ Text(stringResource(R.string.forget)) }, onClick = { menu = false; onForget() })
+          if (entry.own != null) DropdownMenuItem({ Text(stringResource(R.string.remove_own)) }, onClick = { menu = false; act.remove(listOf(entry.own)) })
         }
       }
     }
@@ -166,6 +222,35 @@ private fun ForgetDialog(project: Project, onNo: () -> Unit, onYes: () -> Unit) 
   confirmButton = { TextButton(onYes) { Text(stringResource(R.string.forget), color = MaterialTheme.colorScheme.error) } },
   dismissButton = { TextButton(onNo) { Text(stringResource(R.string.cancel)) } },
 )
+
+/** Which own apps to remove. None is chosen at first, and Android asks about each. */
+@Composable
+private fun CleanDialog(apps: List<OwnApp>, onNo: () -> Unit, onYes: (List<OwnApp>) -> Unit) {
+  var chosen by remember { mutableStateOf(emptySet<String>()) }
+  AlertDialog(
+    onDismissRequest = onNo,
+    title = { Text(stringResource(R.string.clean_title)) },
+    text = {
+      Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.clean_text))
+        apps.forEach { a ->
+          val on = a.id in chosen
+          Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Checkbox) { chosen = if (it) chosen + a.id else chosen - a.id },
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Checkbox(on, onCheckedChange = null)
+            Text(a.name, Modifier.padding(start = 12.dp))
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton({ onYes(apps.filter { it.id in chosen }) }, enabled = chosen.isNotEmpty()) { Text(stringResource(R.string.remove)) }
+    },
+    dismissButton = { TextButton(onNo) { Text(stringResource(R.string.cancel)) } },
+  )
+}
 
 private fun engineName(engine: Engine) = when (engine) {
   Engine.WEB -> "Web"

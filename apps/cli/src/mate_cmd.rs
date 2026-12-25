@@ -131,7 +131,12 @@ fn check_text(v: &Value) -> String {
         } else {
             ""
         };
-        lines.push(format!("  - {}{note}  [{}]", s("text"), s("file")));
+        lines.push(format!(
+            "  - {}{}{note}  [{}]",
+            s("text"),
+            silent(r),
+            s("file")
+        ));
     }
     let expo = v["mate"]["expo"].as_str().unwrap_or("?");
     let sdk = expo.split('.').next().unwrap_or(expo);
@@ -154,7 +159,7 @@ pub async fn install(
     device: Option<String>,
     yes: bool,
 ) -> ExitCode {
-    use std::io::{IsTerminal, Write};
+    use std::io::IsTerminal;
     if let Some(apk) = apk.filter(|a| !a.is_file()) {
         eprintln!("tumr: {} does not exist", apk.display());
         return ExitCode::from(2);
@@ -178,11 +183,7 @@ pub async fn install(
             eprintln!("tumr: nobody can answer here; nothing was installed (`--yes` installs without asking)");
             return ExitCode::from(3);
         }
-        print!("Install it now? [y/N] ");
-        let _ = std::io::stdout().flush();
-        let mut answer = String::new();
-        let _ = std::io::stdin().read_line(&mut answer);
-        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+        if !matches!(ask("Install it now? [y/N] ").as_str(), "y" | "yes") {
             println!("Nothing was installed.");
             return ExitCode::from(3);
         }
@@ -236,13 +237,23 @@ pub struct Start {
     pub path: std::path::PathBuf,
     pub device: Option<String>,
     pub profile: Option<String>,
-    /// Open it also when parts of it will not work in Mate.
-    pub preview: bool,
+    /// `preview` (with its limits), `full`, or `auto`: the way chosen last.
+    pub route: &'static str,
+    pub show_icon: Option<bool>,
+    /// Install a missing Mate without asking.
+    pub yes: bool,
     pub json: bool,
 }
 
-/// `tumr mate start`: opens the project in Mate and stays: it says what happens to the project and
-/// closes it at Ctrl+C. Without a person at the terminal it ends as soon as the project is open.
+/// What a person chose where the project does not simply open.
+enum Way {
+    Preview,
+    Full,
+    Install,
+}
+
+/// `tumr mate start`: opens the project and stays: it says what happens to the project and closes
+/// it at Ctrl+C. Without a person at the terminal it ends as soon as the project is open.
 pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
     use std::io::IsTerminal;
     let folder = crate::session_cmd::absolute(&a.path);
@@ -251,12 +262,13 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
         return ExitCode::from(2);
     }
     let person = !a.json && std::io::stdin().is_terminal();
-    let mut limits = a.preview;
+    let mut route = a.route;
+    let mut installed = false;
     let v = loop {
-        let params = json!({ "path": folder, "route": "preview", "accept_limits": limits,
-            "device": a.device, "profile": a.profile });
+        let params = json!({ "path": folder, "route": route, "accept_limits": route == "preview",
+            "show_icon": a.show_icon, "device": a.device, "profile": a.profile });
         if !a.json {
-            println!("Opening {folder} in TUMR Mate ...");
+            println!("Opening {folder} ...");
         }
         let run = crate::run_cmd::with_progress(target, methods::PROJECT_RUN, params, a.json).await;
         let v = match run {
@@ -273,15 +285,23 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
         let choice = &v["choice"];
         println!("{}", choice_text(choice, &folder));
         // MATE-082: a phone without Mate can also get it with its camera
-        if choice["reason"] == "no-mate" {
+        if choice["reason"] == "no-mate" && !a.yes {
             if let Some(code) = install_code(target).await.filter(|_| person) {
                 println!("{code}");
             }
         }
-        if choice["reason"] != "limits" || !person || !yes("Open it in TUMR Mate anyway?") {
-            return ExitCode::from(3);
+        match choose(choice["reason"].as_str().unwrap_or_default(), person, a.yes) {
+            Some(Way::Preview) => route = "preview",
+            Some(Way::Full) => route = "full",
+            Some(Way::Install) if !installed => {
+                let done = install(target, None, a.device.clone(), a.yes).await;
+                if done != ExitCode::SUCCESS {
+                    return done;
+                }
+                installed = true;
+            }
+            _ => return ExitCode::from(3),
         }
-        limits = true;
     };
     if a.json {
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
@@ -292,21 +312,191 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
-    let name = v["shown_in"]["name"].as_str().unwrap_or("The project");
-    let device = v["serial"].as_str().unwrap_or("the device");
     if a.json {
         return ExitCode::SUCCESS;
     }
+    let name = Path::new(&folder)
+        .file_name()
+        .map_or_else(|| "The project".into(), |n| n.to_string_lossy());
+    let device = v["serial"].as_str().unwrap_or("the device");
+    let how = if v["route"] == "full" {
+        "runs as its own app"
+    } else {
+        "is open in TUMR Mate"
+    };
     println!(
-        "{name} is open in TUMR Mate on {device} ({} s). Saved changes show at once.",
+        "{name} {how} on {device} ({} s). Saved changes show at once.",
         v["seconds"]
     );
+    if let Some(note) = v["note"].as_str() {
+        println!("{note}.");
+    }
     if !person {
         println!("`tumr mate stop` closes it.");
         return ExitCode::SUCCESS;
     }
     println!("Press Ctrl+C to close it.");
-    stay(target, name).await
+    stay(target, &name, v["route"] == "full").await
+}
+
+/// Asks the person what to do; without one only `--yes` installs Mate.
+fn choose(reason: &str, person: bool, install: bool) -> Option<Way> {
+    match reason {
+        "no-mate" if install => Some(Way::Install),
+        _ if !person => None,
+        "no-mate" => {
+            match ask("Install TUMR Mate now, or run it as its own app? [i/f/N] ").as_str() {
+                "i" | "install" => Some(Way::Install),
+                "f" | "full" => Some(Way::Full),
+                _ => None,
+            }
+        }
+        "limits" => {
+            match ask("Open it in TUMR Mate anyway, or run it as its own app? [p/f/N] ").as_str() {
+                "p" | "preview" => Some(Way::Preview),
+                "f" | "full" => Some(Way::Full),
+                _ => None,
+            }
+        }
+        _ => matches!(ask("Run it as its own app? [y/N] ").as_str(), "y" | "yes")
+            .then_some(Way::Full),
+    }
+}
+
+/// `tumr mate list`.
+pub async fn list(target: &CoreTarget, device: Option<String>, as_json: bool) -> ExitCode {
+    let v = match call(target, methods::MATE_LIST, json!({ "target": device })).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+    } else {
+        print!("{}", list_text(&v));
+    }
+    ExitCode::SUCCESS
+}
+
+fn list_text(v: &Value) -> String {
+    let device = v["device"].as_str().unwrap_or("the device");
+    let all = v["projects"].as_array().map_or(&[][..], Vec::as_slice);
+    if all.is_empty() {
+        return format!("No projects on {device} yet. `tumr mate start <folder>` opens one.\n");
+    }
+    let mut lines = vec![format!("On {device}, the last used first:")];
+    for p in all {
+        let s = |k: &str| p[k].as_str().unwrap_or_default();
+        let mut at = Vec::new();
+        if p["in_mate"].is_string() {
+            at.push(if p["mate_gone"] == true {
+                "was in TUMR Mate, which is not installed any more".to_string()
+            } else {
+                "in TUMR Mate".to_string()
+            });
+        }
+        if let Some(app) = p["app"].as_str() {
+            at.push(format!("own app {app}"));
+        }
+        let next = if s("route") == "full" {
+            "own app"
+        } else {
+            "TUMR Mate"
+        };
+        lines.push(format!(
+            "  {} ({}): {}; opens next: {next}\n    {}",
+            s("name"),
+            match s("kind") {
+                "gradle-android" => "Kotlin or Java",
+                "flutter" => "Flutter",
+                "react-native" => "React Native or Expo",
+                other => other,
+            },
+            at.join(", "),
+            s("folder")
+        ));
+    }
+    lines.join("\n") + "\n"
+}
+
+/// `tumr mate clean`: looks, shows, asks, removes.
+pub async fn clean(
+    target: &CoreTarget,
+    projects: Vec<String>,
+    device: Option<String>,
+    yes: bool,
+) -> ExitCode {
+    use std::io::IsTerminal;
+    // a folder as it is typed here; a name stays a name
+    let projects: Vec<String> = projects
+        .into_iter()
+        .map(|p| {
+            if Path::new(&p).is_dir() {
+                crate::session_cmd::absolute(Path::new(&p))
+            } else {
+                p
+            }
+        })
+        .collect();
+    let params = |confirmed: bool| {
+        json!({ "target": device, "projects": projects,
+            "forget": !projects.is_empty(), "confirmed": confirmed })
+    };
+    let plan = match call(target, methods::MATE_CLEAN, params(false)).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    if plan["items"].as_array().is_none_or(Vec::is_empty) {
+        println!("TUMR has installed no own apps there. Nothing to remove.");
+        return ExitCode::SUCCESS;
+    }
+    println!("{}", clean_text(&plan));
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            eprintln!(
+                "tumr: nobody can answer here; nothing was removed (`--yes` removes without asking)"
+            );
+            return ExitCode::from(3);
+        }
+        if !matches!(ask("Remove them now? [y/N] ").as_str(), "y" | "yes") {
+            println!("Nothing was removed.");
+            return ExitCode::from(3);
+        }
+    }
+    let done = match call(target, methods::MATE_CLEAN, params(true)).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    let mut failed = false;
+    for i in done["items"].as_array().into_iter().flatten() {
+        let name = i["name"].as_str().unwrap_or("?");
+        if let Some(e) = i["error"].as_str() {
+            failed = true;
+            eprintln!("tumr: {name}: {e}");
+        } else {
+            println!("Removed {name}.");
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn clean_text(v: &Value) -> String {
+    let device = v["device"].as_str().unwrap_or("the device");
+    let mut lines = vec![format!("This is removed from {device}, for good:")];
+    for i in v["items"].as_array().into_iter().flatten() {
+        let name = i["name"].as_str().unwrap_or("?");
+        if let Some(app) = i["app"].as_str() {
+            lines.push(format!("  - {name}: its own app {app} and that app's data"));
+        }
+        if i["forget"] == true {
+            lines.push(format!("  - {name}: its files and data in TUMR Mate"));
+        }
+    }
+    lines.push("The projects on this PC stay as they are.".into());
+    lines.join("\n")
 }
 
 /// The QR code that installs TUMR Mate from its release, with the address below it for copying.
@@ -332,25 +522,26 @@ pub async fn qr(target: &CoreTarget) -> ExitCode {
     }
 }
 
-fn yes(question: &str) -> bool {
+/// What the person types, in lower case.
+fn ask(question: &str) -> String {
     use std::io::Write;
-    print!("{question} [y/N] ");
+    print!("{question}");
     let _ = std::io::stdout().flush();
     let mut answer = String::new();
     let _ = std::io::stdin().read_line(&mut answer);
-    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+    answer.trim().to_lowercase()
 }
 
 /// Why the project did not open, and what to do.
 fn choice_text(c: &Value, folder: &str) -> String {
-    let own_app = format!("As its own app: `tumr run \"{folder}\"`");
+    let own_app = format!("As its own app: `tumr mate start --full \"{folder}\"`");
     let mut lines = vec![format!(
         "{}.",
         c["message"].as_str().unwrap_or("It did not open")
     )];
     for r in c["reasons"].as_array().into_iter().flatten() {
         let s = |k: &str| r[k].as_str().unwrap_or_default();
-        lines.push(format!("  - {}  [{}]", s("text"), s("file")));
+        lines.push(format!("  - {}{}  [{}]", s("text"), silent(r), s("file")));
     }
     lines.push(match c["reason"].as_str() {
         Some("no-mate") => format!("Install it with `tumr mate install`. {own_app}"),
@@ -360,10 +551,20 @@ fn choice_text(c: &Value, folder: &str) -> String {
     lines.join("\n")
 }
 
+/// MATE-073: what a person has to know before, as nothing tells later.
+fn silent(reason: &Value) -> &'static str {
+    if reason["silent"] == true {
+        " (TUMR may not notice this while the project runs)"
+    } else {
+        ""
+    }
+}
+
 /// One line per event, until Ctrl+C or until the project is closed on the device.
-async fn stay(target: &CoreTarget, name: &str) -> ExitCode {
+async fn stay(target: &CoreTarget, name: &str, was_full: bool) -> ExitCode {
     let mut events = cursor(target, methods::PROJECT_STATUS).await;
     let mut problems = cursor(target, methods::DIAGNOSTICS_LIST).await;
+    let mut own_app = false;
     let quit = tokio::signal::ctrl_c();
     tokio::pin!(quit);
     loop {
@@ -407,8 +608,13 @@ async fn stay(target: &CoreTarget, name: &str) -> ExitCode {
             }
             problems = d["cursor"].as_u64().unwrap_or(problems);
         }
-        // a reload keeps the run; only a closed project has none
-        if v["run"].is_null() || v["run"]["route"] != "preview" {
+        // chosen on the device, at something that TUMR Mate cannot do
+        if v["run"]["route"] == "full" && !std::mem::replace(&mut own_app, true) && !was_full {
+            println!("{name} runs as its own app now.");
+        }
+        // a reload keeps the run, and the change to its own app is an operation without one
+        let runs = matches!(v["run"]["route"].as_str(), Some("preview" | "full"));
+        if !runs && v["operation"].is_null() {
             println!("{name} was closed.");
             return ExitCode::SUCCESS;
         }
@@ -443,8 +649,8 @@ pub async fn stop(target: &CoreTarget) -> ExitCode {
         Ok(v) => v["run"].clone(),
         Err(e) => return fail(&e),
     };
-    if run["route"] != "preview" {
-        println!("No project is open in TUMR Mate.");
+    if !matches!(run["route"].as_str(), Some("preview" | "full")) {
+        println!("No project is open.");
         return ExitCode::SUCCESS;
     }
     match call(target, methods::PROJECT_STOP, Value::Null).await {
@@ -479,7 +685,7 @@ mod tests {
             "parts of it will not work.",
             "Push messages do not arrive  [package.json]",
             "tumr mate start --preview",
-            "tumr run \"C:/my app\"",
+            "tumr mate start --full \"C:/my app\"",
         ] {
             assert!(t.contains(part), "{part} in {t}");
         }
@@ -488,6 +694,41 @@ mod tests {
             t.contains("tumr mate install") && !t.contains("--preview"),
             "{t}"
         );
+    }
+
+    #[test]
+    fn the_list_and_the_clean_up_name_each_project_and_what_goes() {
+        let t = list_text(&json!({ "device": "d-1", "projects": [
+            { "name": "shop", "kind": "expo", "folder": "D:/shop", "route": "full", "in_mate": "com.tumr.mate", "app": "com.shop" },
+            { "name": "calc", "kind": "android", "folder": "D:/calc", "route": "preview", "in_mate": "com.tumr.mate", "mate_gone": true },
+        ] }));
+        for part in [
+            "in TUMR Mate, own app com.shop; opens next: own app",
+            "not installed any more",
+            "D:/calc",
+        ] {
+            assert!(t.contains(part), "{part} in {t}");
+        }
+        assert!(list_text(&json!({ "projects": [] })).contains("No projects"));
+        let t = clean_text(
+            &json!({ "device": "d-1", "items": [{ "name": "shop", "app": "com.shop", "forget": true }] }),
+        );
+        for part in [
+            "for good",
+            "com.shop and that app's data",
+            "data in TUMR Mate",
+            "on this PC stay",
+        ] {
+            assert!(t.contains(part), "{part} in {t}");
+        }
+    }
+
+    #[test]
+    fn nobody_is_asked_without_a_terminal() {
+        assert!(choose("limits", false, true).is_none());
+        assert!(choose("not-in-mate", false, true).is_none());
+        assert!(choose("no-mate", false, false).is_none());
+        assert!(matches!(choose("no-mate", false, true), Some(Way::Install)));
     }
 
     #[test]

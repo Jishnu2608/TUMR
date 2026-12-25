@@ -169,7 +169,7 @@ pub fn reusable_apk(root: &Path) -> Option<PathBuf> {
 fn current_apk(ctx: &AdapterContext) -> Option<PathBuf> {
     let apk = reusable_apk(&ctx.project)?;
     let built = std::fs::read_to_string(key_note(&apk)).unwrap_or_default();
-    (built == signing::chosen_key(&ctx.env).unwrap_or_default()).then_some(apk)
+    (built == signing::build_choice(&ctx.env).unwrap_or_default()).then_some(apk)
 }
 
 /// Whether the APK was built for the device's own CPU type (TB-58).
@@ -185,7 +185,7 @@ fn key_note(apk: &Path) -> PathBuf {
 
 fn note_key(ctx: &AdapterContext) {
     let apk = ctx.project.join(APK);
-    let key = signing::chosen_key(&ctx.env).unwrap_or_default();
+    let key = signing::build_choice(&ctx.env).unwrap_or_default();
     // no note means no chosen key
     if apk.is_file() && (!key.is_empty() || key_note(&apk).is_file()) {
         let _ = std::fs::write(key_note(&apk), key);
@@ -789,6 +789,9 @@ fn attach_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Option<Sessio
 fn run_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Result<Session, AdapterError> {
     let cpus =
         tumr_device::target_check::device_abis(ctx.device.adb.port, ctx.device.serial.as_str());
+    if signing::no_icon(&ctx.env) {
+        return run_without_icon(ctx, sink, package, &cpus);
+    }
     if current_apk(ctx).is_some_and(|apk| made_for(&apk, &cpus)) {
         if let Some(s) = attach_app(ctx, sink, package) {
             return Ok(s);
@@ -1054,18 +1057,105 @@ fn build_apk(ctx: &AdapterContext, sink: &Sink, cpus: &[String]) -> Result<PathB
         "--debug".into(),
         "--dart-define=flutter.inspector.structuredErrors=false".into(),
     ];
-    let platform = cpus.iter().find_map(|c| match c.as_str() {
-        "arm64-v8a" => Some("android-arm64"),
-        "armeabi-v7a" => Some("android-arm"),
-        "x86_64" => Some("android-x64"),
-        _ => None,
-    });
-    if let Some(p) = platform {
+    if let Some(p) = target_platform(cpus) {
         args.push(format!("--target-platform={p}"));
     }
     let apk = flutter_build(ctx, sink, args, APK)?;
     note_key(ctx);
     Ok(apk)
+}
+
+/// TMW-04: `flutter run` refuses an app without a launcher entry. So Gradle builds it, as in
+/// [`flutter_build`] but with the script that removes the entry; TUMR installs it, and the tool
+/// connects to the running app.
+fn run_without_icon(
+    ctx: &AdapterContext,
+    sink: &Sink,
+    package: &str,
+    cpus: &[String],
+) -> Result<Session, AdapterError> {
+    let apk = match current_apk(ctx).filter(|apk| made_for(apk, cpus)) {
+        Some(apk) => apk,
+        None => build_without_icon(ctx, sink, cpus)?,
+    };
+    let id = tumr_device::app::find_aapt2(&ctx.sdk)
+        .and_then(|a| tumr_device::app::apk_package(&a, &apk).ok())
+        .unwrap_or_else(|| package.to_string());
+    let (port, serial) = (ctx.device.adb.port, ctx.device.serial.as_str());
+    if !tumr_device::app::installed_same(port, serial, &id, &apk) {
+        sink(Event::Phase {
+            phase: Phase::Installing,
+            message: apk.display().to_string(),
+        });
+        signing::install(ctx, &id, &apk)?;
+    }
+    attach_app(ctx, sink, &id).ok_or_else(|| {
+        if tumr_device::app::runs(port, serial, &id) == Some(false) {
+            return closed(ctx, sink, &id);
+        }
+        AdapterError::LaunchFailed(format!(
+            "{id} is installed but did not answer after its start; run it again"
+        ))
+    })
+}
+
+fn build_without_icon(
+    ctx: &AdapterContext,
+    sink: &Sink,
+    cpus: &[String],
+) -> Result<PathBuf, AdapterError> {
+    let platform = target_platform(cpus).unwrap_or("android-x64");
+    let platform = format!("--target-platform={platform}");
+    // the tool writes what Gradle needs (the SDK's place, the plugins), and builds nothing
+    let what = ["apk", "--debug", "--config-only", &platform].map(String::from);
+    run_build(ctx, sink, what.to_vec())?;
+    let mut side = ctx.clone();
+    side.project = ctx.project.join("android");
+    let args = [
+        platform.replace("--", "-P"),
+        "-Ptarget=lib/main.dart".into(),
+        "-Pbase-application-name=android.app.Application".into(),
+        "-Pdart-obfuscation=false".into(),
+        "-Ptrack-widget-creation=true".into(),
+        "-Ptree-shake-icons=false".into(),
+    ];
+    let name = format!("flutter-gradle:{}", ctx.group);
+    let log = ctx.log_dir.join(format!(
+        "flutter-gradle-{}.log",
+        ctx.group.replace(':', "-")
+    ));
+    let mut spec = tool_spec(ctx, &name, &log, Vec::new())?;
+    spec.program = side.project.join("gradlew.bat");
+    spec.args = ["--console=plain".to_string()]
+        .into_iter()
+        .chain(signing::icon_args(&ctx.env, &ctx.log_dir))
+        .chain([":app:assembleDebug".to_string()])
+        .chain(args)
+        .collect();
+    spec.cwd = Some(side.project);
+    sink(Event::Phase {
+        phase: Phase::Building,
+        message: "gradlew :app:assembleDebug (without an icon on the home screen)".into(),
+    });
+    follow_build(ctx, sink, spec, &log)?;
+    let apk = ctx.project.join(APK);
+    if !apk.is_file() {
+        return Err(AdapterError::Failed(format!(
+            "the build succeeded but {APK} is not there"
+        )));
+    }
+    note_key(ctx);
+    Ok(apk)
+}
+
+/// The Flutter tool's name for the device's CPU.
+fn target_platform(cpus: &[String]) -> Option<&'static str> {
+    cpus.iter().find_map(|c| match c.as_str() {
+        "arm64-v8a" => Some("android-arm64"),
+        "armeabi-v7a" => Some("android-arm"),
+        "x86_64" => Some("android-x64"),
+        _ => None,
+    })
 }
 
 /// `flutter build …`; `makes` is the file it leaves in the project.
@@ -1075,6 +1165,18 @@ fn flutter_build(
     what: Vec<String>,
     makes: &str,
 ) -> Result<PathBuf, AdapterError> {
+    run_build(ctx, sink, what)?;
+    let made = ctx.project.join(makes);
+    if made.is_file() {
+        return Ok(made);
+    }
+    Err(AdapterError::Failed(format!(
+        "the build succeeded but {makes} is not there"
+    )))
+}
+
+/// `flutter build …`, to its end.
+fn run_build(ctx: &AdapterContext, sink: &Sink, what: Vec<String>) -> Result<(), AdapterError> {
     let name = format!("flutter-build:{}", ctx.group);
     let log = ctx
         .log_dir
@@ -1090,9 +1192,20 @@ fn flutter_build(
         args.push("--no-pub".into());
     }
     let spec = tool_spec(ctx, &name, &log, args)?;
+    follow_build(ctx, sink, spec, &log)
+}
+
+/// Runs a build to its end; a failure comes with the problems in its log.
+fn follow_build(
+    ctx: &AdapterContext,
+    sink: &Sink,
+    spec: ProcessSpec,
+    log: &Path,
+) -> Result<(), AdapterError> {
+    let name = spec.name.clone();
     ctx.supervisor
         .start(spec)
-        .map_err(|e| AdapterError::Failed(format!("cannot start Flutter: {e}")))?;
+        .map_err(|e| AdapterError::Failed(format!("cannot start the build: {e}")))?;
     let begun = Instant::now();
     let code = loop {
         let st = ctx.supervisor.status(&name);
@@ -1107,10 +1220,9 @@ fn flutter_build(
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    let apk = ctx.project.join(makes);
-    if code != Some(0) || !apk.is_file() {
-        let why = format!("flutter build ended with {code:?}; log: {}", log.display());
-        let e = build_error(ctx, &log, Vec::new(), why);
+    if code != Some(0) {
+        let why = format!("the build ended with {code:?}; log: {}", log.display());
+        let e = build_error(ctx, log, Vec::new(), why);
         if let AdapterError::BuildFailed { problems, .. } = &e {
             for p in problems {
                 sink(Event::Problem(p.clone()));
@@ -1121,7 +1233,7 @@ fn flutter_build(
     sink(Event::Log {
         line: format!("build finished in {:.1} s", begun.elapsed().as_secs_f64()),
     });
-    Ok(apk)
+    Ok(())
 }
 
 impl Adapter for Flutter {

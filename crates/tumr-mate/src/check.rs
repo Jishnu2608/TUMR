@@ -40,6 +40,10 @@ struct Rules {
     dependencies: BTreeMap<String, String>,
     web: BTreeMap<String, String>,
     parts_of_a_whole_app: BTreeSet<String>,
+    /// MATE-069: parts of libraries in a built app that Android starts by itself.
+    self_starting: BTreeMap<String, String>,
+    /// The beginnings of names that do the same and that nothing depends on in Preview.
+    start_themselves_without_harm: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,6 +51,8 @@ struct Feature {
     route: Route,
     text: String,
     proven: bool,
+    #[serde(default)]
+    silent: bool,
 }
 
 /// Where a feature leads.
@@ -95,6 +101,8 @@ pub struct Reason {
     pub file: String,
     /// Whether a test has shown this limit; the others are known from documentation.
     pub proven: bool,
+    /// MATE-073: nothing tells when the project meets this limit: it has to be said before.
+    pub silent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -209,6 +217,17 @@ pub fn best(
         .enumerate()
         // the engine decides first: its version, not a missing module, makes the other Mate the right one
         .min_by_key(|(_, r)| (r.other_engine(), rank(r.answer)))
+}
+
+/// A feature's sentence with its names filled in; `None` for an unknown feature.
+#[must_use]
+pub fn feature_text(feature: &str, what: &str, folder: &str) -> Option<String> {
+    let rule = RULES.features.get(feature)?;
+    Some(
+        rule.text
+            .replace("{what}", what)
+            .replace("{folder}", &format!("\"{folder}\"")),
+    )
 }
 
 /// What the check needs besides the project.
@@ -358,8 +377,13 @@ impl Check<'_> {
                 let file = file.strip_prefix(self.folder).unwrap_or(&file);
                 Some(Reason {
                     route: rule.route,
-                    text: rule.text.replace("{what}", &what.join(", ")),
+                    text: feature_text(
+                        &feature,
+                        &what.join(", "),
+                        &self.folder.display().to_string(),
+                    )?,
                     proven: rule.proven,
+                    silent: rule.silent,
                     file: file.display().to_string().replace('\\', "/"),
                     feature,
                     what,
@@ -404,6 +428,7 @@ impl Check<'_> {
         if !hosted {
             self.own_native(&main);
         }
+        self.built(app, &text, hosted);
         for g in ["build.gradle.kts", "build.gradle"] {
             let file = app.join(g);
             let text = with_catalog(app, &code(&read(&file)));
@@ -413,6 +438,67 @@ impl Check<'_> {
                 }
             }
         }
+    }
+
+    /// MATE-069: the last build's own manifest also has what the libraries added, and the libraries
+    /// of the libraries: those that Android starts by itself. `own`: the project's manifest.
+    fn built(&mut self, app: &Path, own: &str, hosted: bool) {
+        let Some(path) = merged_manifest(app) else {
+            return;
+        };
+        let text = read(&path);
+        let Ok(doc) = roxmltree::Document::parse(text.trim_start_matches('\u{feff}')) else {
+            return;
+        };
+        let starts: Vec<String> = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("provider"))
+            .flat_map(|p| {
+                let initializers: Vec<String> = p
+                    .children()
+                    .filter(|m| m.attribute((ANDROID, "value")) == Some("androidx.startup"))
+                    .map(|m| name_of(&m))
+                    .collect();
+                if name_of(&p) == "androidx.startup.InitializationProvider" {
+                    initializers
+                } else {
+                    vec![name_of(&p)]
+                }
+            })
+            .collect();
+        for name in starts {
+            if let Some(library) = RULES.self_starting.get(&name) {
+                self.add("self-starting", library, &path);
+            } else if hosted
+                // React Native, Expo and Flutter bring theirs along; Mate has them too
+                && !own.contains(&short(&name))
+                && !name.contains("FileProvider")
+                && !RULES
+                    .start_themselves_without_harm
+                    .iter()
+                    .any(|h| name.starts_with(h.as_str()))
+            {
+                self.add("self-starting", short(&name), &path);
+            }
+        }
+    }
+
+    /// MATE-071: whether the project's code or resources name this class anywhere but where it is
+    /// declared.
+    fn is_named(&self, class: &str) -> bool {
+        let word = Regex::new(&format!(r"\b{}\b", regex::escape(class))).expect("escaped");
+        let own = Regex::new(&format!(
+            r"\b(class|object|interface)\s+{}\b",
+            regex::escape(class)
+        ))
+        .expect("escaped");
+        let wanted = |n: &str| {
+            n != "AndroidManifest.xml" && [".kt", ".java", ".xml"].iter().any(|e| n.ends_with(e))
+        };
+        sources(self.folder, &wanted).iter().any(|f| {
+            let text = code(&read(f));
+            word.is_match(&own.replace_all(&text, ""))
+        })
     }
 
     fn manifest(&mut self, doc: &roxmltree::Document, path: &Path, main: &Path, hosted: bool) {
@@ -433,7 +519,12 @@ impl Check<'_> {
                     .map_or_else(|| name_of(&e), str::to_string);
                 launcher = Some(short(&target));
             } else if hosted {
-                self.add("activities", short(&name_of(&e)), path);
+                let name = short(&name_of(&e));
+                // one with a filter can be opened from outside; else somebody has to name it
+                let outside = e.children().any(|c| c.has_tag_name("intent-filter"));
+                if outside || self.is_named(&name) {
+                    self.add("activities", name, path);
+                }
             }
             for d in e.descendants().filter(|d| d.has_tag_name("data")) {
                 if let Some(s) = d.attribute((ANDROID, "scheme")) {
@@ -619,12 +710,26 @@ impl Check<'_> {
                     .or_insert_with(|| package_version(&home));
             }
         }
+        let imports = Imports::of(self.folder);
         for (name, has) in native {
             if RULES.parts_of_a_whole_app.contains(&name) {
                 continue;
             }
+            // MATE-071: only in package.json: Preview runs the code, and the code never asks for it
+            if deps.contains_key(&name) && !imports.reach(self.folder, deps, &name) {
+                continue;
+            }
             match self.with.mate.modules.get(&name).cloned() {
-                None => self.add("module-missing", format!("{name} {has}"), file),
+                None => {
+                    // MATE-093: a missing function fails when it is called; a missing view leaves a
+                    // hole in the screen or ends the project
+                    let views = installed(self.folder, &name).is_some_and(|h| has_views(&h));
+                    if views {
+                        self.add("views-missing", format!("{name} {has}"), file);
+                    } else {
+                        self.add("module-missing", format!("{name} {has}"), file);
+                    }
+                }
                 Some(m) if !fits(&has, &m) => {
                     self.add(
                         if older_patch(&has, &m) {
@@ -839,6 +944,96 @@ fn expo_modules(folder: &Path, deps: &BTreeMap<String, String>) -> BTreeMap<Stri
         }
     }
     found
+}
+
+/// The packages the project's own JavaScript names.
+struct Imports {
+    /// `None`: no code was found, so nothing can be said about it.
+    code: Option<String>,
+}
+
+impl Imports {
+    fn of(folder: &Path) -> Self {
+        let script = |n: &str| {
+            [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"]
+                .iter()
+                .any(|e| n.ends_with(e))
+        };
+        let files = sources(folder, &script);
+        let text = files.iter().map(|f| read(f)).collect::<Vec<_>>().join("\n");
+        Self {
+            code: (!files.is_empty()).then_some(text),
+        }
+    }
+
+    fn names(&self, package: &str) -> bool {
+        self.code.as_ref().is_none_or(|t| {
+            t.match_indices(package).any(|(i, _)| {
+                t[..i].ends_with(['"', '\'', '`'])
+                    && t[i + package.len()..].starts_with(['"', '\'', '`', '/'])
+            })
+        })
+    }
+
+    /// Whether the code names the package, or another package of the project that needs it.
+    fn reach(&self, folder: &Path, deps: &BTreeMap<String, String>, package: &str) -> bool {
+        self.names(package)
+            || deps.keys().filter(|d| *d != package).any(|d| {
+                let Some(home) = installed(folder, d) else {
+                    return false;
+                };
+                let p = json(&home.join("package.json"));
+                ["dependencies", "peerDependencies"]
+                    .iter()
+                    .any(|l| p[*l].get(package).is_some())
+                    && self.names(d)
+            })
+    }
+}
+
+/// Whether a library brings views of its own: named so in its description for React Native's code
+/// generator, or in its Android code.
+fn has_views(home: &Path) -> bool {
+    if json(&home.join("package.json"))["codegenConfig"]["type"] == "components" {
+        return true;
+    }
+    let native = |n: &str| [".kt", ".java"].iter().any(|e| n.ends_with(e));
+    sources(&home.join("android"), &native).iter().any(|f| {
+        let text = code(&read(f));
+        re!(r"\b(Simple)?View(Group)?Manager\b|\bBaseViewManager\b|\bView\(\s*\w+::class")
+            .is_match(&text)
+    })
+}
+
+/// The merged manifest of the module's last debug build, unless its build script is newer. Flutter
+/// builds into the project's own `build` folder.
+fn merged_manifest(app: &Path) -> Option<PathBuf> {
+    let time = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
+    let name = app.file_name()?;
+    let flutter = app.parent()?.parent().map(|p| p.join("build").join(name));
+    let mut found: Vec<PathBuf> = Vec::new();
+    for build in [Some(app.join("build")), flutter].into_iter().flatten() {
+        for kind in ["merged_manifests", "merged_manifest"] {
+            let mut open = vec![build.join("intermediates").join(kind)];
+            while let Some(d) = open.pop() {
+                for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    let n = short_file(&p).to_lowercase();
+                    if p.is_dir() && !n.contains("release") {
+                        open.push(p);
+                    } else if n == "androidmanifest.xml" {
+                        found.push(p);
+                    }
+                }
+            }
+        }
+    }
+    let newest = found.into_iter().max_by_key(|p| time(p))?;
+    let script = ["build.gradle.kts", "build.gradle"]
+        .iter()
+        .filter_map(|g| time(&app.join(g)))
+        .max();
+    (time(&newest) >= script).then_some(newest)
 }
 
 /// Libraries named in `react-native.config.js`: the example app inside a library's repository

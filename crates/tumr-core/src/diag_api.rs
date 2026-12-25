@@ -1165,8 +1165,8 @@ pub fn start_collector(
         polls: 0,
         whose: match route {
             crate::run_api::Route::Preview => Whose::InMate,
-            crate::run_api::Route::App if crate::mate_api::is_mate(package) => Whose::Mate,
-            crate::run_api::Route::App => Whose::App,
+            _ if crate::mate_api::is_mate(package) => Whose::Mate,
+            _ => Whose::App,
         },
     };
     let _ = std::thread::Builder::new()

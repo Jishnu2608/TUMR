@@ -665,7 +665,7 @@ fn native_build(ctx: &AdapterContext, port: u16, sink: &Sink) -> Result<String, 
         &g.project,
         &module,
         &extra,
-        tumr_adapter::signing::chosen_key(&g.env),
+        tumr_adapter::signing::build_choice(&g.env).as_deref(),
     )
     .filter(fits)
     {

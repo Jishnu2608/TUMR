@@ -424,6 +424,8 @@ fn is_slow(method: &str) -> bool {
             | methods::MATE_CHECK
             | methods::MATE_INSTALL
             | methods::MATE_SEND
+            | methods::MATE_LIST
+            | methods::MATE_CLEAN
             | methods::APP_PERF
             | methods::APP_PERMISSIONS
             | methods::APP_CLEAR_DATA
@@ -749,6 +751,16 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             id,
             &req.params,
             |id, p: tumr_api::methods::MateSendParams| crate::mate_api::send(state, id, &p),
+        ),
+        methods::MATE_LIST => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::MateListParams| crate::mate_full::list(state, id, &p),
+        ),
+        methods::MATE_CLEAN => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::MateCleanParams| crate::mate_full::clean(state, id, &p),
         ),
         methods::APP_PERMISSIONS => with_params(id, &req.params, |id, p: AppParams| {
             crate::app_api::permissions(state, id, &p)

@@ -18,8 +18,10 @@ import com.tumr.mate.R
 import com.tumr.mate.data.DataFolders
 import com.tumr.mate.data.Disk
 import com.tumr.mate.data.Engine
+import com.tumr.mate.data.Memory
 import com.tumr.mate.data.Project
 import com.tumr.mate.data.Projects
+import com.tumr.mate.data.Way
 import com.tumr.mate.data.mateDir
 import com.tumr.mate.engine.FlutterProjectActivity
 import com.tumr.mate.engine.HostedApk
@@ -61,6 +63,8 @@ object OpenProject {
     if (runs(app)) return "the open project did not end; its data is not touched"
     CrashNote.clear(app.mateDir)
     Running.crash = null
+    Running.limit = null
+    Running.building = null
     DataFolders(app.dataDir, app.getExternalFilesDir(null)?.parentFile, app.mateDir).change(project.id)
     when (project.engine) {
       Engine.WEB -> start(screen, WebActivity::class.java, project)
@@ -85,6 +89,7 @@ object OpenProject {
       return "it ended while it started: ${text.lineSequence().firstOrNull().orEmpty().ifEmpty { "no reason known" }}"
     }
     Projects(app).opened(project.id)
+    Memory(app.mateDir).went(project.id, Way.MATE)
     Log.i(TAG, "opened ${project.id}")
     return null
   }
@@ -100,6 +105,13 @@ object OpenProject {
     if (Running.crash?.id == project.id) Running.crash = null
     DataFolders(app.dataDir, app.getExternalFilesDir(null)?.parentFile, app.mateDir).forget(project.id)
     Projects(app).folders.forget(project.id)
+    Memory(app.mateDir).forget(project.id)
+  }
+
+  /** Its own app was opened: that is what a tap opens next, and the project is the last one used. */
+  fun usedAsOwnApp(app: Context, id: String) {
+    Memory(app.mateDir).went(id, Way.OWN)
+    Projects(app).run { if (find(id) != null) opened(id) }
   }
 
   /** The project's ID in the intent that opened a project screen. */
@@ -146,9 +158,16 @@ object OpenProject {
   /** Called by every project screen: it obeys `close` and `reload`, and keeps Mate reachable. */
   fun obey(screen: Activity, project: String, reload: () -> Unit = {}) {
     val receiver = object : BroadcastReceiver() {
-      override fun onReceive(context: Context, intent: Intent) = if (intent.action == CLOSE) screen.finish() else reload()
+      override fun onReceive(context: Context, intent: Intent) = when (intent.action) {
+        CLOSE -> screen.finish()
+        Limits.ACTION -> Limits.show(screen, intent)
+        else -> reload()
+      }
     }
-    val filter = IntentFilter(CLOSE).apply { addAction(RELOAD) }
+    val filter = IntentFilter(CLOSE).apply {
+      addAction(RELOAD)
+      addAction(Limits.ACTION)
+    }
     ContextCompat.registerReceiver(screen, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     screen.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
       override fun onActivityPaused(activity: Activity) {

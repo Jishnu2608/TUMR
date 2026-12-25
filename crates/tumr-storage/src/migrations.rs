@@ -151,6 +151,33 @@ pub const MIGRATIONS: &[Migration] = &[
         ) STRICT;
     ",
     },
+    Migration {
+        version: 7,
+        description: "projects in TUMR Mate",
+        sql: r"
+        -- TMW-04: one row per project, and one per project and device.
+        CREATE TABLE mate_projects (
+            id        TEXT PRIMARY KEY,
+            folder    TEXT NOT NULL,
+            name      TEXT NOT NULL,
+            kind      TEXT NOT NULL,
+            route     TEXT NOT NULL DEFAULT '',
+            limits    TEXT NOT NULL DEFAULT '',
+            icon      INTEGER NOT NULL DEFAULT 0,
+            told      INTEGER NOT NULL DEFAULT 0,
+            last_unix INTEGER NOT NULL DEFAULT 0
+        ) STRICT;
+        CREATE TABLE mate_places (
+            id        TEXT NOT NULL,
+            device    TEXT NOT NULL,
+            mate      TEXT NOT NULL DEFAULT '',
+            package   TEXT NOT NULL DEFAULT '',
+            activity  TEXT NOT NULL DEFAULT '',
+            last_unix INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (id, device)
+        ) STRICT;
+    ",
+    },
 ];
 
 /// Highest schema version this build understands.

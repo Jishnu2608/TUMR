@@ -383,8 +383,8 @@ fn build_or_reuse(
     module: &str,
     sink: &Sink,
 ) -> Result<(PathBuf, bool), AdapterError> {
-    let key = signing::chosen_key(&ctx.env);
-    if let Some(apk) = up_to_date_apk(&ctx.project, module, &[], key) {
+    let choice = signing::build_choice(&ctx.env);
+    if let Some(apk) = up_to_date_apk(&ctx.project, module, &[], choice.as_deref()) {
         sink(Event::Phase {
             phase: Phase::Building,
             message: format!(
@@ -474,6 +474,10 @@ fn gradle_spec(
             "-Pandroid.builder.sdkDownload=false".into(),
         ]
         .into_iter()
+        .chain(match goal {
+            Goal::Debug => signing::icon_args(&ctx.env, &ctx.log_dir),
+            Goal::Release | Goal::Tests => Vec::new(),
+        })
         .chain(goal.tasks(module))
         .chain(extra.iter().cloned()),
     );
@@ -1113,7 +1117,7 @@ fn build_once(
             "the build succeeded but no APK is in {module}/build/outputs/apk/debug"
         ))
     })?;
-    stamp(&apk, started_at, signing::chosen_key(&ctx.env));
+    stamp(&apk, started_at, signing::build_choice(&ctx.env).as_deref());
     Ok(apk)
 }
 

@@ -80,18 +80,20 @@ fn kotlin_and_java() {
     let old = use_("BLUETOOTH_X").replace(" />", r#" android:maxSdkVersion="30" />"#);
     let link = r#"<activity android:name=".MainActivity$LinkActivity"><intent-filter><action android:name="android.intent.action.VIEW" /><data android:scheme="jlink" /></intent-filter></activity>"#;
     let main = "class MainActivity : Activity()";
+    let detail = "class MainActivity : Activity() { fun x() { startActivity(Intent(this, DetailActivity::class.java)) } }\nclass DetailActivity : Activity()";
+    let old_one = "class MainActivity : Activity() // OldActivity::class was here\nclass OldActivity : Activity()";
     let splash = "class SplashActivity : Activity() { fun onCreate() { startActivity(Intent(this, MainActivity::class.java)); finish() } }";
     let library = "dependencies { implementation(libs.androidx.lifecycle.process) }";
     // name, launcher, permissions, more of the manifest, code, build file, answer, features
     #[rustfmt::skip]
     let projects: [(&str, &str, &str, &str, &str, &str, Answer, &[&str]); 16] = [
         ("k-clean", "MainActivity", no, no, main, no, Answer::Ready, &[]),
-        ("k-screens", "MainActivity", no, r#"<activity android:name=".DetailActivity" />"#, main, no, Answer::Limited, &["activities"]),
+        ("k-screens", "MainActivity", no, r#"<activity android:name=".DetailActivity" />"#, detail, no, Answer::Limited, &["activities"]),
         ("k-service", "MainActivity", &sync, r#"<service android:name=".Sync" />"#, main, no, Answer::Limited, &["services"]),
         ("k-splash", "SplashActivity", no, r#"<activity android:name=".MainActivity" />"#, splash, no, Answer::FullOnly, &["start"]),
         ("k-key", "MainActivity", no, r#"<meta-data android:name="com.example.API_KEY" android:value="abc" />"#, main, no, Answer::Limited, &["manifest-values"]),
         ("k-library", "MainActivity", no, no, main, library, Answer::Limited, &["self-starting"]),
-        ("k-unused", "MainActivity", no, r#"<activity android:name=".OldActivity" />"#, main, no, Answer::Limited, &["activities"]),
+        ("k-unused", "MainActivity", no, r#"<activity android:name=".OldActivity" />"#, old_one, no, Answer::Ready, &[]),
         ("j-clean", "MainActivity", no, no, main, no, Answer::Ready, &[]),
         ("j-provider", "MainActivity", no, r#"<provider android:name=".MainActivity$Notes" android:authorities="x" />"#, main, no, Answer::Limited, &["providers"]),
         ("j-reminder", "MainActivity", no, r#"<receiver android:name=".MainActivity$Remind" />"#, main, no, Answer::Limited, &["receivers"]),
@@ -203,7 +205,15 @@ fn react_native_projects() {
     );
     f.package("tap-lite", "1.0.0")
         .file("node_modules/tap-lite/android/build.gradle", "");
-    // r-missing and r-unused: the check cannot see whether the code uses it
+    f.file("App.js", "import { Text } from 'react-native';");
+    expect(
+        "r-unused",
+        &check(&f.0, &with()),
+        "react-native",
+        Answer::Ready,
+        &[],
+    );
+    f.file("App.js", "import { tap } from 'tap-lite';");
     let r = check(&f.0, &with());
     expect(
         "r-missing",
@@ -559,4 +569,90 @@ fn the_mate_with_the_projects_engine_is_chosen() {
         f.file("index.html", "<p>hi</p>");
     };
     assert_eq!(pick(&web), (0, Answer::Ready));
+}
+
+/// MATE-093: a missing view is said more strongly than a missing function; MATE-071: a package that
+/// only another used package needs counts as used.
+#[test]
+fn missing_views_are_named_with_the_way_out() {
+    let f = Folder::new("rn-views");
+    react_native(&f, "0.88.1", r#","chart-lite":"2.0.0","charts":"1.0.0""#);
+    f.package("chart-lite", "2.0.0")
+        .file("node_modules/chart-lite/android/build.gradle", "")
+        .file(
+            "node_modules/chart-lite/android/src/main/java/ChartManager.kt",
+            "class ChartManager : SimpleViewManager<ChartView>()",
+        )
+        .file(
+            "node_modules/charts/package.json",
+            r#"{"name":"charts","version":"1.0.0","peerDependencies":{"chart-lite":"*"}}"#,
+        )
+        .file("App.tsx", "import { Pie } from 'charts/pie';");
+    let r = check(&f.0, &with());
+    expect(
+        "views",
+        &r,
+        "react-native",
+        Answer::CustomMate,
+        &["views-missing"],
+    );
+    let t = &r.reasons[0].text;
+    assert!(
+        t.starts_with("This project uses parts that TUMR Mate does not have: chart-lite 2.0.0. Where they belong, the screen stays empty or the project stops. Run it as its own app instead: tumr run \""),
+        "{t}"
+    );
+}
+
+/// MATE-069: what the libraries bring along is in the manifest of the last build.
+#[test]
+fn libraries_that_start_themselves_are_found_after_a_build() {
+    let merged = |entries: &str| {
+        format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>
+<provider android:name="androidx.startup.InitializationProvider"><meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" android:value="androidx.startup" />{entries}</provider>
+<provider android:name="androidx.core.content.FileProvider" />
+</application></manifest>"#
+        )
+    };
+    let work = r#"<meta-data android:name="androidx.work.WorkManagerInitializer" android:value="androidx.startup" />"#;
+    let other =
+        r#"<meta-data android:name="com.other.sdk.Starter" android:value="androidx.startup" />"#;
+    let place =
+        "app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml";
+    for (name, entries, finds) in [
+        ("nothing that matters", "", None),
+        ("WorkManager", work, Some("androidx.work:work-runtime")),
+        ("unknown", other, Some("Starter")),
+    ] {
+        let f = Folder::new("merged");
+        f.file("settings.gradle.kts", "include(\":app\")")
+            .file(
+                "app/build.gradle.kts",
+                "plugins { id(\"com.android.application\") }",
+            )
+            .file(
+                "app/src/main/AndroidManifest.xml",
+                &manifest("MainActivity", "", ""),
+            );
+        assert_eq!(check(&f.0, &with()).answer, Answer::Ready, "not built yet");
+        f.file(place, &merged(entries));
+        let r = check(&f.0, &with());
+        let what: Vec<&str> = r
+            .reasons
+            .iter()
+            .flat_map(|r| r.what.iter().map(String::as_str))
+            .collect();
+        assert_eq!(what, finds.as_slice(), "{name}");
+        // MATE-073: nothing would tell while the project runs
+        assert!(r.reasons.iter().all(|r| r.silent), "{name}");
+        // React Native and Flutter projects: only the known ones
+        let f = Folder::new("merged-rn");
+        react_native(&f, "0.88.1", "");
+        f.file(
+            &format!("android/{place}"),
+            &merged(&format!("{work}{other}")),
+        );
+        let r = check(&f.0, &with());
+        assert_eq!(r.reasons[0].what, ["androidx.work:work-runtime"]);
+    }
 }

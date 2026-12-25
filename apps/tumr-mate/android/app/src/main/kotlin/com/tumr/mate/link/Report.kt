@@ -28,10 +28,12 @@ object Report {
   const val LIFE = "life"
   const val TEXT = "text"
   const val APK = "apk"
+  const val LIMIT = "limit"
   const val HERE = 1
   const val DRAWN = 2
   const val ERROR = 3
   const val CLOSING = 4
+  const val CHOSE = 5
 
   /** Exists as long as this process: Mate hears from Android when it is gone. */
   private val life = Binder()
@@ -124,13 +126,17 @@ object Report {
 
   fun closing() = synchronized(this) { send(CLOSING) }
 
-  private fun send(what: Int, text: String = "") {
+  /** The person chose at the card of [limit]. */
+  fun chose(limit: String, choice: Choice) = synchronized(this) { send(CHOSE, choice.name, limit) }
+
+  private fun send(what: Int, text: String = "", limit: String = "") {
     val message = Message.obtain(null, what)
     message.data = Bundle().apply {
       putString(ID, id)
       putInt(PID, Process.myPid())
       putBinder(LIFE, life)
       putString(TEXT, text.take(LONGEST))
+      putString(LIMIT, limit)
       putBoolean(APK, isApk())
     }
     try {

@@ -38,6 +38,41 @@ pub fn chosen_key(env: &Env) -> Option<&str> {
     env.get(STORE).map(String::as_str)
 }
 
+/// TMW-04: set in a run's environment: its debug build gets no launcher entry, so it has no icon on
+/// the home screen; TUMR and TUMR Mate open it.
+pub const NO_ICON: &str = "TUMR_NO_ICON";
+const NO_ICON_SCRIPT: &str = include_str!("no-icon.init.gradle");
+
+/// Whether this run builds without a launcher entry.
+#[must_use]
+#[allow(clippy::implicit_hasher)]
+pub fn no_icon(env: &Env) -> bool {
+    env.contains_key(NO_ICON)
+}
+
+/// Gradle's arguments for a build without a launcher entry; none for an ordinary one. The script is
+/// written into `dir`.
+#[must_use]
+#[allow(clippy::implicit_hasher)]
+pub fn icon_args(env: &Env, dir: &Path) -> Vec<String> {
+    let file = dir.join("no-icon.init.gradle");
+    if !no_icon(env) || std::fs::write(&file, NO_ICON_SCRIPT).is_err() {
+        return Vec::new();
+    }
+    vec!["--init-script".into(), file.display().to_string()]
+}
+
+/// What a finished debug APK depends on besides the project's files: the chosen signing key, and
+/// whether it was built without a launcher entry. `None`: the plain build.
+#[must_use]
+#[allow(clippy::implicit_hasher)]
+pub fn build_choice(env: &Env) -> Option<String> {
+    let key = chosen_key(env).unwrap_or_default();
+    let icon = if no_icon(env) { "no-icon" } else { "" };
+    let both = [key, icon].join(" ").trim().to_string();
+    (!both.is_empty()).then_some(both)
+}
+
 /// Android Studio's debug key on this PC (it may not exist).
 #[must_use]
 pub fn studio_key() -> Option<PathBuf> {
@@ -171,6 +206,14 @@ mod tests {
         assert_eq!(chosen_key(&env), None);
         use_key(&mut env, Path::new(r"C:\k\debug.keystore"));
         assert_eq!(chosen_key(&env), Some(r"C:\k\debug.keystore"));
+        // TMW-04: a build without an icon is another build
+        assert_eq!(build_choice(&env).as_deref(), chosen_key(&env));
+        env.insert(NO_ICON.into(), "1".into());
+        assert_eq!(
+            build_choice(&env).as_deref(),
+            Some(r"C:\k\debug.keystore no-icon")
+        );
+        env.remove(NO_ICON);
         // the plugin ignores the key unless all four are there
         assert_eq!(env.len(), 4);
         env.insert("PATH".into(), "x".into());

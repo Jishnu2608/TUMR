@@ -1,0 +1,30 @@
+// TMW-04: builds an app without its launcher entry, without changing the project's files: TUMR and
+// TUMR Mate open it by its activity, which this category names. Used by TUMR for `tumr mate start
+// --full`, as `gradlew --init-script no-icon.init.gradle :app:assembleDebug`. It edits the merged
+// manifest of debug builds through the Android Gradle plugin's public artifact API (7.0 and newer).
+abstract class TumrRemoveLauncherEntry extends DefaultTask {
+  @InputFile abstract RegularFileProperty getSource()
+  @OutputFile abstract RegularFileProperty getResult()
+
+  @TaskAction void run() {
+    def text = source.get().asFile.getText("UTF-8")
+    def changed = text.replaceAll(/(<category\s+android:name=")android\.intent\.category\.LAUNCHER(")/, '$1com.tumr.mate.category.FULL$2')
+    result.get().asFile.setText(changed, "UTF-8")
+  }
+}
+
+allprojects { project ->
+  project.plugins.withId("com.android.application") { plugin ->
+    def android = project.extensions.findByName("androidComponents")
+    if (android == null) return
+    def loader = android.class.classLoader
+    def function = loader.loadClass("kotlin.jvm.functions.Function1")
+    def merged = loader.loadClass('com.android.build.api.artifact.SingleArtifact$MERGED_MANIFEST').getField("INSTANCE").get(null)
+    android.onVariants(android.selector().withBuildType("debug"), { variant ->
+      def task = project.tasks.register("tumrRemoveLauncherEntry" + variant.name.capitalize(), TumrRemoveLauncherEntry)
+      variant.artifacts.use(task)
+        .wiredWithFiles({ it.source }.asType(function), { it.result }.asType(function))
+        .toTransform(merged)
+    } as Action)
+  }
+}
