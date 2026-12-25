@@ -2,7 +2,7 @@ name: TUMR Mate CI
 
 # RD-2: builds and tests the Android app in apps/tumr-mate, only when something there changes, so
 # that the main CI stays fast. Windows, as on the PCs TUMR runs on. The first run compiles React
-# Native's native parts (20 minutes and more); later runs take them from the cache.
+# Native's native parts and its libraries (an hour and more); later runs take them from the cache.
 on:
   push:
     branches: [main]
@@ -29,7 +29,7 @@ jobs:
           - { name: "Mate, Expo SDK 58", mate: "apps/tumr-mate" }
           - { name: "Mate, Expo SDK 57", mate: "apps/tumr-mate/sdk57" }
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mate-setup

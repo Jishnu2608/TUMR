@@ -41,6 +41,9 @@ class ProjectFolders(mate: File, private val disk: Disk = Disk()) {
     disk.delete(old)
   }
 
+  /** Deletes project [id] and what is left of an update of it. */
+  fun forget(id: String) = listOf(incoming, replaced, root).forEach { disk.delete(File(it, id)) }
+
   /** Finishes or takes back what was going on when Mate was ended. Once, before anything else. */
   fun recover() {
     for (old in replaced.listFiles().orEmpty()) {

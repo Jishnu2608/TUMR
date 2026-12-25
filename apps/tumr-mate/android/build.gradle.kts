@@ -39,6 +39,8 @@ extra["compileSdkVersion"] = 37
 extra["targetSdkVersion"] = 37
 extra["minSdkVersion"] = 30
 extra["ndkVersion"] = "27.1.12297006"
+extra["kotlinVersion"] = libs.versions.kotlin.get()
+extra["REACT_NATIVE_NODE_MODULES_DIR"] = packages.resolve("react-native").path
 subprojects {
   pluginManager.withPlugin("com.android.library") {
     extensions.configure<LibraryAndroidComponentsExtension> {

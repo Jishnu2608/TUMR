@@ -88,6 +88,16 @@ class Projects(context: Context) {
 
   fun describe(folder: File, project: Project) = disk.write(File(folder, DESCRIPTION), project.toJson().toString())
 
+  /** It is the last one that was open: the first in the list. */
+  fun opened(id: String) {
+    File(folder(id), DESCRIPTION).setLastModified(System.currentTimeMillis())
+  }
+
+  /** Expo: the project's own app config, where `expo-constants` looks for an app's (MATE-017). */
+  fun configure(folder: File, config: String) {
+    if (config.isNotEmpty()) File(folder, CONFIG).apply { parentFile!!.mkdirs() }.writeText(config)
+  }
+
   private fun unreadable(id: String, e: Exception): Project? {
     Log.w("Mate", "project $id cannot be read: ${e.message}")
     return null
@@ -95,5 +105,6 @@ class Projects(context: Context) {
 
   private companion object {
     const val DESCRIPTION = "project.json"
+    const val CONFIG = "assets/app.config"
   }
 }

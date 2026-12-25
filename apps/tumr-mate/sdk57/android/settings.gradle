@@ -26,5 +26,13 @@ expoAutolinking.useExpoVersionCatalog()
 
 rootProject.name = "tumr-mate-sdk57"
 include(":app")
+// the libraries of Expo's and React Native's templates (MATE-068). By hand: Expo's plugin links only
+// Expo's own, and React Native's expects its app plugin, which Mate does not use
+["gesture-handler", "reanimated", "safe-area-context", "screens", "worklets"].each {
+  include(":react-native-$it")
+  project(":react-native-$it").projectDir = new File(rootDir, "../node_modules/react-native-$it/android")
+}
+include(":react-native-masked-view_masked-view")
+project(":react-native-masked-view_masked-view").projectDir = new File(rootDir, "../node_modules/@react-native-masked-view/masked-view/android")
 project(":app").projectDir = new File(rootDir, "../../android/app")
 includeBuild(expoAutolinking.reactNativeGradlePlugin)

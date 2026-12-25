@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +18,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,12 +30,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -41,10 +49,16 @@ import com.tumr.mate.data.Engine
 import com.tumr.mate.data.Project
 import com.tumr.mate.data.ProjectList
 import com.tumr.mate.link.Crash
+import com.tumr.mate.link.Running
 
 /** Mate's own screen: the projects TUMR has sent, or how to send the first one. */
 @Composable
-fun HomeScreen(list: ProjectList, busy: Boolean, message: String?, crash: Crash?, onOpen: (Project) -> Unit, onRead: () -> Unit, onAbout: () -> Unit) {
+fun HomeScreen(list: ProjectList, working: Boolean, onOpen: (Project) -> Unit, onForget: (Project) -> Unit, onRead: () -> Unit, onAbout: () -> Unit) {
+  val crash = Running.crash
+  val opening = Running.opening
+  val busy = working || opening != null
+  var forget by remember { mutableStateOf<Project?>(null) }
+  forget?.let { p -> ForgetDialog(p, onNo = { forget = null }) { forget = null; onForget(p) } }
   Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(
       Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
@@ -55,13 +69,22 @@ fun HomeScreen(list: ProjectList, busy: Boolean, message: String?, crash: Crash?
       if (crash != null) {
         CrashCard(crash, busy, onOpen = list.projects.find { it.id == crash.id }?.let { { onOpen(it) } }, onRead)
       }
-      if (message != null) Text(message, color = MaterialTheme.colorScheme.error)
+      if (opening != null) {
+        Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Text(stringResource(R.string.opening, opening), style = MaterialTheme.typography.titleLarge)
+          LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+      } else {
+        Running.failure?.let {
+          Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, color = MaterialTheme.colorScheme.error)
+        }
+      }
       list.broken.forEach { Text(stringResource(R.string.broken, it), color = MaterialTheme.colorScheme.error) }
       if (list.projects.isEmpty()) {
         Text(stringResource(R.string.empty_title), style = MaterialTheme.typography.titleLarge)
       } else {
         Text(stringResource(R.string.projects), style = MaterialTheme.typography.titleLarge)
-        list.projects.forEach { ProjectRow(it, enabled = !busy) { onOpen(it) } }
+        list.projects.forEach { ProjectRow(it, enabled = !busy, onForget = { forget = it }) { onOpen(it) } }
         Spacer(Modifier.height(12.dp))
       }
       Text(stringResource(R.string.empty_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -116,14 +139,33 @@ private fun CrashCard(crash: Crash, busy: Boolean, onOpen: (() -> Unit)?, onRead
 }
 
 @Composable
-private fun ProjectRow(project: Project, enabled: Boolean, onOpen: () -> Unit) {
+private fun ProjectRow(project: Project, enabled: Boolean, onForget: () -> Unit, onOpen: () -> Unit) {
+  var menu by remember { mutableStateOf(false) }
+  val more = stringResource(R.string.more, project.name)
   Surface(onClick = onOpen, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-      Text(project.name, style = MaterialTheme.typography.titleMedium)
-      Text(engineName(project.engine), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Text(project.name, style = MaterialTheme.typography.titleMedium)
+        Text(engineName(project.engine), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+      TextButton({ menu = true }, Modifier.semantics { contentDescription = more }, enabled = enabled) {
+        Text("⋮", style = MaterialTheme.typography.titleLarge)
+        DropdownMenu(menu, { menu = false }) {
+          DropdownMenuItem({ Text(stringResource(R.string.forget)) }, onClick = { menu = false; onForget() })
+        }
+      }
     }
   }
 }
+
+@Composable
+private fun ForgetDialog(project: Project, onNo: () -> Unit, onYes: () -> Unit) = AlertDialog(
+  onDismissRequest = onNo,
+  title = { Text(stringResource(R.string.forget_title, project.name)) },
+  text = { Text(stringResource(R.string.forget_text)) },
+  confirmButton = { TextButton(onYes) { Text(stringResource(R.string.forget), color = MaterialTheme.colorScheme.error) } },
+  dismissButton = { TextButton(onNo) { Text(stringResource(R.string.cancel)) } },
+)
 
 private fun engineName(engine: Engine) = when (engine) {
   Engine.WEB -> "Web"

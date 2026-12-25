@@ -73,6 +73,19 @@ class DataFolders(private val app: File, private val external: File?, mate: File
     bringIn(id)
   }
 
+  /** Deletes the data of project [id]. Only while no project's process runs. */
+  fun forget(id: String) {
+    val was = if (state.exists()) state.readText().split(" ") else emptyList()
+    // in place, or on the way there or back when Mate was ended: all of it is this project's
+    if (was.getOrNull(1) == id) {
+      inPlace().values.forEach { disk.delete(it) }
+      disk.write(state, "none")
+    }
+    disk.delete(File(store, id))
+    external?.let { disk.delete(File(it, "$MATE_EXTERNAL/$id")) }
+    disk.delete(File(app, "app_webview_$id"))
+  }
+
   private companion object {
     const val EXTERNAL = "external-"
     const val MATE_EXTERNAL = "mate-data"

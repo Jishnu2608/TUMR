@@ -1,5 +1,6 @@
 package com.tumr.mate
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -24,10 +25,12 @@ import kotlin.concurrent.thread
 class MainActivity : ComponentActivity() {
   private var list by mutableStateOf(ProjectList(emptyList(), emptyList()))
   private var busy by mutableStateOf(false)
-  private var message by mutableStateOf<String?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // Mate's icon or its notification while a project is open: Android lays a second list over the
+    // project when TUMR had started Mate. The project is what the person wants back (MATE-116).
+    if (!isTaskRoot && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return finish()
     enableEdgeToEdge()
     setContent {
       MateTheme {
@@ -35,7 +38,7 @@ class MainActivity : ComponentActivity() {
         if (about) {
           AboutScreen { about = false }
         } else {
-          HomeScreen(list, busy, message, Running.crash, ::open, onRead = { Running.crash = null }, onAbout = { about = true })
+          HomeScreen(list, busy, ::open, ::forget, onRead = { Running.crash = null }, onAbout = { about = true })
         }
         // a crash is more important than the notices
         LaunchedEffect(Running.crash) { if (Running.crash != null) about = false }
@@ -54,20 +57,24 @@ class MainActivity : ComponentActivity() {
     list = Projects(this).all()
   }
 
-  private fun open(project: Project) {
+  private fun open(project: Project) = work { OpenProject.open(this, project) }
+
+  private fun forget(project: Project) = work { OpenProject.forget(applicationContext, project) }
+
+  /** One thing at a time, and never on the main thread. */
+  private fun work(what: () -> Unit) {
     busy = true
-    message = null
-    thread(name = "mate-open") {
-      val problem = try {
-        OpenProject.open(this, project)
+    thread(name = "mate-work") {
+      try {
+        what()
       } catch (e: Exception) { // a damaged project must not take Mate down
-        Log.e("Mate", "opening ${project.id} failed", e)
-        e.message ?: e.javaClass.simpleName
+        Log.e("Mate", "it failed", e)
+        Running.failure = e.message ?: e.javaClass.simpleName
       }
+      val now = Projects(this).all()
       runOnUiThread {
         busy = false
-        // a crash has its own card
-        message = problem?.takeIf { Running.crash == null }?.let { getString(R.string.open_failed, project.name, it) }
+        list = now
       }
     }
   }

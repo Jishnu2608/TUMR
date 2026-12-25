@@ -2,12 +2,6 @@ package com.tumr.mate.engine
 
 import android.app.Application
 import android.content.Context
-import android.content.ContextWrapper
-import android.content.res.AssetManager
-import android.content.res.Configuration
-import android.content.res.Resources
-import android.content.res.loader.ResourcesLoader
-import android.content.res.loader.ResourcesProvider
 import android.system.Os
 import com.tumr.mate.data.Project
 import com.tumr.mate.data.Projects
@@ -74,18 +68,4 @@ private fun java.io.InputStream.readNBytesCompat(n: Int): ByteArray {
     got += r
   }
   return bytes.copyOf(got)
-}
-
-/** Mate's context with one project's `flutter_assets` in front of the APK's assets. */
-private class ProjectContext(app: Application, folder: File) : ContextWrapper(app) {
-  private val projectResources: Resources = app.createConfigurationContext(Configuration()).resources.apply {
-    addLoaders(ResourcesLoader().apply { addProvider(ResourcesProvider.loadFromDirectory(folder.path, null)) })
-  }
-
-  override fun getResources() = projectResources
-
-  override fun getAssets(): AssetManager = projectResources.assets
-
-  /** `FlutterEngine` takes its assets from here. */
-  override fun createPackageContext(packageName: String, flags: Int): Context = this
 }

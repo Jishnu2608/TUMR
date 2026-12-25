@@ -19,9 +19,16 @@ import com.facebook.react.runtime.hermes.HermesInstance
 import com.facebook.react.shell.MainReactPackage
 import com.facebook.react.soloader.OpenSourceMergedSoMapping
 import com.facebook.soloader.SoLoader
+import com.swmansion.gesturehandler.RNGestureHandlerPackage
+import com.swmansion.reanimated.ReanimatedPackage
+import com.swmansion.rnscreens.RNScreensPackage
+import com.swmansion.worklets.WorkletsPackage
+import com.th3rdwave.safeareacontext.SafeAreaContextPackage
 import com.tumr.mate.data.Project
+import com.tumr.mate.data.Projects
 import expo.modules.ExpoModulesPackage
 import java.io.File
+import org.reactnative.maskedview.RNCMaskedViewPackage
 
 /**
  * React Native and Expo in this process, with code and Fast Refresh from the project's dev server.
@@ -44,6 +51,10 @@ class ReactEngine(private val app: Application) {
       Log.e(TAG, "${project.id}: React Native instance failed", e)
       onFailure(e)
     }
+    // React Native keeps only the application, and Expo's own part reads the project's app config
+    // from its assets. The process is the project's alone
+    val folder = Projects(app).folder(project.id)
+    if (File(folder, "assets").isDirectory) app.resources.addLoaders(assetsIn(folder))
     return ReactHostImpl(app, delegate, components, true, true)
   }
 
@@ -60,7 +71,10 @@ private class MateDelegate(
 ) : ReactHostDelegate {
   // never read: the code always comes from the dev server
   override val jsBundleLoader: JSBundleLoader = JSBundleLoader.createFileLoader(noBundle)
-  override val reactPackages: List<ReactPackage> = listOf(MainReactPackage(), ExpoModulesPackage())
+  override val reactPackages: List<ReactPackage> = listOf(
+    MainReactPackage(), ExpoModulesPackage(), ReanimatedPackage(), RNCMaskedViewPackage(), RNGestureHandlerPackage(), RNScreensPackage(),
+    SafeAreaContextPackage(), WorkletsPackage(),
+  )
   override val jsRuntimeFactory: JSRuntimeFactory = HermesInstance()
   override val bindingsInstaller: BindingsInstaller? = null
   override val turboModuleManagerDelegateBuilder: ReactPackageTurboModuleManagerDelegate.Builder = DefaultTurboModuleManagerDelegate.Builder()

@@ -14,20 +14,24 @@ import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import com.tumr.mate.MainActivity
 import com.tumr.mate.MateApplication
+import com.tumr.mate.R
 import com.tumr.mate.data.DataFolders
+import com.tumr.mate.data.Disk
 import com.tumr.mate.data.Engine
 import com.tumr.mate.data.Project
+import com.tumr.mate.data.Projects
 import com.tumr.mate.data.mateDir
 import com.tumr.mate.engine.FlutterProjectActivity
 import com.tumr.mate.engine.HostedApk
 import com.tumr.mate.engine.ReactActivity
 import com.tumr.mate.engine.WebActivity
+import java.io.IOException
 
 /** The one project that is open, as Mate's own process sees it: it runs in another process. */
 object OpenProject {
   private const val TAG = "Mate"
-  private const val CLOSE = "com.tumr.mate.CLOSE"
-  private const val RELOAD = "com.tumr.mate.RELOAD"
+  const val CLOSE = "com.tumr.mate.CLOSE"
+  const val RELOAD = "com.tumr.mate.RELOAD"
   private const val ID = "project"
   private const val CLOSES_MS = 6000L
   private const val ASK_AGAIN_MS = 400L
@@ -36,6 +40,22 @@ object OpenProject {
   /** Closes the open project and opens [project]. Returns why it did not, or null. Not on the main thread. */
   @Synchronized
   fun open(screen: Activity, project: Project): String? {
+    Running.failure = null
+    Running.opening = project.name
+    val problem = try {
+      openNow(screen, project)
+    } catch (e: IOException) {
+      Log.e(TAG, "opening ${project.id} failed", e)
+      if (Disk.isFull(e)) screen.getString(R.string.storage_full) else e.message ?: e.javaClass.simpleName
+    } finally {
+      Running.opening = null
+    }
+    // a crash has its own card
+    if (problem != null && Running.crash == null) Running.failure = screen.getString(R.string.open_failed, project.name, problem)
+    return problem
+  }
+
+  private fun openNow(screen: Activity, project: Project): String? {
     val app = screen.applicationContext
     close(app)
     if (runs(app)) return "the open project did not end; its data is not touched"
@@ -64,12 +84,23 @@ object OpenProject {
       Running.ended(app, kind, project.id, text)
       return "it ended while it started: ${text.lineSequence().firstOrNull().orEmpty().ifEmpty { "no reason known" }}"
     }
+    Projects(app).opened(project.id)
     Log.i(TAG, "opened ${project.id}")
     return null
   }
 
   private fun start(screen: Activity, target: Class<out Activity>, project: Project) =
     screen.startActivity(Intent(screen, target).putExtra(ID, project.id))
+
+  /** Deletes the project's files and data on this device; closes it first. Not on the main thread. */
+  @Synchronized
+  fun forget(app: Context, project: Project) {
+    if (Running.project == project.id) close(app)
+    if (runs(app)) return
+    if (Running.crash?.id == project.id) Running.crash = null
+    DataFolders(app.dataDir, app.getExternalFilesDir(null)?.parentFile, app.mateDir).forget(project.id)
+    Projects(app).folders.forget(project.id)
+  }
 
   /** The project's ID in the intent that opened a project screen. */
   fun idIn(intent: Intent): String = intent.getStringExtra(ID).orEmpty()
@@ -126,7 +157,7 @@ object OpenProject {
 
       override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
       override fun onActivityStarted(activity: Activity) = Unit
-      override fun onActivityResumed(activity: Activity) = Unit
+      override fun onActivityResumed(activity: Activity) = ProjectHandle.fit(activity, project)
       override fun onActivityStopped(activity: Activity) = Unit
       override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
       override fun onActivityDestroyed(activity: Activity) = Unit

@@ -60,10 +60,18 @@ class MateService : Service() {
       .setContentText(getString(R.string.stays_connected))
       .setContentIntent(back)
       .setOngoing(true)
+      .addAction(action(R.string.reload, OpenProject.RELOAD))
+      .addAction(action(R.string.close, OpenProject.CLOSE))
       .build()
     startForeground(NOTE, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
     if (Running.project == null) rest(this) // closed again before this ran
     return START_NOT_STICKY
+  }
+
+  /** The project's screen listens to both, as it does for TUMR (MATE-065). */
+  private fun action(title: Int, what: String): Notification.Action {
+    val intent = PendingIntent.getBroadcast(this, title, Intent(what).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE)
+    return Notification.Action.Builder(null, getString(title), intent).build()
   }
 
   companion object {
@@ -106,6 +114,12 @@ object Running {
 
   /** The project that crashed last, until another one is opened or the user has read it. */
   var crash by mutableStateOf<Crash?>(null)
+
+  /** The name of the project that is being opened, for Mate's own screen. */
+  var opening by mutableStateOf<String?>(null)
+
+  /** Why the last one did not open, in words, or null. */
+  var failure by mutableStateOf<String?>(null)
 
   /** From now on its end is wanted. */
   fun closing() {

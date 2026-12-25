@@ -33,7 +33,7 @@ import kotlin.concurrent.thread
 object MateLink {
   private const val TAG = "MateLink"
   private const val PROTOCOL = 1
-  private const val LONGEST_LINE = 10_000
+  private const val LONGEST_LINE = 1_000_000 // an Expo app config can be long
   private const val REQUEST_MS = 30_000
   private const val STILL_HERE_MS = 15_000L
   private const val SCREEN_MS = 5_000L
@@ -158,6 +158,7 @@ object MateLink {
         return problem
       }
       projects.describe(folder, project)
+      projects.configure(folder, request.getJSONObject("project").optString("config"))
       // while the open project is still in front: without it Android lets Mate open nothing
       if (screen(app) == null) {
         projects.folders.discard(project.id)
@@ -232,9 +233,10 @@ object MateLink {
 
   private fun line(input: InputStream): String {
     val bytes = java.io.ByteArrayOutputStream()
-    while (bytes.size() < LONGEST_LINE) {
+    while (true) {
       val b = input.read()
       if (b < 0 || b == '\n'.code) break
+      require(bytes.size() < LONGEST_LINE) { "the request is too long" }
       bytes.write(b)
     }
     return bytes.toByteArray().decodeToString()

@@ -35,5 +35,9 @@ class Disk(private val before: () -> Unit = {}) {
 
   companion object {
     private const val NEXT = ".new"
+
+    /** Nothing fits on the device any more. */
+    fun isFull(e: Throwable): Boolean =
+      generateSequence(e) { it.cause }.any { "ENOSPC" in it.message.orEmpty() || "No space left" in it.message.orEmpty() }
   }
 }

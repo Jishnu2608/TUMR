@@ -40,7 +40,8 @@ class ReactActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler, Permis
     surface = host.createSurface(this, project.component, null).also {
       setContentView(it.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
       it.start()
-      Report.drawnWith(it.view!!) { (it.view as? ViewGroup)?.childCount != 0 }
+      val loading = Loading(this, project.name)
+      Report.drawnWith(it.view!!) { ((it.view as? ViewGroup)?.childCount != 0).also { there -> if (there) loading.done() } }
     }
     live = LiveLine(project.url) {
       runOnUiThread {

@@ -84,4 +84,18 @@ class DataFoldersTest {
       finished
     }
   }
+
+  @Test fun forgettingAProjectLeavesTheOthersAlone() {
+    for (last in listOf("a", "b")) { // the forgotten one is in place, or put away
+      val phone = Phone(temporary.newFolder())
+      phone.data().change("a"); phone.save("of a")
+      phone.data().change("b"); phone.save("of b")
+      phone.data().change(last)
+      phone.data().forget("a")
+      phone.data().change("b")
+      assertEquals("after $last", all("of b"), phone.read())
+      phone.data().change("a")
+      assertEquals("after $last", all("none"), phone.read())
+    }
+  }
 }

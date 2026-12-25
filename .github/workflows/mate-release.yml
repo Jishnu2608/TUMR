@@ -50,7 +50,7 @@ jobs:
     name: Build and sign ${{ matrix.file }}
     needs: version
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     strategy:
       matrix:
         # the two standard Mates, one per Expo SDK (OD-9, AP-05), with the same key
