@@ -6,7 +6,7 @@ import { formatSize, loadManifest, sortReleases } from "@/lib/releases";
 
 export const metadata: Metadata = {
   title: "Releases",
-  description: "Published releases with their files and checksums, and what the first release brings.",
+  description: "Every TUMR release for Windows with its files, SHA-256 checksums and notes, and what the first release brings.",
 };
 
 /** What the first release brings, in product terms. */

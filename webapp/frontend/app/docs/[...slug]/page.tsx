@@ -1,3 +1,5 @@
+import { JsonLd } from "@/components/site/JsonLd";
+import { site } from "@/lib/site";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -16,7 +18,7 @@ type Props = { params: Promise<{ slug: string[] }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const d = findDoc((await params).slug);
-  return d ? { title: d.title, description: d.description } : {};
+  return d ? { title: d.search?.title ?? d.title, description: d.search?.description ?? d.description } : {};
 }
 
 export default async function DocPage({ params }: Props) {
@@ -33,6 +35,17 @@ export default async function DocPage({ params }: Props) {
 
   return (
     <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_14rem] xl:gap-14">
+      <JsonLd
+        data={{
+          "@context": "https://schema.org",
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            { "@type": "ListItem", position: 1, name: site.shortName, item: `${site.url}/` },
+            { "@type": "ListItem", position: 2, name: "Docs", item: `${site.url}/docs/` },
+            { "@type": "ListItem", position: 3, name: doc.title, item: `${site.url}${docHref(doc)}` },
+          ],
+        }}
+      />
       <article className="min-w-0">
         <nav aria-label="Breadcrumb">
           <ol className="flex flex-wrap items-center gap-1.5 text-sm text-ink-2">

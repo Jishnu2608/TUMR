@@ -9,8 +9,8 @@ import { CodeBlock } from "@/components/docs/CodeBlock";
 import { fileLabel, formatSize, latestStable, loadManifest, sortReleases, type Release, type ReleaseFile } from "@/lib/releases";
 
 export const metadata: Metadata = {
-  title: "Download",
-  description: "Download the runtime for Windows 11 x64: version, date, size, SHA-256 checksum and signature status of every file.",
+  title: "Download for Windows 11",
+  description: "Download TUMR for Windows 11 x64: version, date, size, SHA-256 checksum and signature status of every file.",
 };
 
 const icons = { installer: PackageCheck, portable: FileArchive, cli: Terminal } as Record<string, typeof Download>;

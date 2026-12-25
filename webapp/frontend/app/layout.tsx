@@ -10,12 +10,20 @@ import { latestStable, loadManifest } from "@/lib/releases";
 
 // Search engines may list the site (DEC-045, owner 2026-12-24); also app/robots.ts and app/sitemap.ts.
 export const metadata: Metadata = {
-  title: { default: `${site.name} — Android runtime for AI coding agents`, template: `%s · ${site.name}` },
+  // the short name: it is what people search for, and search results cut titles after about 60 letters
+  title: { default: `${site.shortName}: Android runtime for AI coding agents on Windows`, template: `%s · ${site.shortName}` },
   description:
-    "A local Windows runtime that prepares the Android toolchain, runs your app on an emulator or your phone over USB, shows it beside Claude Code or Codex, and gives the agent the screen, the errors and the controls.",
+    "See and test your Android app while Claude Code, Codex or another AI agent writes it: emulator or USB phone beside your code, errors sent back. Free, open source.",
   applicationName: site.name,
   metadataBase: new URL(site.url),
   alternates: { canonical: "./" }, // each page names its own address
+  // shared links: title and text are the page's own, the picture is app/opengraph-image.png
+  openGraph: { type: "website", siteName: site.name, locale: "en_GB", url: "./" },
+  twitter: { card: "summary_large_image" },
+  verification: {
+    google: site.verification.google ?? undefined,
+    other: site.verification.bing ? { "msvalidate.01": site.verification.bing } : undefined,
+  },
 };
 
 export const viewport: Viewport = {

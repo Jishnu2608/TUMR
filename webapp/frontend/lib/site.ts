@@ -10,6 +10,11 @@ export const site = {
   command: "tumr",
   /** The public address (canonical links, sitemap, robots.txt). Change it here when the site gets its own domain. */
   url: "https://www.tumr.workers.dev",
+  /**
+   * The codes with which Google Search Console and Bing Webmaster Tools recognise the owner of the
+   * site (their "HTML tag" method: only the text in `content`). `null`: not registered yet.
+   */
+  verification: { google: null as string | null, bing: null as string | null },
   /** The product licence (SPDX id). */
   licence: "Apache-2.0",
   /** Where the website is hosted (release files are on GitHub Releases). */

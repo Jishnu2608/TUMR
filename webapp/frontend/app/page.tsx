@@ -13,13 +13,38 @@ import { OpenSource } from "@/components/home/sections/OpenSource";
 import { Faq } from "@/components/home/sections/Faq";
 import { Close } from "@/components/home/sections/Close";
 import { loadTools } from "@/components/docs/McpToolTable";
+import { JsonLd } from "@/components/site/JsonLd";
 import { latestStable, loadManifest } from "@/lib/releases";
+import { site } from "@/lib/site";
 
 export default function Home() {
   const tools = loadTools().map((t) => ({ name: t.name, annotations: { readOnlyHint: t.annotations.readOnlyHint } }));
-  const hasRelease = latestStable(loadManifest()) !== null;
+  const release = latestStable(loadManifest());
+  const hasRelease = release !== null;
   return (
     <>
+      <JsonLd
+        data={{
+          "@context": "https://schema.org",
+          "@graph": [
+            { "@type": "WebSite", name: site.shortName, alternateName: site.name, url: `${site.url}/`, inLanguage: "en" },
+            {
+              "@type": "SoftwareApplication",
+              name: site.shortName,
+              alternateName: site.name,
+              description: "A local desktop runtime that lets you see and test your Android app while an AI coding agent writes it.",
+              applicationCategory: "DeveloperApplication",
+              operatingSystem: "Windows 11",
+              offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+              license: `${site.repository}/blob/main/LICENSE`,
+              url: `${site.url}/`,
+              image: `${site.url}/images/share.png`,
+              sameAs: [site.repository, site.vscode.marketplace.url, site.vscode.openVsx.url],
+              ...(release && { softwareVersion: release.version, datePublished: release.date, downloadUrl: `${site.url}/download/` }),
+            },
+          ],
+        }}
+      />
       <Hero hasRelease={hasRelease} showcase={<DeviceLab poster={<ShowcaseStage />} />} />
       <Pillars />
       <HowItWorks />

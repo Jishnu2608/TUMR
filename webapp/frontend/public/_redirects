@@ -1,0 +1,2 @@
+# Google Search Console reads its file at this exact address, without the usual redirect to the name without .html
+/googlebc32f6a84f33bab9.html /googlebc32f6a84f33bab9 200

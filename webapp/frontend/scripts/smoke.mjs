@@ -38,6 +38,7 @@ const home = read("index.html");
 // search engines (DEC-045): each page may be listed, names its own address and is in the sitemap
 const base = read("robots.txt").match(/^Sitemap: (https:\/\/[^/\s]+)\/sitemap\.xml$/m)?.[1];
 check(base, "robots.txt does not name the sitemap");
+const titles = new Set();
 const listed = new Set([...read("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
 const built = readdirSync(out, { recursive: true })
   .map((p) => `/${String(p).replaceAll("\\", "/")}`)
@@ -48,7 +49,30 @@ for (const p of built) {
   check(listed.delete(url), `not in sitemap.xml: ${url}`);
   check(html.includes(`<link rel="canonical" href="${url}"/>`), `wrong or missing canonical link: ${p}`);
   check(!/<meta name="robots"[^>]*noindex/.test(html), `search engines are kept out of ${p}`);
+  // what a search result or a shared link shows
+  const meta = (attribute, name) => html.match(new RegExp(`<meta ${attribute}="${name}" content="([^"]*)"`))?.[1] ?? "";
+  const title = html.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
+  const text = meta("name", "description");
+  check(title.includes("TUMR") && title.length <= 65, `title without TUMR or longer than 65: ${p} (${title})`);
+  check(!titles.has(title), `two pages with the title: ${title}`);
+  titles.add(title);
+  check(text.length >= 60 && text.length <= 165, `description of ${text.length} characters, not 60 to 165: ${p}`);
+  check(meta("property", "og:title") && meta("property", "og:url") === url, `shared links of ${p} have no title or a wrong address`);
+  const picture = meta("property", "og:image").replace(base, "").split("?")[0];
+  check(picture && existsSync(join(out, picture)), `shared links of ${p} have no picture: ${picture}`);
+  for (const m of html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)) {
+    try {
+      JSON.parse(m[1]);
+    } catch {
+      check(false, `unreadable structured data: ${p}`);
+    }
+  }
 }
+check(/"@type":"SoftwareApplication"/.test(home), "the homepage does not tell search engines about the application");
+for (const f of ["favicon.ico", "llms.txt", "images/share.png"]) check(existsSync(join(out, f)), `missing: ${f}`);
+// Google Search Console: the owner's file must stay, at its exact address, or Google drops the site's owner
+const google = "googlebc32f6a84f33bab9";
+check(existsSync(join(out, `${google}.html`)) && read("_redirects").includes(`/${google}.html /${google} 200`), "Google's verification file is missing or redirected");
 check(listed.size === 0, `sitemap.xml lists pages that do not exist: ${[...listed].join(", ")}`);
 check(/<meta name="robots" content="noindex/.test(read("404.html")), "the 404 page may be listed");
 

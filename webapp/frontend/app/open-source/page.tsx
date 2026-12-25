@@ -6,7 +6,7 @@ import { site } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Open source",
-  description: "Where the source code is, how to contribute and the code of conduct.",
+  description: "TUMR is open source under Apache 2.0: where the source code is, how to contribute and the code of conduct.",
 };
 
 export default async function OpenSourcePage() {
