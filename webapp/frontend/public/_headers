@@ -15,3 +15,10 @@
 # files for the site's own search and page changes: no search results of their own
 /search-index.json
   X-Robots-Tag: noindex
+
+# the same texts as the pages, for AI assistants: no search results of their own
+/markdown/*
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+/llms-full.txt
+  X-Robots-Tag: noindex

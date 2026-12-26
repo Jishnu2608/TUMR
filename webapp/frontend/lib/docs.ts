@@ -10,7 +10,7 @@ export type DocPage = {
   description: string;
   /** Title and text for search results and shared links, where they say more than the page's own. */
   search?: { title?: string; description?: string };
-  group: "Start" | "Guides" | "Reference" | "Help";
+  group: "Start" | "Guides" | "Questions" | "Reference" | "Help";
   /** generated = a copy of a repository document (content/generated); site = written for the site. */
   source: { kind: "generated" | "site"; file: string; format: "md" | "mdx" };
 };
@@ -128,6 +128,54 @@ export const docs: DocPage[] = [
     source: { kind: "site", file: "guide-devices.mdx", format: "mdx" },
   },
   {
+    slug: ["answers", "claude-code-android-emulator"],
+    title: "How do I give Claude Code an Android emulator?",
+    description: "Install TUMR on Windows 11 and add its plugin to Claude Code. Claude can then run your Android app on an emulator, see its screen, tap, type and read errors.",
+    search: { title: "Give Claude Code an Android emulator" },
+    group: "Questions",
+    source: { kind: "site", file: "answer-claude-code-android-emulator.mdx", format: "mdx" },
+  },
+  {
+    slug: ["answers", "codex-android-app"],
+    title: "How do I let Codex run and test an Android app?",
+    description: "Connect Codex to TUMR on Windows 11 with one command. Codex can then build your Android app, run it on an emulator or USB phone, and fix errors it sees.",
+    search: { title: "Let Codex run and test an Android app" },
+    group: "Questions",
+    source: { kind: "site", file: "answer-codex-android-app.mdx", format: "mdx" },
+  },
+  {
+    slug: ["answers", "flutter-ai-agent-windows"],
+    title: "How do I run a Flutter app from an AI agent on Windows?",
+    description: "Use TUMR: it installs the Flutter SDK your project asks for, runs the app on an Android emulator or phone, and gives your AI agent hot reload, screen and errors.",
+    search: { title: "Run a Flutter app from an AI agent" },
+    group: "Questions",
+    source: { kind: "site", file: "answer-flutter-ai-agent-windows.mdx", format: "mdx" },
+  },
+  {
+    slug: ["answers", "react-native-expo-ai-agent"],
+    title: "How do I run a React Native or Expo app from an AI agent on Windows?",
+    description: "Use TUMR: it starts Metro, runs the app on an Android emulator or USB phone, and gives your AI agent Fast Refresh, the screen and errors with file and line.",
+    search: { title: "Run a React Native or Expo app from an AI agent" },
+    group: "Questions",
+    source: { kind: "site", file: "answer-react-native-expo-ai-agent.mdx", format: "mdx" },
+  },
+  {
+    slug: ["answers", "ai-agent-real-android-phone"],
+    title: "How can an AI agent test my app on a real Android phone?",
+    description: "Connect the phone by USB, allow USB debugging and approve it in TUMR. Your AI agent can then install the app, see its screen, use it and read its errors.",
+    search: { title: "Let an AI agent test on a real Android phone" },
+    group: "Questions",
+    source: { kind: "site", file: "answer-ai-agent-real-android-phone.mdx", format: "mdx" },
+  },
+  {
+    slug: ["answers", "mcp-server-for-android"],
+    title: "Is there an MCP server that lets an AI agent run Android apps?",
+    description: "Yes. TUMR includes a local MCP server for Android on Windows 11: it builds and runs apps on emulators and USB phones and gives agents the screen, input and errors.",
+    search: { title: "An MCP server for Android apps" },
+    group: "Questions",
+    source: { kind: "site", file: "answer-mcp-server-for-android.mdx", format: "mdx" },
+  },
+  {
     slug: ["reference", "cli"],
     title: "tumr command reference",
     description: "Every tumr command and option, generated from the program's own help.",
@@ -167,7 +215,7 @@ export const docs: DocPage[] = [
   },
 ];
 
-export const docGroups = ["Start", "Guides", "Reference", "Help"] as const;
+export const docGroups = ["Start", "Guides", "Questions", "Reference", "Help"] as const;
 
 export function docHref(d: DocPage) {
   return `/docs/${d.slug.join("/")}/`;
@@ -217,6 +265,8 @@ const linkMap: Record<string, string> = {
   "which-path.md": "/docs/which-path/",
   "requirements.md": "/docs/requirements/",
   "agents.md": "/docs/guides/agents/",
+  "create-project.md": "/docs/guides/create-project/",
+  "vscode.md": "/docs/guides/vscode/",
   "clients.md": "/docs/reference/agent-clients/",
   "troubleshooting.md": "/docs/troubleshooting/",
   "privacy-and-security.md": "/privacy/",
@@ -241,4 +291,39 @@ export function rewriteHref(href: string | undefined): string | undefined {
   const target = linkMap[base];
   if (!target) return href;
   return hash && !target.includes("#") ? `${target}#${hash}` : target;
+}
+
+/** The address of a page's text as plain Markdown, for AI assistants and coding agents. */
+export function markdownHref(d: DocPage) {
+  return `/markdown/${d.slug.join("/")}.md`;
+}
+
+/** A page as plain Markdown: the site's own components become headings and quotes, links are whole. */
+export function asMarkdown(d: DocPage): string {
+  const whole = (href: string) => {
+    const to = rewriteHref(href) ?? href;
+    return to.startsWith("/") ? `${site.url}${to}` : to.startsWith("#") ? `${site.url}${docHref(d)}${to}` : to;
+  };
+  let fenced = false;
+  const text = readSource(d)
+    .split("\n")
+    .map((line) => {
+      if (line.startsWith("```")) fenced = !fenced;
+      if (fenced || d.source.format === "md") return line;
+      return line
+        .replace(/^<Step title="([^"]*)">$/, "### $1")
+        .replace(/^<Callout[^>]*title="([^"]*)"[^>]*>$/, "**$1**")
+        .replace(/^<\/?(Steps|Step|Callout)[^>]*>$/, "")
+        .replace(/^<McpToolTable \/>$/, `The list with every argument: ${site.url}/docs/reference/mcp/`)
+        .replace(/^<VirtualizationDiagram \/>$/, "");
+    })
+    .join("\n")
+    // tables made of data: their rows as a list
+    .replace(/<RequirementTable[\s\S]*?\/>/g, (t) =>
+      [...t.matchAll(/\{([^{}]*)\}/g)].map((m) => [...m[1].matchAll(/:\s*"((?:[^"\\]|\\.)*)"/g)].map((v) => v[1]).join(": ")).filter(Boolean).map((r) => `- ${r}`).join("\n"),
+    )
+    .replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (_, img, label, href) => (img ? (label ? `(Picture: ${label})` : "") : `[${label}](${whole(href)})`))
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return `# ${d.title}\n\n> ${d.description}\n\nSource: ${site.url}${docHref(d)}\n\n${text}\n`;
 }

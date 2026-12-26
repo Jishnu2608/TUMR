@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChevronRight } from "lucide-react";
-import { docHref, docs, findDoc, readSource, toc } from "@/lib/docs";
+import { docHref, docs, findDoc, readSource, toc, markdownHref } from "@/lib/docs";
 import { renderMarkdown } from "@/lib/mdx";
 import { AgentLinks } from "@/components/docs/AgentLinks";
 
@@ -18,7 +18,13 @@ type Props = { params: Promise<{ slug: string[] }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const d = findDoc((await params).slug);
-  return d ? { title: d.search?.title ?? d.title, description: d.search?.description ?? d.description } : {};
+  return d
+    ? {
+        title: d.search?.title ?? d.title,
+        description: d.search?.description ?? d.description,
+        alternates: { canonical: "./", types: { "text/markdown": markdownHref(d) } },
+      }
+    : {};
 }
 
 export default async function DocPage({ params }: Props) {

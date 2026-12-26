@@ -1,0 +1,21 @@
+The Node.js version follows your `package.json`. It works with Expo Go, Expo development builds and bare React Native.
+
+## Steps
+
+1. [Download TUMR](/download/) and install it.
+2. In your project folder:
+```powershell
+tumr install .
+tumr trust .
+tumr agent setup claude-code
+```
+Use `codex`, `grok-build`, `antigravity`, `claude-desktop` or `vscode` for another agent.
+3. Ask your agent to run the app. It uses the `run_project` tool. You can do the same yourself with `tumr run`.
+
+An Expo project without an `android` folder opens in Expo Go. Expo development builds and bare React Native projects are built with Gradle first.
+
+## What happens when the agent edits code
+
+Fast Refresh shows a saved change by itself. A syntax error appears as soon as the file is saved, and a runtime error names the line that threw it.
+
+More: [Run React Native and Expo apps](/docs/guides/react-native-expo/) and [Coding agents](/docs/guides/agents/).

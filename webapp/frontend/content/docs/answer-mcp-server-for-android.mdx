@@ -1,0 +1,25 @@
+It works with every agent that speaks MCP, and with Kotlin, Java, Flutter, React Native, Expo and web apps.
+
+## What it offers
+
+| Area | Examples |
+|---|---|
+| Run | `run_project`, `reload`, `run_tests`, `wait_for_app` |
+| See | `screenshot`, `ui_tree`, `device_logs` |
+| Use the app | `tap`, `swipe`, `type_text`, `press_key`, `rotate`, `fold` |
+| Fix | `runtime_status`, `get_diagnostics`, `get_diagnostic` |
+| Devices | `list_devices`, `select_device`, `switch_device` |
+
+The [tool reference](/docs/reference/mcp/) lists all of them with their arguments.
+
+## Connect it
+
+[Download TUMR](/download/), then run one command per agent:
+```powershell
+tumr agent setup claude-code
+```
+There is a command for Claude Code, Codex, Grok Build, Antigravity, Claude Desktop and VS Code. Any other MCP client starts `tumr mcp` as a local stdio server. In the MCP Registry its name is `io.github.Jishnu2608/tumr`.
+
+## Safety
+
+The server runs on your PC and uses no cloud service. Each agent has its own token. You approve each new project folder and each use of a phone, and there is no shell tool.

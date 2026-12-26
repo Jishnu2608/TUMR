@@ -26,6 +26,8 @@
 
 ---
 
+**TUMR** (Toolchain Universal Mobile Runtime) is a free, open source runtime for Windows 11 that connects AI coding agents, such as Claude Code and Codex, to Android emulators and real phones. It builds and runs your app, shows it live and sends every error back to the agent.
+
 ## Why Toolchain Universal Mobile Runtime
 
 AI coding agents write mobile code quickly, but they cannot see the app they are building, and setting up Android tooling by hand takes hours. Toolchain Universal Mobile Runtime closes that gap.

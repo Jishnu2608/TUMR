@@ -1,0 +1,19 @@
+It works the same way as on an emulator: live changes, touch and keyboard, and crashes with file and line.
+
+## Steps
+
+1. [Download TUMR](/download/), install it and [connect your agent](/docs/guides/agents/).
+2. On the phone (Android 10 or newer), turn on **USB debugging** in the developer options, plug it in and tap **Allow**.
+3. Check that TUMR sees it:
+```powershell
+tumr device list
+```
+4. Ask your agent to run the app on the phone. TUMR asks you before an agent may use a phone.
+
+## What stays in your hands
+
+- The agent sees the screen only while your app is in front.
+- Only you can unlock the phone, use the fingerprint sensor and answer permission questions.
+- TUMR never changes a setting on your phone and installs only what you run. It never shows the phone's serial number.
+
+More: [Run your app on an Android phone over USB](/docs/guides/phones/).

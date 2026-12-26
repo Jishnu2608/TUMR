@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, BookOpen } from "lucide-react";
 import { gsap } from "@/design-system/motion";
 import { useMedia } from "@/components/motion/hooks";
+import { site } from "@/lib/site";
 
 /**
  * Hero: eyebrow, headline, one paragraph and the two actions on the left; the visual on the right
@@ -54,8 +55,7 @@ export function Hero({ hasRelease, showcase }: { hasRelease: boolean; showcase: 
             Your agent writes the code. TUMR brings it to life.
           </h1>
           <p className="t-lead mt-6 max-w-[34rem]">
-            A persistent Android development runtime that connects your coding agent to Android emulators and real
-            devices, build tools and application diagnostics.
+            {site.definition} It builds and runs your app, shows it live and sends every error back to the agent.
           </p>
           <div className="mt-9 flex flex-wrap items-center gap-3">
             <Link href="/download/" className="btn btn-primary btn-lg">

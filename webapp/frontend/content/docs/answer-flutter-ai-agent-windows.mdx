@@ -1,0 +1,19 @@
+The Flutter version follows your `pubspec.yaml`. Dart errors reach the agent with file and line.
+
+## Steps
+
+1. [Download TUMR](/download/) and install it.
+2. In your Flutter project folder:
+```powershell
+tumr install .
+tumr trust .
+tumr agent setup claude-code
+```
+Use `codex`, `grok-build`, `antigravity`, `claude-desktop` or `vscode` for another agent.
+3. Ask your agent to run the app. It uses the `run_project` tool. You can do the same yourself with `tumr run`.
+
+## What happens when the agent edits code
+
+A saved Dart file hot-reloads by itself. Compile errors and exceptions reach the agent with file and line, located at the widget that caused them. After native changes, such as a new plugin, the agent asks for a full reload.
+
+More: [Run Flutter apps](/docs/guides/flutter/) and [Coding agents](/docs/guides/agents/).

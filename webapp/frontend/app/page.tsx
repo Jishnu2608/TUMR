@@ -15,6 +15,7 @@ import { Close } from "@/components/home/sections/Close";
 import { loadTools } from "@/components/docs/McpToolTable";
 import { JsonLd } from "@/components/site/JsonLd";
 import { latestStable, loadManifest } from "@/lib/releases";
+import { faq } from "@/lib/faq";
 import { site } from "@/lib/site";
 
 export default function Home() {
@@ -32,7 +33,7 @@ export default function Home() {
               "@type": "SoftwareApplication",
               name: site.shortName,
               alternateName: site.name,
-              description: "A local desktop runtime that lets you see and test your Android app while an AI coding agent writes it.",
+              description: site.definition,
               applicationCategory: "DeveloperApplication",
               operatingSystem: "Windows 11",
               offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
@@ -41,6 +42,10 @@ export default function Home() {
               image: `${site.url}/images/share.png`,
               sameAs: [site.repository, site.vscode.marketplace.url, site.vscode.openVsx.url],
               ...(release && { softwareVersion: release.version, datePublished: release.date, downloadUrl: `${site.url}/download/` }),
+            },
+            {
+              "@type": "FAQPage",
+              mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })),
             },
           ],
         }}

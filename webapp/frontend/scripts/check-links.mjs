@@ -26,7 +26,7 @@ for (const page of pages) {
   const html = readFileSync(page, "utf8");
   const rel = page.slice(out.length + 1);
   for (const m of html.matchAll(/<(?:script|link)\b[^>]*(?:src|href)="(https?:)?\/\/([^"/]+)/g)) {
-    if (m[0].includes('rel="canonical"')) continue; // the page's own address, nothing is loaded
+    if (/rel="(canonical|alternate)"/.test(m[0])) continue; // the page's own addresses, nothing is loaded
     problems.push(`${rel}: third-party resource from ${m[2]}`);
   }
   for (const m of html.matchAll(/href="([^"]+)"/g)) {
@@ -36,7 +36,11 @@ for (const page of pages) {
       if (href.length > 1 && !ids.get(page).has(href.slice(1))) problems.push(`${rel}: missing anchor ${href}`);
       continue;
     }
-    if (!href.startsWith("/")) continue;
+    // a link of the repository that lib/docs.ts does not know (linkMap)
+    if (!href.startsWith("/")) {
+      if (!/^[a-z]+:/i.test(href)) problems.push(`${rel}: link not mapped to a page: ${href}`);
+      continue;
+    }
     const [pathAndQuery, frag] = href.split("#");
     const path = pathAndQuery.split("?")[0];
     let target = join(out, path);

@@ -1,0 +1,22 @@
+Codex gets the screen, the controls and every error with file and line. TUMR prepares the emulator and the Android tools by itself.
+
+## Steps
+
+1. [Download TUMR](/download/), install it and open it once. The setup wizard prepares the Android tools your project needs.
+2. In your project folder:
+```powershell
+tumr agent setup codex
+```
+It shows the lines it adds to Codex's settings and asks first.
+3. Start Codex in the project and ask: "Run the app with the tumr tools, check the screen and fix what is wrong."
+
+Codex can also use the plugin: `codex plugin marketplace add Jishnu2608/TUMR`, then install **tumr**. [Coding agents](/docs/guides/agents/) explains both ways.
+
+## How Codex knows that it is finished
+
+Codex calls `wait_for_app` as its last step. TUMR waits for the build, checks the running app and answers whether an error is still open. If one is, Codex gets it with file and line and goes on.
+
+## Good to know
+
+- It works with Kotlin, Java, Flutter, React Native, Expo and web apps.
+- The first time Codex runs a project folder, you approve it in the TUMR window.

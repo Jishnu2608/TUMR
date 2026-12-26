@@ -140,3 +140,8 @@ jobs:
       - name: Does the website answer
         if: steps.setup.outputs.ready == 'true'
         run: curl --fail --silent --show-error --output /dev/null --retry 10 --retry-delay 6 --retry-all-errors https://www.tumr.workers.dev/download/
+      # Bing, and through it Copilot, hears about new pages at once; the upload counts without it
+      - name: Tell the search engines (IndexNow)
+        if: steps.setup.outputs.ready == 'true'
+        continue-on-error: true
+        run: node scripts/indexnow.mjs

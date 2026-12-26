@@ -1,0 +1,31 @@
+TUMR prepares the emulator and the Android tools by itself, so Android Studio is not needed for this. Build errors and crashes reach Claude with file and line.
+
+## Steps
+
+1. [Download TUMR](/download/), install it and open it once. The setup wizard finds what your project needs, shows the plan and installs it.
+2. In Claude Code, add the plugin:
+```text
+/plugin marketplace add Jishnu2608/TUMR
+/plugin install tumr@tumr
+```
+3. Start Claude Code in your project folder and ask: "Run the app, check the screen and fix what is wrong."
+
+Without the plugin, `tumr agent setup claude-code` in the project folder connects it too. It shows every change before it writes anything.
+
+## What Claude can do then
+
+| Task | Tool |
+|---|---|
+| Build, install and start the app | `run_project` |
+| See the screen | `screenshot`, `ui_tree` |
+| Use the app | `tap`, `swipe`, `type_text` |
+| Read errors with file and line | `runtime_status`, `get_diagnostic` |
+| Run unit tests | `run_tests` |
+
+[Every tool](/docs/reference/mcp/) is listed with its arguments. When Claude ends its turn while the app still has an error, TUMR hands the error back, so Claude goes on fixing.
+
+## Good to know
+
+- It works with Kotlin, Java, Flutter, React Native, Expo and web apps.
+- The first time Claude runs a project folder, you approve it.
+- Everything runs on your PC. See [Privacy](/privacy/).

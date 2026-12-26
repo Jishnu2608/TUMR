@@ -6,6 +6,9 @@ export const site = {
   /** W1 / DEC-037 (owner, 2026-11-20). */
   name: "Toolchain Universal Mobile Runtime",
   shortName: "TUMR",
+  /** One sentence that says what it is: people, search engines and AI assistants quote it. */
+  definition:
+    "TUMR is a free, open source runtime for Windows 11 that connects AI coding agents, such as Claude Code and Codex, to Android emulators and real phones.",
   /** The command line tool. */
   command: "tumr",
   /** The public address (canonical links, sitemap, robots.txt). Change it here when the site gets its own domain. */

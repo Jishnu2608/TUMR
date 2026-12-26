@@ -7,8 +7,8 @@
 | Processor | Intel or AMD, 64-bit, with hardware virtualization | Any maker or generation that Windows 11 and the Android Emulator support; TUMR has no processor-specific code |
 | CPU virtualization | VT-x / AMD-V **enabled in the firmware (BIOS/UEFI)** | Task Manager → Performance → CPU shows "Virtualization: Enabled". If disabled, turn it on in the firmware settings — software cannot |
 | Windows Hypervisor Platform | On | The app can turn it on for you (administrator prompt + restart): `tumr admin enable-whpx` |
-| RAM | 16 GB recommended, 8 GB minimum | With 8 GB use the `compact` profile and close other heavy apps |
-| Disk | About 30 MB for the app; 6–10 GB for the toolchains and one emulator image (3–5 GB to download, see below) | You choose the folder (`[storage] toolchains_dir`); each extra emulator image is about 2 GB to download and 4.5 GB on disk |
+| RAM | 16 GB recommended, 8 GB minimum | The emulator uses about 6 GB while your app runs. With 8 GB, run your apps on your own phone over USB (see [phones](phones.md)): TUMR then needs no emulator |
+| Disk | 20 GB free for the emulator setup; 6 GB more for Flutter projects (Flutter SDK and NDK); about 6 GB less for a phone-only setup | Covers the Android tools, one emulator image, the emulated phone with your apps and the libraries your first build downloads (Gradle keeps those in your user folder). TUMR itself takes 30 MB. You choose the folder for the tools (`[storage] toolchains_dir`); each extra emulator image takes about 4.6 GB |
 | Network | Internet for the first setup and for dependency downloads (Gradle, pub, npm) | Proxies set in Windows are used; corporate TLS inspection works when its root certificate is in the Windows store |
 | Long paths | Recommended | `tumr admin enable-long-paths` (administrator prompt) |
 | Graphics | A graphics card with its current driver (built-in graphics is fine) | The emulator draws with the graphics card. Without a driver ("Microsoft Basic Display Adapter"), it uses software graphics, which works but is slower. `tumr doctor` lists your graphics adapters |

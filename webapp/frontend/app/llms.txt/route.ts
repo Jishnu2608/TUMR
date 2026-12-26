@@ -1,4 +1,4 @@
-import { docGroups, docHref, docs } from "@/lib/docs";
+import { docGroups, docs, markdownHref } from "@/lib/docs";
 import { site } from "@/lib/site";
 
 export const dynamic = "force-static";
@@ -8,16 +8,20 @@ export function GET() {
   const lines = [
     `# ${site.shortName}`,
     "",
-    `> ${site.name}: a local, open source (${site.licence}) runtime for ${site.platform}. It prepares the Android toolchain, runs ${site.frameworks.join(", ")} and web apps on an emulator or a USB phone, and gives AI coding agents the screen, the errors and the controls over MCP.`,
+    `> ${site.definition} It prepares the Android toolchain, runs ${site.frameworks.join(", ")} and web apps on an emulator or a USB phone, and gives AI coding agents the screen, the errors and the controls over MCP.`,
     "",
     `It works with ${site.agents.join(", ")} and other MCP clients. The command line tool is \`${site.command}\`.`,
     "",
     ...docGroups.flatMap((g) => [
       `## ${g}`,
       "",
-      ...docs.filter((d) => d.group === g).map((d) => `- [${d.title}](${site.url}${docHref(d)}): ${d.search?.description ?? d.description}`),
+      ...docs.filter((d) => d.group === g).map((d) => `- [${d.title}](${site.url}${markdownHref(d)}): ${d.search?.description ?? d.description}`),
       "",
     ]),
+    "## Everything in one file",
+    "",
+    `- [Guides and answers](${site.url}/llms-full.txt)`,
+    "",
     "## Get it",
     "",
     `- [Download](${site.url}/download/): installer, portable version and checksums`,
