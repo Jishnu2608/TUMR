@@ -22,6 +22,7 @@ const routes = [
   "docs/guides/vscode/index.html",
   "security/index.html",
   "privacy/index.html",
+  "pair/index.html",
   "licences/index.html",
   "open-source/index.html",
   "404.html",
@@ -42,7 +43,7 @@ const titles = new Set();
 const listed = new Set([...read("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
 const built = readdirSync(out, { recursive: true })
   .map((p) => `/${String(p).replaceAll("\\", "/")}`)
-  .filter((p) => p.endsWith("/index.html") && !/^\/(404|_not-found)\//.test(p));
+  .filter((p) => p.endsWith("/index.html") && !/^\/(404|_not-found|pair)\//.test(p));
 for (const p of built) {
   const url = base + p.replace(/index\.html$/, "");
   const html = read(p);
@@ -84,6 +85,8 @@ for (const f of ["favicon.ico", "llms.txt", "llms-full.txt", "images/share.png"]
 const google = "googlebc32f6a84f33bab9";
 check(existsSync(join(out, `${google}.html`)) && read("_redirects").includes(`/${google}.html /${google} 200`), "Google's verification file is missing or redirected");
 check(existsSync(join(out, "BingSiteAuth.xml")), "Bing Webmaster Tools' verification file is missing");
+// the page behind a pairing code (MATE-101): only for a phone that scanned one
+check(/<meta name="robots" content="noindex/.test(read("pair/index.html")), "the pairing page may be listed");
 check(listed.size === 0, `sitemap.xml lists pages that do not exist: ${[...listed].join(", ")}`);
 check(/<meta name="robots" content="noindex/.test(read("404.html")), "the 404 page may be listed");
 

@@ -15,7 +15,10 @@ export type DocPage = {
   source: { kind: "generated" | "site"; file: string; format: "md" | "mdx" };
 };
 
-export const docs: DocPage[] = [
+/** RD-4, AP-15: Mate's guide joins the site with its first release (`mate-v…` on GitHub): then `true`. */
+const mateIsOut: boolean = false;
+
+const all: DocPage[] = [
   {
     slug: ["which-path"],
     title: "Which path is for you",
@@ -102,6 +105,14 @@ export const docs: DocPage[] = [
     search: { title: "Run your app on an Android phone over USB", description: "Run, preview and debug your app on a real Android phone connected by USB, on Windows, with live changes and its screen beside your code." },
     group: "Guides",
     source: { kind: "generated", file: "phones.md", format: "md" },
+  },
+  {
+    slug: ["guides", "tumr-mate"],
+    title: "TUMR Mate",
+    description: "Open your projects on your phone without installing each one, over a cable or Wi-Fi, with live changes.",
+    search: { title: "Open React Native, Flutter, web and Kotlin projects on your phone", description: "TUMR Mate opens your projects on an Android phone or emulator in seconds, over USB or Wi-Fi, with live changes, and makes demos that run without your PC." },
+    group: "Guides",
+    source: { kind: "generated", file: "tumr-mate.md", format: "md" },
   },
   {
     slug: ["guides", "web-apps"],
@@ -215,6 +226,8 @@ export const docs: DocPage[] = [
   },
 ];
 
+export const docs = all.filter((d) => mateIsOut || d.slug.at(-1) !== "tumr-mate");
+
 export const docGroups = ["Start", "Guides", "Questions", "Reference", "Help"] as const;
 
 export function docHref(d: DocPage) {
@@ -273,6 +286,8 @@ const linkMap: Record<string, string> = {
   "uninstall-and-data.md": "/docs/uninstall/",
   "phones.md": "/docs/guides/phones/",
   "web-apps.md": "/docs/guides/web-apps/",
+  // before its first release Mate's guide is read in the repository
+  "tumr-mate.md": mateIsOut ? "/docs/guides/tumr-mate/" : `${site.repository}/blob/main/docs/user/tumr-mate.md`,
   "phone-testing.md": "/docs/guides/phone-testing/",
   "cli-reference.md": "/docs/reference/cli/",
   "SECURITY.md": "/security/",

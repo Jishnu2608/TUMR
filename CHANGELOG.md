@@ -7,7 +7,9 @@ release it drafts, so add that section before you run it. Changes not released y
 
 ## Unreleased
 
-- **An installer that looks like TUMR:** the logo and the name on each page, what setup does and what comes later in plain words, the Apache licence, and a link to the getting started guide at the end. Silent installs and updates work as before.
+- **A new logo:** a phone, half real and half pixels, with its own pointer and the TUMR lettering. The desktop window, the installer, the Windows icons, TUMR Mate, the agent plugins, the website and the README show it. In the window's heading, the taskbar, the browser tab and TUMR Mate the symbol follows your dark or light theme, and it is drawn for each size, so it stays sharp.
+- **TUMR Mate tells you why a connection ended:** when you forget the phone on the PC, or a pairing code is too old, Mate says so in plain words.
+- **An installer that looks like TUMR:** the logo on each page, what setup does and what comes later in plain words, the Apache licence, and a link to the getting started guide at the end. Silent installs and updates work as before.
 - **Removing TUMR from the command line is silent:** `winget uninstall` now takes TUMR off without opening a window, and your data stays.
 - **Claude Desktop after an update:** when Claude Desktop was open while TUMR was installed or updated, the home screen, `tumr agent clients` and `tumr agent doctor` ask you to start it again, so its chats reach TUMR.
 - **Your agent always knows what a long build does:** `run_project` answers after 50 seconds with the current step and the time, and `wait_for_app` goes on from there until the app runs. When a run ends early, `wait_for_app` says why.
@@ -22,12 +24,27 @@ release it drafts, so add that section before you run it. Changes not released y
 - **Web projects keep their port:** each project gets the same address at every start, so what the page has saved in the browser is there again.
 - **Errors in Next.js server code come with file and line:** TUMR reads them from the dev server and points to your own source.
 - **`flutter pub get` gets a second try:** when it stops answering, TUMR starts it again by itself.
+- **The Desktop app runs projects on your phone from its home screen:** choose the emulator or the connected phone above your recent projects.
+- **A missing package in an Expo project comes with the command that installs it.**
+- **When Metro does not start, you see why:** TUMR shows the error itself, such as a missing package, with the command that repairs it.
 - **`--cold` always starts fresh:** `tumr device use standard --cold` and `tumr run --cold` now also restart an emulator that is already running.
 - **TUMR frees itself from a frozen adb:** when its own adb server stops answering, TUMR restarts it within a minute.
 - **Quicker installs on phones:** some phones compile a whole app while they install it, which took minutes with large test builds. TUMR asks them to leave that out.
 - **A repaired crash leaves the list:** when Android restarts the old app while your fix is being built, that second crash no longer counts against the fix.
 - **Your phone appears when you plug it in:** the device menu of the phone window lists phones on the USB cable within seconds. Choose one, and your running app moves to it. A phone that still waits for "Allow USB debugging?" says so.
 - **`tumr test` runs your unit tests:** one command for Kotlin, Java, Flutter, React Native, Expo and web projects, with no device needed. Each failed test comes with its file and line, and your agent gets the same with the `run_tests` tool.
+- **The emulator is yours sooner:** a fresh start ends as soon as the emulator is ready; TUMR keeps its quick-start state at the first stop.
+- **Web projects are "running" as soon as the page is open,** and they use the Android image you already have.
+- **Quick starts after web work too:** TUMR closes Chrome on the emulator before it keeps the state.
+- **Setup does two things at once:** the next part loads while the last one is unpacked.
+- **Saves reach Flutter apps faster:** a single changed file is applied after 150 ms of quiet.
+- **No save gets lost in heavy writing:** after an `npm install` or a build TUMR compares your files itself.
+- **Back to the project before, and still warm:** with enough free memory its build tools stay ready for ten minutes.
+- **Phone and emulator keep their own build:** going back to the other device needs no new build when nothing changed.
+- **Less work for Android and your PC:** the phone window draws only when a new picture comes, and TUMR asks the emulator only when there is news about your app.
+- **See where the time goes:** `tumr run --timings` shows each stage of a run.
+- **See which project uses what:** `tumr components` names the projects behind each part, and `tumr clean --leftovers` frees emulator states that are never used.
+- **Your agent can look while it waits:** logs, screenshots and the build's state answer while a long tool runs, and a cancelled wait ends at once.
 
 ## 0.1.40
 

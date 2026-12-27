@@ -2,6 +2,7 @@
 
 import { useLayoutEffect } from "react";
 import { PageError } from "@/components/site/PageError";
+import { Wordmark } from "@/components/site/Wordmark";
 import { site } from "@/lib/site";
 import { geistMono, geistSans } from "./fonts";
 import "./globals.css";
@@ -23,7 +24,9 @@ export default function GlobalError({ error }: { error: unknown; retry: () => vo
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`} suppressHydrationWarning>
       <body className="flex min-h-dvh flex-col">
         <title>{`Page error · ${site.name}`}</title>
-        <header className="wrap pt-6 font-semibold tracking-tight">{site.name}</header>
+        <header className="wrap pt-6" role="img" aria-label={site.name}>
+          <Wordmark />
+        </header>
         <main id="main" className="flex-1">
           <PageError error={error} />
         </main>

@@ -8,14 +8,14 @@ store-listing/source-shots/. Colours are the website's tokens (webapp/frontend/d
 """
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "store-listing" / "images"
 DARK = (0x20, 0x25, 0x2B)    # --band-bg
 PAPER = (0xF2, 0xF0, 0xEA)   # --bg
-LOGO = Image.open(ROOT / "brand" / "logo-1024.png").convert("RGBA")
-FONT = Path("C:/Windows/Fonts/segoeuib.ttf")
+LOGO = Image.open(ROOT / "brand" / "app-icon-1024.png").convert("RGBA")
+LONG_LOGO = Image.open(ROOT / "brand" / "logo-dark.png").convert("RGBA")
 
 # (file in store-listing/source-shots/, Partner Center caption), in the order the listing shows
 # them. The owner takes them from the real app (see store-listing/README.md); missing ones are
@@ -44,16 +44,8 @@ def square(side: int, name: str) -> None:
 def poster() -> None:
     w, h = 1440, 2160
     im = Image.new("RGB", (w, h), DARK)
-    lg = logo(760)
-    im.paste(lg, ((w - lg.width) // 2, 430), lg)
-    d = ImageDraw.Draw(im)
-    lines = ["Toolchain Universal", "Mobile Runtime"]
-    font = ImageFont.truetype(str(FONT), 104) if FONT.is_file() else ImageFont.load_default()
-    y = 1340
-    for line in lines:
-        tw = d.textlength(line, font=font)
-        d.text(((w - tw) / 2, y), line, font=font, fill=PAPER)
-        y += 140
+    lg = LONG_LOGO.resize((1080, round(LONG_LOGO.height * 1080 / LONG_LOGO.width)), Image.LANCZOS)
+    im.paste(lg, ((w - lg.width) // 2, (h - lg.height) // 2), lg)
     im.save(OUT / "poster-art-1440x2160.png")
 
 

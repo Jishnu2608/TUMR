@@ -650,6 +650,7 @@ Options:
       --stop               Stop the running app and its tools instead
       --no-watch           Do not reload on saved files
       --no-preview         Do not open the preview window
+      --timings            Show how long each stage took: checks, device, build, install, start
       --json               
   -h, --help               Print help
 ```
@@ -1470,10 +1471,11 @@ Options:
 ```text
 Delete the download cache, old logs and the quick-start states of emulators not started for 14 days (their apps and data stay)
 
-Usage: tumr clean
+Usage: tumr clean [OPTIONS]
 
 Options:
-  -h, --help  Print help
+      --leftovers  Only the states that the emulator wrote by itself and TUMR never loads
+  -h, --help       Print help
 ```
 
 ## tumr path

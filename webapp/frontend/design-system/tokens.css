@@ -62,6 +62,7 @@
   --highlight: #4263eb;          /* active marks, skip link, primary emphasis */
   --highlight-ink: #ffffff;      /* text on --highlight */
   --signal-ink: #3451d1;         /* Signal Blue as text */
+  --logo-pointer: #4263eb;       /* the pointer in the logo (brand/logo.svg) */
   --signal-soft: #e4e9fc;
   --coral-ui: #c9542f;           /* coral marks that must reach 3:1 on light grounds */
   --coral-ink: #9b3d22;
@@ -160,6 +161,7 @@
   --highlight: #4263eb;
   --highlight-ink: #ffffff;
   --signal-ink: #9daef7;
+  --logo-pointer: #6a86f2;
   --signal-soft: #28314f;
   --coral-ui: #e56b4a;
   --coral-ink: #f2a68f;
@@ -237,6 +239,7 @@
     --highlight: #4263eb;
     --highlight-ink: #ffffff;
     --signal-ink: #9daef7;
+    --logo-pointer: #6a86f2;
     --signal-soft: #28314f;
     --coral-ui: #e56b4a;
     --coral-ink: #f2a68f;

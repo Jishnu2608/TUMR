@@ -1,39 +1,22 @@
-import { useId } from "react";
-import { site } from "@/lib/site";
+import { cn } from "@/lib/cn";
 
 /**
- * The product mark: a phone running a coding agent's prompt (`brand/logo-mark.svg`, owner
- * request 2026-11-14; Studio / Signal colours 2026-11-25, D1 — same silhouette). Inline, so it needs no extra request and keeps its colours in both
- * themes; the same artwork is the desktop app's icon and, in its bold small variant, the favicon.
+ * The long logo (`brand/logo.svg`, owner 2026-12-26): a phone, half real and half pixels, with its own
+ * pointer, and the TUMR lettering. Inline, so it needs no extra request and follows the theme.
+ * It has no name of its own: the link or heading around it says it.
  */
-export function LogoMark({ className = "size-7" }: { className?: string }) {
-  const id = useId().replace(/:/g, "");
+export function Wordmark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 64 64" className={className} aria-hidden focusable="false">
-      <defs>
-        <linearGradient id={`tumr-tile-${id}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#2c333b" />
-          <stop offset="1" stopColor="#1b1f24" />
-        </linearGradient>
-      </defs>
-      <rect width="64" height="64" rx="15" fill={`url(#tumr-tile-${id})`} />
-      <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#ffffff" strokeOpacity="0.09" strokeWidth="1.5" />
-      <rect x="17.5" y="8.5" width="29" height="47" rx="7.5" fill="#20252b" stroke="#f2f0ea" strokeWidth="4" />
-      <path d="M25 25.5 32 32l-7 6.5" fill="none" stroke="#6a86f2" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M34.5 38.5h6" fill="none" stroke="#6a86f2" strokeWidth="4.5" strokeLinecap="round" />
+    <svg viewBox="20 4 316.6 88" className={cn("block h-8 w-auto text-ink", className)} aria-hidden focusable="false">
+      <path fill="currentColor" d="M43 92H34A14 14 0 0 1 20 78V18A14 14 0 0 1 34 4H43V12H34A6 6 0 0 0 28 18V78A6 6 0 0 0 34 84H43Z" />
+      <path fill="currentColor" fillRule="evenodd" d="M46 4h8v8h-8ZM57 4h8v8h-8ZM68 13h8v8h-8ZM68 24h8v8h-8ZM68 35h8v8h-8Z" />
+      <path fill="var(--logo-pointer)" d="M48 48L92 48L92 59L81 59L81 70L70 70L70 81L59 81L59 92L48 92Z" />
+      <g transform="translate(110 20.5) scale(0.55)">
+        <path fill="currentColor" d="M0 0H88V26H73.67A16.67 16.67 0 0 0 57 42.67V100H31V42.67H22.67V34.33H14.33V26H0Z" />
+        <path fill="currentColor" d="M100 0H126V74H146A12 12 0 0 0 158 62V0H184V74A26 26 0 0 1 158 100H116.67V91.67H108.33V83.33H100Z" />
+        <path fill="currentColor" d="M198 100V16.67H206.33V8.33H214.67V0H286A26 26 0 0 1 312 26V100H286V24H268V66H242V24H224V100Z" />
+        <path fill="currentColor" fillRule="evenodd" d="M326 100V16.67H334.33V8.33H342.67V0H378A33 33 0 0 1 390 63.7L412 100H382L363 66H352V100ZM352 24V43H376A9.5 9.5 0 0 0 376 24Z" />
+      </g>
     </svg>
-  );
-}
-
-/** Mark + product name; the short name on narrow screens (W1, 2026-11-20: the full name is long). */
-export function Wordmark() {
-  return (
-    <span className="inline-flex items-center gap-2.5 font-semibold tracking-[-0.02em] text-ink">
-      <LogoMark className="size-7" />
-      <span className="hidden whitespace-nowrap sm:inline">{site.name}</span>
-      <span className="sm:hidden">
-        {site.shortName}
-      </span>
-    </span>
   );
 }

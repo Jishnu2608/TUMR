@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="brand/logo-mark.svg" width="96" height="96" alt="Toolchain Universal Mobile Runtime logo" />
-</p>
-
-<h1 align="center">Toolchain Universal Mobile Runtime</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg" />
+    <img src="brand/logo.svg" width="360" alt="TUMR, Toolchain Universal Mobile Runtime" />
+  </picture>
+</h1>
 
 <p align="center">
   <strong>See and test your Android app while an AI coding agent builds it.</strong><br />

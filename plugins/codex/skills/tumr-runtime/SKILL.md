@@ -56,6 +56,15 @@ Runtime. Its MCP server (`tumr`) lets you see and drive it.
   `minutes`. `level` is the lowest level shown: `W` returns warnings **and** errors. Some phones
   keep only seconds of log (the result says so in a `note`). Keep `limit` small.
 
+## TUMR Mate
+Only when `run_project` has the argument `route`: TUMR Mate is an Android app that opens projects
+without installing them.
+- `check_project` says what of the project will not work there, before anything is built.
+- `run_project` with `route: "preview"` opens it. The loop above stays the same: saved changes show,
+  `runtime_status` names the open project, problems come with `file:line`.
+- Status `needs_choice`: tell the user the listed reasons and ask. After their yes to `limits`, call
+  again with `accept_limits: true` (they confirm it once); else `route: "app"`.
+
 ## Rules
 - Problems have an `origin`: `app` = the project's own code (fix it); `environment` = toolchain,
   device or network (do not change app code for it — tell the user what is wrong).

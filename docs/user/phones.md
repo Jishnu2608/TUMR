@@ -119,4 +119,4 @@ unplug and replug the phone for the other tool. `tumr device list` tells you whe
 
 ## Not supported yet
 
-Phones over Wi-Fi, more than one phone in a session, and Windows on Arm PCs for phones.
+The phone's screen and `tumr run` over Wi-Fi ([TUMR Mate](tumr-mate.md) opens your projects over Wi-Fi), more than one phone in a session, and Windows on Arm PCs for phones.
