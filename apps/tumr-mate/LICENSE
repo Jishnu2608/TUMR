@@ -1,9 +1,10 @@
-TUMR Mate Licence, version 1.0
+TUMR Mate Licence, version 1.1
 
 Copyright 2026 the Toolchain Universal Mobile Runtime authors. All rights reserved.
 
 In short: use the app freely, also at work. Read the source and build it to
-check it. Do not copy, change, pass on or sell the app or its code.
+check it, or let TUMR build one for your own projects. Do not copy, change,
+pass on or sell the app or its code.
 The terms below are what counts.
 
 1. What this licence covers
@@ -31,6 +32,9 @@ c) Build TUMR Mate on your own devices to check that it does what we say, to
    purposes only.
 d) Link to the official releases and quote short parts of the source code
    when you write or talk about it.
+e) Build a custom TUMR Mate with TUMR (`tumr mate build`), which adds the parts
+   your own projects need, and use it on your own devices for any purpose,
+   including paid work. Do not pass a custom TUMR Mate on to others.
 
 3. What you may not do without our written permission
 
@@ -38,7 +42,8 @@ a) Copy TUMR Mate or parts of it into other software.
 b) Distribute, publish, sell, rent or sublicense TUMR Mate or parts of it,
    changed or unchanged, as source code or as an app. This includes app
    stores and download sites.
-c) Make or distribute other software that is based on TUMR Mate's source code.
+c) Make or distribute other software that is based on TUMR Mate's source code;
+   a custom TUMR Mate under 2e is not meant by this.
 d) Remove or change copyright, licence or trademark notices.
 
 This licence gives no rights in the names or the logo; see TRADEMARKS.md in

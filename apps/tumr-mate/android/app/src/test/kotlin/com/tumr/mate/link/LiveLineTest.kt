@@ -70,6 +70,7 @@ class LiveLineTest {
     line.start()
     line.front()
     until("connected") { lines.size == 1 }
+    Thread.sleep(500) // the server knows it a moment before the line itself does
     pongs = false
     line.behind()
     line.front()

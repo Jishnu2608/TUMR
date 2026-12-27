@@ -26,13 +26,41 @@ expoAutolinking.useExpoVersionCatalog()
 
 rootProject.name = "tumr-mate-sdk57"
 include(":app")
-// the libraries of Expo's and React Native's templates (MATE-068). By hand: Expo's plugin links only
+// the libraries of Expo's and React Native's templates and the most used others (MATE-068). By hand: Expo's plugin links only
 // Expo's own, and React Native's expects its app plugin, which Mate does not use
-["gesture-handler", "reanimated", "safe-area-context", "screens", "worklets"].each {
-  include(":react-native-$it")
-  project(":react-native-$it").projectDir = new File(rootDir, "../node_modules/react-native-$it/android")
+[
+  "@react-native-async-storage/async-storage", "@react-native-community/datetimepicker", "@react-native-community/netinfo",
+  "@react-native-community/slider", "@react-native-masked-view/masked-view", "react-native-gesture-handler",
+  "react-native-pager-view", "react-native-reanimated", "react-native-safe-area-context", "react-native-screens",
+  "react-native-svg", "react-native-webview", "react-native-worklets",
+].each {
+  // the names React Native's plugin gives them: the libraries find each other by these
+  def name = it.replaceFirst("^@([^/]+)/", '$1_')
+  include(":$name")
+  project(":$name").projectDir = new File(rootDir, "../node_modules/$it/android")
 }
-include(":react-native-masked-view_masked-view")
-project(":react-native-masked-view_masked-view").projectDir = new File(rootDir, "../node_modules/@react-native-masked-view/masked-view/android")
 project(":app").projectDir = new File(rootDir, "../../android/app")
+// TMW-05: `tumr mate build` copies Mate, adds the modules of a person's projects to ../package.json and
+// writes this file. Expo's own modules are linked by Expo's plugin above
+def custom = new File(rootDir, "../custom/parts.json")
+def own = []
+if (custom.isFile()) {
+  def parts = new groovy.json.JsonSlurper().parse(custom)
+  own = parts.flutter*.project
+  (parts.reactNative + parts.flutter).each { m ->
+    include(":${m.project}")
+    project(":${m.project}").projectDir = new File(m.dir)
+  }
+}
+// the Flutter plugins of both standard Mates (MATE-068); a custom Mate may have another version of one
+def flutter = new File(rootDir, "../../flutter")
+new groovy.json.JsonSlurper().parse(new File(flutter, "plugins.json")).plugins.each {
+  def name = "flutter-${it.name}".toString()
+  def folder = new File(flutter, "plugins/${it.name}/android")
+  if (!folder.isDirectory()) throw new GradleException("Run `node flutter/get.mjs` in ${flutter.canonicalFile.parent} first: Mate's Flutter plugins come from there.")
+  if (!own.contains(name)) {
+    include(":$name")
+    project(":$name").projectDir = folder
+  }
+}
 includeBuild(expoAutolinking.reactNativeGradlePlugin)

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -36,6 +37,7 @@ object OpenProject {
   private const val TAG = "Mate"
   const val CLOSE = "com.tumr.mate.CLOSE"
   const val RELOAD = "com.tumr.mate.RELOAD"
+  const val BESIDE = "com.tumr.mate.BESIDE"
   private const val ID = "project"
   private const val CLOSES_MS = 6000L
   private const val STOPS_MS = 1200L
@@ -70,12 +72,23 @@ object OpenProject {
     Running.crash = null
     Running.limit = null
     Running.building = null
+    if (project.engine == Engine.APK) cool(app) // it gets a process of another kind
     DataFolders(app.dataDir, app.getExternalFilesDir(null)?.parentFile, app.mateDir).change(project.id)
+    val release = Warm.take(app)
+    try {
+      return openIn(screen, app, project)
+    } finally {
+      release()
+    }
+  }
+
+  private fun openIn(screen: Activity, app: Context, project: Project): String? {
+    val warm = processes(app).isNotEmpty()
     when (project.engine) {
       Engine.WEB -> start(screen, WebActivity::class.java, project)
       Engine.REACT_NATIVE -> start(screen, ReactActivity::class.java, project)
       Engine.FLUTTER -> {
-        if (!(app as MateApplication).flutterEngines.fits(project)) return "built with another Flutter version than this Mate has"
+        if (!(app as MateApplication).flutterEngines.fits(project)) return app.flutterEngines.refusal()
         start(screen, FlutterProjectActivity::class.java, project)
       }
       Engine.APK -> HostedApk.start(screen, project)
@@ -86,7 +99,10 @@ object OpenProject {
       processes(app).firstOrNull()?.let { pid = it.pid }
       pid != 0 && (Running.pid == pid || !runs(app))
     }
-    if (pid == 0) return "Android did not open it: is Mate in front?"
+    if (pid == 0 || (warm && Running.pid == null && runs(app))) {
+      processes(app).forEach { Process.killProcess(it.pid) }
+      return "Android did not open it: is Mate in front?"
+    }
     if (Running.pid != pid && !runs(app)) {
       // it ended before it had a screen, so nobody else reports it
       val (kind, text) = Running.end(app, pid)
@@ -97,6 +113,23 @@ object OpenProject {
     Memory(app.mateDir).went(project.id, Way.MATE)
     Log.i(TAG, "opened ${project.id}")
     return null
+  }
+
+  /** MATE-027: has the next project's process ready. False: the last one's is still ending. Not on the main thread. */
+  @Synchronized
+  fun warm(app: Context): Boolean {
+    if (Running.project != null || runs(app)) return false
+    Warm.start(app)
+    return true
+  }
+
+  /** Without the process that waits, whose memory another app can use. Not on the main thread. */
+  @Synchronized
+  fun cool(app: Context) {
+    val release = Warm.take(app)
+    release()
+    if (Running.project == null) processes(app).forEach { Process.killProcess(it.pid) }
+    until(2000) { !runs(app) }
   }
 
   private fun start(screen: Activity, target: Class<out Activity>, project: Project) =
@@ -146,7 +179,7 @@ object OpenProject {
     until(2000) { !runs(app) }
   }
 
-  fun runs(app: Context) = processes(app).isNotEmpty()
+  fun runs(app: Context) = processes(app).any { !Warm.waits(it.processName) }
 
   private fun processes(app: Context) = app.getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty()
     .filter { it.uid == app.applicationInfo.uid && ":" in it.processName }
@@ -169,21 +202,31 @@ object OpenProject {
       override fun onReceive(context: Context, intent: Intent) = when (intent.action) {
         CLOSE -> screen.finish()
         Limits.ACTION -> Limits.show(screen, intent)
+        // from the project's screen: Android puts the other app next to the one that asks
+        BESIDE -> {
+          @Suppress("DEPRECATION")
+          val app = intent.getParcelableExtra<ComponentName>(BESIDE)
+          val open = Intent(Intent.ACTION_MAIN).setComponent(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+          runCatching { screen.startActivity(open) }.onFailure { Log.w(TAG, "side by side: $it") }
+          Unit
+        }
         else -> reload()
       }
     }
     val filter = IntentFilter(CLOSE).apply {
       addAction(RELOAD)
       addAction(Limits.ACTION)
+      addAction(BESIDE)
     }
     ContextCompat.registerReceiver(screen, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     screen.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
       override fun onActivityPaused(activity: Activity) {
-        if (!activity.isFinishing) return
+        // a Kotlin or Java project goes on with its other screens
+        if (!activity.isFinishing || HostedApk.othersThan(activity)) return
         backToMate(activity)
         // Android stops a finished screen only when its closing animation is over, which took more
         // than 6 s on an emulator (measured): every change of the project waited for that
-        main.postDelayed({ if (!activity.isDestroyed) lastWords(); ended(activity) }, STOPS_MS)
+        main.postDelayed({ if (HostedApk.othersThan(activity)) return@postDelayed; if (!activity.isDestroyed) lastWords(); ended(activity) }, STOPS_MS)
       }
 
       override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

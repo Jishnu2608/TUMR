@@ -82,8 +82,14 @@ jobs:
             [IO.File]::WriteAllBytes($env:MATE_KEYSTORE, [Convert]::FromBase64String($env:KEY))
             Push-Location $env:MATE
             # no daemon: it would keep the password in its environment for the later steps
-            ./gradlew.bat :app:assembleShipped --no-daemon --console=plain
-            $code = $LASTEXITCODE
+            # MATE-054: one file per phone type; arm64 is every phone, x86_64 the emulator
+            foreach ($abi in "arm64-v8a", "x86_64") {
+              ./gradlew.bat :app:assembleShipped "-PmateAbi=$abi" --no-daemon --console=plain
+              $code = $LASTEXITCODE
+              if ($code -ne 0) { break }
+              New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\apk" | Out-Null
+              Move-Item app/build/outputs/apk/shipped/*.apk "$env:RUNNER_TEMP\apk\$abi.apk" -Force
+            }
             Pop-Location
           } finally {
             Remove-Item $env:MATE_KEYSTORE -Force -ErrorAction SilentlyContinue
@@ -92,18 +98,32 @@ jobs:
       - name: Check the signature
         shell: pwsh
         run: |
-          $apk = Get-ChildItem $env:MATE/app/build/outputs/apk/shipped -Filter *.apk | Select-Object -First 1
           $tools = Get-ChildItem "$env:ANDROID_HOME\build-tools" -Directory | Sort-Object { [version]($_.Name -replace '-.*', '') } | Select-Object -Last 1
-          $out = & "$($tools.FullName)\apksigner.bat" verify --print-certs $apk.FullName | Out-String
-          if ($LASTEXITCODE -ne 0) { throw "the APK's signature is not valid" }
-          $have = [regex]::Match($out, 'certificate SHA-256 digest: ([0-9a-f]{64})').Groups[1].Value
           $want = (Get-Content apps/tumr-mate/release-key.sha256 -Raw).Trim()
-          if ($have -ne $want) { throw "signed with $have, Mate's key is $want" }
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item $apk.FullName "out/$env:FILE-$env:VERSION.apk"
-          $sum = (Get-FileHash "out/$env:FILE-$env:VERSION.apk" -Algorithm SHA256).Hash.ToLower()
-          "$sum  $env:FILE-$env:VERSION.apk" | Out-File -Encoding ascii "out/$env:FILE.sha256"
-          "$env:FILE-$env:VERSION.apk, SHA-256 $sum, signed with Mate's key" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          foreach ($abi in "arm64-v8a", "x86_64") {
+            $apk = "$env:RUNNER_TEMP\apk\$abi.apk"
+            $out = & "$($tools.FullName)\apksigner.bat" verify --print-certs $apk | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "the APK's signature is not valid" }
+            $have = [regex]::Match($out, 'certificate SHA-256 digest: ([0-9a-f]{64})').Groups[1].Value
+            if ($have -ne $want) { throw "signed with $have, Mate's key is $want" }
+            $size = (Get-Item $apk).Length
+            if ($size -gt 150MB) { throw "$abi is $size bytes; the limit is 150 MB per phone type" }
+            $name = if ($abi -eq "x86_64") { "$env:FILE-$env:VERSION-x86_64.apk" } else { "$env:FILE-$env:VERSION.apk" }
+            Copy-Item $apk "out/$name"
+            $sum = (Get-FileHash "out/$name" -Algorithm SHA256).Hash.ToLower()
+            "$sum  $name" | Out-File -Append -Encoding ascii "out/$env:FILE.sha256"
+            "$name, $size bytes, SHA-256 $sum, signed with Mate's key" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          }
+      # TMW-05, OD-13: from this file TUMR builds custom Mates; its checksum goes into the Knowledge Pack
+      - name: Source for custom Mates
+        if: ${{ matrix.file == 'tumr-mate' }}
+        shell: pwsh
+        run: |
+          git archive --format=zip --prefix=tumr-mate/ -o "out/tumr-mate-source-$env:VERSION.zip" "HEAD:apps/tumr-mate"
+          if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
+          $sum = (Get-FileHash "out/tumr-mate-source-$env:VERSION.zip" -Algorithm SHA256).Hash.ToLower()
+          "$sum  tumr-mate-source-$env:VERSION.zip" | Out-File -Append -Encoding ascii "out/$env:FILE.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.file }}
@@ -134,5 +154,5 @@ jobs:
           # pre-release and never latest: TUMR's own updates and downloads look at the latest release
           gh release create "mate-v$VERSION" out/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --latest=false \
             --target "$GITHUB_SHA" --title "TUMR Mate $VERSION" \
-            --notes "TUMR Mate $VERSION, the Android app that opens your projects from TUMR. tumr-mate-sdk57 is for projects on Expo SDK 57 (React Native 0.86); both can be installed. Licence: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/apps/tumr-mate/LICENSE"
+            --notes "TUMR Mate $VERSION, the Android app that opens your projects from TUMR. tumr-mate-sdk57 is for projects on Expo SDK 57 (React Native 0.86); both can be installed. The file with x86_64 in its name is for the Android Emulator. Licence: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/apps/tumr-mate/LICENSE"
           echo "### Draft release mate-v$VERSION is ready. Review it under Releases and press Publish." >> "$GITHUB_STEP_SUMMARY"

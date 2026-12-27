@@ -43,14 +43,18 @@ class ReactActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler, Permis
     }.also { host = it }
     surface = host.createSurface(this, project.component, null).also {
       setContentView(it.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-      whenServed(project.url) {
+      if (project.demo) {
         it.start()
-        live?.start()
+      } else {
+        whenServed(project.url) {
+          it.start()
+          live?.start()
+        }
       }
       val loading = Loading(this, project.name)
       Report.drawnWith(it.view!!) { ((it.view as? ViewGroup)?.childCount != 0).also { there -> if (there) loading.done() } }
     }
-    live = LiveLine(project.url) {
+    if (!project.demo) live = LiveLine(project.url) {
       runOnUiThread {
         if (isDestroyed) return@runOnUiThread
         Toast.makeText(this, getString(R.string.opened_again, project.name), Toast.LENGTH_LONG).show()

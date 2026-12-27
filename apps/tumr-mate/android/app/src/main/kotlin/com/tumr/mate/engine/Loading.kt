@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -44,6 +45,18 @@ class Loading(private val screen: Activity, name: String) {
       text.append("\n\n")
       text.append(screen.getText(R.string.loading_long))
     }, LONG_MS)
+  }
+
+  /** MATE-128: nothing answers there. Says so in Mate's own words, over the browser's error page. */
+  fun failed(message: String, again: () -> Unit) {
+    later.removeCallbacksAndMessages(null)
+    view.removeAllViews()
+    text.text = message
+    view.addView(text)
+    view.addView(Button(screen).apply {
+      setText(R.string.try_again)
+      setOnClickListener { again() }
+    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = (20 * screen.resources.displayMetrics.density).toInt() })
   }
 
   /** The project draws now. */

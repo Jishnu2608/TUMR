@@ -1,0 +1,25 @@
+name: Mate versions
+
+# MATE-048: once a month, is TUMR Mate behind Expo, React Native or Flutter, and are the library
+# names of its check still right (MATE-074)? Red means there is work: apps/tumr-mate/UPDATING.md.
+on:
+  schedule:
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    name: Versions and library names
+    if: github.repository == 'Jishnu2608/TUMR'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versions
+        run: python3 scripts/mate-versions.py
+      - name: Library names
+        if: ${{ !cancelled() }}
+        run: python3 scripts/mate-library-names.py

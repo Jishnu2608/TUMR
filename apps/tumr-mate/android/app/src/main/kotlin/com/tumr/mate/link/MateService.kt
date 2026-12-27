@@ -55,6 +55,12 @@ class MateService : Service() {
     val manager = getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.open_project), NotificationManager.IMPORTANCE_LOW))
     val back = PendingIntent.getActivity(this, 0, packageManager.getLaunchIntentForPackage(packageName), PendingIntent.FLAG_IMMUTABLE)
+    if (installing) {
+      val busy = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(getString(R.string.installing))
+        .setContentText(getString(R.string.stays_connected)).setContentIntent(back).setOngoing(true).build()
+      startForeground(NOTE, busy, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+      return START_NOT_STICKY
+    }
     val note = Notification.Builder(this, CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
       .setContentTitle(getString(R.string.is_open, intent?.getStringExtra(NAME).orEmpty()))
@@ -89,6 +95,14 @@ class MateService : Service() {
         // another app. It is bound all the same, and awake as soon as the project is in front.
         Log.w("Mate", "no foreground service now: ${e.message}")
       }
+    }
+
+    @Volatile private var installing = false
+
+    /** A project's own app is on its way to this phone (MATE-131). */
+    fun install(app: Context, now: Boolean) {
+      installing = now
+      if (now) stayAwake(app, "") else if (Running.project == null) rest(app)
     }
 
     fun rest(app: Context) {

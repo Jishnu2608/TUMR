@@ -48,6 +48,12 @@ endfunction()
 set(GENERATED android/build/generated/source/codegen/jni)
 set(COMPONENTS react/renderer/components)
 
+# TMW-05: libraries that a custom Mate has in another version; parts.cmake adds them
+set(MATE_REPLACED)
+if(DEFINED MATE_CUSTOM)
+  include(${MATE_CUSTOM}/replaced.cmake)
+endif()
+
 # what each library's own CMakeLists.txt names
 add_react_native_library(safeareacontext react-native-safe-area-context
   SOURCES android/src/main/jni/*.cpp common/cpp/${COMPONENTS}/safeareacontext/*.cpp ${GENERATED}/*.cpp ${GENERATED}/${COMPONENTS}/safeareacontext/*.cpp
@@ -64,6 +70,37 @@ add_react_native_library(rnreanimated react-native-reanimated
 add_react_native_library(rnworklets react-native-worklets
   SOURCES ${GENERATED}/*.cpp ${GENERATED}/${COMPONENTS}/rnworklets/*.cpp
   INCLUDES ${GENERATED})
+add_react_native_library(rnsvg react-native-svg
+  SOURCES android/src/main/jni/*.cpp common/cpp/${COMPONENTS}/rnsvg/*.cpp ${GENERATED}/${COMPONENTS}/rnsvg/*.cpp
+  INCLUDES android/src/main/jni common/cpp ${GENERATED} ${GENERATED}/${COMPONENTS}/rnsvg)
+target_compile_definitions(react_codegen_rnsvg PRIVATE REACT_NATIVE_MINOR_VERSION=${ReactAndroid_VERSION_MINOR})
+add_react_native_library(RNCSlider @react-native-community/slider
+  SOURCES common/cpp/${COMPONENTS}/RNCSlider/*.cpp ${GENERATED}/*.cpp ${GENERATED}/${COMPONENTS}/RNCSlider/*.cpp
+  INCLUDES android/src/main/jni common/cpp ${GENERATED} ${GENERATED}/${COMPONENTS}/RNCSlider)
+# all their C++ is generated
+foreach(library "rnasyncstorage;@react-native-async-storage/async-storage" "RNDateTimePickerCGen;@react-native-community/datetimepicker"
+                "RNCNetInfoSpec;@react-native-community/netinfo" "pagerview;react-native-pager-view" "RNCWebViewSpec;react-native-webview")
+  list(GET library 0 name)
+  list(GET library 1 module)
+  if(NOT module IN_LIST MATE_REPLACED)
+    add_react_native_library(${name} ${module}
+      SOURCES ${GENERATED}/*.cpp ${GENERATED}/${COMPONENTS}/${name}/*.cpp
+      INCLUDES ${GENERATED} ${GENERATED}/${COMPONENTS}/${name})
+  endif()
+endforeach()
+
+# TMW-05: the modules of a custom Mate, written by `tumr mate build`
+if(DEFINED MATE_CUSTOM)
+  # what React Native's own app setup gives the modules' CMakeLists.txt
+  add_library(jsi ALIAS ReactAndroid::jsi)
+  add_library(reactnative ALIAS ReactAndroid::reactnative)
+  add_library(fbjni ALIAS fbjni::fbjni)
+  add_compile_options(${folly_FLAGS})
+  include(${MATE_CUSTOM}/parts.cmake)
+  target_sources(appmodules PRIVATE ${MATE_CUSTOM}/parts.cpp)
+  target_include_directories(appmodules PRIVATE ${MATE_CUSTOM})
+  target_compile_definitions(appmodules PRIVATE MATE_CUSTOM=1)
+endif()
 
 target_compile_reactnative_options(appmodules PRIVATE)
 target_compile_options(appmodules PRIVATE ${folly_FLAGS})

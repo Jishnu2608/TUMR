@@ -48,6 +48,27 @@
     { "name": "SoLoader", "licence": "Apache-2.0", "text": "apache-2.0", "modules": ["com.facebook.soloader"] },
     { "name": "Yoga", "licence": "MIT", "text": "yoga", "modules": ["com.facebook.yoga"] },
     { "name": "Zstandard", "licence": "BSD-3-Clause", "text": "zstd", "in": "zstd-kmp" },
-    { "name": "zstd-kmp", "licence": "Apache-2.0", "text": "apache-2.0", "modules": ["com.squareup.zstd"] }
+    { "name": "zstd-kmp", "licence": "Apache-2.0", "text": "apache-2.0", "modules": ["com.squareup.zstd"] },
+    {"name": "Async Storage", "projects": ["react-native-async-storage_async-storage"], "licence": "MIT", "text": "async-storage"},
+    {"name": "DateTimePicker", "projects": ["react-native-community_datetimepicker"], "licence": "MIT", "text": "datetimepicker"},
+    {"name": "NetInfo", "projects": ["react-native-community_netinfo"], "licence": "MIT", "text": "netinfo"},
+    {"name": "Slider", "projects": ["react-native-community_slider"], "licence": "MIT", "text": "slider"},
+    {"name": "react-native-pager-view", "projects": ["react-native-pager-view"], "licence": "MIT", "text": "pager-view"},
+    {"name": "react-native-svg", "projects": ["react-native-svg"], "licence": "MIT", "text": "svg"},
+    {"name": "react-native-webview", "projects": ["react-native-webview"], "licence": "MIT", "text": "webview"},
+    {"name": "Flutter plugins: connectivity_plus, device_info_plus, package_info_plus", "projects": ["flutter-connectivity_plus", "flutter-device_info_plus", "flutter-package_info_plus"], "licence": "BSD-3-Clause", "text": "flutter-connectivity-plus"},
+    {"name": "Flutter plugins: flutter_plugin_android_lifecycle, shared_preferences_android, url_launcher_android, video_player_android, webview_flutter_android", "projects": ["flutter-flutter_plugin_android_lifecycle", "flutter-shared_preferences_android", "flutter-url_launcher_android", "flutter-video_player_android", "flutter-webview_flutter_android"], "licence": "BSD-3-Clause", "text": "flutter-flutter-plugin-android-lifecycle"},
+    {"name": "flutter_secure_storage", "projects": ["flutter-flutter_secure_storage"], "licence": "BSD-3-Clause", "text": "flutter-flutter-secure-storage"},
+    {"name": "Flutter plugins: geolocator_android, permission_handler_android", "projects": ["flutter-geolocator_android", "flutter-permission_handler_android"], "licence": "MIT", "text": "flutter-geolocator-android"},
+    {"name": "image_picker_android", "projects": ["flutter-image_picker_android"], "licence": "BSD-3-Clause and Apache-2.0", "text": "flutter-image-picker-android"},
+    {"name": "jni", "projects": ["flutter-jni"], "licence": "BSD-3-Clause", "text": "flutter-jni"},
+    {"name": "jni_flutter", "projects": ["flutter-jni_flutter"], "licence": "BSD-3-Clause", "text": "flutter-jni-flutter"},
+    {"name": "sqflite_android", "projects": ["flutter-sqflite_android"], "licence": "BSD-2-Clause", "text": "flutter-sqflite-android"},
+    {"name": "BlurView", "licence": "Apache-2.0", "text": "apache-2.0", "modules": ["com.github.Dimezis"]},
+    {"name": "Android Image Cropper", "licence": "Apache-2.0", "text": "apache-2.0", "modules": ["com.vanniktech"]},
+    {"name": "Google Play services: location", "licence": "Android SDK licence", "text": "android-sdk-licence", "modules": ["com.google.android.gms"]},
+    {"name": "Google Tink", "licence": "Apache-2.0", "text": "apache-2.0", "modules": ["com.google.crypto.tink"]},
+    {"name": "Google Dagger and AutoValue annotations", "licence": "Apache-2.0", "text": "apache-2.0", "modules": ["com.google.dagger", "com.google.auto.value"]},
+    {"name": "Jakarta Dependency Injection", "licence": "Apache-2.0", "text": "apache-2.0", "modules": ["jakarta.inject"]}
   ]
 }

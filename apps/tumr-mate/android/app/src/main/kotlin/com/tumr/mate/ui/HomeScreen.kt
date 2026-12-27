@@ -1,6 +1,7 @@
 package com.tumr.mate.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,12 +10,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,9 +42,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -57,7 +63,10 @@ import com.tumr.mate.data.Way
 import com.tumr.mate.link.Choice
 import com.tumr.mate.link.Crash
 import com.tumr.mate.link.Limit
+import com.tumr.mate.link.Offer
 import com.tumr.mate.link.Running
+import com.tumr.mate.link.Wifi
+import com.tumr.mate.link.WifiState
 
 /** What a person can do in Mate's list. */
 interface HomeActions {
@@ -65,7 +74,30 @@ interface HomeActions {
   fun forget(project: Project)
   fun remove(apps: List<OwnApp>)
   fun chosen(limit: Limit, choice: Choice)
+  fun sideBySide(entry: Entry)
+  fun pair(offer: Offer)
+  fun connect(on: Boolean)
+  fun forgetPc()
   fun read()
+}
+
+/** MATE-133: the logo; the Mate of another Expo SDK has its number beside it. A custom Mate has a name of its own. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Heading(name: String) {
+  val number = Regex("TUMR Mate(?: (\\d+))?").matchEntire(name)?.groupValues?.get(1)
+  if (number == null) return Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+  FlowRow(
+    Modifier.clearAndSetSemantics {
+      contentDescription = name
+      heading()
+    },
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    // as wide as it is drawn, wider with larger type, and never wider than the screen
+    Image(painterResource(R.drawable.logo_mate), null, Modifier.widthIn(max = 294.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).fillMaxWidth().aspectRatio(562f / 88f))
+    if (number.isNotEmpty()) Text(number, Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.headlineLarge)
+  }
 }
 
 /** Mate's own screen: the projects TUMR has sent, or how to send the first one. */
@@ -76,6 +108,7 @@ fun HomeScreen(list: List<Entry>, broken: List<String>, working: Boolean, act: H
   val busy = working || opening != null
   var forget by remember { mutableStateOf<Project?>(null) }
   forget?.let { p -> ForgetDialog(p, onNo = { forget = null }) { forget = null; act.forget(p) } }
+  Wifi.offer?.let { o -> PairDialog(o, onNo = { Wifi.offer = null }) { act.pair(o) } }
   val own = list.mapNotNull { it.own }
   var cleaning by remember { mutableStateOf(false) }
   if (cleaning) CleanDialog(own, onNo = { cleaning = false }) { cleaning = false; act.remove(it) }
@@ -84,8 +117,9 @@ fun HomeScreen(list: List<Entry>, broken: List<String>, working: Boolean, act: H
       Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Text(LocalContext.current.run { applicationInfo.loadLabel(packageManager).toString() }, style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
-      Spacer(Modifier.height(12.dp))
+      Heading(LocalContext.current.run { applicationInfo.loadLabel(packageManager).toString() })
+      PcLine(busy, act)
+      Spacer(Modifier.height(4.dp))
       if (crash != null) {
         CrashCard(crash, busy, onOpen = list.find { it.id == crash.id && it.project != null }?.let { { act.open(it, Way.MATE) } }, act::read)
       }
@@ -106,11 +140,11 @@ fun HomeScreen(list: List<Entry>, broken: List<String>, working: Boolean, act: H
       }
       broken.forEach { Text(stringResource(R.string.broken, it), color = MaterialTheme.colorScheme.error) }
       if (list.isEmpty()) {
-        Text(stringResource(R.string.empty_title), style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(R.string.empty_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
       } else {
-        Text(stringResource(R.string.projects), style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(R.string.projects), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         list.forEach { e -> ProjectRow(e, enabled = !busy, onForget = { forget = e.project }, act) }
-        if (own.isNotEmpty()) TextButton({ cleaning = true }, enabled = !busy, contentPadding = PaddingValues(0.dp)) { Text(stringResource(R.string.clean_up)) }
+        if (own.isNotEmpty()) TextButton({ cleaning = true }, enabled = !busy, contentPadding = PaddingValues(0.dp), shape = RoundedCornerShape(4.dp)) { Text(stringResource(R.string.clean_up)) }
         Spacer(Modifier.height(12.dp))
       }
       Text(stringResource(R.string.empty_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -119,7 +153,7 @@ fun HomeScreen(list: List<Entry>, broken: List<String>, working: Boolean, act: H
       }
       Text(stringResource(R.string.shared_title), Modifier.padding(top = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
       Text(stringResource(R.string.shared), color = MaterialTheme.colorScheme.onSurfaceVariant)
-      TextButton(onAbout, contentPadding = PaddingValues(0.dp)) { Text(stringResource(R.string.about)) }
+      TextButton(onAbout, contentPadding = PaddingValues(0.dp), shape = RoundedCornerShape(4.dp)) { Text(stringResource(R.string.about)) }
     }
   }
 }
@@ -189,6 +223,7 @@ private fun ProjectRow(entry: Entry, enabled: Boolean, onForget: () -> Unit, act
   val more = stringResource(R.string.more, entry.name)
   val place = stringResource(
     when {
+      entry.project?.demo == true -> R.string.demo
       entry.own == null -> R.string.in_mate
       entry.project == null -> R.string.own_app
       entry.way == Way.OWN -> R.string.both_own
@@ -199,13 +234,14 @@ private fun ProjectRow(entry: Entry, enabled: Boolean, onForget: () -> Unit, act
     Row(verticalAlignment = Alignment.CenterVertically) {
       Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 14.dp)) {
         Text(entry.name, style = MaterialTheme.typography.titleMedium)
-        Text("${engineName(entry.engine)} · $place", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.kind_and_place, engineName(entry.engine), place), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       TextButton({ menu = true }, Modifier.semantics { contentDescription = more }, enabled = enabled) {
         Text("⋮", style = MaterialTheme.typography.titleLarge)
         DropdownMenu(menu, { menu = false }) {
           if (entry.project != null) DropdownMenuItem({ Text(stringResource(R.string.open_mate)) }, onClick = { menu = false; act.open(entry, Way.MATE) })
           if (entry.own != null) DropdownMenuItem({ Text(stringResource(R.string.open_own)) }, onClick = { menu = false; act.open(entry, Way.OWN) })
+          if (entry.own != null && entry.project != null) DropdownMenuItem({ Text(stringResource(R.string.side_by_side)) }, onClick = { menu = false; act.sideBySide(entry) })
           if (entry.project != null) DropdownMenuItem({ Text(stringResource(R.string.forget)) }, onClick = { menu = false; onForget() })
           if (entry.own != null) DropdownMenuItem({ Text(stringResource(R.string.remove_own)) }, onClick = { menu = false; act.remove(listOf(entry.own)) })
         }
@@ -213,6 +249,50 @@ private fun ProjectRow(entry: Entry, enabled: Boolean, onForget: () -> Unit, act
     }
   }
 }
+
+/** The PC this phone is paired with, and whether it is there (MATE-101). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PcLine(busy: Boolean, act: HomeActions) {
+  val pc = Wifi.pc
+  Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+    Wifi.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    if (pc == null) return@Column
+    val text = when (Wifi.state) {
+      WifiState.CONNECTED -> R.string.wifi_connected
+      WifiState.CONNECTING -> R.string.wifi_connecting
+      WifiState.UNREACHABLE -> R.string.wifi_unreachable
+      WifiState.FORGOTTEN -> R.string.wifi_forgotten
+      WifiState.OFF -> R.string.wifi_off
+    }
+    Text(stringResource(text, pc.name), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+      val none = PaddingValues(0.dp)
+      when (Wifi.state) {
+        WifiState.CONNECTED, WifiState.CONNECTING -> TextButton({ act.connect(false) }, enabled = !busy, contentPadding = none, shape = RoundedCornerShape(4.dp)) { Text(stringResource(R.string.wifi_disconnect)) }
+        WifiState.FORGOTTEN -> Unit
+        else -> TextButton({ act.connect(true) }, enabled = !busy, contentPadding = none, shape = RoundedCornerShape(4.dp)) { Text(stringResource(R.string.wifi_connect)) }
+      }
+      if (Wifi.state != WifiState.CONNECTED) TextButton(act::forgetPc, enabled = !busy, contentPadding = none, shape = RoundedCornerShape(4.dp)) { Text(stringResource(R.string.wifi_forget)) }
+    }
+  }
+}
+
+@Composable
+private fun PairDialog(offer: Offer, onNo: () -> Unit, onYes: () -> Unit) = AlertDialog(
+  onDismissRequest = onNo,
+  title = { Text(stringResource(R.string.pair_title, offer.name)) },
+  text = {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Text(stringResource(R.string.pair_text))
+      // read out digit by digit
+      val spoken = offer.digits.toList().joinToString(" ")
+      Text(offer.digits, Modifier.semantics { contentDescription = spoken }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.headlineMedium)
+    }
+  },
+  confirmButton = { TextButton(onYes) { Text(stringResource(R.string.wifi_connect)) } },
+  dismissButton = { TextButton(onNo) { Text(stringResource(R.string.cancel)) } },
+)
 
 @Composable
 private fun ForgetDialog(project: Project, onNo: () -> Unit, onYes: () -> Unit) = AlertDialog(

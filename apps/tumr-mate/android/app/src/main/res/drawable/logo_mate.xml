@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MATE-133: brand/logo-mate.svg, the heading of Mate's list; the colours follow the theme -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="294dp"
+    android:height="46dp"
+    android:viewportWidth="562"
+    android:viewportHeight="88">
+    <group
+        android:translateX="-20"
+        android:translateY="-4">
+        <path
+            android:fillColor="@color/icon_line"
+            android:fillType="evenOdd"
+            android:pathData="M43 92H34A14 14 0 0 1 20 78V18A14 14 0 0 1 34 4H43V12H34A6 6 0 0 0 28 18V78A6 6 0 0 0 34 84H43Z" />
+        <path
+            android:fillColor="@color/icon_line"
+            android:fillType="evenOdd"
+            android:pathData="M46 4h8v8h-8ZM57 4h8v8h-8ZM68 13h8v8h-8ZM68 24h8v8h-8ZM68 35h8v8h-8Z" />
+        <path
+            android:fillColor="@color/icon_pointer"
+            android:fillType="evenOdd"
+            android:pathData="M48 48L92 48L92 59L81 59L81 70L70 70L70 81L59 81L59 92L48 92Z" />
+    </group>
+    <group
+        android:scaleX="0.55"
+        android:scaleY="0.55"
+        android:translateX="90"
+        android:translateY="16.5">
+        <path
+            android:fillColor="@color/icon_line"
+            android:fillType="evenOdd"
+            android:pathData="M0 0H88V26H73.67A16.67 16.67 0 0 0 57 42.67V100H31V42.67H22.67V34.33H14.33V26H0Z" />
+        <group android:translateX="100">
+            <path
+                android:fillColor="@color/icon_line"
+                android:fillType="evenOdd"
+                android:pathData="M0 0H26V74H46A12 12 0 0 0 58 62V0H84V74A26 26 0 0 1 58 100H16.67V91.67H8.33V83.33H0Z" />
+        </group>
+        <group android:translateX="198">
+            <path
+                android:fillColor="@color/icon_line"
+                android:fillType="evenOdd"
+                android:pathData="M0 100V16.67H8.33V8.33H16.67V0H88A26 26 0 0 1 114 26V100H88V24H70V66H44V24H26V100Z" />
+        </group>
+        <group android:translateX="326">
+            <path
+                android:fillColor="@color/icon_line"
+                android:fillType="evenOdd"
+                android:pathData="M0 100V16.67H8.33V8.33H16.67V0H52A33 33 0 0 1 64 63.7L86 100H56L37 66H26V100ZM26 24V43H50A9.5 9.5 0 0 0 50 24Z" />
+        </group>
+    </group>
+    <group
+        android:scaleX="0.55"
+        android:scaleY="0.55"
+        android:translateX="338.6"
+        android:translateY="16.5">
+        <path
+            android:fillColor="@color/icon_pointer"
+            android:fillType="evenOdd"
+            android:pathData="M0 100V16.67H8.33V8.33H16.67V0H88A26 26 0 0 1 114 26V100H88V24H70V66H44V24H26V100Z" />
+        <group android:translateX="128">
+            <path
+                android:fillColor="@color/icon_pointer"
+                android:fillType="evenOdd"
+                android:pathData="M0 100V16.67H8.33V8.33H16.67V0H62A26 26 0 0 1 88 26V100H62V70H26V100ZM26 24V46H62V34A10 10 0 0 0 52 24Z" />
+        </group>
+        <group android:translateX="228">
+            <path
+                android:fillColor="@color/icon_pointer"
+                android:fillType="evenOdd"
+                android:pathData="M0 0H88V26H73.67A16.67 16.67 0 0 0 57 42.67V100H31V42.67H22.67V34.33H14.33V26H0Z" />
+        </group>
+        <group android:translateX="328">
+            <path
+                android:fillColor="@color/icon_pointer"
+                android:fillType="evenOdd"
+                android:pathData="M0 0H78V24H26V38H68V62H26V76H78V100H16.67V91.67H8.33V83.33H0Z" />
+        </group>
+    </group>
+</vector>

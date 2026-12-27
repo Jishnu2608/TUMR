@@ -9,17 +9,48 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
+import android.webkit.MimeTypeMap
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.tumr.mate.R
+import com.tumr.mate.data.Project
 import com.tumr.mate.data.Projects
 import com.tumr.mate.data.mateDir
 import com.tumr.mate.link.OpenProject
 import com.tumr.mate.link.Report
+import java.io.File
+
+/** The file of a demo in [root] for [path]. A page without a file is one the project's router makes: it gets [entry]. */
+internal fun demoPlace(root: File, path: String, entry: String): File? {
+  val home = root.canonicalFile
+  val asked = File(home, path.trimStart('/')).canonicalFile
+  return when {
+    asked != home && !asked.path.startsWith(home.path + File.separator) -> null
+    asked.isFile -> asked
+    File(asked, "index.html").isFile -> File(asked, "index.html")
+    '.' in asked.name -> null
+    else -> File(home, entry)
+  }?.takeIf(File::isFile)
+}
+
+private fun demoFile(folder: File, path: String, entry: String): WebResourceResponse {
+  val file = demoPlace(File(folder, Project.DEMO), path, entry)
+    ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), "Not found".byteInputStream())
+  val type = when (file.extension) {
+    "js", "mjs" -> "text/javascript"
+    "wasm" -> "application/wasm"
+    "json", "map" -> "application/json"
+    "webmanifest" -> "application/manifest+json"
+    else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+  }
+  return WebResourceResponse(type, if (type.startsWith("text") || type.endsWith("json")) "utf-8" else null, file.inputStream())
+}
 
 /** A web project from its dev server. A crash of the page's renderer closes the project, not Mate. */
 class WebActivity : ComponentActivity() {
@@ -40,11 +71,21 @@ class WebActivity : ComponentActivity() {
       settings.domStorageEnabled = true
       webChromeClient = asks
       webViewClient = object : WebViewClient() {
+        // a demo's own files, at an address of its own; everything else from the internet as usual
+        override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest) =
+          if (project.demo && request.url.host == DEMO) demoFile(Projects(this@WebActivity).folder(project.id), request.url.path.orEmpty(), project.entry) else null
+
         override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
           Log.e(TAG, "${project.id}: ${error.description} (${request.url})")
           if (!request.isForMainFrame) return
           failed = true
-          loading?.done()
+          if (!project.demo && "${request.url}".startsWith(project.url.trimEnd('/'))) {
+            val cover = loading ?: Loading(this@WebActivity, project.name).also { loading = it }
+            cover.failed(getString(R.string.web_silent, project.name)) { v.loadUrl(project.url) }
+          } else {
+            loading?.done()
+            loading = null
+          }
           Report.error("the page did not load: ${error.description} (${request.url})")
         }
 
@@ -79,7 +120,7 @@ class WebActivity : ComponentActivity() {
     }
     onBackPressedDispatcher.addCallback(this) { if (page.canGoBack()) page.goBack() else finish() }
     OpenProject.obey(this, project.id, lastWords = ::closePage) { page.reload() }
-    page.loadUrl(project.url)
+    page.loadUrl(if (project.demo) "https://$DEMO/" else project.url)
   }
 
   /** Without a page the web view stores what the page has saved, instead of up to 5 s later. */
@@ -99,5 +140,6 @@ class WebActivity : ComponentActivity() {
 
   private companion object {
     const val TAG = "MateWeb"
+    const val DEMO = "demo.localhost"
   }
 }

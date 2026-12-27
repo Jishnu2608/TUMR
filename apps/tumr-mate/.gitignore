@@ -1,6 +1,11 @@
 # both Mates: android/ and sdk57/android/
 node_modules/
+flutter/plugins/
 android/.gradle/
+android/buildSrc/.gradle/
+android/buildSrc/build/
+sdk57/android/buildSrc/.gradle/
+sdk57/android/buildSrc/build/
 android/.kotlin/
 android/build/
 android/app/build/

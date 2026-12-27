@@ -4,13 +4,14 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.LocalServerSocket
-import android.net.LocalSocket
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.lifecycle.Lifecycle
 import com.tumr.mate.R
 import com.tumr.mate.MainActivity
+import com.tumr.mate.MateApplication
 import com.tumr.mate.data.Engine
 import com.tumr.mate.data.Memory
 import com.tumr.mate.data.OwnApp
@@ -21,6 +22,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.zip.ZipException
@@ -71,24 +73,32 @@ object MateLink {
       while (true) {
         val socket = server.accept()
         // `events` stays open, and one slow request must not hold up the next
-        thread(name = "mate-link-request", isDaemon = true) { socket.use { serve(app, it) } }
+        thread(name = "mate-link-request", isDaemon = true) {
+          socket.use {
+            it.soTimeout = REQUEST_MS
+            if (it.peerCredentials.uid in ADB) serve(app, it.inputStream, it.outputStream) else answer(it.outputStream, error("refused: not TUMR"))
+          }
+        }
       }
     }
   }
 
-  private fun serve(app: Context, socket: LocalSocket) {
+  /** One request of TUMR: over the socket above, or through [Wifi] from the PC this phone is paired with. */
+  internal fun serve(app: Context, input: InputStream, output: OutputStream) {
     val answer = try {
-      socket.soTimeout = REQUEST_MS
-      handle(app, socket)
+      handle(app, input, output)
     } catch (e: IllegalArgumentException) { // such as a project id that would leave Mate's folder
       error("refused: ${e.message}")
     } catch (e: Exception) { // a broken request must not end the link
       Log.e(TAG, "request failed", e)
       error("failed: ${e.message ?: e.javaClass.simpleName}")
     }
-    if (answer == null) return
+    if (answer != null) answer(output, answer)
+  }
+
+  private fun answer(output: OutputStream, answer: JSONObject) {
     Log.i(TAG, "answer ${answer.optString("error", "ok")}")
-    runCatching { socket.outputStream.write((answer.toString() + "\n").toByteArray()) }
+    runCatching { output.write((answer.toString() + "\n").toByteArray()) }
   }
 
   private fun error(text: String) = JSONObject().put("error", text)
@@ -101,13 +111,11 @@ object MateLink {
 
   private fun changed() = Handler(Looper.getMainLooper()).post { Running.changes += 1 }
 
-  private fun handle(app: Context, socket: LocalSocket): JSONObject? {
-    if (socket.peerCredentials.uid !in ADB) return error("refused: not TUMR")
-    val input = socket.inputStream
+  private fun handle(app: Context, input: InputStream, output: OutputStream): JSONObject? {
     val request = JSONObject(line(input))
     when (request.getString("cmd")) {
       "hello" -> return hello(app, request.optInt("protocol", PROTOCOL))
-      "events" -> return events(request, socket).let { null }
+      "events" -> return events(request, output).let { null }
       "reload" -> OpenProject.reload(app)
       "close" -> OpenProject.close(app)
       "limit" -> {
@@ -153,14 +161,13 @@ object MateLink {
   }
 
   /** Sends what happens to the open project until TUMR hangs up. */
-  private fun events(request: JSONObject, socket: LocalSocket) {
+  private fun events(request: JSONObject, out: OutputStream) {
     val events = Running.events
     var seen = when {
       !request.has("since") -> events.last
       request.optString("run") == events.run -> request.getLong("since")
       else -> 0 // Mate was started again: its numbers too
     }
-    val out = socket.outputStream
     fun send(o: JSONObject) = out.write((o.toString() + "\n").toByteArray())
     try {
       send(JSONObject().put("ok", true).put("run", events.run).put("seq", seen).put("open", Running.project ?: JSONObject.NULL))
@@ -180,11 +187,11 @@ object MateLink {
   private fun open(app: Context, request: JSONObject, input: InputStream): String? {
     val project = Project.from(request.getJSONObject("project"))
     val projects = Projects(app)
-    if (request.optLong("size") > 0 || !project.engine.needsFile) {
+    if (request.optLong("size") > 0 || !project.needsFile) {
       // the new version is complete and checked before it takes the old one's place
       val folder = projects.folders.prepare(project.id)
       val problem = try {
-        if (project.engine.needsFile) arrive(app, project, folder, request, input) else null
+        if (project.needsFile) arrive(app, project, folder, request, input) else null
       } catch (e: Exception) {
         projects.folders.discard(project.id)
         throw e
@@ -194,7 +201,7 @@ object MateLink {
         return problem
       }
       projects.describe(folder, project)
-      if (project.engine.needsFile) projects.remember(folder, request.getString("sha256"))
+      if (project.needsFile) projects.remember(folder, request.getString("sha256"))
       projects.configure(folder, request.getJSONObject("project").optString("config"))
       // while the open project is still in front: without it Android lets Mate open nothing
       if (screen(app) == null) {
@@ -218,7 +225,7 @@ object MateLink {
     if (project.engine == Engine.APK) {
       return if (app.packageManager.getPackageArchiveInfo(part.path, 0) == null) "the file is no Android app" else null
     }
-    val assets = File(folder, "assets/flutter_assets")
+    val assets = File(folder, if (project.demo) Project.DEMO else "assets/flutter_assets")
     val refused = try {
       unzip(part, assets)
     } catch (e: ZipException) { // Android 14 and newer find such a path themselves
@@ -227,10 +234,18 @@ object MateLink {
     part.delete()
     return when {
       refused != null -> "refused: a path outside the project ($refused)"
+      project.demo -> if (File(assets, project.entry).isFile) null else "the file is no demo: it has no ${project.entry}"
       !File(assets, "kernel_blob.bin").isFile -> "the file is no Flutter project: it has no kernel_blob.bin"
+      // before it takes the place of a version that opens
+      !engines(app).fits(File(assets, "kernel_blob.bin")) -> engines(app).refusal()
       else -> null
     }
   }
+
+  private fun engines(app: Context) = (app as MateApplication).flutterEngines
+
+  /** Whether Mate's own screen is the one the person sees. */
+  internal fun inFront() = (screen.get() as? MainActivity)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
 
   /** Mate's own screen. When Android has ended it, it takes the place of the open project, which closes. */
   private fun screen(app: Context): Activity? {
@@ -268,7 +283,7 @@ object MateLink {
     return if (hash == request.getString("sha256")) part else null.also { part.delete() }
   }
 
-  private fun line(input: InputStream): String {
+  internal fun line(input: InputStream): String {
     val bytes = java.io.ByteArrayOutputStream()
     while (true) {
       val b = input.read()

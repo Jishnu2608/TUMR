@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="background">#20252B</color>
+    <color name="icon_ground">#20252B</color>
+    <color name="icon_line">#F2F0EA</color>
+    <color name="icon_pointer">#6A86F2</color>
 </resources>

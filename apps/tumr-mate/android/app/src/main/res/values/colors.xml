@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="background">#F2F0EA</color>
-    <color name="ink">#20252B</color>
+    <!-- the app icon; values-night has its dark version (start screen, launchers that follow it) -->
+    <color name="icon_ground">#F2F0EA</color>
+    <color name="icon_line">#20252B</color>
+    <color name="icon_pointer">#4263EB</color>
 </resources>

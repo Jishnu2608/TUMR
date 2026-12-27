@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <!-- Ask Android to remove an app that TUMR installed; Android asks the person -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Over Wi-Fi: install a project as its own app; Android asks the person each time -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- A hosted project can ask only for what Mate declares; Android asks the user as usual -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -37,6 +39,18 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
 
+    <!-- A project's own app, to open it over Wi-Fi (`Wifi.known` takes no other) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="com.tumr.mate.category.FULL" />
+        </intent>
+    </queries>
+
     <application
         android:name=".MateApplication"
         android:allowBackup="false"
@@ -49,6 +63,10 @@
         android:theme="@style/Theme.Mate"
         android:windowSoftInputMode="adjustResize"
         tools:replace="android:appComponentFactory,android:allowBackup">
+        <!-- RD-4: Android's web view sends no usage statistics for Mate -->
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -56,6 +74,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- TUMR's second QR code: connect to the PC (MATE-101) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tumrmate" android:host="pair" />
             </intent-filter>
         </activity>
 
@@ -65,6 +90,11 @@
             android:foregroundServiceType="connectedDevice"
             android:exported="false" />
 
+        <!-- The next project's process, started before the tap (MATE-027) -->
+        <service
+            android:name=".link.Warm"
+            android:exported="false"
+            android:process=":project" />
         <!-- Keep the open project's process awake (ProjectAwake) -->
         <service
             android:name=".link.ProjectAwake"
@@ -94,6 +124,39 @@
         <!-- Kotlin and Java: the whole process belongs to the hosted app -->
         <activity
             android:name=".engine.ApkActivity"
+            android:process=":apk"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <!-- its other activities (MATE-023) -->
+        <activity
+            android:name=".engine.ApkScreen1"
+            android:process=":apk"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name=".engine.ApkScreen2"
+            android:process=":apk"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name=".engine.ApkScreen3"
+            android:process=":apk"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name=".engine.ApkScreen4"
+            android:process=":apk"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name=".engine.ApkScreen5"
+            android:process=":apk"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name=".engine.ApkScreen6"
+            android:process=":apk"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name=".engine.ApkScreen7"
+            android:process=":apk"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name=".engine.ApkScreen8"
             android:process=":apk"
             android:theme="@android:style/Theme.Material.NoActionBar" />
         <provider

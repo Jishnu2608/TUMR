@@ -17,6 +17,7 @@ import android.os.Process
 import android.os.RemoteException
 import android.view.View
 import android.view.ViewTreeObserver
+import com.tumr.mate.engine.HostedApk
 import java.io.File
 import java.lang.ref.WeakReference
 import kotlin.concurrent.thread
@@ -165,6 +166,7 @@ object CrashNote {
       Report.screen?.get()?.let {
         OpenProject.backToMate(it)
         it.finish() // else Android starts it again
+        HostedApk.finishAll()
       }
     } finally {
       Process.killProcess(Process.myPid())

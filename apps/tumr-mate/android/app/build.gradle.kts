@@ -15,15 +15,38 @@ plugins {
 /** The Expo SDK of the second standard Mate (../../sdk57/android builds it from here), or null. */
 val olderSdk: String? = providers.gradleProperty("mateSdk").orNull
 val androidApi = providers.gradleProperty("mateCompileSdk").get().toInt()
+/** MATE-054: a release is one file per phone type (`-PmateAbi=arm64-v8a`); without it both are in one. */
+val oneAbi: String? = providers.gradleProperty("mateAbi").orNull
 val modulesFolder = rootDir.resolve("../node_modules")
 // both build this folder, each into its own
 layout.buildDirectory = rootDir.resolve("app/build")
 
 /** Linked in settings.gradle; their C++ side is in src/main/cpp/CMakeLists.txt (MATE-068). */
 val reactNativeLibraries = listOf(
-  "react-native-gesture-handler", "react-native-reanimated", "react-native-safe-area-context", "react-native-screens",
+  "@react-native-async-storage/async-storage", "@react-native-community/datetimepicker", "@react-native-community/netinfo",
+  "@react-native-community/slider", "react-native-gesture-handler", "react-native-pager-view", "react-native-reanimated",
+  "react-native-safe-area-context", "react-native-screens", "react-native-svg", "react-native-webview",
   "react-native-worklets",
 )
+
+/**
+ * TMW-05: a custom Mate with the native parts of a person's projects, written by `tumr mate build` next
+ * to the engines it uses; null in the standard Mates. It is an app of its own beside them.
+ */
+val customFolder = rootDir.resolve("../custom")
+@Suppress("UNCHECKED_CAST")
+val custom = customFolder.resolve("parts.json").takeIf { it.isFile }?.let { JsonSlurper().parse(it) as Map<String, Any> }
+@Suppress("UNCHECKED_CAST")
+val customNames = (custom?.get("names") as Map<String, String>?).orEmpty()
+@Suppress("UNCHECKED_CAST")
+fun customParts(kind: String) = (custom?.get(kind) as List<Map<String, Any?>>?).orEmpty()
+
+/** The Flutter plugins of the standard Mates (MATE-068), name to version. */
+val flutterPlugins = ((JsonSlurper().parse(projectDir.resolve("../../flutter/plugins.json")) as Map<*, *>)["plugins"] as List<*>)
+  .associate { it as Map<*, *>; it["name"] as String to it["version"] as String }
+
+/** The project of a library in settings.gradle. */
+fun projectOf(library: String) = library.replaceFirst(Regex("^@([^/]+)/"), "$1_")
 
 /** The folder apps/tumr-mate, for both. */
 val mateFolder = projectDir.resolve("../..").canonicalFile
@@ -36,22 +59,26 @@ extensions.configure<ApplicationExtension> {
   providers.gradleProperty("mateBuildTools").orNull?.let { buildToolsVersion = it }
   ndkVersion = "27.1.12297006"
   defaultConfig {
-    applicationId = if (olderSdk == null) "com.tumr.mate" else "com.tumr.mate.sdk$olderSdk"
-    manifestPlaceholders["mateName"] = if (olderSdk == null) "TUMR Mate" else "TUMR Mate $olderSdk"
+    applicationId = custom?.get("package") as String? ?: if (olderSdk == null) "com.tumr.mate" else "com.tumr.mate.sdk$olderSdk"
+    manifestPlaceholders["mateName"] = custom?.get("name") as String? ?: if (olderSdk == null) "TUMR Mate" else "TUMR Mate $olderSdk"
     // Android 11: the oldest with ResourcesLoader, which shows a project's own resources (ADR-12)
     minSdk = 30
     targetSdk = androidApi
     versionCode = 1
     versionName = "0.1.0"
-    ndk { abiFilters += listOf("x86_64", "arm64-v8a") }
+    @Suppress("UNCHECKED_CAST")
+    ndk { abiFilters += custom?.get("abis") as List<String>? ?: oneAbi?.let(::listOf) ?: listOf("x86_64", "arm64-v8a") }
     externalNativeBuild {
       cmake {
         val react = modulesFolder.resolve("react-native/ReactAndroid").canonicalPath.replace('\\', '/')
         val modules = modulesFolder.canonicalPath.replace('\\', '/')
         arguments += listOf("-DANDROID_STL=c++_shared", "-DREACT_ANDROID_DIR=$react", "-DMODULES_DIR=$modules")
+        if (custom != null) arguments += "-DMATE_CUSTOM=${customFolder.canonicalPath.replace('\\', '/')}/jni"
       }
     }
   }
+
+  sourceSets.getByName("main").java.srcDir(if (custom != null) customFolder.resolve("kotlin") else projectDir.resolve("src/standard/kotlin"))
 
   // RD-3: the Mate that people get. Signed with Mate's own key, which only the release workflow and
   // its owner have; not debuggable. Its engines are the debug ones: only they take a project's code
@@ -86,6 +113,8 @@ extensions.configure<ApplicationExtension> {
     cmake {
       path = file("src/main/cpp/CMakeLists.txt")
       if (olderSdk != null) buildStagingDirectory = rootDir.resolve("app/.cxx")
+      // a short folder: Windows allows 260 characters per path (TB-33)
+      if (custom != null) buildStagingDirectory = rootDir.resolve("../x")
       version = "3.22.1"
     }
   }
@@ -93,6 +122,9 @@ extensions.configure<ApplicationExtension> {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
+  androidResources.generateLocaleConfig = false
+  // MATE-047: `en-XA` and `ar-XB` show at once a text that is not in strings.xml, or too long, or not mirrored
+  buildTypes.getByName("debug") { isPseudoLocalesEnabled = true }
   // android.util.Log does nothing in unit tests
   testOptions.unitTests.isReturnDefaultValues = true
   buildFeatures {
@@ -103,6 +135,12 @@ extensions.configure<ApplicationExtension> {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+    // MATE-054: Vulkan's own checks for people who write graphics engines, 16 MB, off in every project
+    jniLibs.excludes += "**/libVkLayer_khronos_validation.so"
+    // Compressed, the file is half as large (82 MB of code become 32, 111 MB of libraries 33);
+    // Android unpacks it once, at the install
+    dex.useLegacyPackaging = true
+    jniLibs.useLegacyPackaging = true
   }
 }
 
@@ -112,7 +150,8 @@ kotlin {
 
 // the C++ side of a React Native library is generated by its own build first
 tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach {
-  dependsOn(reactNativeLibraries.map { ":$it:generateCodegenArtifactsFromSchema" })
+  dependsOn(reactNativeLibraries.map { ":${projectOf(it)}:generateCodegenArtifactsFromSchema" })
+  dependsOn(customParts("reactNative").filter { it["library"] != null }.map { ":${it["project"]}:generateCodegenArtifactsFromSchema" })
 }
 
 // never an unsigned or debug-signed Mate by mistake: an update with another key cannot be installed
@@ -129,6 +168,9 @@ abstract class EngineAssets : DefaultTask() {
   @get:Input abstract val flutterVersion: Property<String>
   @get:Input abstract val flutterEngine: Property<String>
   @get:Input abstract val libraries: ListProperty<String>
+  /** A custom Mate's own parts with their versions. */
+  @get:Input abstract val added: MapProperty<String, String>
+  @get:Input abstract val custom: Property<Boolean>
   @get:Internal abstract val flutterSdks: ListProperty<File>
   @get:Internal abstract val nodeModules: DirectoryProperty
   @get:InputFile abstract val lock: RegularFileProperty
@@ -140,18 +182,24 @@ abstract class EngineAssets : DefaultTask() {
 
     // TUMR reads this list: `tumr mate status` and the check before a project is opened
     val modules = nodeModules.get().asFile
-    fun version(name: String): String {
-      val file = listOf("expo/node_modules/$name", name).map { modules.resolve("$it/package.json") }.first { it.isFile }
+    fun version(name: String): String? {
+      val file = listOf("expo/node_modules/$name", name).map { modules.resolve("$it/package.json") }.firstOrNull { it.isFile }
+      // AP-31: an older Expo SDK in a custom Mate does not have all of them
+      if (file == null && custom.get()) return null
+      if (file == null) throw GradleException("$name is not in node_modules")
       return (JsonSlurper().parse(file) as Map<*, *>)["version"] as String
     }
     // Expo's modules and the libraries of React Native projects that this Mate links
     val names = listOf(
-      "@expo/dom-webview", "@expo/log-box", "@expo/ui", "expo", "expo-asset", "expo-constants", "expo-device",
-      "expo-file-system", "expo-font", "expo-image", "expo-keep-awake", "expo-linking", "expo-modules-core",
-      "expo-router", "expo-splash-screen", "expo-status-bar", "expo-system-ui", "expo-web-browser",
+      "@expo/dom-webview", "@expo/log-box", "@expo/ui", "expo", "expo-asset", "expo-audio", "expo-blur", "expo-camera",
+      "expo-clipboard", "expo-constants", "expo-crypto", "expo-device", "expo-file-system", "expo-font", "expo-haptics",
+      "expo-image", "expo-image-loader", "expo-image-picker", "expo-keep-awake", "expo-linear-gradient", "expo-linking",
+      "expo-localization", "expo-location", "expo-modules-core", "expo-router", "expo-secure-store", "expo-sensors",
+      "expo-splash-screen", "expo-sqlite", "expo-status-bar", "expo-system-ui", "expo-video", "expo-web-browser",
     ) + libraries.get()
-    val list = linkedMapOf("react-native" to version("react-native"), "flutter" to flutterVersion.get())
-    names.associateWithTo(list) { version(it) }
+    val list = linkedMapOf("react-native" to version("react-native")!!, "flutter" to flutterVersion.get())
+    names.forEach { n -> version(n)?.let { list[n] = it } }
+    list += added.get()
     dir.resolve("native-modules.json").writeText(JsonOutput.prettyPrint(JsonOutput.toJson(list)) + "\n")
 
     // Flutter's Dart VM needs its start data, which belongs to the Flutter version, not to a project
@@ -183,6 +231,8 @@ abstract class Notices : DefaultTask() {
   @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val own: RegularFileProperty
   @get:Input abstract val flutterVersion: Property<String>
   @get:Internal abstract val flutterSdks: ListProperty<File>
+  /** A custom Mate stays on its owner's devices: what its projects bring is named, not checked. */
+  @get:Input abstract val custom: Property<Boolean>
   @get:OutputDirectory abstract val out: DirectoryProperty
 
   private fun fits(rule: String, name: String) = if (rule.endsWith("*")) name.startsWith(rule.dropLast(1)) else name == rule
@@ -215,13 +265,17 @@ abstract class Notices : DefaultTask() {
     // what is inside a library goes with it
     val names = list.map { it["name"] }
     val shown = list.filter { p -> parts.none { it["name"] == p["in"] } || p["in"] in names }
-    if (left.isNotEmpty()) {
+    if (left.isNotEmpty() && !custom.get()) {
       throw GradleException("No licence checked for ${left.sorted().joinToString()}. Look it up and add it to apps/tumr-mate/notices/notices.json.")
     }
     // one line per paragraph and list item: a phone is narrower than the file
     val text = own.get().asFile.readText().replace("\r\n", "\n")
     dir.resolve("tumr-mate.txt").writeText(text.replace(Regex("(?<=\\S)\\n(?!\\n|- |[a-z]\\) ) *"), " "))
-    dir.resolve("index.json").writeText(JsonOutput.toJson(shown))
+    val brought = if (left.isEmpty()) emptyList() else {
+      dir.resolve("custom.txt").writeText("Added by \"tumr mate build\" for your own projects. Each part has the licence of its package.\n\n" + left.sorted().joinToString("\n") { it.removePrefix(":") } + "\n")
+      listOf(linkedMapOf("name" to "Parts of your projects", "version" to "", "in" to "", "licence" to "their own", "text" to "custom"))
+    }
+    dir.resolve("index.json").writeText(JsonOutput.toJson(shown + brought))
   }
 }
 
@@ -244,6 +298,8 @@ val engineAssets = tasks.register<EngineAssets>("engineAssets") {
   flutterSdks = flutterSdks()
   nodeModules = modulesFolder
   libraries = reactNativeLibraries + "@react-native-masked-view/masked-view"
+  custom = customFolder.resolve("parts.json").isFile
+  added = flutterPlugins.mapKeys { "flutter:${it.key}" } + customNames
   lock = rootDir.resolve("../package-lock.json")
 }
 
@@ -270,6 +326,7 @@ androidComponents {
       own = mateFolder.resolve("LICENSE")
       flutterVersion = project.providers.gradleProperty("mateFlutter")
       flutterSdks = flutterSdks()
+      custom = customFolder.resolve("parts.json").isFile
     }
     variant.sources.assets?.addGeneratedSourceDirectory(notices, Notices::out)
   }
@@ -288,8 +345,10 @@ dependencies {
   implementation(libs.react.android)
   implementation(libs.hermes.android)
   implementation(project(":expo"))
-  reactNativeLibraries.forEach { implementation(project(":$it")) }
+  reactNativeLibraries.forEach { implementation(project(":${projectOf(it)}")) }
   implementation(project(":react-native-masked-view_masked-view")) // no C++ of its own
+  val projects = flutterPlugins.keys.map { "flutter-$it" } + (customParts("reactNative") + customParts("flutter")).map { it["project"] as String }
+  projects.distinct().forEach { implementation(project(":$it")) }
 
   // Flutter's debug engine as plain libraries
   implementation("io.flutter:flutter_embedding_debug:$flutterEngine")

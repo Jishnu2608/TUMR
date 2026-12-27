@@ -15,8 +15,7 @@ enum class Engine(val wire: String) {
   APK("apk"),
   ;
 
-  /** TUMR sends the project as a file; the others come from the dev server. */
-  val needsFile get() = this == APK || this == FLUTTER
+  internal val isFile get() = this == APK || this == FLUTTER
 }
 
 /** A project TUMR has sent. */
@@ -32,11 +31,18 @@ data class Project(
   val component: String,
   /** Kotlin and Java: the screen to open, its class name or the last part of it; empty: `MainActivity`. */
   val activity: String = "",
+  /** MATE-050: a finished copy that runs without the PC (web, React Native, Expo); [entry] is its first file. */
+  val demo: Boolean = false,
 ) {
+  /** TUMR sends the project as a file; the others come from the dev server. */
+  val needsFile get() = engine.isFile || demo
+
   fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("framework", engine.wire)
-    .put("url", url).put("entry", entry).put("component", component).put("activity", activity)
+    .put("url", url).put("entry", entry).put("component", component).put("activity", activity).put("demo", demo)
 
   companion object {
+    /** Where a demo's files are in the project's folder. */
+    const val DEMO = "demo"
     private val ID = Regex("[a-z0-9-]{1,60}")
 
     /** Throws [IllegalArgumentException] or [JSONException] when it is not a usable project. */
@@ -52,6 +58,7 @@ data class Project(
         o.optString("entry", "index"),
         o.optString("component"),
         o.optString("activity"),
+        o.optBoolean("demo"),
       )
     }
   }

@@ -1,0 +1,4 @@
+Google Play services client libraries
+
+These libraries are Google's. They are used and passed on in this app under the Android Software Development Kit License Agreement:
+https://developer.android.com/studio/terms

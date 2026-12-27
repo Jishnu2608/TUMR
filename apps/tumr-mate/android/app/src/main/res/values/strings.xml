@@ -2,7 +2,7 @@
 <resources>
     <string name="empty_title">Ready for your project</string>
     <string name="empty_text">On your PC, open a terminal in the project folder and run:</string>
-    <string name="empty_command">tumr mate start</string>
+    <string name="empty_command" translatable="false">tumr mate start</string>
     <string name="projects">Projects</string>
     <string name="open_failed">%1$s did not open: %2$s</string>
     <string name="broken">The project %1$s cannot be read. Send it again from your PC; your other projects are fine.</string>
@@ -28,9 +28,12 @@
     <string name="use_notification">Use a notification instead</string>
     <string name="loading">Loading %1$s from your PC…</string>
     <string name="loading_long">This takes long. Is <b>tumr mate start</b> still running on your PC, and is this phone connected to it?</string>
+    <string name="web_silent">%1$s does not answer.\n\nIts page comes from your PC. Run tumr mate start there and check that this phone is connected to it.</string>
+    <string name="try_again">Try again</string>
     <string name="storage_full">This phone\'s storage is full. Make some room, then open the project again.</string>
     <string name="open_project">Open project</string>
     <string name="is_open">%1$s is open</string>
+    <string name="installing">Installing an app from your PC</string>
     <string name="stays_connected">Mate stays connected to TUMR on your PC</string>
     <string name="crashed">%1$s crashed</string>
     <string name="open_again">Open again</string>
@@ -62,4 +65,21 @@
     <string name="asks_both">%1$s wants to use the camera and the microphone. Only this project gets them.</string>
     <string name="allow">Allow</string>
     <string name="refuse">Don\'t allow</string>
+    <!-- the kind of project, such as Flutter, and where it runs, such as "in Mate" -->
+    <string name="kind_and_place">%1$s · %2$s</string>
+    <string name="demo">demo, runs without the PC</string>
+    <string name="side_by_side">Show both side by side</string>
+    <string name="pair_title">Connect to %1$s?</string>
+    <string name="pair_text">TUMR on that PC can then open and change projects in TUMR Mate over this Wi-Fi, as it does over a cable. The same number stands on your PC:</string>
+    <string name="wifi_connected">Connected to %1$s</string>
+    <string name="wifi_connecting">Connecting to %1$s…</string>
+    <string name="wifi_unreachable">%1$s does not answer. Is TUMR running there, and are both in the same Wi-Fi?</string>
+    <string name="wifi_forgotten">%1$s no longer knows this phone. Show a new code there and scan it.</string>
+    <string name="wifi_off">Not connected to %1$s</string>
+    <string name="wifi_connect">Connect</string>
+    <string name="wifi_disconnect">Disconnect</string>
+    <string name="wifi_forget">Forget this PC</string>
+    <string name="wifi_expired">This code has expired. Show a new one on your PC.</string>
+    <string name="wifi_refused">This code does not work. Show a new one on your PC.</string>
+    <string name="wifi_permission">Without the local network permission TUMR Mate cannot reach your PC over Wi-Fi.</string>
 </resources>

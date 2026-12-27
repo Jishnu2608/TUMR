@@ -5,25 +5,56 @@
   "description": "React Native and Expo as TUMR Mate ships them. The Android build links their native parts from node_modules; no JavaScript of this folder goes into Mate.",
   "dependencies": {
     "@expo/ui": "58.2.1",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-community/datetimepicker": "9.2.1",
+    "@react-native-community/netinfo": "12.0.1",
+    "@react-native-community/slider": "5.2.1",
     "@react-native-masked-view/masked-view": "0.3.2",
     "expo": "58.1.5",
+    "expo-asset": "58.0.21",
+    "expo-audio": "58.0.12",
+    "expo-blur": "58.0.7",
+    "expo-camera": "58.0.15",
+    "expo-clipboard": "58.0.4",
     "expo-constants": "58.0.16",
+    "expo-crypto": "58.0.9",
     "expo-device": "58.0.5",
     "expo-font": "58.0.12",
+    "expo-haptics": "58.0.8",
     "expo-image": "58.0.19",
+    "expo-image-picker": "58.0.10",
+    "expo-linear-gradient": "58.0.4",
     "expo-linking": "58.0.18",
+    "expo-localization": "58.0.5",
+    "expo-location": "58.0.24",
     "expo-router": "58.1.2",
+    "expo-secure-store": "58.0.4",
+    "expo-sensors": "58.0.5",
     "expo-splash-screen": "58.0.16",
+    "expo-sqlite": "58.0.20",
     "expo-status-bar": "58.0.6",
     "expo-system-ui": "58.0.7",
+    "expo-video": "58.0.14",
     "expo-web-browser": "58.1.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
     "react-native-gesture-handler": "3.3.0",
+    "react-native-pager-view": "9.0.7",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "5.11.1",
     "react-native-screens": "4.31.0",
+    "react-native-svg": "15.16.0",
+    "react-native-webview": "14.0.1",
     "react-native-worklets": "0.13.3"
+  },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-camera"
+        ]
+      }
+    }
   }
 }

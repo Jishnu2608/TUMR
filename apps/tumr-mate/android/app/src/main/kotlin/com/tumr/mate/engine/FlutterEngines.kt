@@ -9,6 +9,7 @@ import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterJNI
 import io.flutter.embedding.engine.dart.DartExecutor.DartEntrypoint
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -26,13 +27,21 @@ class FlutterEngines(private val app: Application) {
    * Whether the project was built with Mate's Flutter version: its Dart SDK hash is at bytes 8 to 17.
    * Starting an engine with another one freezes the whole app (measured in POC-05), so check first.
    */
-  fun fits(project: Project): Boolean {
-    val file = kernel(project)
+  fun fits(project: Project) = fits(kernel(project))
+
+  /** The same for a project that has just arrived and has no place yet; [file] is its `kernel_blob.bin`. */
+  fun fits(file: File): Boolean {
     if (!file.isFile) return false
     val header = file.inputStream().use { it.readNBytesCompat(HASH_AT + HASH_LENGTH) }
     if (header.size < HASH_AT + HASH_LENGTH) return false
     val mine = app.assets.open("flutter_assets/sdk_hash").use { it.readBytes().decodeToString() }
     return header.copyOfRange(HASH_AT, HASH_AT + HASH_LENGTH).decodeToString() == mine
+  }
+
+  /** Mate's own version, for the person who has to change something. */
+  fun refusal(): String {
+    val mine = JSONObject(app.assets.open("native-modules.json").use { it.readBytes().decodeToString() }).optString("flutter")
+    return "built with another Flutter version than this Mate has ($mine)"
   }
 
   fun start(project: Project): FlutterEngine {
@@ -48,6 +57,7 @@ class FlutterEngines(private val app: Application) {
 
     val context = ProjectContext(app, Projects(app).folder(project.id))
     val engine = FlutterEngine(context, loader, FlutterJNI(), null, false)
+    (flutterPlugins() + LinkedParts.flutterPlugins()).forEach { engine.plugins.add(it) }
     engine.dartExecutor.executeDartEntrypoint(DartEntrypoint(loader.findAppBundlePath(), "main"))
     return engine
   }
