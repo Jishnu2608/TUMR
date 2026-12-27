@@ -110,6 +110,20 @@ impl Filter {
     }
 }
 
+/// OPT-113: the tags under which Android writes about apps that start, crash or do not answer.
+const ABOUT_APPS: &[&str] = &[
+    "ActivityManager",
+    "ActivityTaskManager",
+    "AndroidRuntime",
+    "DEBUG",
+    "crash_dump64",
+    "crash_dump32",
+    "libc",
+    "tombstoned",
+    "Zygote",
+    "Process",
+];
+
 /// The in-memory lines of one device (bounded; Clear hides what is there now).
 #[derive(Debug, Default)]
 pub struct Buffer {
@@ -154,6 +168,25 @@ impl Buffer {
     /// USB-404: the newest line `f` turns into a value (e.g. a start-up time).
     pub fn newest<T>(&self, f: impl Fn(&DevLine) -> Option<T>) -> Option<T> {
         self.lines.iter().rev().find_map(f)
+    }
+
+    /// OPT-113: whether lines after `since` may concern an app: Android's own lines about starts,
+    /// crashes and apps that do not answer, or a line of one of its processes. When lines were
+    /// dropped meanwhile the answer is yes. Also the cursor for the next question.
+    #[must_use]
+    pub fn news(&self, since: u64, pids: &std::collections::HashSet<u32>) -> (bool, u64) {
+        let unseen = self
+            .lines
+            .front()
+            .is_none_or(|first| first.seq > since.saturating_add(1));
+        let news = (unseen && self.next > since)
+            || self
+                .lines
+                .iter()
+                .rev()
+                .take_while(|l| l.seq > since)
+                .any(|l| pids.contains(&l.pid) || l.level == 'F' || ABOUT_APPS.contains(&&*l.tag));
+        (news, self.next)
     }
 
     /// USB-403: text bytes held now.
@@ -426,6 +459,12 @@ pub struct DeviceLogs {
 }
 
 impl DeviceLogs {
+    /// OPT-113: the lines of the device that is followed now (there is only one).
+    #[must_use]
+    pub fn live(&self) -> Option<Arc<Mutex<Buffer>>> {
+        self.streams.values().next().map(|s| s.buffer.clone())
+    }
+
     /// The file for `session` on this device: its own one goes on after a reconnect. Returns also
     /// whether it is a continued one.
     fn file_for(&mut self, dir: &Path, device_id: &str, session: &str) -> (PathBuf, bool) {
@@ -548,11 +587,17 @@ pub fn start(
     {
         let catch_up = catch_up.clone();
         let stopped = stopped.clone();
+        // OPT-127: TUMR's emulator keeps minutes of log (TB-23), so there it is no hurry
+        let every = if serial.starts_with("emulator-") {
+            CATCH_UP_EMULATOR
+        } else {
+            CATCH_UP
+        };
         let _ = std::thread::Builder::new()
             .name("tumr-device-log-catch-up".into())
             .spawn(move || {
                 while !stopped.load(std::sync::atomic::Ordering::SeqCst) {
-                    std::thread::sleep(CATCH_UP);
+                    std::thread::sleep(every);
                     catch_up.run(false);
                 }
             });
@@ -625,6 +670,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// How often the catch-up reads the device's log buffer (busy phones keep about 10 s).
 const CATCH_UP: Duration = Duration::from_secs(4);
+const CATCH_UP_EMULATOR: Duration = Duration::from_secs(12);
 /// The live reader gets this long to deliver a line before the catch-up adds it.
 const LATE_MS: u64 = 1000;
 
@@ -941,6 +987,31 @@ mod tests {
         let p = dir.join(format!("{started}.log"));
         std::fs::write(&p, vec![b'x'; bytes]).unwrap();
         p
+    }
+
+    /// OPT-113: what makes TUMR look at the device before the 10 s are over.
+    #[test]
+    fn news_about_an_app() {
+        let mut b = Buffer::default();
+        let app = std::collections::HashSet::from([42]);
+        assert_eq!(b.news(0, &app), (false, 0));
+        b.push(1, 7, 'I', "SurfaceFlinger", "x");
+        let (news, at) = b.news(0, &app);
+        assert!(!news, "another process");
+        b.push(2, 42, 'D', "MyTag", "hello");
+        let (news, at) = b.news(at, &app);
+        assert!(news, "the app's own line");
+        assert!(!b.news(at, &app).0, "nothing since");
+        for (tag, level) in [("ActivityManager", 'I'), ("anything", 'F'), ("DEBUG", 'E')] {
+            b.push(3, 1, level, tag, "ANR in com.x");
+            assert!(b.news(at, &app).0, "{tag}");
+        }
+        // more lines than the memory holds since the last question: something may be among them
+        let (_, at) = b.news(at, &app);
+        for i in 0..=BUFFER_LINES as u64 {
+            b.push(4 + i, 7, 'I', "noise", "x");
+        }
+        assert!(b.news(at, &app).0);
     }
 
     /// TB-57: two unplugs removed the log of the fault that was being looked for.

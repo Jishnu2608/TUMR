@@ -82,6 +82,11 @@ fn prune_old_records(db: &tumr_storage::Db, paths: &CorePaths) {
             "device logs: retention removed old runs at start"
         );
     }
+    let tool_logs =
+        crate::logging::prune_tool_logs(&paths.logs_dir(), std::time::SystemTime::now());
+    if tool_logs > 0 {
+        tracing::info!(files = tool_logs, "tool logs of old runs deleted");
+    }
     let retention = tumr_storage::config::Config::load_in(paths.root())
         .unwrap_or_default()
         .storage
@@ -153,6 +158,8 @@ where
     tracing::info!(port = api_state.adb_port, "adb server port (private)");
     let state = Arc::new(api_state);
     let _ = state.self_ref.set(Arc::downgrade(&state));
+    crate::wifi_api::start(&state);
+    crate::mate_space::start_idle_watch(&state);
     // Sessions whose emulators ended with the previous Core (step 2.6).
     crate::session_api::recover(&state);
     // DEC-022: the last run's problems and log lines, as the previous Core left them

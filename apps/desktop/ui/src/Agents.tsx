@@ -3,6 +3,7 @@
 // CLI would do: the files it changes, as a diff, before anything is written.
 import { type ReactNode, useEffect, useState } from "react";
 import { Why } from "./why";
+import { ConnectCard } from "./MatePhone";
 import { agentCli, call } from "./api";
 
 /** Where an agent is connected: this project privately (Claude Code), a file in the project, or every project. */
@@ -80,6 +81,8 @@ export function AgentsStep({ project, onBack }: { project: string; onBack: () =>
       <p className="muted small">
         Another MCP client: <code>tumr agent add &lt;name&gt;</code>, then start <code>tumr.exe mcp --client &lt;name&gt;</code>.
       </p>
+      {/* MATE-101: once an agent can work with it */}
+      {rows?.some((r) => r.local_connected || r.project_connected || r.user_connected) && <ConnectCard />}
       <div className="nav">
         <button className="secondary" onClick={onBack}>Back</button>
         <span />

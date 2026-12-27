@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="TUMR">
+  <path fill="#20252B" d="M7 15H4A3 3 0 0 1 1 12V4A3 3 0 0 1 4 1H7V3H4A1 1 0 0 0 3 4V12A1 1 0 0 0 4 13H7Z"/>
+  <path fill="#20252B" fill-rule="evenodd" d="M8 1h2v2h-2ZM11 3h2v2h-2ZM11 6h2v2h-2Z"/>
+  <path fill="#4263EB" d="M8 9L14 9L14 11L12 11L12 13L10 13L10 15L8 15Z"/>
+</svg>

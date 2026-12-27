@@ -370,6 +370,15 @@ async fn components_and_admin_api_guards() {
         .unwrap();
     assert_eq!(v["components"], serde_json::json!([]));
     assert!(v["disk"]["total_bytes"].is_u64());
+    // TB-97: the list alone, without waiting for the sizes
+    let v = c
+        .call_raw(
+            methods::COMPONENTS_LIST,
+            serde_json::json!({ "sizes": false }),
+        )
+        .await
+        .unwrap();
+    assert!(v["components"].is_array() && v["disk"].is_null());
     let r = c
         .call_raw(
             methods::COMPONENTS_REMOVE,
@@ -925,4 +934,44 @@ adb_port = {port}
     assert!(clear["active"].is_null());
     drop(c);
     drop(f);
+}
+
+/// OPT-109: agents whose folder waits for the user's approval hold no worker: as many of them as
+/// there are workers (and more) leave the Core quick for everybody else.
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_agents_do_not_stall_the_core() {
+    let f = Fixture::start("stall");
+    let folder = f.root.join("not-trusted");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut admin = f.client().await;
+    let created: CreateClientResult = admin
+        .call(
+            methods::AUTH_CLIENT_CREATE,
+            json!({"name": "agent", "scopes": ["observe"]}),
+        )
+        .await
+        .unwrap();
+    let workers = std::thread::available_parallelism().map_or(8, usize::from);
+    let mut waiting = Vec::new();
+    for _ in 0..workers + 2 {
+        let mut c = Client::connect_with_token(&f.pipe, &created.token)
+            .await
+            .unwrap();
+        let path = folder.display().to_string();
+        waiting.push(tokio::spawn(async move {
+            c.call_raw(methods::PROJECT_DETECT, json!({ "path": path }))
+                .await
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(waiting.iter().all(|w| !w.is_finished()), "they do wait");
+    for _ in 0..10 {
+        let t = Instant::now();
+        admin.call_raw(methods::PING, Value::Null).await.unwrap();
+        let took = t.elapsed();
+        assert!(took < Duration::from_millis(100), "ping took {took:?}");
+    }
+    for w in waiting {
+        w.abort();
+    }
 }

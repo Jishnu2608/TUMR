@@ -74,10 +74,12 @@ pub fn detect(ctx: &ScanContext, studio_home: Option<&Path>) -> Vec<Jdk> {
         }
     }
 
-    by_key
-        .into_iter()
-        .map(|(_, home, origins)| inspect(ctx, &home, origins))
-        .collect()
+    crate::runner::side_by_side(&by_key, |(_, home, origins)| {
+        Some(inspect(ctx, home, origins.clone()))
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn inspect(ctx: &ScanContext, home: &Path, origins: Vec<Origin>) -> Jdk {

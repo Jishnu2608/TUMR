@@ -13,13 +13,13 @@ use std::path::Path;
 use serde_json::{json, Value};
 use tumr_api::methods::{MateCheckParams, MateInstallParams, MateSendParams, MateStatusParams};
 use tumr_api::rpc::{codes, Id, Response, RpcError};
-use tumr_mate::check::{best, Answer, Contents, Reason, Report};
+use tumr_mate::check::{best, Answer, Contents, Dart, Reason, Report, Route};
 use tumr_mate::link::{Link, LinkError, Project};
 
 use crate::api_server::{ok, ApiState};
 
 /// The newest standard Mate's package id; every other Mate's id continues it (`.sdk57`, `.custom`).
-const MATE: &str = "com.tumr.mate";
+pub(crate) const MATE: &str = "com.tumr.mate";
 /// Preview needs Android 11; older phones run projects as their own app.
 const MIN_PREVIEW_API: u32 = 30;
 /// How long Mate may take to start; longest after a fresh install (MATE-085).
@@ -90,7 +90,7 @@ pub fn check(state: &ApiState, id: Id, p: &MateCheckParams) -> Response {
     }
 }
 
-fn check_inner(state: &ApiState, p: &MateCheckParams) -> Result<Value, RpcError> {
+pub(crate) fn check_inner(state: &ApiState, p: &MateCheckParams) -> Result<Value, RpcError> {
     let path = crate::run_api::normalise(&p.path);
     let folder = Path::new(&path);
     if !folder.is_dir() {
@@ -120,7 +120,7 @@ fn check_inner(state: &ApiState, p: &MateCheckParams) -> Result<Value, RpcError>
         None => standards(mates.into_iter()),
     };
     let api = sh("getprop ro.build.version.sdk").and_then(|s| s.trim().parse().ok());
-    let caches = pub_caches(&state.toolchains);
+    let caches = dart(state, folder);
     let installed: Vec<_> = candidates
         .into_iter()
         .filter_map(|m| Some((contents(&sh, &m)?, m)))
@@ -134,8 +134,17 @@ fn check_inner(state: &ApiState, p: &MateCheckParams) -> Result<Value, RpcError>
         let other = report.other_engine() && !r.other_engine() && here != standard;
         (Some(here), contents, report, other.then_some(standard))
     };
+    // AP-31: TUMR can build a Mate with the project's own React Native
+    let own = r.answer == Answer::FullOnly
+        && r.other_engine()
+        && better.is_none()
+        && r.reasons
+            .iter()
+            .all(|x| x.route != Route::Full || x.feature == "engine-version")
+        && crate::mate_build::own_engines(folder);
+    let answer = if own { Answer::CustomMate } else { r.answer };
     Ok(json!({
-        "project": path, "kind": r.kind, "answer": r.answer, "opens": r.answer.opens(),
+        "project": path, "kind": r.kind, "answer": answer, "opens": answer.opens(),
         "reasons": r.reasons, "device": device.map(|d| d.shown),
         "mate": {
             // null: compared with the standard Mate of this TUMR, not with an installed one
@@ -183,16 +192,18 @@ pub(crate) fn place(
         let m = format!("{shown} did not answer: {e}");
         RpcError::new(codes::UNAVAILABLE, m)
     })?;
-    let mut mates = standards(mate_packages(&listed).into_iter());
-    if mates.is_empty() {
-        mates = mate_packages(&listed);
-        mates.retain(|m| kind(m) == "custom");
+    let with_contents = |mates: Vec<String>| -> Vec<(String, Contents)> {
+        let all = mates.into_iter();
+        all.filter_map(|m| Some((contents(&sh, &m)?, m)))
+            .map(|(c, m)| (m, c))
+            .collect()
+    };
+    let mut custom = mate_packages(&listed);
+    custom.retain(|m| kind(m) == "custom");
+    let mut installed = with_contents(standards(mate_packages(&listed).into_iter()));
+    if installed.is_empty() {
+        installed = with_contents(std::mem::take(&mut custom));
     }
-    let installed: Vec<_> = mates
-        .into_iter()
-        .filter_map(|m| Some((contents(&sh, &m)?, m)))
-        .map(|(c, m)| (m, c))
-        .collect();
     if installed.is_empty() {
         // MATE-066: it was there: a wiped device, or a person removed it
         let there = mate_packages(&listed);
@@ -208,16 +219,40 @@ pub(crate) fn place(
         c["lost"] = lost.into();
         return Ok(Place::Choice(c));
     }
-    let caches = pub_caches(&state.toolchains);
-    let (package, _, report) = choose(folder, installed, api, &caches);
+    let caches = dart(state, folder);
+    let (mut package, _, mut report) = choose(folder, installed, api, &caches);
+    // TMW-05: a custom Mate only for what the standard ones cannot open
+    if !report.answer.opens() && !custom.is_empty() {
+        let own = with_contents(custom);
+        if !own.is_empty() {
+            let (p, _, r) = choose(folder, own, api, &caches);
+            if r.answer.opens() {
+                (package, report) = (p, r);
+            }
+        }
+    }
     if !report.answer.opens() {
         let m = if report.other_engine() {
             let (standard, _, better) = choose(folder, Contents::standards(), api, &caches);
             if better.other_engine() {
-                "TUMR Mate has another version of the project's framework".into()
+                let m = "TUMR Mate has another version of the project's framework".into();
+                // AP-31: TUMR can build one with the project's own
+                if crate::mate_build::own_engines(folder) {
+                    return Ok(choice("custom-mate", m, Some(&report)));
+                }
+                m
             } else {
                 format!("this project belongs in {standard}, which is not on {shown}")
             }
+        } else if report.answer == Answer::CustomMate {
+            let m = "TUMR Mate does not have all native parts of this project".into();
+            return Ok(choice("custom-mate", m, Some(&report)));
+        } else if packages_missing(&report) {
+            let m = format!(
+                "the project's packages are not installed yet: run `{}` in its folder, then open it again",
+                install_command(folder)
+            );
+            return Ok(choice("packages", m, Some(&report)));
         } else {
             "this project does not open in TUMR Mate".into()
         };
@@ -235,8 +270,27 @@ pub(crate) fn place(
         package,
     };
     let engine = crate::mate_host::engine_of(report.kind);
-    let host = crate::mate_host::MateHost::new(state, link, folder, engine, report.next_screen);
+    let host = crate::mate_host::MateHost::new(state, link, folder, engine);
     Ok(Place::Here(host, report.reasons))
+}
+
+/// MATE-129: nothing but the packages stands in the way (a new project has none yet).
+fn packages_missing(report: &Report) -> bool {
+    report.answer == Answer::NotKnownYet
+        && report
+            .reasons
+            .iter()
+            .any(|r| r.feature == "packages-missing")
+}
+
+fn install_command(folder: &Path) -> String {
+    if folder.join("pubspec.yaml").is_file() {
+        return "flutter pub get".into();
+    }
+    format!(
+        "{} install",
+        tumr_adapter_react_native::package_manager(folder)
+    )
 }
 
 /// Asks the device's shell; `None` when it did not answer.
@@ -263,14 +317,14 @@ fn standards(installed: impl Iterator<Item = String>) -> Vec<String> {
 }
 
 /// The Mate for a project, out of these (at least one).
-fn choose(
+pub(crate) fn choose(
     folder: &Path,
     mut mates: Vec<(String, Contents)>,
     api: Option<u32>,
-    caches: &[std::path::PathBuf],
+    dart: &Dart,
 ) -> (String, Contents, Report) {
     let contents: Vec<Contents> = mates.iter().map(|m| m.1.clone()).collect();
-    let (i, report) = best(folder, &contents, api, caches).expect("at least one Mate");
+    let (i, report) = best(folder, &contents, api, dart).expect("at least one Mate");
     let (package, contents) = mates.swap_remove(i);
     (package, contents, report)
 }
@@ -282,8 +336,21 @@ fn module_list(package: &str) -> String {
     )
 }
 
+/// What the check has to know about Flutter on this PC.
+pub(crate) fn dart(state: &ApiState, folder: &Path) -> Dart {
+    let flutter = folder
+        .join("pubspec.yaml")
+        .is_file()
+        .then(|| crate::run_api::flutter_of(state, &folder.display().to_string()))
+        .flatten();
+    Dart {
+        caches: pub_caches(&state.toolchains),
+        flutter,
+    }
+}
+
 /// Dart's package folders: TUMR's own, and the one of a Flutter installed by the user.
-fn pub_caches(toolchains: &Path) -> Vec<std::path::PathBuf> {
+pub(crate) fn pub_caches(toolchains: &Path) -> Vec<std::path::PathBuf> {
     let own = tumr_env::recipe::IsolationDirs::under(toolchains).pub_cache;
     let var = |v: &str| std::env::var_os(v).map(std::path::PathBuf::from);
     [
@@ -328,16 +395,18 @@ fn release() -> Option<Release> {
 }
 
 /// `mate.release`: `url` is null before Mate's first release.
-pub fn release_info(id: Id) -> Response {
+/// `at_hand`: it has a release, or somebody installed it from a file before.
+pub fn release_info(state: &ApiState, id: Id) -> Response {
     let Some(r) = release() else {
-        return ok(id, &json!({ "url": null }));
+        let file = state.data_root.join("mate-apk.txt").is_file();
+        return ok(id, &json!({ "url": null, "at_hand": file }));
     };
     let code = tumr_mate::qr::Qr::new(&r.release.url);
     ok(
         id,
         &json!({
             "url": r.release.url, "version": r.release.version, "bytes": r.release.bytes,
-            "test": r.test,
+            "test": r.test, "at_hand": true,
             "rows": code.as_ref().map(tumr_mate::qr::Qr::rows),
             "terminal": code.as_ref().map(tumr_mate::qr::Qr::terminal),
         }),
@@ -345,21 +414,25 @@ pub fn release_info(id: Id) -> Response {
 }
 
 /// Mate's release on this PC, downloaded once and checked against the pack's SHA-256.
-fn fetch(state: &ApiState) -> Result<std::path::PathBuf, RpcError> {
+fn fetch(state: &ApiState, emulator: bool) -> Result<std::path::PathBuf, RpcError> {
     let unavailable = |e: String| RpcError::new(codes::UNAVAILABLE, e);
     let r = release().ok_or_else(|| {
         unavailable("TUMR Mate has no release yet; name its file with `--apk`".into())
     })?;
     let folder = state.data_root.join("cache").join("mate");
     std::fs::create_dir_all(&folder).map_err(|e| unavailable(e.to_string()))?;
-    let file = folder.join(format!("tumr-mate-{}.apk", r.release.version));
+    let (from, sha256, bytes, kind) = match r.release.emulator.as_ref().filter(|_| emulator) {
+        Some(e) => (&e.url, &e.sha256, e.bytes, "-x86_64"),
+        None => (&r.release.url, &r.release.sha256, r.release.bytes, ""),
+    };
+    let file = folder.join(format!("tumr-mate-{}{kind}.apk", r.release.version));
     let mut policy = tumr_installer::http::Policy::official();
     policy.allow_loopback_http = r.test;
     // the emulator's name for this PC
     let url = if r.test {
-        r.release.url.replacen("10.0.2.2", "127.0.0.1", 1)
+        from.replacen("10.0.2.2", "127.0.0.1", 1)
     } else {
-        r.release.url.clone()
+        from.clone()
     };
     let http = tumr_installer::http::Http::new(policy).map_err(|e| unavailable(e.to_string()))?;
     let sink = crate::run_api::events_sink(state);
@@ -367,10 +440,10 @@ fn fetch(state: &ApiState) -> Result<std::path::PathBuf, RpcError> {
     http.download(
         &url,
         &file,
-        &tumr_installer::verify::Checksum::Sha256(r.release.sha256.clone()),
-        Some(r.release.bytes),
+        &tumr_installer::verify::Checksum::Sha256(sha256.clone()),
+        Some(bytes),
         &mut |done, all| {
-            let percent = done * 100 / all.unwrap_or(r.release.bytes).max(1);
+            let percent = done * 100 / all.unwrap_or(bytes).max(1);
             if percent >= said + 10 {
                 said = percent - percent % 10;
                 sink(tumr_adapter::Event::Phase {
@@ -396,6 +469,22 @@ pub fn install(state: &ApiState, id: Id, p: &MateInstallParams) -> Response {
     }
 }
 
+/// TMW-05: a custom Mate that TUMR has just built; the person said yes to it.
+pub(crate) fn install_custom(
+    state: &ApiState,
+    target: Option<&str>,
+    apk: &Path,
+) -> Result<Value, RpcError> {
+    install_inner(
+        state,
+        &MateInstallParams {
+            target: target.map(str::to_string),
+            apk: apk.display().to_string(),
+            confirmed: true,
+        },
+    )
+}
+
 fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcError> {
     let invalid = |e: String| RpcError::new(codes::INVALID_PARAMS, e);
     let unavailable = |e: String| RpcError::new(codes::UNAVAILABLE, e);
@@ -410,7 +499,12 @@ fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcEr
     {
         (false, f)
     } else {
-        (true, fetch(state)?)
+        let t = crate::app_api::target(state, p.target.as_deref())?;
+        let first = tumr_device::target_check::device_abis(state.adb_port, &t.serial);
+        (
+            true,
+            fetch(state, first.first().is_some_and(|a| a == "x86_64"))?,
+        )
     };
     let apk = file.as_path();
     if !apk.is_absolute() || !apk.is_file() {
@@ -470,7 +564,7 @@ fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcEr
         if here.is_none() {
             crate::mate_full::mate_is_new(state, serial, &package);
         }
-        if !from_release {
+        if !from_release && kind(&package) == "standard" {
             let _ = std::fs::write(&last, file.display().to_string());
         }
     }
@@ -512,7 +606,7 @@ pub fn send(state: &ApiState, id: Id, p: &MateSendParams) -> Response {
     }
 }
 
-fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
+pub(crate) fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
     let invalid = |e: String| RpcError::new(codes::INVALID_PARAMS, e);
     let unavailable = |e: String| RpcError::new(codes::UNAVAILABLE, e);
     let project: Project =
@@ -533,7 +627,7 @@ fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
                 .filter_map(|m| Some((m.clone(), contents(&sh, m)?)))
                 .collect();
             let path = crate::run_api::normalise(p.path.as_deref().unwrap_or_default());
-            let caches = pub_caches(&state.toolchains);
+            let caches = dart(state, Path::new(&path));
             let right = (!installed.is_empty())
                 .then(|| choose(Path::new(&path), installed, None, &caches).0);
             mates.iter().find(|m| Some(*m) == right.as_ref())
@@ -589,7 +683,10 @@ fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
             )),
             e => e,
         })
-        .and_then(|hello| link.open(hello, &project, p.file.as_deref().map(Path::new)))
+        .and_then(|hello| {
+            let file = p.file.as_deref().map(Path::new);
+            link.with_token(hello, |h| link.open(h, &project, file))
+        })
         .map_err(|e| match e {
             LinkError::Local(e) => invalid(e),
             e => unavailable(e.to_string()),
@@ -650,10 +747,16 @@ pub(crate) fn is_mate(package: &str) -> bool {
 fn kind(package: &str) -> &'static str {
     match package.strip_prefix(MATE) {
         Some("") => "standard",
-        Some(".custom") => "custom",
+        Some(c) if is_custom(c) => "custom",
         Some(sdk) if is_sdk(sdk) => "standard",
         _ => "other",
     }
+}
+
+/// `.custom`, `.custom57`: built on this PC with the modules of a person's projects (TMW-05).
+fn is_custom(rest: &str) -> bool {
+    rest.strip_prefix(".custom")
+        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// `.sdk57`: the standard Mate for an older Expo SDK (AP-05).

@@ -19,26 +19,61 @@ pub fn scan(ctx: &ScanContext) -> EnvReport {
     // Functional checks run with the isolated environment, never polluting the user's profile.
     let env = child_env(ctx, &Selection::default());
 
-    let (sdks, (tools, studio_home), conflicts) = std::thread::scope(|s| {
-        let sdks = s.spawn(|| crate::android::detect(ctx, &env));
-        let conflicts = s.spawn(|| crate::conflicts::detect(ctx));
-        let sdks = sdks.join().unwrap_or_default();
-        let sdk_roots: Vec<String> = sdks.iter().map(|x| x.root.clone()).collect();
-        let tools = crate::tools::detect(ctx, &sdk_roots, &env);
-        (sdks, tools, conflicts.join().unwrap_or_default())
+    // OPT-106: the folders first (that is quick), then every check at the same time; at most four
+    // tools run at once (`runner::run`)
+    let roots = crate::android::roots(ctx);
+    let sdk_folders: Vec<PathBuf> = roots.iter().map(|(r, _)| r.clone()).collect();
+    let studio_home = crate::tools::studio_home(ctx);
+    let probe = |name: &str, begun: Instant| {
+        let ms = u64::try_from(begun.elapsed().as_millis()).unwrap_or(u64::MAX);
+        (name.to_string(), ms)
+    };
+    let (sdks, tools, conflicts, jdks, host) = std::thread::scope(|s| {
+        let sdks = s.spawn(|| {
+            let t = Instant::now();
+            (
+                crate::android::detect(ctx, &roots, &env),
+                probe("android sdk", t),
+            )
+        });
+        let tools = s.spawn(|| {
+            let t = Instant::now();
+            (
+                crate::tools::detect(ctx, &sdk_folders, &env),
+                probe("tools", t),
+            )
+        });
+        let conflicts = s.spawn(|| {
+            let t = Instant::now();
+            (crate::conflicts::detect(ctx), probe("conflicts", t))
+        });
+        let jdks = s.spawn(|| {
+            let t = Instant::now();
+            (
+                crate::jdk::detect(ctx, studio_home.as_deref()),
+                probe("jdk", t),
+            )
+        });
+        let t = Instant::now();
+        let accel = crate::android::accel_check(ctx, &roots, &env);
+        let host = (crate::host::probe(ctx, accel), probe("host", t));
+        (
+            sdks.join().unwrap_or_default(),
+            tools.join().unwrap_or_default(),
+            conflicts.join().unwrap_or_default(),
+            jdks.join().unwrap_or_default(),
+            host,
+        )
     });
-    let (jdks, host) = std::thread::scope(|s| {
-        let jdks = s.spawn(|| crate::jdk::detect(ctx, studio_home.as_deref()));
-        let accel = crate::android::accel_check(ctx, &sdks, &env);
-        let host = crate::host::probe(ctx, accel);
-        (jdks.join().unwrap_or_default(), host)
-    });
+    let probes = vec![sdks.1, tools.1, conflicts.1, jdks.1, host.1];
+    let (sdks, tools, conflicts, jdks, host) = (sdks.0, tools.0, conflicts.0, jdks.0, host.0);
 
     let mut report = EnvReport {
         scanned_unix: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs()),
         duration_ms: 0,
+        probes,
         host,
         jdks,
         android_sdks: sdks,

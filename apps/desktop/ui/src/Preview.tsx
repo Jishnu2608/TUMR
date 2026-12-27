@@ -10,7 +10,7 @@ import { call, inApp, inTauri, setWindowTitle, widenWindow } from "./api";
 import { createRenderer, FrameRenderer, percentiles, type Renderer } from "./gl";
 import { Approvals, DiagnosticsPanel, RunBanner, useProblems } from "./Problems";
 import { UpdateToast } from "./Update";
-import { InstallMate, useMateRelease } from "./MatePhone";
+import { ConnectPhone, InstallMate, useMateAtHand, useMateRelease } from "./MatePhone";
 
 interface Hello {
   type: "hello";
@@ -156,6 +156,7 @@ export function Preview() {
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState(false);
   const mate = useMateRelease();
+  const mateThere = useMateAtHand();
   const [matePanel, setMatePanel] = useState(false);
   // AUD-P2-26: "Open the Problems panel" in the setup window (a fresh request, under 30 s old)
   useEffect(() => {
@@ -248,7 +249,13 @@ export function Preview() {
   };
 
   // draw the newest frame once per display refresh (frames that arrive in between are skipped)
-  const drawLoop = useCallback(() => {
+  const raf = useRef(0);
+  /** OPT-107: one drawing step for a picture that arrived; without a new one nothing runs. */
+  const drawSoon = () => {
+    if (!raf.current) raf.current = requestAnimationFrame(drawNewest);
+  };
+  const drawNewest = useCallback(() => {
+    raf.current = 0;
     const pic = pendingPic.current;
     if (pic && rendererRef.current) {
       pendingPic.current = null;
@@ -274,7 +281,6 @@ export function Preview() {
       while (frameTimes.current.length && now - frameTimes.current[0] > 3000) frameTimes.current.shift();
       framesTotal.current++;
     }
-    requestAnimationFrame(drawLoop);
   }, []);
 
   const sendResize = useCallback(() => {
@@ -329,6 +335,7 @@ export function Preview() {
   const showPic = (src: VideoFrame | ImageBitmap, w: number, h: number) => {
     pendingPic.current?.src.close();
     pendingPic.current = { src, w, h };
+    drawSoon();
     frameSize.current = { w, h };
     setLandscape(w > h);
   };
@@ -452,6 +459,7 @@ export function Preview() {
         frameSize.current = { w, h };
         setLandscape(w > h);
         pending.current = { data: new Uint8Array(buf, FRAME_HEADER), w, h };
+        drawSoon();
       };
       ws.onclose = () => {
         wsRef.current = null;
@@ -501,13 +509,14 @@ export function Preview() {
         rendererRef.current = new FrameRenderer(c);
         setRenderNote("");
         redraw();
+        drawSoon(); // a picture that came while there was nothing to draw it with
       } catch (err) {
         setRenderNote(`The preview could not restore its drawing: ${err}. Close and reopen the window.`);
       }
     };
     c.addEventListener("webglcontextlost", onLost);
     c.addEventListener("webglcontextrestored", onRestored);
-    requestAnimationFrame(drawLoop);
+    drawSoon();
     const ro = new ResizeObserver(() => sendResize());
     ro.observe(c);
     const so = new ResizeObserver(([e]) => setStage({ w: e.contentRect.width, h: e.contentRect.height }));
@@ -527,6 +536,8 @@ export function Preview() {
     }, 3000);
     const blackTimer = setInterval(askIfBlack, 1000);
     return () => {
+      cancelAnimationFrame(raf.current);
+      raf.current = 0;
       clearInterval(timer);
       clearInterval(blackTimer);
       window.clearTimeout(noteTimer);
@@ -536,7 +547,7 @@ export function Preview() {
       so.disconnect();
       wsRef.current?.close();
     };
-  }, [connect, drawLoop, sendResize]);
+  }, [connect, sendResize]);
 
   // PRV-016: is the lock screen up, or is an app (or Settings) waiting for a fingerprint?
   useEffect(() => {
@@ -545,8 +556,16 @@ export function Preview() {
       return;
     }
     let busy = false;
+    let seen = -1;
+    let asked = 0;
     const poll = () => {
       if (busy || document.hidden) return;
+      // OPT-113: a lock screen or a fingerprint question changes the picture; while it stands
+      // still, one look in 10 s is enough (each look is a set of commands on the device)
+      const now = performance.now();
+      if (framesTotal.current === seen && now - asked < 10_000) return;
+      seen = framesTotal.current;
+      asked = now;
       busy = true;
       call<AuthState>("device.auth_state", {})
         .then(setAuth)
@@ -962,8 +981,8 @@ export function Preview() {
           </IconButton>
         </span>
         {/* MATE-082: from Mate's first release on */}
-        {mate && (
-          <IconButton label="Phone: install TUMR Mate with a code" pressed={matePanel} onClick={() => setMatePanel(!matePanel)}><Smartphone /></IconButton>
+        {mateThere && (
+          <IconButton label="Phone: install TUMR Mate or connect it over Wi-Fi" pressed={matePanel} onClick={() => setMatePanel(!matePanel)}><Smartphone /></IconButton>
         )}
         {inTauri && <ProjectMenu disabled={busy} onRun={(path, name) => act(`Running ${name}`, async () => {
           const r = await call<{ status: string; package?: string; error?: string }>("project.run", { path, watch: true });
@@ -1160,13 +1179,14 @@ export function Preview() {
           )}
         </div>
       </div>
-      {mate && matePanel && (
+      {matePanel && (
         <aside className="mate-panel" aria-label="Use your phone">
           <div className="mate-panel-head">
             <h2>Use your phone</h2>
             <button type="button" className="secondary" onClick={() => setMatePanel(false)}>Close</button>
           </div>
-          <InstallMate release={mate} />
+          {mate && <InstallMate release={mate} />}
+          <ConnectPhone />
         </aside>
       )}
       {panel && (

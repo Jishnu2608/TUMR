@@ -82,10 +82,9 @@ impl RnPreview {
         wait_for_metro(&self.ctx, port, sink);
         if !metro_ready(port) {
             let text = std::fs::read_to_string(&log).unwrap_or_default();
-            let last = text.lines().rev().find(|l| !l.trim().is_empty());
             return Err(AdapterError::Failed(format!(
                 "Metro did not start: {}",
-                last.unwrap_or("no output").trim()
+                crate::why_ended(&text)
             )));
         }
         if early {
@@ -336,6 +335,85 @@ fn describe(root: &Path, port: u16) -> PreviewProject {
         config: if expo { expo_config(port) } else { None },
         file: None,
     }
+}
+
+/// MATE-050: the project's code in one file, as in a finished app, with its pictures beside it in
+/// `out`. No dev server.
+///
+/// # Errors
+/// A tool of the project failed; its last lines are in the message.
+pub fn demo(ctx: &AdapterContext, out: &Path, sink: &Sink) -> Result<PreviewProject, AdapterError> {
+    let root = &ctx.project;
+    if !dependencies_installed(root) {
+        let pm = package_manager(root);
+        run_tool(ctx, pm, &[pm, "install"], sink)?;
+    }
+    let bundle = "index.android.bundle";
+    let (file, assets) = (
+        out.join(bundle).display().to_string(),
+        out.display().to_string(),
+    );
+    let expo = uses_expo(root);
+    let mut args = if expo {
+        vec!["npx", "expo", "export:embed"]
+    } else {
+        vec!["npx", "react-native", "bundle"]
+    };
+    let main = package_json(root)["main"].as_str().map(str::to_string);
+    let entry = main
+        .filter(|m| root.join(m).is_file())
+        .or_else(|| {
+            ["index.android.js", "index.js", "index.ts", "index.tsx"]
+                .iter()
+                .find(|f| root.join(f).is_file())
+                .map(ToString::to_string)
+        })
+        // Expo Router and older Expo projects have theirs in a package
+        .or_else(|| {
+            let main = package_json(root)["main"].as_str()?.to_string();
+            let main = format!("node_modules/{}", main.trim_start_matches("node_modules/"));
+            [main.clone(), format!("{main}.js"), format!("{main}.tsx")]
+                .into_iter()
+                .find(|f| root.join(f).is_file())
+        })
+        .ok_or_else(|| AdapterError::Failed("the project's first file was not found".into()))?;
+    args.extend([
+        "--platform",
+        "android",
+        "--dev",
+        "false",
+        "--entry-file",
+        &entry,
+        "--bundle-output",
+        &file,
+        "--assets-dest",
+        &assets,
+    ]);
+    run_tool(ctx, "bundle", &args, sink)?;
+    let config = if expo {
+        let to = out.join("expo.json").display().to_string();
+        run_tool(
+            ctx,
+            "config",
+            &[
+                "npx", "expo", "config", "--type", "public", "--json", ">", &to,
+            ],
+            sink,
+        )?;
+        let text = std::fs::read_to_string(&to).unwrap_or_default();
+        let _ = std::fs::remove_file(&to);
+        // tools print other lines first
+        text.find('{').map(|i| text[i..].trim().to_string())
+    } else {
+        None
+    };
+    Ok(PreviewProject {
+        url: None,
+        component: Some(component(root)),
+        entry: Some(bundle.into()),
+        config,
+        file: None,
+    })
 }
 
 /// The component the project's entry registers. Expo's `registerRootComponent` always takes

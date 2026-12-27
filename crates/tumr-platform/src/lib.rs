@@ -49,6 +49,8 @@ pub mod secure_pipe;
 pub mod system;
 #[doc(hidden)]
 pub mod test_dirs;
+#[cfg(windows)]
+pub mod theme;
 pub mod usb;
 #[cfg(windows)]
 pub mod user_path;

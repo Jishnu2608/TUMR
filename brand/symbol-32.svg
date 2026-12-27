@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="TUMR">
+  <g transform="translate(3 0)">
+    <path fill="#20252B" d="M9 32H5A5 5 0 0 1 0 27V5A5 5 0 0 1 5 0H9V3H5A2 2 0 0 0 3 5V27A2 2 0 0 0 5 29H9Z"/>
+    <path fill="#20252B" d="M10 0h3v3h-3ZM14 0h3v3h-3ZM18 4h3v3h-3ZM18 8h3v3h-3ZM18 12h3v3h-3Z"/>
+    <path fill="#4263EB" d="M10 16H26V20H22V24H18V28H14V32H10Z"/>
+  </g>
+</svg>

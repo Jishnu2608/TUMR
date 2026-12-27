@@ -126,7 +126,8 @@ impl Db {
     }
 
     /// STOR-001: deletes audit-log entries and environment scans older than `days` (0 = keep
-    /// everything). Returns how many rows went (audit, scans).
+    /// everything), and (OPT-122) finished sessions with their events. Returns how many rows went
+    /// (audit, scans).
     pub fn prune(&self, days: u32, now_unix: i64) -> Result<(usize, usize), StorageError> {
         if days == 0 {
             return Ok((0, 0));
@@ -138,6 +139,19 @@ impl Db {
         let scans = self
             .conn
             .execute("DELETE FROM env_scans WHERE scanned_unix < ?1", [cutoff])?;
+        // the events first: they point to their session; one that has not ended always stays
+        let old =
+            "SELECT id FROM sessions WHERE updated_unix < ?1 AND state IN ('idle', 'stopped')";
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            &format!("DELETE FROM session_events WHERE session_id IN ({old})"),
+            [cutoff],
+        )?;
+        tx.execute(
+            &format!("DELETE FROM sessions WHERE id IN ({old})"),
+            [cutoff],
+        )?;
+        tx.commit()?;
         Ok((audit, scans))
     }
 

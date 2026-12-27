@@ -182,8 +182,9 @@ fn made_for(apk: &Path, cpus: &[String]) -> bool {
 
 /// The file next to the APK that names the signing key chosen for it.
 fn key_note(apk: &Path) -> PathBuf {
-    apk.with_file_name(".tumr-key")
+    apk.with_file_name(KEY_NOTE)
 }
+const KEY_NOTE: &str = ".tumr-key";
 
 fn note_key(ctx: &AdapterContext) {
     let apk = ctx.project.join(APK);
@@ -867,6 +868,19 @@ fn attach_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Option<Sessio
 fn run_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Result<Session, AdapterError> {
     let cpus =
         tumr_device::target_check::device_abis(ctx.device.adb.port, ctx.device.serial.as_str());
+    // OPT-117: the emulator's APK and the phone's take turns in the same place
+    if let Some(cpu) = cpus
+        .iter()
+        .find(|c| target_platform(std::slice::from_ref(*c)).is_some())
+    {
+        tumr_adapter::per_cpu::bring_back(
+            &ctx.project.join(APK),
+            &[KEY_NOTE],
+            &ctx.project.join("build"),
+            cpu,
+            |apk| made_for(apk, &cpus),
+        );
+    }
     if signing::no_icon(&ctx.env) {
         return run_without_icon(ctx, sink, package, &cpus);
     }

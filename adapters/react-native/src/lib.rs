@@ -20,6 +20,7 @@
 pub mod bundler;
 pub mod logged;
 mod preview;
+pub use preview::demo;
 mod saved;
 
 use std::path::{Path, PathBuf};
@@ -195,7 +196,7 @@ fn wait_for_metro(ctx: &AdapterContext, port: u16, sink: &Sink) {
         if !ctx.supervisor.is_running(&name) || start.elapsed() > METRO_START {
             return; // wait_ready reports why
         }
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -258,7 +259,10 @@ fn adb(ctx: &AdapterContext, args: &[&str]) -> Result<(), AdapterError> {
 }
 
 /// Runs a one-shot tool (dependency install) in the run's group; waits for it.
-fn run_tool(
+///
+/// # Errors
+/// It did not start, failed, was stopped or did not finish.
+pub fn run_tool(
     ctx: &AdapterContext,
     name: &str,
     args: &[&str],
@@ -309,7 +313,7 @@ fn run_tool(
                 args.join(" ")
             )));
         }
-        std::thread::sleep(Duration::from_millis(300));
+        let _ = ctx.supervisor.wait_exit(&pname, Duration::from_millis(300));
     }
 }
 
@@ -487,6 +491,44 @@ pub fn open_expo_go(port: u16) -> String {
     format!("am start -a android.intent.action.VIEW -d exp://127.0.0.1:{port} {EXPO_GO}")
 }
 
+/// TB-91: why Metro ended. Node.js prints the reason first and a stack of its own files after it, and
+/// Expo wraps its sentence over several lines.
+fn why_ended(log: &str) -> String {
+    let lines: Vec<&str> = log
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let noise = |l: &str| {
+        l.starts_with("at ")
+            || l.starts_with("- ")
+            || l.starts_with("Require stack")
+            || l.starts_with("Node.js v")
+    };
+    let reason = lines.iter().position(|l| {
+        let l = l.trim_start_matches("Uncaught ");
+        [
+            "Error:",
+            "CommandError:",
+            "TypeError:",
+            "SyntaxError:",
+            "ReferenceError:",
+        ]
+        .iter()
+        .any(|e| l.starts_with(e))
+    });
+    let chosen: Vec<&str> = if let Some(at) = reason {
+        let from = lines[at..].iter().copied();
+        from.take_while(|l| !noise(l)).take(5).collect()
+    } else {
+        let last = lines.iter().rev().copied();
+        let mut end: Vec<&str> = last.filter(|l| !noise(l)).take(3).collect();
+        end.reverse();
+        end
+    };
+    chosen.join(" ")
+}
+
 /// Waits for Metro's bundle and the app process.
 fn wait_ready(
     ctx: &AdapterContext,
@@ -512,19 +554,21 @@ fn wait_ready(
         match pump(m, &ctx.project, sink, &mut problems) {
             Some(true) => bundled_ok = true,
             Some(false) => {
+                // the reason comes in the lines after "Bundling failed"
+                std::thread::sleep(Duration::from_millis(300));
+                pump(m, &ctx.project, sink, &mut problems);
                 return Err(AdapterError::BuildFailed {
                     summary: "Metro could not bundle the app".into(),
                     problems,
-                })
+                });
             }
             None => {}
         }
         if !ctx.supervisor.is_running(&m.name) {
             let text = std::fs::read_to_string(&m.log).unwrap_or_default();
-            let tail: Vec<&str> = text.lines().rev().take(6).collect();
             return Err(AdapterError::Failed(format!(
                 "Metro stopped: {}",
-                tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
+                why_ended(&text)
             )));
         }
         let runs = tumr_device::app::runs(ctx.device.adb.port, &ctx.device.serial, package);
@@ -554,7 +598,7 @@ fn wait_ready(
                 "the app did not load its bundle in time".into(),
             ));
         }
-        std::thread::sleep(Duration::from_millis(400));
+        std::thread::sleep(Duration::from_millis(250));
     }
 }
 
@@ -661,6 +705,7 @@ fn native_build(ctx: &AdapterContext, port: u16, sink: &Sink) -> Result<String, 
     let fits = |apk: &PathBuf| {
         tumr_device::target_check::apk_abis(apk).is_ok_and(|a| a.is_empty() || a.contains(&abi))
     };
+    tumr_adapter_gradle::apk_of_cpu(&g.project, &module, &abi, |a| fits(&a.to_path_buf()));
     let apk = match tumr_adapter_gradle::up_to_date_apk(
         &g.project,
         &module,
@@ -979,10 +1024,11 @@ impl Adapter for ReactNative {
         wait_for_metro(ctx, m.port, &sink);
         if !metro_ready(m.port) {
             let text = std::fs::read_to_string(&m.log).unwrap_or_default();
-            let last = text.lines().rev().find(|l| !l.trim().is_empty());
-            let why = last.unwrap_or("no output").trim().to_string();
             tumr_adapter::Served::stop(served);
-            return Err(AdapterError::Failed(format!("Metro did not start: {why}")));
+            return Err(AdapterError::Failed(format!(
+                "Metro did not start: {}",
+                why_ended(&text)
+            )));
         }
         Ok(served)
     }
@@ -1385,6 +1431,18 @@ mod tests {
         .unwrap();
         std::fs::write(d.join("android/app/src/main/AndroidManifest.xml"), manifest).unwrap();
         d
+    }
+
+    #[test]
+    fn the_reason_metro_ended_is_found() {
+        let node = "Starting project at D:\\p\nError: Cannot find module 'react-native-svg-transformer/expo'\nRequire stack:\n- D:\\p\\metro.config.js\n    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)\n";
+        assert_eq!(
+            why_ended(node),
+            "Error: Cannot find module 'react-native-svg-transformer/expo'"
+        );
+        let expo = "Starting Metro Bundler\nCommandError: It looks like you're using TypeScript but don't have the required\ndependencies installed.\n\nInstall @types/react by running:\n\nnpx expo install @types/react\n\nIf not, remove the files from your\nproject\n";
+        assert!(why_ended(expo).contains("npx expo install @types/react"));
+        assert_eq!(why_ended("one\ntwo\n"), "one two");
     }
 
     #[test]

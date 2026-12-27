@@ -222,9 +222,15 @@ fn watch_system_dialogs(state: &ApiState, serial: String) {
     };
     let port = state.adb_port;
     let emulator = serial.starts_with("emulator-");
+    let news = AnrNews::new(state, &serial);
     std::thread::spawn(move || {
-        for _ in 0..12 {
+        for i in 1..=12 {
             std::thread::sleep(std::time::Duration::from_secs(5));
+            // OPT-127: reading the screen is work for an Android that has too much of it; each such
+            // dialog comes with a line in Android's log
+            if !news.came() && i % 4 != 0 {
+                continue;
+            }
             let Some(found) = tumr_device::ui::dump(port, &serial)
                 .ok()
                 .and_then(|n| anr_dialog(&n))
@@ -473,7 +479,7 @@ fn record_error(state: &ApiState, e: &AdapterError) {
 
 /// JDK and Flutter folders from the project's plan; refuses when something is still missing.
 /// JDK, Flutter and Node folders (the last may be a user install, used read-only).
-struct Tools {
+pub(crate) struct Tools {
     jdk: Option<PathBuf>,
     flutter: Option<PathBuf>,
     node: Option<PathBuf>,
@@ -481,7 +487,7 @@ struct Tools {
     git: Option<PathBuf>,
 }
 
-fn toolchain(state: &ApiState, path: &str) -> Result<Tools, RpcError> {
+pub(crate) fn toolchain(state: &ApiState, path: &str) -> Result<Tools, RpcError> {
     let (_, plan) = crate::api_server::build_plan(
         state,
         &ProjectPlanParams {
@@ -545,6 +551,30 @@ fn toolchain(state: &ApiState, path: &str) -> Result<Tools, RpcError> {
     })
 }
 
+/// The version of the Flutter on this PC that builds the project; `None` when one has to be
+/// installed first (TUMR then takes the one of TUMR Mate, where the project allows it).
+pub(crate) fn flutter_of(state: &ApiState, path: &str) -> Option<String> {
+    let (_, plan) = crate::api_server::build_plan(
+        state,
+        &ProjectPlanParams {
+            path: path.to_string(),
+            rescan: false,
+            framework: None,
+            target: None,
+        },
+    )
+    .ok()?;
+    plan.items
+        .iter()
+        .find(|i| i.component == "flutter")
+        .and_then(|i| match &i.action {
+            tumr_resolver::plan::Action::Reuse { path, .. } => {
+                tumr_env::tools::flutter_version(Path::new(path))
+            }
+            tumr_resolver::plan::Action::Install => None,
+        })
+}
+
 /// Folders as written by the user may use `/` and relative parts; the Core needs one spelling.
 pub(crate) fn normalise(path: &str) -> String {
     let p = Path::new(path);
@@ -605,7 +635,7 @@ pub(crate) fn context_for(
     Ok((adapter, ctx))
 }
 
-fn context(
+pub(crate) fn context(
     state: &ApiState,
     project: &str,
     serial: &str,
@@ -748,19 +778,86 @@ pub(crate) fn tools_group_for(project: &str) -> String {
     format!("tools:{h:016x}")
 }
 
+/// OPT-105: so long, and only with so much free memory, the tools of the project before stay warm
+/// (a Gradle and a Kotlin daemon may use 2 GB each).
+const KEEP_TOOLS: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const FREE_TO_KEEP: u64 = 8 << 30;
+const FREE_TO_GO_ON: u64 = 4 << 30;
+
+fn free_memory() -> u64 {
+    tumr_platform::system::memory().map_or(0, |m| m.available_bytes)
+}
+
+/// OPT-105: ends the kept tools when their time is over or memory gets short, but never while
+/// something is built: another project's build may use the same Gradle daemon.
+fn end_kept_later(state: &ApiState, group: String) {
+    let Some(weak) = state.self_ref.get().cloned() else {
+        return;
+    };
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        let Some(state) = weak.upgrade() else { return };
+        // held until the tools are ended, so that no run or reload begins meanwhile
+        let ops = state
+            .operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut kept = state
+            .kept_tools
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some((_, since)) = kept.as_ref().filter(|(g, _)| *g == group) else {
+            return;
+        };
+        let over = since.elapsed() >= KEEP_TOOLS || free_memory() < FREE_TO_GO_ON;
+        let builds = ops.current.is_some()
+            || state.supervisor.list().iter().any(|p| {
+                p.name.starts_with("gradle")
+                    && matches!(
+                        p.state,
+                        tumr_supervisor::RunState::Running | tumr_supervisor::RunState::Restarting
+                    )
+            });
+        if over && !builds {
+            *kept = None;
+            state.supervisor.stop_group(&group);
+            tracing::info!(group = %group, "build tools of the project before stopped");
+            return;
+        }
+    });
+}
+
 /// TB-40: ends the build tools kept warm for the last project, unless `keep` is that project's
-/// group (the same project runs again).
+/// group (the same project runs again). OPT-105: with enough free memory they stay a while, so
+/// that going back to that project is quick; there is never more than one such group.
 pub(crate) fn end_tools(state: &ApiState, keep: Option<&str>) {
     let mut current = state
         .tools_group
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    if current.is_some() && current.as_deref() == keep {
+        return;
+    }
+    let end = |g: &str| {
+        state.supervisor.stop_group(g);
+        tracing::info!(group = %g, "build tools of the last project stopped");
+    };
+    let mut kept = state
+        .kept_tools
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some((g, _)) = kept.take() {
+        if Some(g.as_str()) != keep {
+            end(&g);
+        }
+    }
     if let Some(g) = current.take() {
-        if Some(g.as_str()) == keep {
-            *current = Some(g);
+        if keep.is_some() && free_memory() >= FREE_TO_KEEP {
+            *kept = Some((g.clone(), std::time::Instant::now()));
+            drop(kept);
+            end_kept_later(state, g);
         } else {
-            state.supervisor.stop_group(&g);
-            tracing::info!(group = %g, "build tools of the last project stopped");
+            end(&g);
         }
     }
 }
@@ -919,6 +1016,7 @@ fn prepare(
     let tools = toolchain(state, path)?;
     // the device: the session for this profile (booted, switched or recovered)
     let wanted = profile.unwrap_or("standard").to_string();
+    enter(state, crate::operation::OpState::WaitingForDevice);
     session_api::ensure_device(
         state,
         &StartSessionParams {
@@ -931,6 +1029,7 @@ fn prepare(
             gpu: gpu.map(str::to_string),
         },
     )?;
+    enter(state, crate::operation::OpState::Validating);
     let mut s = session_api::current(state)
         .ok_or_else(|| fail(codes::INTERNAL_ERROR, "no session after boot"))?;
     let serial = s
@@ -1358,6 +1457,9 @@ fn run_now(
             }
         }
     };
+    if route != Route::Preview && crate::wifi_api::over_wifi(state, &ctx.device.serial) {
+        return Ok(over_wifi(state, adapter.as_ref(), &ctx, &path, begun));
+    }
     let since_ms =
         crate::diag_api::device_now_ms(ctx.device.adb.port, &ctx.device.serial).unwrap_or(0);
     let log = state.run_events.clone();
@@ -1398,6 +1500,7 @@ fn run_now(
     crate::home_api::record_run(&state.data_root, &path, adapter.id());
     // the device part: stopping the previous app, the emulator (boot or switch), the toolchain
     let device_s = begun.elapsed().as_secs_f64();
+    warn_low_memory(state, BUILD_NEEDS, "a build");
     let start = std::time::Instant::now();
     tracing::info!(adapter = adapter.id(), project = %path, "run");
     let shown_in = host.as_ref().map(crate::mate_host::MateHost::view);
@@ -1453,6 +1556,7 @@ fn run_now(
                 Path::new(&path),
                 bundler,
                 route,
+                live_log(state, &ctx.device.serial),
             ));
             let watching = if watch {
                 match crate::watch::start(state, Path::new(&path), adapter.id()) {
@@ -1476,6 +1580,7 @@ fn run_now(
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = Some(info.clone());
             let operation = end_operation(state, crate::operation::Operation::succeed);
+            note_busy_android(state, &ctx.device.serial);
             let note = crate::mate_full::after(state, &info);
             Ok(json!({
                 "note": note, "limits": met,
@@ -1612,6 +1717,78 @@ fn run_now(
                 "problems": problems_of(&e), "session": s, "watching": retrying,
                 "operation": operation,
             }))
+        }
+    }
+}
+
+/// MATE-095: a project as its own app on a phone over Wi-Fi: built, installed through TUMR Mate,
+/// where Android asks the person, and opened. Another app's log and processes are out of Mate's
+/// reach, so the run ends there.
+fn over_wifi(
+    state: &ApiState,
+    adapter: &dyn Adapter,
+    ctx: &AdapterContext,
+    path: &str,
+    begun: std::time::Instant,
+) -> Value {
+    let sink = events_sink(state);
+    let serial = &ctx.device.serial;
+    let port = state.adb_port;
+    let done = adapter.build(ctx, &sink).and_then(|built| {
+        let other = |e: String| AdapterError::Failed(e);
+        let package = tumr_device::app::find_aapt2(&ctx.sdk)
+            .ok_or_else(|| other("Android build-tools (aapt2) are not installed".into()))
+            .and_then(|a| tumr_device::app::apk_package(&a, &built.apk).map_err(other))?;
+        sink(Event::Phase {
+            phase: tumr_adapter::Phase::Installing,
+            message: format!("install {package} through TUMR Mate; answer Android on the phone"),
+        });
+        tumr_device::app::install(&ctx.device.adb, serial, &built.apk)
+            .map_err(AdapterError::InstallFailed)?;
+        crate::mate_full::installed_as(state, path, adapter.id(), serial, &package);
+        let opened = tumr_device::app::launcher_activity(port, serial, &package).and_then(|a| {
+            tumr_device::adb::shell(port, serial, &format!("am start -n {a}"))
+                .map_err(|e| e.to_string())
+        });
+        Ok((package, opened.is_ok_and(|o| !o.contains("Error"))))
+    });
+    // MATE-131: Mate says "TUMR builds it" until it hears how it went
+    let project = path.to_string();
+    let news = if done.is_ok() {
+        crate::mate_full::News::Started(project)
+    } else {
+        crate::mate_full::News::Failed(project)
+    };
+    crate::mate_full::tell_later(state, serial, Some(news));
+    match done {
+        Ok((package, opened)) => {
+            end_operation(state, crate::operation::Operation::succeed);
+            let how = if opened {
+                "and open"
+            } else {
+                "; open it from TUMR Mate's list"
+            };
+            json!({
+                "status": "installed", "adapter": adapter.id(), "project": path, "package": package,
+                "serial": crate::device_api::display_name(state, serial),
+                "seconds": (begun.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+                "note": format!("{package} is installed as its own app {how}. For its problems, its log and changes as you save, plug in the cable or open it in TUMR Mate"),
+            })
+        }
+        Err(e) => {
+            let (status, error) = match &e {
+                AdapterError::BuildFailed { .. } => ("build_failed", e.to_string()),
+                AdapterError::InstallFailed(_) => ("install_failed", e.to_string()),
+                AdapterError::Unsupported(_) => (
+                    "failed",
+                    "as its own app this project gets its code over the cable: plug the phone in, or open it in TUMR Mate".into(),
+                ),
+                _ => ("failed", e.to_string()),
+            };
+            record_message(state, &error);
+            end_operation(state, |op| op.fail(status, &error, true));
+            json!({ "status": status, "adapter": adapter.id(), "error": error,
+                "problems": problems_of(&e) })
         }
     }
 }
@@ -1891,11 +2068,120 @@ fn end_operation(
     state: &ApiState,
     f: impl FnOnce(&mut crate::operation::Operation),
 ) -> Option<crate::operation::Operation> {
-    state
+    let ended = state
         .operations
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .end(f)
+        .end(f);
+    // OPT-112: one line per run or reload says where its time went
+    if let Some(op) = &ended {
+        let ms = op.ended_ms.map_or(0, |e| e.saturating_sub(op.started_ms));
+        tracing::info!(op = %op.id, kind = %op.kind, state = ?op.state, ms, stages = %op.stage_line(), "stage times");
+    }
+    ended
+}
+
+/// OPT-127: whether an app stopped answering since the last question, by the emulator's live log.
+/// Without one (a phone, or no log followed) the answer is always yes, so the screen is read.
+pub(crate) struct AnrNews {
+    live: crate::diag_api::LiveLog,
+    seen: std::cell::Cell<u64>,
+}
+
+impl AnrNews {
+    pub(crate) fn new(state: &ApiState, serial: &str) -> Self {
+        Self {
+            live: live_log(state, serial),
+            seen: std::cell::Cell::new(0),
+        }
+    }
+
+    pub(crate) fn came(&self) -> bool {
+        let Some(b) = (self.live)() else { return true };
+        let f = crate::device_logs::Filter {
+            since: self.seen.get(),
+            tag: Some("ActivityManager".into()),
+            grep: Some("ANR in ".into()),
+            ..crate::device_logs::Filter::default()
+        };
+        let (lines, next) = b.lock().unwrap_or_else(PoisonError::into_inner).read(&f, 1);
+        self.seen.set(next);
+        !lines.is_empty()
+    }
+}
+
+/// OPT-127: says once that Android is still busy after its start, when the first app waits for it.
+fn note_busy_android(state: &ApiState, serial: &str) {
+    let busy = serial.starts_with("emulator-")
+        && tumr_device::load::now(state.adb_port, serial)
+            .is_some_and(tumr_device::load::Load::busy);
+    if busy {
+        say(
+            state,
+            "Android is still busy after its start; apps get quicker in a minute or two",
+        );
+    }
+}
+
+/// OPT-113: the live log of the emulator the run is on. A phone's live log may fall behind
+/// (USB-507), so there the device is asked every time.
+fn live_log(state: &ApiState, serial: &str) -> crate::diag_api::LiveLog {
+    let weak = state.self_ref.get().cloned().unwrap_or_default();
+    let emulator = serial.starts_with("emulator-");
+    Box::new(move || {
+        let state = weak.upgrade().filter(|_| emulator)?;
+        let logs = state
+            .device_logs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        logs.live()
+    })
+}
+
+/// OPT-132: what an emulator with its 4 GB of Android takes, and a build, measured.
+pub(crate) const EMULATOR_NEEDS: u64 = 6 << 30;
+const BUILD_NEEDS: u64 = 3 << 29;
+
+/// OPT-132: a warning when less than `needs` is free; never a refusal.
+fn memory_note(free: u64, needs: u64, what: &str) -> Option<String> {
+    let gb = |b: u64| {
+        let tenths = b / (1 << 30) * 10 + b % (1 << 30) * 10 / (1 << 30);
+        format!("{}.{}", tenths / 10, tenths % 10)
+    };
+    // 0: Windows did not say
+    (free > 0 && free < needs).then(|| {
+        format!(
+            "only {} GB of memory are free and {what} takes about {} GB: close programs you do not need, or use a phone over USB; until then everything may be slow",
+            gb(free),
+            gb(needs)
+        )
+    })
+}
+
+/// OPT-132: warns when the PC has little memory left for what begins now.
+pub(crate) fn warn_low_memory(state: &ApiState, needs: u64, what: &str) {
+    if let Some(note) = memory_note(free_memory(), needs, what) {
+        tracing::warn!(note = %note, "little memory");
+        say(state, &note);
+        state
+            .diag
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .log("tumr", 'W', None, None, &note);
+    }
+}
+
+/// OPT-112: the run is in another step now.
+fn enter(state: &ApiState, step: crate::operation::OpState) {
+    if let Some(op) = state
+        .operations
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .current
+        .as_mut()
+    {
+        op.enter(step);
+    }
 }
 
 /// ADP-001: the contract kit live on the session's device.
@@ -1927,6 +2213,54 @@ pub fn check(state: &ApiState, id: Id, p: &AdapterCheckParams) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn little_memory_is_said_but_only_then() {
+        use super::{memory_note, EMULATOR_NEEDS};
+        let note = memory_note(5 << 29, EMULATOR_NEEDS, "the emulator").unwrap();
+        assert!(note.starts_with("only 2.5 GB of memory are free"), "{note}");
+        assert!(note.contains("about 6.0 GB"), "{note}");
+        assert_eq!(memory_note(8 << 30, EMULATOR_NEEDS, "x"), None);
+        assert_eq!(memory_note(0, EMULATOR_NEEDS, "x"), None, "not known");
+    }
+
+    /// TB-40, OPT-105: the tools of one project before stay warm; a third project or a stop ends
+    /// them.
+    #[test]
+    fn the_tools_of_the_project_before_stay_a_while() {
+        let tmp = crate::test_support::TempRoot::new("kept-tools");
+        let auth =
+            crate::auth::AuthStore::load(&tmp.path().join("clients.json"), "tumr_admin").unwrap();
+        let db = tumr_storage::Db::open_in(tmp.path()).unwrap();
+        let state = crate::api_server::ApiState::new(tmp.path().to_path_buf(), auth, db);
+        let run = |group: &str| {
+            super::end_tools(&state, Some(group));
+            *state.tools_group.lock().unwrap() = Some(group.into());
+            if !state.supervisor.is_running(group) {
+                let mut spec = tumr_supervisor::ProcessSpec::new(
+                    group,
+                    "ping.exe",
+                    tmp.path().join(format!("{group}.log")),
+                )
+                .args(["-n", "60", "127.0.0.1"]);
+                spec.group = Some(group.into());
+                state.supervisor.start(spec).unwrap();
+            }
+        };
+        let warm = |g: &str| state.supervisor.is_running(g);
+        run("a");
+        run("b");
+        let keeps = super::free_memory() >= super::FREE_TO_KEEP;
+        assert_eq!((warm("a"), warm("b")), (keeps, true));
+        // back to the first one: both are still there
+        run("a");
+        assert_eq!((warm("a"), warm("b")), (true, keeps));
+        // a third one: only the last two
+        run("c");
+        assert_eq!((warm("a"), warm("b"), warm("c")), (keeps, false, true));
+        super::end_tools(&state, None);
+        assert!(!warm("a") && !warm("c"), "a stop ends all of them");
+    }
+
     #[test]
     fn androids_not_responding_dialog_is_found() {
         // TB-31: AOSP's AppNotRespondingDialog (ids fixed in every language)

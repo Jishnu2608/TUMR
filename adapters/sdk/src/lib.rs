@@ -25,6 +25,7 @@ use tumr_device::server::AdbServer;
 use tumr_supervisor::Supervisor;
 
 pub mod contract;
+pub mod per_cpu;
 pub mod problems;
 pub mod signing;
 pub mod testing;

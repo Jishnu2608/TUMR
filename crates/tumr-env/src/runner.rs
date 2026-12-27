@@ -49,6 +49,50 @@ impl std::fmt::Display for RunError {
 /// Default timeout for `--version`-style checks.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// OPT-106: so many tools run at once at most; the others wait for their turn (their time limit
+/// begins when they start).
+const AT_ONCE: usize = 4;
+static RUNNING: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+static FREE: std::sync::Condvar = std::sync::Condvar::new();
+
+/// One of the [`AT_ONCE`] places, given back when it is dropped.
+struct Place;
+
+impl Place {
+    fn take() -> Self {
+        let mut n = RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *n >= AT_ONCE {
+            n = FREE
+                .wait(n)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *n += 1;
+        Self
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) -= 1;
+        FREE.notify_one();
+    }
+}
+
+/// OPT-106: `f` for each item at the same time, the answers in the items' order.
+pub fn side_by_side<T: Sync, R: Send + Default>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|s| {
+        let f = &f;
+        let all: Vec<_> = items.iter().map(|i| s.spawn(move || f(i))).collect();
+        all.into_iter()
+            .map(|t| t.join().unwrap_or_default())
+            .collect()
+    })
+}
+
 /// Runs `program args…` with extra environment variables; stdin is closed.
 pub fn run(
     program: &Path,
@@ -56,6 +100,7 @@ pub fn run(
     env: &HashMap<String, String>,
     timeout: Duration,
 ) -> Result<RunOutput, RunError> {
+    let _place = Place::take();
     let mut cmd = Command::new(program);
     cmd.args(args)
         .envs(env)
@@ -126,6 +171,25 @@ mod tests {
         std::path::PathBuf::from(
             std::env::var("COMSPEC").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into()),
         )
+    }
+
+    /// OPT-106: answers keep their order, and no more than four tools run at once.
+    #[test]
+    fn tools_run_side_by_side_in_order() {
+        let t = Instant::now();
+        let got = side_by_side(&[1, 2, 3, 4, 5, 6], |i| {
+            let o = run(
+                &cmd_exe(),
+                &["/c", &format!("ping -n 2 127.0.0.1 >nul& echo {i}")],
+                &HashMap::new(),
+                CHECK_TIMEOUT,
+            );
+            o.map(|o| o.stdout.trim().to_string()).unwrap_or_default()
+        });
+        assert_eq!(got, ["1", "2", "3", "4", "5", "6"]);
+        let took = t.elapsed();
+        assert!(took >= Duration::from_millis(1800), "two rounds: {took:?}");
+        assert!(took < Duration::from_millis(5500), "side by side: {took:?}");
     }
 
     #[test]

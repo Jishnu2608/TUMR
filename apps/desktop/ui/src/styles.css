@@ -80,7 +80,7 @@ body {
 }
 .shell { max-width: 880px; margin: 0 auto; padding: 24px 24px 48px; }
 header h1 { margin: 0; font-size: 22px; }
-header h1.brand { display: flex; align-items: center; gap: 10px; }
+header h1.brand picture, header h1.brand img { display: block; }
 .sub { margin: 4px 0 0; color: var(--muted); }
 .demo { margin: 8px 0 0; padding: 6px 10px; border-radius: 6px; background: var(--code); color: var(--muted); font-size: 13px; }
 .steps { list-style: none; display: flex; gap: 6px; padding: 0; margin: 20px 0; flex-wrap: wrap; }
@@ -142,10 +142,16 @@ pre.licence { max-height: 260px; overflow: auto; white-space: pre-wrap; backgrou
 .nav { display: flex; justify-content: space-between; margin-top: 20px; }
 .problem { padding: 12px 14px; border-radius: 8px; border: 1px solid var(--bad); background: var(--bad-bg); color: var(--bad); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .busy { color: var(--muted); padding: 24px; }
+.disk-wait { margin: 12px 0; }
+.skeleton-row { display: grid; grid-template-columns: 72px 1fr; gap: 16px; margin-top: 10px; }
+.skeleton { height: 14px; border-radius: 4px; background: var(--line); animation: skeleton 1.4s ease-in-out infinite alternate; }
+@keyframes skeleton { from { opacity: 0.45; } to { opacity: 0.9; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
 .confirm { margin-top: 12px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--warn); background: var(--warn-bg); }
 .confirm p { margin: 0 0 8px; }
 
 /* ---- preview window (Phase 4) ---------------------------------------------------------- */
+.home-on select { height: 30px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--sunken); color: var(--text); padding: 0 8px; }
 .pv { display: flex; flex-direction: column; height: 100vh; background: var(--bg); color: var(--text); user-select: none; }
 .pv-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 5px 6px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
 .pv-bar button { font-weight: 400; min-width: 26px; height: 26px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--sunken); color: var(--text); font-size: 14px; cursor: pointer; padding: 0 6px; }
@@ -635,6 +641,15 @@ input.field.num::-webkit-inner-spin-button, input.field.num::-webkit-outer-spin-
 .qr { display: block; width: min(100%, 240px); border-radius: 6px; }
 .mate-code { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .mate-code h3, .mate-code p { margin: 0; }
+.mate-code + .mate-code { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.mate-digits { font-family: var(--mono, ui-monospace, monospace); font-size: 18px; letter-spacing: 2px; }
 .mate-panel { flex: 0 0 300px; max-width: 100%; overflow: auto; padding: 14px 16px; border-left: 1px solid var(--line); background: var(--panel); }
 .mate-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .mate-panel-head h2 { margin: 0; font-size: 15px; }
+/* TMW-07: TUMR Mate on the home screen */
+.mate-project { margin-top: 8px; }
+.mate-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mate-project .note, .home-grow .note { margin: 8px 0 0; }
+.mate-project .note > p + p, .home-grow .note > p + p { margin-top: 8px; }
+.mate-reasons { margin: 6px 0; padding-left: 18px; }
+.mate-reasons li { overflow-wrap: anywhere; }

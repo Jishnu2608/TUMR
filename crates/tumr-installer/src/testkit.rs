@@ -31,6 +31,8 @@ pub struct Route {
     pub body: Vec<u8>,
     /// Close the connection after this many body bytes, for the first N requests.
     pub cut_after: Option<(usize, usize)>,
+    /// Answer with this status (and `Retry-After: 0`) for the first N requests.
+    pub refuse: Option<(u16, usize)>,
     /// Answer 200 with the full body even when a Range is asked for.
     pub ignore_range: bool,
     /// Respond with a redirect to this location instead.
@@ -44,6 +46,7 @@ impl Route {
         Self {
             body: b.to_vec(),
             cut_after: None,
+            refuse: None,
             ignore_range: false,
             redirect: None,
             throttle: None,
@@ -130,9 +133,16 @@ fn handle(
         if let Some((bytes, times)) = route.cut_after {
             route.cut_after = (times > 1).then_some((bytes, times - 1));
         }
+        if let Some((status, times)) = route.refuse {
+            route.refuse = (times > 1).then_some((status, times - 1));
+        }
         snapshot
     };
     let _ = n;
+    if let Some((status, _)) = route.refuse {
+        write!(s, "HTTP/1.1 {status} Busy\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+        return Ok(());
+    }
     if let Some(loc) = &route.redirect {
         write!(s, "HTTP/1.1 302 Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return Ok(());

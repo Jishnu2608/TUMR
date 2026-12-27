@@ -154,6 +154,9 @@ pub struct ProfileReadiness {
 pub struct EnvReport {
     pub scanned_unix: u64,
     pub duration_ms: u64,
+    /// OPT-112: each group of checks with its milliseconds; they run at the same time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub probes: Vec<(String, u64)>,
     pub host: HostInfo,
     pub jdks: Vec<Jdk>,
     pub android_sdks: Vec<AndroidSdk>,

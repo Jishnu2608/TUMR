@@ -701,6 +701,22 @@ mod tests {
     /// `TUMR_LIVE_TOOLCHAINS` is TUMR's managed root, `TUMR_LIVE_OUT` an empty parent folder for
     /// the projects, `TUMR_LIVE_ONLY` an optional comma list of framework ids. Run with
     /// `--ignored --nocapture`.
+    /// TMW-08: a new project of each framework opens in the standard TUMR Mate at once.
+    #[test]
+    fn new_projects_have_the_versions_of_mate() {
+        use tumr_create::creators::versions;
+        let mate = tumr_mate::check::Contents::standard();
+        assert_eq!(mate.react_native, versions::REACT_NATIVE);
+        let expo = mate.modules.get("expo").unwrap();
+        assert!(
+            expo.starts_with(&format!("{}.", versions::EXPO_SDK)),
+            "{expo}"
+        );
+        let gradle = include_str!("../../../apps/tumr-mate/android/gradle.properties");
+        assert!(gradle.contains(&format!("mateFlutter={}", mate.flutter)));
+        assert_eq!(mate.flutter, tumr_installer::catalog::MATE_FLUTTER);
+    }
+
     #[test]
     #[ignore = "live: runs the official creation tools (network, minutes)"]
     fn live_create_all_five() {

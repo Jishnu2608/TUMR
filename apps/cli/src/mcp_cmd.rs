@@ -118,6 +118,12 @@ impl Core for PipeCore {
     }
 }
 
+/// TMW-06: TUMR Mate has a release, or somebody installed it from a file (before the first release).
+fn mate_at_hand(target: &CoreTarget) -> bool {
+    tumr_resolver::pack::Pack::bundled().is_ok_and(|p| p.mate.is_some())
+        || target.paths.root().join("mate-apk.txt").is_file()
+}
+
 pub async fn run(target: &CoreTarget, client: &str) -> ExitCode {
     let token = match token_or_connect(target, client).await {
         Ok(t) => t,
@@ -129,6 +135,7 @@ pub async fn run(target: &CoreTarget, client: &str) -> ExitCode {
         client: None,
         window: false,
     });
+    server.mate = mate_at_hand(target);
     // LOOP-09: Codex's stop hook cannot reach the runtime with its Windows sandbox on, this server
     // can: wait_for_app tells it whether the task is finished. CON-014: `grok` in the terminal
     // ignores what a stop hook prints (the desktop app does not; there the hook finds a clean app)
@@ -140,26 +147,135 @@ pub async fn run(target: &CoreTarget, client: &str) -> ExitCode {
     if let Err(e) = server.core.client().await {
         return fail(&format!("cannot reach the Runtime Core as '{client}': {e}"));
     }
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    let mut out = tokio::io::stdout();
-    loop {
-        let line = match lines.next_line().await {
-            Ok(Some(l)) => l,
-            Ok(None) => return ExitCode::SUCCESS,
-            Err(e) => return fail(&format!("stdin: {e}")),
-        };
-        if line.trim().is_empty() {
-            continue;
+    // OPT-119: tools that only read answer on a connection of their own while another tool runs
+    let core = PipeCore {
+        target: target.clone(),
+        token: server.core.token.clone(),
+        client: None,
+        window: true,
+    };
+    let out = Out::default();
+    let (beside, mut asked) = tokio::sync::mpsc::unbounded_channel::<(Value, tumr_mcp::Like)>();
+    let answers = out.clone();
+    let side = tokio::spawn(async move {
+        let mut core = Some(core);
+        while let Some((msg, like)) = asked.recv().await {
+            let Some(c) = core.take() else { return };
+            let mut server = Server::beside(c, &like);
+            if let Some(r) = server.handle(&msg).await {
+                answers.send(&r).await;
+            }
+            core = Some(server.core);
         }
-        let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(msg) => server.handle(&msg).await,
-            Err(e) => Some(json!({ "jsonrpc": "2.0", "id": null,
-                "error": { "code": -32700, "message": format!("parse error: {e}") } })),
+    });
+    let ended = serve(&mut server, &beside, &out).await;
+    // what was asked before the input ended still gets its answer
+    drop(beside);
+    let _ = side.await;
+    ended
+}
+
+/// The answers to the agent, one line each.
+#[derive(Debug, Clone)]
+struct Out(std::sync::Arc<tokio::sync::Mutex<tokio::io::Stdout>>);
+
+impl Default for Out {
+    fn default() -> Self {
+        Self(std::sync::Arc::new(tokio::sync::Mutex::new(
+            tokio::io::stdout(),
+        )))
+    }
+}
+
+impl Out {
+    /// False when the agent went away.
+    async fn send(&self, r: &Value) -> bool {
+        let mut text = serde_json::to_string(r).unwrap_or_default();
+        text.push('\n');
+        let mut out = self.0.lock().await;
+        out.write_all(text.as_bytes()).await.is_ok() && out.flush().await.is_ok()
+    }
+}
+
+fn parse(line: &str) -> Result<Value, Value> {
+    serde_json::from_str(line).map_err(|e| {
+        json!({ "jsonrpc": "2.0", "id": null,
+            "error": { "code": -32700, "message": format!("parse error: {e}") } })
+    })
+}
+
+/// Reads the agent's messages and answers them in order; while a tool runs, those that only read
+/// go to `beside`.
+async fn serve(
+    server: &mut Server<PipeCore>,
+    beside: &tokio::sync::mpsc::UnboundedSender<(Value, tumr_mcp::Like)>,
+    out: &Out,
+) -> ExitCode {
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let mut waiting = std::collections::VecDeque::<Value>::new();
+    let mut open = true;
+    loop {
+        let msg = if let Some(m) = waiting.pop_front() {
+            m
+        } else if open {
+            match lines.next_line().await {
+                Ok(Some(l)) if l.trim().is_empty() => continue,
+                Ok(Some(l)) => match parse(&l) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        if !out.send(&e).await {
+                            return ExitCode::SUCCESS;
+                        }
+                        continue;
+                    }
+                },
+                Ok(None) => return ExitCode::SUCCESS,
+                Err(e) => return fail(&format!("stdin: {e}")),
+            }
+        } else {
+            return ExitCode::SUCCESS;
         };
-        if let Some(r) = reply {
-            let mut text = serde_json::to_string(&r).unwrap_or_default();
-            text.push('\n');
-            if out.write_all(text.as_bytes()).await.is_err() || out.flush().await.is_err() {
+        let same = server.like();
+        let reads = msg["params"]["name"] == "wait_for_app" || tumr_mcp::answers_beside(&msg);
+        let mut cancelled = false;
+        let mut stop = false;
+        let reply = {
+            let handling = server.handle(&msg);
+            tokio::pin!(handling);
+            loop {
+                tokio::select! {
+                    r = &mut handling => break r,
+                    line = lines.next_line(), if open => {
+                        let next = match line {
+                            Ok(Some(l)) if l.trim().is_empty() => continue,
+                            Ok(Some(l)) => parse(&l),
+                            _ => { open = false; continue; }
+                        };
+                        match next {
+                            Err(e) => { out.send(&e).await; }
+                            Ok(m) => if let Some(id) = tumr_mcp::cancels(&m) {
+                                waiting.retain(|w| w.get("id") != Some(id));
+                                if msg.get("id") == Some(id) {
+                                    cancelled = true;
+                                    // a wait ends at once; what changes something runs to its end
+                                    if reads { stop = true; break None; }
+                                }
+                            } else if tumr_mcp::answers_beside(&m) {
+                                let _ = beside.send((m, same));
+                            } else {
+                                waiting.push_back(m);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        if stop {
+            // the Core still answers the call that was left: not on this connection any more
+            server.core.client = None;
+        }
+        if let Some(r) = reply.filter(|_| !cancelled) {
+            if !out.send(&r).await {
                 return ExitCode::SUCCESS; // the agent went away
             }
         }

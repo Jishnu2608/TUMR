@@ -30,13 +30,17 @@ pub mod launcher;
 pub mod logging;
 pub mod manage_api;
 pub mod mate_api;
+pub mod mate_build;
+pub(crate) mod mate_demo;
 pub mod mate_full;
 pub mod mate_host;
 pub(crate) mod mate_limits;
+pub(crate) mod mate_space;
 pub mod operation;
 pub mod paths;
 pub mod preview_api;
 pub mod project_api;
+pub mod project_parts;
 pub mod render_log;
 pub mod run_api;
 pub mod serve_api;
@@ -77,3 +81,4 @@ mod tests {
         assert_eq!(VERSION.split('.').count(), 3);
     }
 }
+pub mod wifi_api;

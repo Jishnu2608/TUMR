@@ -145,13 +145,7 @@ pub fn badging_min_sdk(badging: &str) -> Option<u32> {
 /// The APK's `minSdk` (`aapt2 dump badging`).
 #[must_use]
 pub fn apk_min_sdk(aapt2: &Path, apk: &Path) -> Option<u32> {
-    let out = std::process::Command::new(aapt2)
-        .args(["dump", "badging"])
-        .arg(apk)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    badging_min_sdk(&String::from_utf8_lossy(&out.stdout))
+    badging_min_sdk(&crate::app::badging(aapt2, apk).ok()?)
 }
 
 /// The Android version name of an API level (for messages).

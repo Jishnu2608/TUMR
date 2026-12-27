@@ -4,7 +4,8 @@
 
 .DESCRIPTION
   Copies tumr.exe, tumr-core.exe, tumr-desktop.exe and tumr-elevate.exe with the notices into a
-  package layout, fills packaging\msix\AppxManifest.xml, makes the icons from brand\logo-1024.png
+  package layout, fills packaging\msix\AppxManifest.xml, makes the icons from brand\app-icon-1024.png,
+  adds those that follow the dark and light taskbar (packaging\msix\icons, listed in resources.pri)
   and packs it with makeappx.exe (Windows SDK). The Store signs what it publishes, so the package
   for the Store stays unsigned. -TestThumbprint signs it with a local test certificate instead,
   for a test install (the certificate's subject must equal -Publisher).
@@ -53,7 +54,7 @@ try {
   Copy-Item LICENSE, NOTICE, TRADEMARKS.md, THIRD_PARTY_NOTICES.md $layout
 
   Add-Type -AssemblyName System.Drawing
-  $logo = [System.Drawing.Image]::FromFile((Resolve-Path "brand\logo-1024.png"))
+  $logo = [System.Drawing.Image]::FromFile((Resolve-Path "brand\app-icon-1024.png"))
   try {
     foreach ($a in @(@("Square44x44Logo.png", 44), @("Square150x150Logo.png", 150), @("StoreLogo.png", 50))) {
       $bmp = New-Object System.Drawing.Bitmap $a[1], $a[1]
@@ -65,10 +66,19 @@ try {
       $bmp.Dispose()
     }
   } finally { $logo.Dispose() }
+  Copy-Item packaging\msix\icons\*.png (Join-Path $layout "Assets")
 
   $manifest = Get-Content packaging\msix\AppxManifest.xml -Raw
   $manifest = $manifest.Replace("{{NAME}}", $Name).Replace("{{PUBLISHER}}", $Publisher).Replace("{{PUBLISHER_NAME}}", $PublisherName).Replace("{{VERSION}}", $msixVersion).Replace("{{ALIAS}}", $Alias)
   [System.IO.File]::WriteAllText((Join-Path $layout "AppxManifest.xml"), $manifest, [System.Text.UTF8Encoding]::new($false))
+
+  # without this index Windows does not see the icons for a size or a theme
+  $makepri = Find-KitTool "makepri.exe"
+  $config = "$layout-pri.xml"
+  & $makepri createconfig /cf $config /dq en-US /o | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed ($LASTEXITCODE)" }
+  & $makepri new /pr $layout /cf $config /mn (Join-Path $layout "AppxManifest.xml") /of (Join-Path $layout "resources.pri") /o | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "makepri new failed ($LASTEXITCODE)" }
 
   $makeappx = Find-KitTool "makeappx.exe"
   & $makeappx pack /d $layout /p $OutFile /o | Out-Null
@@ -80,5 +90,5 @@ try {
   }
   Write-Host "MSIX $msixVersion ($Name, alias $Alias): $OutFile"
 } finally {
-  Remove-Item $layout -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item $layout, "$layout-pri.xml" -Recurse -Force -ErrorAction SilentlyContinue
 }

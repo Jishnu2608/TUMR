@@ -40,11 +40,32 @@ fn parse(out: &str) -> Focus {
     }
 }
 
+const ASK: &str = "dumpsys window | grep mCurrentFocus; dumpsys power | grep mWakefulness=";
+
 #[must_use]
 pub fn state(port: u16, serial: &str) -> Focus {
-    let cmd = "dumpsys window | grep mCurrentFocus; dumpsys power | grep mWakefulness=";
-    adb::shell_bytes(port, serial, cmd, Duration::from_secs(8))
+    adb::shell_bytes(port, serial, ASK, Duration::from_secs(8))
         .map_or(Focus::Unknown, |o| parse(&String::from_utf8_lossy(&o)))
+}
+
+/// OPT-113: [`state`] and the Bluetooth service's process ID with one command.
+#[must_use]
+pub fn state_and_bluetooth(port: u16, serial: &str) -> (Focus, Option<u32>) {
+    let cmd = format!("{ASK}; echo bluetooth=$({})", crate::bluetooth::PID);
+    adb::shell_bytes(port, serial, &cmd, Duration::from_secs(8)).map_or(
+        (Focus::Unknown, None),
+        |o| {
+            let out = String::from_utf8_lossy(&o);
+            (parse(&out), bluetooth_pid(&out))
+        },
+    )
+}
+
+fn bluetooth_pid(out: &str) -> Option<u32> {
+    let line = out
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("bluetooth="))?;
+    line.split_whitespace().next()?.parse().ok()
 }
 
 /// Turns the emulator's screen off and on; whether a window has the focus afterwards.
@@ -101,6 +122,13 @@ mod tests {
             "screen off"
         );
         assert_eq!(parse(""), Focus::Unknown);
+    }
+
+    #[test]
+    fn one_answer_for_both_questions() {
+        let out = "  mCurrentFocus=Window{1 u0 x}\n  mWakefulness=Awake\nbluetooth=812 90\n";
+        assert_eq!((parse(out), bluetooth_pid(out)), (Focus::Fine, Some(812)));
+        assert_eq!(bluetooth_pid("bluetooth=\n"), None, "switched off");
     }
 
     #[test]

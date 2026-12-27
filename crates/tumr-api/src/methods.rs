@@ -166,6 +166,10 @@ pub const MATE_CHECK: &str = "mate.check";
 /// signed_by, keeps_projects, refused, done }`: TUMR Mate on the device in use. Without `confirmed`
 /// it only looks and says what would happen, so that the person can be asked. Scope: admin.
 pub const MATE_INSTALL: &str = "mate.install";
+/// TMW-05: `mate.build` [`MateBuildParams`] → `{ device, package, name, projects, parts, needless,
+/// tools_missing, last_seconds, done, apk, seconds }`: a custom TUMR Mate with the native parts of the
+/// projects. Without `confirmed` it only says what it would build. Scope: admin.
+pub const MATE_BUILD: &str = "mate.build";
 /// MATE-082: the address of TUMR Mate's release and its QR code; nothing before the first release.
 pub const MATE_RELEASE: &str = "mate.release";
 /// TB-13: `mate.send` [`MateSendParams`] → `{ device, package, project, bytes, seconds }`: hands a
@@ -179,6 +183,21 @@ pub const MATE_LIST: &str = "mate.list";
 /// installed, and with `forget` the projects' files and data in Mate. Without `confirmed` it only
 /// says what would go. Scope: admin.
 pub const MATE_CLEAN: &str = "mate.clean";
+/// MATE-101: `mate.wifi` [`MateWifiParams`] → `{ on, phones, code_seconds, paired, last }`: the
+/// phones that reach TUMR over Wi-Fi. With `on` or `forget` it changes that first. Scope: admin.
+pub const MATE_WIFI: &str = "mate.wifi";
+/// MATE-101: `mate.pair` → `{ url, link, digits, seconds, rows, terminal }`: a new code that
+/// connects one phone, once, for five minutes. Only for a person: whoever scans it can open
+/// projects of TUMR on the phone and read what TUMR sends there. Scope: admin.
+pub const MATE_PAIR: &str = "mate.pair";
+/// MATE-123: `mate.remove_custom` [`RemoveComponentParams`] → `{ id, path, freed_bytes }`: deletes a
+/// TUMR Mate that was built on this PC (`mate/<name>` of `components.list`), and nothing else.
+/// Scope: admin.
+pub const MATE_REMOVE_CUSTOM: &str = "mate.remove_custom";
+/// MATE-050: `mate.demo` [`MateDemoParams`] → `{ device, package, project, bytes, seconds }`: a
+/// finished copy of a web, React Native or Expo project in TUMR Mate that runs without the PC.
+/// Scope: admin.
+pub const MATE_DEMO: &str = "mate.demo";
 /// `app.perf` [`AppParams`] → `{ serial, perf, startup_ms, limits }` (USB-404): a basic snapshot
 /// of an app (the session's app when `package` is empty): memory (PSS/RSS, heaps) from `dumpsys
 /// meminfo`, CPU from one `top` sample, the last start-up time Android logged. Not a profiler.
@@ -326,8 +345,10 @@ pub const PROJECT_CREATE_CANCEL: &str = "project.create.cancel";
 
 // ---- components and administrator actions (INS-005/006) ------------------------------------
 
-/// `components.list` → `{ "components": [tumr_installer::manage::ComponentHealth], "disk": DiskUsage }`.
-/// Verifies every recorded component (starts JDK/Node once). Scope: observe.
+/// `components.list` `{ "sizes": bool }` → `{ "components":
+/// [tumr_installer::manage::ComponentHealth], "disk": DiskUsage }`. Verifies every recorded component
+/// (starts JDK/Node once). Counting the sizes reads hundreds of thousands of files; without them
+/// (`sizes: false`) the answer comes at once, `disk` is null and every size 0 (TB-97). Scope: observe.
 pub const COMPONENTS_LIST: &str = "components.list";
 /// `components.remove` [`RemoveComponentParams`] → `tumr_installer::manage::Removed`. Managed
 /// components only. Scope: admin.
@@ -335,7 +356,9 @@ pub const COMPONENTS_REMOVE: &str = "components.remove";
 /// `components.repair` → `{ "removed": [Removed] }`: removes broken managed components so the
 /// next `install.start` restores them. Scope: admin.
 pub const COMPONENTS_REPAIR: &str = "components.repair";
-/// `components.clean` → `{ "freed_bytes": u64 }`: download cache and old logs. Scope: admin.
+/// `components.clean` → `{ "freed_bytes": u64 }`: download cache and old logs. With
+/// `{ "leftovers": true }` only the states of stopped emulators that TUMR never loads (OPT-126).
+/// Scope: admin.
 pub const COMPONENTS_CLEAN: &str = "components.clean";
 /// `admin.run` [`AdminRunParams`] → [`AdminRunResult`]. Starts the elevated helper for one
 /// fixed action; Windows shows its UAC prompt. Scope: admin.
@@ -774,6 +797,26 @@ pub struct MateSendParams {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateWifiParams {
+    /// Paired phones may connect, or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    /// The id of a phone whose pairing ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forget: Option<String>,
+    /// The code is not shown any more: it stops working.
+    #[serde(default)]
+    pub hide_code: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateDemoParams {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MateListParams {
     /// A phone's id or an emulator's serial; the device in use without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -802,6 +845,23 @@ pub struct MateInstallParams {
     /// Absolute path of Mate's APK. Empty: its release, downloaded and checked first.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub apk: String,
+    /// A person said yes to what the call without it answered.
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateBuildParams {
+    /// Project folders. The ones the custom Mate was built for before stay in it.
+    pub paths: Vec<String>,
+    /// Only for these: the parts of other projects are left out.
+    #[serde(default)]
+    pub only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// The folder of TUMR Mate's source (default: its release).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// A person said yes to what the call without it answered.
     #[serde(default)]
     pub confirmed: bool,

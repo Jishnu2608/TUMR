@@ -133,9 +133,16 @@ impl Http {
         let mut attempt = 0;
         loop {
             match f() {
-                Err(InstallError::Network(e)) if attempt < self.policy.retries => {
+                Err(e) if attempt < self.policy.retries && passes(&e) => {
                     attempt += 1;
-                    let wait = self.policy.backoff * (1 << (attempt - 1).min(4));
+                    let mut wait = self.policy.backoff * (1 << (attempt - 1).min(4));
+                    if let InstallError::Http {
+                        retry_after: Some(s),
+                        ..
+                    } = e
+                    {
+                        wait = wait.max(Duration::from_secs(s).min(LONGEST_PAUSE));
+                    }
                     let until = std::time::Instant::now() + wait;
                     while std::time::Instant::now() < until {
                         if cancel.load(Ordering::Relaxed) {
@@ -143,7 +150,6 @@ impl Http {
                         }
                         std::thread::sleep(Duration::from_millis(50).min(wait));
                     }
-                    let _ = e;
                 }
                 other => return other,
             }
@@ -167,10 +173,7 @@ impl Http {
                 .send()
                 .map_err(net)?;
             if !resp.status().is_success() {
-                return Err(InstallError::Http {
-                    status: resp.status().as_u16(),
-                    url: url.into(),
-                });
+                return Err(refused(&resp, url));
             }
             let mut body = Vec::new();
             resp.take(max_bytes + 1)
@@ -269,12 +272,7 @@ impl Http {
             }
             StatusCode::OK => (File::create(part)?, 0),
             StatusCode::RANGE_NOT_SATISFIABLE if have > 0 => return Ok(()),
-            s => {
-                return Err(InstallError::Http {
-                    status: s.as_u16(),
-                    url: u.to_string(),
-                })
-            }
+            _ => return Err(refused(&resp, u.as_str())),
         };
         let total = size.or_else(|| resp.content_length().map(|l| l + done));
         progress(done, total);
@@ -308,6 +306,31 @@ impl Http {
     }
 }
 
+/// OPT-131: a server may ask for a pause (`Retry-After`), but not for a longer one than this.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+
+/// OPT-131: what may be over at the next try: a broken connection, and a server that is overloaded
+/// or being restarted. "Forbidden" and "not found" stay as they are.
+fn passes(e: &InstallError) -> bool {
+    match e {
+        InstallError::Network(_) => true,
+        InstallError::Http { status, .. } => matches!(status, 429 | 500 | 502 | 503 | 504),
+        _ => false,
+    }
+}
+
+fn refused(resp: &reqwest::blocking::Response, url: &str) -> InstallError {
+    InstallError::Http {
+        status: resp.status().as_u16(),
+        url: url.into(),
+        // the form with a date is left out: the pause then is TUMR's own
+        retry_after: resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()?.trim().parse().ok()),
+    }
+}
+
 #[allow(clippy::needless_pass_by_value)]
 fn net(e: reqwest::Error) -> InstallError {
     if e.is_redirect() {
@@ -316,6 +339,7 @@ fn net(e: reqwest::Error) -> InstallError {
         InstallError::Http {
             status: s.as_u16(),
             url: e.url().map(ToString::to_string).unwrap_or_default(),
+            retry_after: None,
         }
     } else {
         InstallError::Network(e.to_string())
@@ -404,6 +428,44 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.requests.load(Ordering::SeqCst), before);
+    }
+
+    /// OPT-131: 503, 503, 200 is a download; "not found" ends at once; a server that stays away
+    /// ends after the usual number of tries.
+    #[test]
+    fn an_overloaded_server_is_asked_again() {
+        let d = data();
+        let get = |route: Route, path: &str| {
+            let s = server(route);
+            let dest = tmp_dir("http-busy").join("f.zip");
+            let r = Http::new(test_policy()).unwrap().download(
+                &s.url(path),
+                &dest,
+                &Checksum::Sha256(sha256_hex(&d)),
+                None,
+                &mut |_, _| {},
+                &AtomicBool::new(false),
+            );
+            (r, s.requests.load(Ordering::SeqCst))
+        };
+        let busy = |status: u16, times: usize| Route {
+            refuse: Some((status, times)),
+            ..Route::body(&d)
+        };
+        let (r, asked) = get(busy(503, 2), "/f.zip");
+        assert!(r.is_ok() && asked == 3, "{r:?} after {asked}");
+        let (r, asked) = get(busy(429, 1), "/f.zip");
+        assert!(r.is_ok() && asked == 2, "{r:?} after {asked}");
+        let (r, asked) = get(busy(503, 99), "/f.zip");
+        assert!(
+            matches!(r, Err(InstallError::Http { status: 503, .. })),
+            "{r:?}"
+        );
+        assert_eq!(asked, 4);
+        let (r, asked) = get(busy(403, 99), "/f.zip");
+        assert!(matches!(r, Err(InstallError::Http { status: 403, .. })) && asked == 1);
+        let (r, asked) = get(Route::body(&d), "/gone.zip");
+        assert!(matches!(r, Err(InstallError::Http { status: 404, .. })) && asked == 1);
     }
 
     #[test]

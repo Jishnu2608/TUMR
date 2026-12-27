@@ -308,7 +308,7 @@ pub async fn key(
     ExitCode::SUCCESS
 }
 
-#[allow(clippy::too_many_arguments)] // one per `tumr run` flag
+#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)] // one per `tumr run` flag
 pub async fn run(
     target: &CoreTarget,
     path: Option<PathBuf>,
@@ -318,6 +318,7 @@ pub async fn run(
     gpu: Option<String>,
     module: Option<String>,
     watch: bool,
+    timings: bool,
     json: bool,
 ) -> ExitCode {
     let dir = path.unwrap_or_else(|| PathBuf::from("."));
@@ -334,11 +335,15 @@ pub async fn run(
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
-        return if v["status"] == "running" {
+        return if matches!(v["status"].as_str(), Some("running" | "installed")) {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
         };
+    }
+    if v["status"] == "installed" {
+        println!("{}.", v["note"].as_str().unwrap_or("Installed"));
+        return ExitCode::SUCCESS;
     }
     if v["status"] == "running" {
         // AUD-P2-27: the whole wait, and what it was spent on
@@ -353,6 +358,9 @@ pub async fn run(
             v["adapter"].as_str().unwrap_or("?"),
             v["seconds"]
         );
+        if timings {
+            print_stages(&v["operation"]);
+        }
         if let Some(line) = gpu_line(&v["gpu"]) {
             println!("{line}");
         }
@@ -376,7 +384,41 @@ pub async fn run(
         ExitCode::SUCCESS
     } else {
         print_failure(&v);
+        if timings {
+            print_stages(&v["operation"]);
+        }
         ExitCode::FAILURE
+    }
+}
+
+/// OPT-112: `tumr run --timings`: each stage of the run with its share.
+fn stage_lines(op: &Value) -> Vec<String> {
+    let mut sums: Vec<(String, u64)> = Vec::new();
+    for s in op["steps"].as_array().into_iter().flatten() {
+        let (Some(name), Some(from)) = (s["state"].as_str(), s["started_ms"].as_u64()) else {
+            continue;
+        };
+        let name = match name {
+            "validating" => "checks",
+            "waiting_for_device" => "device",
+            "building" => "build",
+            "installing" => "install",
+            "launching" => "start and first screen",
+            other => other,
+        };
+        let ms = s["ended_ms"].as_u64().unwrap_or(from).saturating_sub(from);
+        match sums.iter_mut().find(|(n, _)| n == name) {
+            Some((_, sum)) => *sum += ms,
+            None => sums.push((name.to_string(), ms)),
+        }
+    }
+    let line = |(n, ms): &(String, u64)| format!("  {n:<24}{:>4}.{} s", ms / 1000, ms % 1000 / 100);
+    sums.iter().map(line).collect()
+}
+
+fn print_stages(op: &Value) {
+    for l in stage_lines(op) {
+        println!("{l}");
     }
 }
 

@@ -37,11 +37,40 @@ pub trait Core {
 #[derive(Debug)]
 pub struct Server<C> {
     pub core: C,
+    /// TMW-06: TUMR Mate is out, or one was installed from a file: its tools are listed.
+    pub mate: bool,
     /// The last `runtime_status` cursor.
     pub cursor: Option<String>,
     /// LOOP-09: the fix loop inside `wait_for_app`.
     pub fix: fix_loop::ToolLoop,
     version: &'static str,
+}
+
+/// OPT-119: see [`Server::like`].
+#[derive(Debug, Clone, Copy)]
+pub struct Like {
+    mate: bool,
+    version: &'static str,
+}
+
+/// OPT-119: whether a message can be answered while a tool runs: `ping`, the list of the tools, and
+/// tools that only read. Everything that changes something keeps its order.
+#[must_use]
+pub fn answers_beside(msg: &Value) -> bool {
+    match msg["method"].as_str() {
+        Some("ping" | "tools/list") => msg.get("id").is_some(),
+        Some("tools/call") => {
+            msg.get("id").is_some()
+                && tools::answers_beside(msg["params"]["name"].as_str().unwrap_or(""))
+        }
+        _ => false,
+    }
+}
+
+/// OPT-119: the request a `notifications/cancelled` is about.
+#[must_use]
+pub fn cancels(msg: &Value) -> Option<&Value> {
+    (msg["method"] == "notifications/cancelled").then(|| &msg["params"]["requestId"])
 }
 
 fn error(id: &Value, code: i64, message: &str) -> Value {
@@ -62,10 +91,28 @@ impl<C: Core> Server<C> {
     pub fn new(core: C) -> Self {
         Self {
             core,
+            mate: false,
             cursor: None,
             fix: fix_loop::ToolLoop::default(),
             version: PROTOCOL_VERSIONS[0],
         }
+    }
+
+    /// OPT-119: what a second server on its own connection needs to answer like this one.
+    #[must_use]
+    pub fn like(&self) -> Like {
+        Like {
+            mate: self.mate,
+            version: self.version,
+        }
+    }
+
+    /// OPT-119: a server next to another one; only for messages that [`answers_beside`].
+    pub fn beside(core: C, like: &Like) -> Self {
+        let mut s = Self::new(core);
+        s.mate = like.mate;
+        s.version = like.version;
+        s
     }
 
     /// Handles one message; `None` for notifications (nothing to send back).
@@ -89,18 +136,18 @@ impl<C: Core> Server<C> {
                         "protocolVersion": self.version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": "tumr", "title": "Toolchain Universal Mobile Runtime", "version": env!("CARGO_PKG_VERSION") },
-                        "instructions": if self.fix.agent.as_ref().is_some_and(|a| a.0 == "codex") {
+                        "instructions": (if self.fix.agent.as_ref().is_some_and(|a| a.0 == "codex") {
                             format!("{}{}", instructions::FINISH_FIRST, instructions::INSTRUCTIONS)
                         } else {
                             instructions::INSTRUCTIONS.to_string()
-                        },
+                        }) + if self.mate { instructions::MATE } else { "" },
                     }),
                 )
             }
             "ping" => result(&id, json!({})),
             "tools/list" => {
                 // CODEMODE-01: output schemas exist from protocol 2025-06-18 on
-                let mut list = tools::catalogue();
+                let mut list = tools::catalogue(self.mate);
                 if !self.structured() {
                     for t in &mut list {
                         if let Some(o) = t.as_object_mut() {
@@ -116,7 +163,7 @@ impl<C: Core> Server<C> {
                     .get("arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                if !tools::exists(name) {
+                if !tools::exists(name, self.mate) {
                     return Some(error(&id, -32602, &format!("unknown tool '{name}'")));
                 }
                 // CODEMODE-01: the result's JSON as `structuredContent` (matching the tool's

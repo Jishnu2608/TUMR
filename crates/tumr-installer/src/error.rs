@@ -11,6 +11,8 @@ pub enum InstallError {
     Http {
         status: u16,
         url: String,
+        /// Seconds the server asked to wait (`Retry-After`).
+        retry_after: Option<u64>,
     },
     /// URL is not HTTPS or not on the official-host allowlist.
     HostNotAllowed(String),
@@ -42,7 +44,7 @@ impl std::fmt::Display for InstallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Network(e) => write!(f, "network error: {e}"),
-            Self::Http { status, url } => write!(f, "HTTP {status} for {url}"),
+            Self::Http { status, url, .. } => write!(f, "HTTP {status} for {url}"),
             Self::HostNotAllowed(u) => write!(
                 f,
                 "refusing to download from {u} (not an official HTTPS source)"

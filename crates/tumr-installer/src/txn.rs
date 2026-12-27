@@ -473,7 +473,16 @@ pub fn install_sdk_package(
         updated_unix: now_unix(),
     })?;
     progress(Stage::Installing, 0, None);
-    let result = run_android_cli(job, cancel);
+    let begun = std::time::Instant::now();
+    let mut result = run_android_cli(job, cancel);
+    // OPT-131: Android CLI gives no reason a program could read; a quick failure (a server that was
+    // away for a moment) gets one more try
+    if matches!(result, Err(InstallError::Tool(_))) && begun.elapsed() < Duration::from_secs(300) {
+        std::thread::sleep(Duration::from_secs(3));
+        if !cancel.load(Ordering::Relaxed) {
+            result = run_android_cli(job, cancel);
+        }
+    }
     // INS-007: note the runtime Android CLI downloaded for itself, and drop any metrics spool.
     if let Some(home) = job.env.get("ANDROID_USER_HOME").map(PathBuf::from) {
         let _ = crate::manage::record_cli_runtime(db, &home);

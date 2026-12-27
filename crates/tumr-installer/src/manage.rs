@@ -169,8 +169,41 @@ fn check(c: &Component) -> (Option<String>, Option<String>) {
     (None, None)
 }
 
-/// Verifies all recorded components (and marks the good ones as verified).
+/// [`size_of`] for several folders at once: most of the time goes into waiting for the disk.
+#[must_use]
+pub fn sizes_of(paths: &[PathBuf]) -> Vec<u64> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let sizes: Vec<_> = paths
+        .iter()
+        .map(|_| std::sync::atomic::AtomicU64::new(0))
+        .collect();
+    std::thread::scope(|s| {
+        for _ in 0..paths.len().min(4) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let Some(p) = paths.get(i) else { return };
+                sizes[i].store(size_of(p), std::sync::atomic::Ordering::SeqCst);
+            });
+        }
+    });
+    sizes
+        .into_iter()
+        .map(std::sync::atomic::AtomicU64::into_inner)
+        .collect()
+}
+
+/// Verifies all recorded components (and marks the good ones as verified), with their sizes.
 pub fn verify(db: &Mutex<Db>) -> Result<Vec<ComponentHealth>, InstallError> {
+    let mut list = verify_only(db)?;
+    let paths: Vec<PathBuf> = list.iter().map(|c| PathBuf::from(&c.path)).collect();
+    for (c, bytes) in list.iter_mut().zip(sizes_of(&paths)) {
+        c.size_bytes = bytes;
+    }
+    Ok(list)
+}
+
+/// TB-97: [`verify`] without counting: every size is 0.
+pub fn verify_only(db: &Mutex<Db>) -> Result<Vec<ComponentHealth>, InstallError> {
     let list = lock(db).components(None)?;
     let mut out = Vec::with_capacity(list.len());
     for c in list {
@@ -179,7 +212,7 @@ pub fn verify(db: &Mutex<Db>) -> Result<Vec<ComponentHealth>, InstallError> {
             let _ = lock(db).mark_component_verified(&c.id, now_unix());
         }
         out.push(ComponentHealth {
-            size_bytes: size_of(Path::new(&c.path)),
+            size_bytes: 0,
             id: c.id,
             kind: c.kind,
             version: c.version,
@@ -196,17 +229,25 @@ pub fn verify(db: &Mutex<Db>) -> Result<Vec<ComponentHealth>, InstallError> {
 /// Disk usage of the managed root.
 #[must_use]
 pub fn disk_usage(layout: &Layout, components: &[ComponentHealth]) -> DiskUsage {
+    let others = [
+        layout.downloads(),
+        layout.logs(),
+        layout.root().join("tmp"),
+        layout.root().join("android-user-home"),
+        layout.staging(),
+    ];
+    let others = sizes_of(&others);
     let mut u = DiskUsage {
         components_bytes: components
             .iter()
             .filter(|c| c.source == "managed" && c.kind != "android-cli-runtime")
             .map(|c| c.size_bytes)
             .sum(),
-        download_cache_bytes: size_of(&layout.downloads()),
-        logs_bytes: size_of(&layout.logs()),
-        temp_bytes: size_of(&layout.root().join("tmp")),
-        android_user_home_bytes: size_of(&layout.root().join("android-user-home")),
-        staging_bytes: size_of(&layout.staging()),
+        download_cache_bytes: others[0],
+        logs_bytes: others[1],
+        temp_bytes: others[2],
+        android_user_home_bytes: others[3],
+        staging_bytes: others[4],
         total_bytes: 0,
     };
     u.total_bytes = u.components_bytes

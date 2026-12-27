@@ -423,7 +423,16 @@ fn find_reusable(r: &Requirement, env: &EnvReport) -> Action {
             })
         }
         "node" | "git" | "flutter" => env
-            .tool(&r.component)
+            .tools
+            .iter()
+            // the pinned version, when it is among several
+            .find(|t| {
+                t.name == r.component
+                    && t.health.is_ok()
+                    && r.version.is_some()
+                    && t.version == r.version
+            })
+            .or_else(|| env.tool(&r.component))
             .filter(|t| t.health.is_ok())
             .filter(|t| {
                 t.version
@@ -459,6 +468,7 @@ mod tests {
         EnvReport {
             scanned_unix: 0,
             duration_ms: 0,
+            probes: vec![],
             host: HostInfo {
                 windows_build: 26300,
                 windows_display_version: None,
@@ -549,6 +559,38 @@ mod tests {
 
     fn item<'a>(p: &'a Plan, c: &str) -> &'a PlanItem {
         p.items.iter().find(|i| i.component == c).unwrap()
+    }
+
+    /// MATE-127: the user's own Flutter comes first, but not before the one a project pins.
+    #[test]
+    fn a_pinned_flutter_is_found_among_several() {
+        let mut e = env(true);
+        for v in ["3.50.4", "3.50.0"] {
+            e.tools.push(Tool {
+                name: "flutter".into(),
+                path: format!("C:\\{v}"),
+                version: Some(v.into()),
+                origins: vec![Origin::Path],
+                health: Health::Ok,
+            });
+        }
+        let path = |version: Option<&str>| {
+            let r = Requirement {
+                component: "flutter".into(),
+                package: None,
+                version: version.map(Into::into),
+                min: version.map(Into::into),
+                max: None,
+                reason: String::new(),
+                sources: Vec::new(),
+            };
+            match find_reusable(&r, &e) {
+                Action::Reuse { path, .. } => path,
+                Action::Install => "install".into(),
+            }
+        };
+        assert_eq!(path(Some("3.50.0")), "C:\\3.50.0");
+        assert_eq!(path(None), "C:\\3.50.4");
     }
 
     #[test]

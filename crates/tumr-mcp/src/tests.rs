@@ -99,13 +99,67 @@ async fn the_catalogue_is_well_formed() {
     assert_eq!(r["error"]["code"], -32602);
 }
 
+/// TMW-06: TUMR Mate's tools are there only when it is.
+#[tokio::test]
+async fn a_project_opens_in_tumr_mate() {
+    let names = |r: &Value| -> Vec<String> {
+        let all = r["result"]["tools"].as_array().unwrap().iter();
+        all.map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    let mut s = server(vec![
+        Ok(
+            json!({ "answer": "limited", "opens": true, "kind": "expo", "project": "C:/p",
+            "reasons": [{ "text": "Push messages do not arrive", "file": "package.json", "route": "limited" }] }),
+        ),
+        Ok(
+            json!({ "status": "needs_choice", "choice": { "reason": "limits", "message": "parts of it will not work there",
+            "reasons": [{ "text": "Push messages do not arrive", "file": "package.json", "route": "limited" }] } }),
+        ),
+        Ok(
+            json!({ "status": "running", "adapter": "react-native", "package": "com.tumr.mate", "route": "preview", "seconds": 4.2 }),
+        ),
+    ]);
+    assert!(!names(&s.handle(&list).await.unwrap()).contains(&"check_project".to_string()));
+    let r = s
+        .handle(&call("check_project", json!({ "path": "C:/p" })))
+        .await;
+    assert_eq!(r.unwrap()["error"]["code"], -32602);
+    s.mate = true;
+    let r = s.handle(&list).await.unwrap();
+    assert!(names(&r).contains(&"check_project".to_string()));
+    let all = r["result"]["tools"].as_array().unwrap();
+    let run = all.iter().find(|t| t["name"] == "run_project").unwrap();
+    assert!(run["inputSchema"]["properties"]["route"].is_object());
+
+    let r = s
+        .handle(&call("check_project", json!({ "path": "C:/p" })))
+        .await
+        .unwrap();
+    assert!(r.to_string().contains("Push messages do not arrive"));
+    let args = json!({ "path": "C:/p", "route": "preview" });
+    let r = s.handle(&call("run_project", args)).await.unwrap();
+    let t = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(t.contains("needs_choice") && t.contains("ask"), "{t}");
+    let args = json!({ "path": "C:/p", "route": "preview", "accept_limits": true });
+    let r = s.handle(&call("run_project", args)).await.unwrap();
+    assert!(r.to_string().contains("TUMR Mate"));
+    let (method, sent) = s.core.calls.last().unwrap();
+    assert_eq!(method, "project.run");
+    assert_eq!(
+        (&sent["route"], &sent["accept_limits"]),
+        (&json!("preview"), &json!(true))
+    );
+}
+
 /// The website's MCP reference reads the committed tool list (CI has no `tumr.exe` to ask).
 /// `TUMR_BLESS=1 cargo test -p tumr-mcp site_tool_list` rewrites it.
 #[test]
 fn site_tool_list_is_current() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../webapp/frontend/content/mcp-tools.json");
-    let want = serde_json::to_string_pretty(&crate::tools::catalogue()).unwrap() + "\n";
+    let want = serde_json::to_string_pretty(&crate::tools::catalogue(false)).unwrap() + "\n";
     if std::env::var_os("TUMR_BLESS").is_some() {
         std::fs::write(&path, &want).unwrap();
     }
@@ -115,7 +169,7 @@ fn site_tool_list_is_current() {
             .unwrap_or_default();
     assert_eq!(
         have,
-        serde_json::Value::Array(crate::tools::catalogue()),
+        serde_json::Value::Array(crate::tools::catalogue(false)),
         "webapp/frontend/content/mcp-tools.json is out of date: run TUMR_BLESS=1 cargo test -p tumr-mcp site_tool_list"
     );
 }
@@ -343,7 +397,7 @@ fn base64_matches_rfc_4648_vectors() {
     ] {
         assert_eq!(base64(i.as_bytes()), o);
     }
-    assert!(tools::exists("runtime_status") && !tools::exists("shell"));
+    assert!(tools::exists("runtime_status", false) && !tools::exists("shell", true));
 }
 
 /// USB-601: the device tools are read only, use opaque ids and pass the log-window note on.
@@ -386,7 +440,7 @@ async fn device_tools_are_read_only_and_compact() {
         "app_permissions",
         "app_perf",
     ] {
-        let t = crate::tools::catalogue()
+        let t = crate::tools::catalogue(false)
             .into_iter()
             .find(|t| t["name"] == name)
             .unwrap();
@@ -418,7 +472,7 @@ async fn mutating_tools_and_no_shell() {
         .unwrap();
     assert_eq!(s.core.calls[2].0, "app.restart");
     assert_eq!(s.core.calls[2].1, json!({ "package": "com.x.calc" }));
-    for t in crate::tools::catalogue() {
+    for t in crate::tools::catalogue(false) {
         let n = t["name"].as_str().unwrap();
         assert!(
             !["shell", "exec", "command", "adb"]
@@ -433,7 +487,7 @@ async fn mutating_tools_and_no_shell() {
 /// `structuredContent` whose top-level keys the schema names (what a generated type expects).
 #[tokio::test]
 async fn every_tool_has_an_output_schema_and_structured_results() {
-    for t in crate::tools::catalogue() {
+    for t in crate::tools::catalogue(false) {
         let name = t["name"].as_str().unwrap();
         assert_eq!(t["outputSchema"]["type"], "object", "{name}");
     }
@@ -551,7 +605,7 @@ fn catalogue_generates_typescript_types() {
         }
     }
     let mut out = String::new();
-    for t in crate::tools::catalogue() {
+    for t in crate::tools::catalogue(false) {
         let name = t["name"].as_str().unwrap();
         assert!(
             t["description"].as_str().unwrap().len() < 700,
@@ -757,4 +811,31 @@ async fn wait_for_app_follows_the_users_loop_settings() {
     let mut s = server(vec![]);
     let (r, calls) = wait(&mut s, vec![looked(1, 1, json!([crash("a", 1)]))]).await;
     assert!(r.get("next").is_none() && calls.len() == 1);
+}
+
+/// OPT-119: what may be answered while a tool runs, and what keeps its order.
+#[test]
+fn only_reading_goes_beside_a_running_tool() {
+    let call = |name: &str| json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name } });
+    for name in ["get_logs", "build_status", "screenshot", "list_devices"] {
+        assert!(crate::answers_beside(&call(name)), "{name}");
+    }
+    for name in [
+        "run_project",
+        "reload",
+        "tap",
+        "select_device",
+        "runtime_status",
+        "wait_for_app",
+        "no_such_tool",
+    ] {
+        assert!(!crate::answers_beside(&call(name)), "{name}");
+    }
+    assert!(crate::answers_beside(&json!({ "id": 2, "method": "ping" })));
+    assert!(!crate::answers_beside(
+        &json!({ "id": 2, "method": "initialize" })
+    ));
+    let stop = json!({ "method": "notifications/cancelled", "params": { "requestId": 7 } });
+    assert_eq!(crate::cancels(&stop), Some(&json!(7)));
+    assert_eq!(crate::cancels(&call("tap")), None);
 }

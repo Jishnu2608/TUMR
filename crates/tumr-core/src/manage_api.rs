@@ -36,15 +36,32 @@ fn manage_error(id: Id, e: &InstallError) -> Response {
     }
 }
 
-pub fn list(state: &ApiState, id: Id) -> Response {
+pub fn list(state: &ApiState, id: Id, sizes: bool) -> Response {
+    if !sizes {
+        return match manage::verify_only(&state.db) {
+            Ok(components) => ok(
+                id,
+                &serde_json::json!({ "components": components, "disk": null }),
+            ),
+            Err(e) => internal(id, &e),
+        };
+    }
     match manage::verify(&state.db) {
         Ok(components) => {
             let disk = manage::disk_usage(&Layout::new(&state.toolchains), &components);
+            let folders: Vec<(String, String)> = components
+                .iter()
+                .map(|c| (c.id.clone(), c.path.clone()))
+                .collect();
             ok(
                 id,
                 &serde_json::json!({ "components": components, "disk": disk,
+                    // OPT-118: the names of the known projects per part; null: not known yet
+                    "used_by": crate::project_parts::used_by(&state.data_root, &folders),
                     // SNAP-004: quick-start states; `unused` ones go with the next clean-up
-                    "saved_states": saved_states(state), "unused_after_days": STATE_UNUSED_DAYS }),
+                    "saved_states": saved_states(state), "unused_after_days": STATE_UNUSED_DAYS,
+                    // MATE-123: TUMR Mates built on this PC; `components.remove` takes their ids
+                    "custom_mates": crate::mate_space::list(state) }),
             )
         }
         Err(e) => internal(id, &e),
@@ -59,6 +76,9 @@ pub fn remove(state: &ApiState, id: Id, p: &RemoveComponentParams) -> Response {
             "an install is running; try again when it has finished",
         );
     }
+    if p.id.starts_with("mate/") {
+        return remove_custom_mate(state, id, &p.id);
+    }
     match manage::remove(&state.db, &Layout::new(&state.toolchains), &p.id, p.force) {
         Ok(r) => {
             state.scan_stale.store(true, Ordering::Relaxed);
@@ -66,6 +86,26 @@ pub fn remove(state: &ApiState, id: Id, p: &RemoveComponentParams) -> Response {
             ok(id, &r)
         }
         Err(e) => manage_error(id, &e),
+    }
+}
+
+/// MATE-123: a TUMR Mate that was built on this PC, and nothing else.
+pub fn remove_custom_mate(state: &ApiState, id: Id, which: &str) -> Response {
+    match crate::mate_space::remove(state, which) {
+        Some(Ok(freed)) => {
+            tracing::info!(mate = %which, freed, "custom Mate removed");
+            let path = state.toolchains.join(which).display().to_string();
+            ok(
+                id,
+                &manage::Removed {
+                    id: which.into(),
+                    path,
+                    freed_bytes: freed,
+                },
+            )
+        }
+        Some(Err(e)) => err(id, codes::INVALID_PARAMS, e),
+        None => err(id, codes::INVALID_PARAMS, "that is no TUMR Mate of this PC"),
     }
 }
 
@@ -112,7 +152,23 @@ fn drop_unused_states(state: &ApiState) -> Vec<SavedState> {
         .collect()
 }
 
-pub fn clean(state: &ApiState, id: Id) -> Response {
+/// OPT-126: deletes the emulator's own `default_boot` state, which TUMR never loads, of stopped
+/// emulators. Only when somebody asks for exactly that.
+fn drop_leftovers(state: &ApiState, id: Id) -> Response {
+    let home = crate::device_api::avd_home(state);
+    let mut freed = 0;
+    for s in saved_states(state).iter().filter(|s| s.leftover_bytes > 0) {
+        let bytes = tumr_device::emulator::prune_quickboot(&home.join(format!("{}.avd", s.avd)));
+        tracing::info!(avd = %s.avd, bytes, "unused default_boot state deleted");
+        freed += bytes;
+    }
+    ok(id, &serde_json::json!({ "freed_bytes": freed }))
+}
+
+pub fn clean(state: &ApiState, id: Id, leftovers: bool) -> Response {
+    if leftovers {
+        return drop_leftovers(state, id);
+    }
     if install_running(state) {
         return err(
             id,
@@ -123,10 +179,11 @@ pub fn clean(state: &ApiState, id: Id) -> Response {
     match manage::clean(&Layout::new(&state.toolchains)) {
         Ok(freed) => {
             let states = drop_unused_states(state);
-            let total = freed + states.iter().map(|s| s.bytes).sum::<u64>();
+            let builds = crate::mate_space::tidy_all(state);
+            let total = freed + builds + states.iter().map(|s| s.bytes).sum::<u64>();
             ok(
                 id,
-                &serde_json::json!({ "freed_bytes": total, "saved_states": states }),
+                &serde_json::json!({ "freed_bytes": total, "saved_states": states, "custom_mate_bytes": builds }),
             )
         }
         Err(e) => internal(id, &e),

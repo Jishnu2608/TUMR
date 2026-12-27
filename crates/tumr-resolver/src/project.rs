@@ -252,6 +252,7 @@ fn agp_missing_note(root: &Path) -> String {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn read_android(root: &Path, dir: &Path, notes: &mut Vec<String>) -> AndroidFacts {
     let rel = dir.strip_prefix(root).map_or_else(
         |_| ".".into(),
@@ -323,7 +324,15 @@ fn read_android(root: &Path, dir: &Path, notes: &mut Vec<String>) -> AndroidFact
             .find_map(|k| sdk_level(&app, k, catalog))
             .or_else(|| keys.iter().find_map(|k| from_ext(k)))
     };
-    let compile_sdk = level(&["compileSdk", "compileSdkVersion"]);
+    let compile_sdk = level(&["compileSdk", "compileSdkVersion"])
+        // computed in the app's script, but named for the libraries beside it
+        .or_else(|| {
+            let named = ext.get("compileSdkVersion")?;
+            named
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| named.clone())
+        });
     if compile_sdk.is_none() {
         notes.push("compileSdk is computed in the build script (e.g. flutter.compileSdkVersion); resolved later by the build".into());
     }
@@ -471,6 +480,23 @@ fn app_build_file(dir: &Path) -> String {
             .find_map(|f| std::fs::read_to_string(d.join(f)).ok())
     };
     if let Some(t) = read(&dir.join("app")) {
+        return t;
+    }
+    // `project(":app").projectDir = new File(rootDir, "../../android/app")`
+    let elsewhere = ["settings.gradle.kts", "settings.gradle"]
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(dir.join(f)).ok())
+        .find_map(|t| {
+            let line = t.lines().find(|l| {
+                l.contains("project(\":app\").projectDir")
+                    || l.contains("project(':app').projectDir")
+            })?;
+            let place = line.split_once('=')?.1;
+            let quote = place.find(['"', '\''])?;
+            let rest = &place[quote + 1..];
+            Some(rest[..rest.find(['"', '\''])?].to_string())
+        });
+    if let Some(t) = elsewhere.and_then(|p| read(&dir.join(p))) {
         return t;
     }
     let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
@@ -636,7 +662,17 @@ pub fn expo_root_defaults(
 
 #[must_use]
 pub fn ext_values(text: &str) -> std::collections::HashMap<String, String> {
-    let mut out = std::collections::HashMap::new();
+    // Kotlin scripts: `extra["compileSdkVersion"] = 36`
+    let mut out: std::collections::HashMap<String, String> = text
+        .lines()
+        .filter_map(|l| {
+            let (key, value) = l.trim().strip_prefix("extra[\"")?.split_once("\"]")?;
+            let value = value.trim().strip_prefix('=')?.trim().trim_matches('"');
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+            (!value.is_empty() && value.chars().all(plain))
+                .then(|| (key.to_string(), value.to_string()))
+        })
+        .collect();
     let Some(start) = text.find("ext {").or_else(|| text.find("ext{")) else {
         return out;
     };
@@ -1064,6 +1100,27 @@ mod tests {
             (Some("6.7.1"), Some("4.2.2"), Some("28"), Some("14"))
         );
         let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn the_app_module_can_lie_elsewhere() {
+        let r = tmp("elsewhere");
+        write(
+            &r,
+            "mate/package.json",
+            r#"{"dependencies":{"react-native":"0.86.3"}}"#,
+        );
+        write(&r, "mate/android/settings.gradle", "include(\":app\")\nproject(\":app\").projectDir = new File(rootDir, \"../../code/app\")\n");
+        write(&r, "mate/android/build.gradle.kts", "extra[\"compileSdkVersion\"] = 36\nextra[\"buildToolsVersion\"] = \"36.0.0\"\nextra[\"kotlinVersion\"] = libs.versions.kotlin.get()\n");
+        write(
+            &r,
+            "code/app/build.gradle.kts",
+            "android {\n    compileSdk = androidApi\n    ndkVersion = \"27.1.12297006\"\n}\n",
+        );
+        let a = read(&r.join("mate")).android.unwrap();
+        assert_eq!(a.ndk_version.as_deref(), Some("27.1.12297006"));
+        assert_eq!(a.build_tools.as_deref(), Some("36.0.0"));
+        assert_eq!(a.compile_sdk.as_deref(), Some("36"));
     }
 
     #[test]

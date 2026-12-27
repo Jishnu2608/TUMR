@@ -39,6 +39,17 @@ fn no_args() -> Value {
     json!({ "type": "object", "properties": {}, "additionalProperties": false })
 }
 
+/// TMW-06: only with TUMR Mate at hand ([`Server::mate`]); hidden before its first release.
+const CHECK_PROJECT: Tool = Tool {
+    name: "check_project",
+    title: "Check a project for TUMR Mate",
+    description: "What of a project folder will not work in TUMR Mate, before anything is built: `answer` (ready, limited, custom-mate, full-only, not-on-this-device, not-known-yet) and each reason with its file. Reads files only. ready: run_project with route `preview` opens it without an install.",
+    schema: || json!({ "type": "object", "properties": {
+        "path": { "type": "string", "description": "Absolute project folder." } },
+        "required": ["path"] }),
+    read_only: true,
+};
+
 const TOOLS: &[Tool] = &[
     Tool {
         name: "runtime_status",
@@ -100,7 +111,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "list_devices",
         title: "Devices",
-        description: "Emulators and USB phones TUMR sees: opaque id (use it as `device`), kind (emulator / usb), status (authorised, unauthorized — the user must tap Allow on the phone —, offline), model, which one is active, and notes. Phone serials are never shown.",
+        description: "Emulators and USB phones TUMR sees: opaque id (use it as `device`), kind (emulator / usb), status (authorised, unauthorized — the user must tap Allow on the phone —, offline), model, which one is active, and notes.",
         schema: no_args,
         read_only: true,
     },
@@ -141,7 +152,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "app_permissions",
         title: "Permissions and hardware use",
-        description: "The app's permissions diagnosed (denied, permanently denied, not declared, restricted by the Android version, hardware missing or off, granted but failing) with a fix each, and per hardware whether the app really used it. TUMR never grants permissions: the user answers the prompts on the phone.",
+        description: "The app's permissions diagnosed (denied, permanently denied, not declared, restricted by the Android version, hardware missing or off, granted but failing) with a fix each, and per hardware whether the app really used it. TUMR never grants permissions.",
         schema: || json!({ "type": "object", "properties": { "package": { "type": "string", "description": "default: the running app" } } }),
         read_only: true,
     },
@@ -227,7 +238,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "run_project",
         title: "Run project",
-        description: "Build, install and launch a project folder on the device (stops what runs). A long build (the first one can take many minutes) answers `busy` with its step after 50 s and goes on: call wait_for_app until it is ready. A folder the user has not granted yet waits for their approval. `device` (an id from list_devices) runs it on that phone or emulator.",
+        description: "Build, install and launch a project folder on the device (stops what runs). A long build (the first one can take many minutes) answers `busy` with its step after 50 s and goes on: call wait_for_app until it is ready. `device` (an id from list_devices) runs it on that phone or emulator.",
         schema: || json!({ "type": "object", "properties": {
             "path": { "type": "string", "description": "Absolute project folder." },
             "device": { "type": "string", "description": "id from list_devices; default: the active device" },
@@ -239,7 +250,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "run_tests",
         title: "Run unit tests",
-        description: "Run a project folder's unit tests on the PC (Gradle, `flutter test`, or the package.json `test` script with Jest or Vitest): counts, and each failed test with `file:line`. No device needed; the running app stays. After 50 s it answers `busy` and the tests go on: call it again for the result. A folder the user has not granted yet waits for their approval.",
+        description: "Run a project folder's unit tests on the PC (Gradle, `flutter test`, or the package.json `test` script with Jest or Vitest): counts, and each failed test with `file:line`. No device needed; the running app stays. After 50 s it answers `busy` and the tests go on: call it again for the result.",
         schema: || json!({ "type": "object", "properties": {
             "path": { "type": "string", "description": "Absolute project folder." },
             "module": { "type": "string", "description": "Gradle projects: only this module's tests; default: every module with tests." } },
@@ -249,7 +260,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "select_device",
         title: "Select device",
-        description: "Make a device (an id from list_devices) the active one: app, screenshot and input tools then act on it. Waits for the user's approval. Omit `device` to clear the selection. A phone is never picked without this.",
+        description: "Make a device (an id from list_devices) the active one: app, screenshot and input tools then act on it. Waits for the user's approval. Omit `device` to clear the selection.",
         schema: || json!({ "type": "object", "properties": { "device": { "type": "string" } } }),
         read_only: false,
     },
@@ -270,14 +281,14 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "clear_app_data",
         title: "Clear app data",
-        description: "Delete the app's data and cache on the device (logins, settings, databases). Cannot be undone, so the user approves it every time; it waits for their answer.",
+        description: "Delete the app's data and cache on the device (logins, settings, databases). Cannot be undone; the user approves it every time.",
         schema: || json!({ "type": "object", "properties": { "package": { "type": "string" } } }),
         read_only: false,
     },
     Tool {
         name: "uninstall_app",
         title: "Uninstall app",
-        description: "Remove the app and its data from the device. Cannot be undone, so the user approves it every time; it waits for their answer. run_project installs it again.",
+        description: "Remove the app and its data from the device. Cannot be undone; the user approves it every time. run_project installs it again.",
         schema: || json!({ "type": "object", "properties": { "package": { "type": "string" } } }),
         read_only: false,
     },
@@ -298,7 +309,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "add_device_size",
         title: "Add a device size",
-        description: "DEVP-02: a device size of your own: name (a-z, 0-9, -), width and height in pixels (320 to 3840, at most 3 times as long as wide), density in dpi (120 to 640), optional diagonal in inches. Default fast: shown on the standard emulator, switching takes seconds, an unusual shape shows black edges. `exact: true`: an emulator of its own with exactly this screen; switching to or between exact sizes restarts it (about 1.5 minutes), about 1 GB of disk once. Then switch_device with `custom-<name>`.",
+        description: "A device size of your own: name (a-z, 0-9, -), width and height in pixels (320 to 3840, at most 3 times as long as wide), density in dpi (120 to 640), optional diagonal in inches. Default fast: shown on the standard emulator, switching takes seconds, an unusual shape shows black edges. `exact: true`: an emulator of its own with exactly this screen; switching to or between exact sizes restarts it (about 1.5 minutes), about 1 GB of disk once. Then switch_device with `custom-<name>`.",
         schema: || json!({ "type": "object", "properties": {
             "name": { "type": "string" }, "width": { "type": "integer" }, "height": { "type": "integer" },
             "density": { "type": "integer" }, "diagonal_in": { "type": "number" },
@@ -309,7 +320,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "remove_device_size",
         title: "Remove a device size",
-        description: "DEVP-02: delete a device size of your own by name.",
+        description: "Delete a device size of your own by name.",
         schema: || json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] }),
         read_only: false,
     },
@@ -388,7 +399,12 @@ pub fn output_schema(name: &str) -> Value {
             "waited_s": n.clone(), "app_alive": nul("boolean"), "running": s.clone(), "hint": s.clone(), "error": s.clone(),
             "problems": arr(problem.clone()), "done": b.clone(), "next": s.clone(),
         })),
+        "check_project" => o(json!({
+            "answer": s.clone(), "opens": b.clone(), "kind": nul("string"),
+            "reasons": arr(o(json!({ "msg": s.clone(), "at": s.clone(), "route": s.clone() }))),
+        })),
         "run_project" => o(json!({
+            "in": s.clone(), "reason": s.clone(), "reasons": arr(any_obj.clone()),
             "status": s.clone(), "adapter": nul("string"), "package": nul("string"), "device": nul("string"),
             "seconds": nul("number"), "watching": nul("boolean"), "error": s.clone(), "problems": arr(problem.clone()),
             "running": s.clone(), "waited_s": n.clone(), "hint": s.clone(),
@@ -435,11 +451,31 @@ pub fn output_schema(name: &str) -> Value {
     }
 }
 
+fn reasons_brief(v: &Value) -> Vec<Value> {
+    let all = v.as_array().into_iter().flatten().take(12);
+    all.map(|r| json!({ "msg": first_line(r["text"].as_str().unwrap_or(""), 240), "at": r["file"], "route": r["route"] }))
+        .collect()
+}
+
+/// TMW-06: the project did not simply open in TUMR Mate; what is left is the user's choice.
+fn choice(c: &Value) -> Value {
+    let hint = match c["reason"].as_str().unwrap_or("") {
+        "limits" => "tell the user what will not work and ask: in TUMR Mate all the same (run_project again with accept_limits), or as its own app (route `app`)",
+        "no-mate" => "TUMR Mate is not on the device: ask the user to run `tumr mate install`, or run it as its own app (route `app`)",
+        "custom-mate" => "TUMR Mate lacks native modules of this project: the user can build one that has them with `tumr mate build <folder>` (they confirm it), or run it as its own app (route `app`)",
+        "packages" => "install the project's packages with the command in `error`, then run_project again",
+        _ => "run it as its own app: route `app`",
+    };
+    json!({ "status": "needs_choice", "reason": c["reason"], "error": c["message"],
+        "reasons": reasons_brief(&c["reasons"]), "hint": hint })
+}
+
 /// `tools/list` entries.
 #[must_use]
-pub fn catalogue() -> Vec<Value> {
-    TOOLS
+pub fn catalogue(mate: bool) -> Vec<Value> {
+    let mut all: Vec<Value> = TOOLS
         .iter()
+        .chain(mate.then_some(&CHECK_PROJECT))
         .map(|t| {
             json!({
                 "name": t.name,
@@ -453,12 +489,30 @@ pub fn catalogue() -> Vec<Value> {
                     "openWorldHint": false },
             })
         })
-        .collect()
+        .collect();
+    if let Some(run) = all.iter_mut().find(|t| mate && t["name"] == "run_project") {
+        run["inputSchema"]["properties"]["route"] = json!({ "type": "string", "enum": ["app", "preview", "full", "auto"],
+            "description": "`app` (default): installed as its own app. `preview`: inside TUMR Mate, without an install. `full`: its own app, listed in TUMR Mate. `auto`: the way chosen last for this project, else preview." });
+        run["inputSchema"]["properties"]["accept_limits"] = json!({ "type": "boolean",
+            "description": "With `preview`, after status `needs_choice` with reason `limits`: open it although the listed parts do not work there. The user approves it once per project." });
+    }
+    all
 }
 
 #[must_use]
-pub fn exists(name: &str) -> bool {
-    TOOLS.iter().any(|t| t.name == name)
+pub fn exists(name: &str, mate: bool) -> bool {
+    TOOLS.iter().any(|t| t.name == name) || (mate && name == CHECK_PROJECT.name)
+}
+
+/// OPT-119: whether this tool may answer while another one runs: it only reads, and it keeps
+/// nothing from call to call (`runtime_status` has its cursor, `wait_for_app` the fix loop).
+#[must_use]
+pub fn answers_beside(name: &str) -> bool {
+    !matches!(name, "runtime_status" | "wait_for_app")
+        && TOOLS
+            .iter()
+            .chain([&CHECK_PROJECT])
+            .any(|t| t.name == name && t.read_only)
 }
 
 #[must_use]
@@ -588,6 +642,16 @@ pub async fn run<C: Core>(
     args: &Value,
 ) -> Result<Vec<Value>, String> {
     match name {
+        "check_project" => {
+            let path = args["path"]
+                .as_str()
+                .ok_or("[invalid_input] 'path' is required")?;
+            let v = s.core.call("mate.check", json!({ "path": path })).await?;
+            Ok(vec![text(&compact(&json!({
+                "answer": v["answer"], "opens": v["opens"], "kind": v["kind"],
+                "reasons": reasons_brief(&v["reasons"]),
+            })))])
+        }
         "runtime_status" => {
             let since = if args["reset"].as_bool() == Some(true) {
                 None
@@ -880,21 +944,29 @@ pub async fn run<C: Core>(
             let path = args["path"]
                 .as_str()
                 .ok_or("[invalid_input] 'path' is required")?;
-            let v = s
-                .core
-                .call(
-                    "project.run",
-                    json!({ "path": path, "profile": args["profile"].as_str(), "device": args["device"].as_str(), "module": args["module"].as_str(), "watch": true, "answer_after_ms": RUN_ANSWER_MS }),
-                )
-                .await?;
+            let mut params = json!({ "path": path, "profile": args["profile"].as_str(), "device": args["device"].as_str(), "module": args["module"].as_str(), "watch": true, "answer_after_ms": RUN_ANSWER_MS });
+            if let Some(route) = args["route"].as_str() {
+                params["route"] = json!(route);
+                params["accept_limits"] = json!(args["accept_limits"] == true);
+            }
+            let v = s.core.call("project.run", params).await?;
             if v["status"] == "busy" {
                 return Ok(vec![text(&compact(
                     &json!({ "status": "busy", "running": v["running"], "waited_s": v["waited_s"],
                     "hint": "the build goes on: call wait_for_app until it is ready; tell the user what is running if it takes long" }),
                 ))]);
             }
+            if v["status"] == "needs_choice" {
+                return Ok(vec![text(&compact(&choice(&v["choice"])))]);
+            }
             let mut r = json!({ "status": v["status"], "adapter": v["adapter"], "package": v["package"],
                 "device": v["serial"], "seconds": v["seconds"], "watching": v["watching"] });
+            if v["route"] == "preview" {
+                r["in"] = json!("TUMR Mate");
+            }
+            if v["note"].is_string() {
+                r["note"] = v["note"].clone();
+            }
             if let Some(e) = v["error"].as_str() {
                 r["error"] = json!(first_line(e, 300));
                 r["problems"] = json!(problems_brief(&v["problems"], 5));

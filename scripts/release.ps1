@@ -147,7 +147,7 @@ $mcpbManifest = Get-Content packaging\mcpb\manifest.json -Raw | ConvertFrom-Json
 $mcpbManifest.version = $version
 [System.IO.File]::WriteAllText((Join-Path $stage "manifest.json"), ($mcpbManifest | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
 Copy-Item plugins\claude\bin\tumr.cmd $stage
-Copy-Item brand\logo-1024.png (Join-Path $stage "icon.png")
+Copy-Item brand\app-icon-1024.png (Join-Path $stage "icon.png")
 Copy-Item LICENSE, NOTICE $stage
 $mcpb = Join-Path $out "tumr-mcp_$($version)_win32-x64.mcpb"
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "$mcpb.zip" -CompressionLevel Optimal

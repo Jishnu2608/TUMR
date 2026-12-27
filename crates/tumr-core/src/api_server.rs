@@ -115,6 +115,8 @@ pub struct ApiState {
     pub app_modules: Mutex<std::collections::HashMap<String, String>>,
     /// TB-40: the tools group of the project that ran last (its Gradle daemon stays warm).
     pub tools_group: Mutex<Option<String>>,
+    /// OPT-105: the tools of the project before it, kept for some minutes while memory is free.
+    pub kept_tools: Mutex<Option<(String, std::time::Instant)>>,
     /// TB-77: the unit tests that run, or whose result waits for its caller.
     pub tests: Mutex<Option<Arc<crate::test_api::Job>>>,
     /// TB-11: dev servers of other projects next to the run (`tumr serve`).
@@ -134,6 +136,8 @@ pub struct ApiState {
     pub approvals: crate::agent_api::Approvals,
     /// Phase 4: the preview server, started on first `preview.open`.
     pub preview: std::sync::OnceLock<tumr_stream::PreviewServer>,
+    /// TMW-10: phones that reach TUMR over Wi-Fi, made at the first use.
+    pub wifi: std::sync::OnceLock<Arc<tumr_mate::wifi::Wifi>>,
     /// The `Arc` this state lives in (set at start), for background threads such as the watcher.
     pub self_ref: std::sync::OnceLock<std::sync::Weak<ApiState>>,
 }
@@ -201,6 +205,7 @@ impl ApiState {
             run_cancelled: std::sync::atomic::AtomicBool::new(false),
             app_modules: Mutex::default(),
             tools_group: Mutex::default(),
+            kept_tools: Mutex::default(),
             tests: Mutex::default(),
             served: Mutex::default(),
             run_events: Arc::default(),
@@ -210,6 +215,7 @@ impl ApiState {
             diag: Arc::default(),
             diag_collector: Mutex::new(None),
             approvals: crate::agent_api::Approvals::default(),
+            wifi: std::sync::OnceLock::new(),
             self_ref: std::sync::OnceLock::new(),
             preview: std::sync::OnceLock::new(),
         }
@@ -383,73 +389,19 @@ pub fn authorize(conn: &Connection, req: &Request) -> Option<Response> {
     None
 }
 
-/// Methods that run tools or use the network: handled on a blocking thread.
-fn is_slow(method: &str) -> bool {
+/// OPT-109: the few methods answered directly on an async worker: they only touch memory (or read a
+/// row), and `auth.login` changes the connection itself. Every other method, and every method added
+/// later, runs on the blocking pool: the preview stream and `ping` share the workers, and one call
+/// that waits (an agent's folder waits up to two minutes for the user's approval) would stall them.
+fn is_quick(method: &str) -> bool {
     matches!(
         method,
-        methods::ENV_SCAN
-            | methods::PROJECT_PLAN
-            | methods::INSTALL_PREPARE
-            | methods::INSTALL_START
-            | methods::PROJECT_CREATE_START
-            | methods::COMPONENTS_LIST
-            | methods::COMPONENTS_REPAIR
-            | methods::COMPONENTS_REMOVE
-            | methods::ADMIN_RUN
-            | methods::DEVICE_LIST
-            | methods::DEVICE_INFO
-            | methods::DEVICE_CAPABILITIES
-            | methods::DEVICE_LOGS
-            | methods::DEVICE_LOGS_EXPORT
-            | methods::DEVICE_WAIT
-            | methods::DEVICE_DOCTOR
-            | methods::DEVICE_AUTHORIZE
-            | methods::DEVICE_BOOT
-            | methods::DEVICE_PREPARE
-            | methods::DEVICE_STOP
-            | methods::DEVICE_SCREENSHOT
-            | methods::DEVICE_UI
-            | methods::DEVICE_INPUT
-            | methods::DEVICE_POSTURE
-            | methods::DEVICE_FINGERPRINT
-            | methods::DEVICE_AUTH_STATE
-            | methods::APP_INSTALL
-            | methods::APP_LAUNCH
-            | methods::APP_STOP
-            | methods::APP_FORCE_STOP
-            | methods::APP_RESTART
-            | methods::APP_INFO
-            | methods::MATE_STATUS
-            | methods::MATE_RELEASE
-            | methods::MATE_CHECK
-            | methods::MATE_INSTALL
-            | methods::MATE_SEND
-            | methods::MATE_LIST
-            | methods::MATE_CLEAN
-            | methods::APP_PERF
-            | methods::APP_PERMISSIONS
-            | methods::APP_CLEAR_DATA
-            | methods::APP_UNINSTALL
-            | methods::SESSION_START
-            | methods::SESSION_STATUS
-            | methods::SESSION_WAIT
-            | methods::AGENT_CHECK
-            | methods::AGENT_LOOP_ASK
-            | methods::SESSION_STOP
-            | methods::PROJECT_RUN
-            | methods::PROJECT_RELOAD
-            | methods::PROJECT_STOP
-            | methods::PROJECT_BUILD
-            | methods::PROJECT_TEST
-            | methods::PROJECT_DEBUG_KEY
-            | methods::PROJECT_SERVE
-            | methods::PROJECT_SERVE_STOP
-            | methods::PROJECT_STATUS
-            | methods::ADAPTER_CHECK
-            | methods::PREVIEW_OPEN
-            | methods::PREVIEW_STATUS
-            | methods::PREVIEW_SELFTEST
-            | methods::DEVICE_ROTATE
+        methods::PING
+            | methods::AUTH_LOGIN
+            | methods::INFO
+            | methods::SHUTDOWN
+            | methods::APPROVALS_LIST
+            | methods::APPROVALS_DECIDE
     )
 }
 
@@ -494,7 +446,14 @@ pub(crate) fn sanitize_strings(v: &mut serde_json::Value) {
 /// Handles one request on a connection (blocking; env.scan takes seconds — the server runs it
 /// on a blocking thread).
 pub fn dispatch(state: &ApiState, conn: &mut Connection, req: &Request) -> Response {
+    let changes = may_change_device(req);
+    if changes {
+        mark_used(state);
+    }
     let mut resp = dispatch_checked(state, conn, req);
+    if changes {
+        mark_used(state); // the request may have started one
+    }
     // USB-701 / USB-D10: a phone serial never leaves the Core, also not inside text adb wrote
     // (`adb.exe: device '<serial>' not found`): every client gets the opaque id instead
     let serials = state
@@ -532,6 +491,34 @@ pub fn dispatch(state: &ApiState, conn: &mut Connection, req: &Request) -> Respo
     }
     crate::agent_api::audit(state, conn.principal.as_ref(), req, &resp);
     resp
+}
+
+/// OPT-133: whether a request may change something on an emulator. In doubt it does: only starting,
+/// stopping and reading leave an emulator as it was.
+fn may_change_device(req: &Request) -> bool {
+    match req.method.as_str() {
+        methods::DEVICE_BOOT
+        | methods::DEVICE_STOP
+        | methods::DEVICE_PREPARE
+        | methods::SESSION_STOP
+        | methods::SHUTDOWN
+        | methods::HOME_SUMMARY
+        | methods::APPROVALS_LIST => false,
+        methods::SESSION_START => ["apk", "package"].iter().any(|k| !req.params[k].is_null()),
+        m => !matches!(required_scope(m), None | Some(Scope::Observe)),
+    }
+}
+
+/// See [`may_change_device`]: every emulator that runs counts as used from here on.
+fn mark_used(state: &ApiState) {
+    for e in state
+        .emulators
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values_mut()
+    {
+        e.mark_used();
+    }
 }
 
 #[allow(clippy::too_many_lines)] // one flat match over all API methods
@@ -741,16 +728,39 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             &req.params,
             |id, p: tumr_api::methods::MateCheckParams| crate::mate_api::check(state, id, &p),
         ),
-        methods::MATE_RELEASE => crate::mate_api::release_info(id),
+        methods::MATE_RELEASE => crate::mate_api::release_info(state, id),
         methods::MATE_INSTALL => with_params(
             id,
             &req.params,
             |id, p: tumr_api::methods::MateInstallParams| crate::mate_api::install(state, id, &p),
         ),
+        methods::MATE_BUILD => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::MateBuildParams| crate::mate_build::build(state, id, &p),
+        ),
         methods::MATE_SEND => with_params(
             id,
             &req.params,
             |id, p: tumr_api::methods::MateSendParams| crate::mate_api::send(state, id, &p),
+        ),
+        methods::MATE_WIFI => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::MateWifiParams| crate::wifi_api::wifi(state, id, &p),
+        ),
+        methods::MATE_PAIR => crate::wifi_api::pair(state, id),
+        methods::MATE_REMOVE_CUSTOM => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::RemoveComponentParams| {
+                crate::manage_api::remove_custom_mate(state, id, &p.id)
+            },
+        ),
+        methods::MATE_DEMO => with_params(
+            id,
+            &req.params,
+            |id, p: tumr_api::methods::MateDemoParams| crate::mate_demo::demo(state, id, &p),
         ),
         methods::MATE_LIST => with_params(
             id,
@@ -869,14 +879,18 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             crate::run_api::check(state, id, &p)
         }),
         methods::SESSION_STOP => crate::session_api::stop(state, id),
-        methods::COMPONENTS_LIST => crate::manage_api::list(state, id),
+        methods::COMPONENTS_LIST => {
+            crate::manage_api::list(state, id, req.params["sizes"] != false)
+        }
         methods::COMPONENTS_REMOVE => {
             with_params(id, &req.params, |id, p: RemoveComponentParams| {
                 crate::manage_api::remove(state, id, &p)
             })
         }
         methods::COMPONENTS_REPAIR => crate::manage_api::repair(state, id),
-        methods::COMPONENTS_CLEAN => crate::manage_api::clean(state, id),
+        methods::COMPONENTS_CLEAN => {
+            crate::manage_api::clean(state, id, req.params["leftovers"] == true)
+        }
         methods::ADMIN_RUN => {
             let client = conn.principal.as_ref().map(|p| p.client_id.clone());
             with_params(id, &req.params, |id, p: AdminRunParams| {
@@ -1017,6 +1031,7 @@ pub(crate) fn scan_and_store(state: &ApiState) -> Result<tumr_env::EnvReport, se
     let report = tumr_env::scan_system(state.toolchains.clone());
     tracing::info!(
         duration_ms = report.duration_ms,
+        probes = ?report.probes,
         jdks = report.jdks.len(),
         sdks = report.android_sdks.len(),
         tools = report.tools.len(),
@@ -1135,6 +1150,9 @@ pub(crate) fn build_plan(
         conflicts = plan.conflicts.len(),
         "project plan built"
     );
+    if new_framework.is_none() {
+        crate::project_parts::note(&state.data_root, &plan, tumr_installer::now_unix());
+    }
     Ok((facts, plan))
 }
 
@@ -1320,8 +1338,8 @@ async fn serve_connection(pipe: NamedPipeServer, state: Arc<ApiState>) {
                 return;
             }
             ReadFrame::Message(m) => match parse_request(&m) {
-                Ok(req) if is_slow(&req.method) => {
-                    // Slow (runs tools): keep it off the async worker threads.
+                Ok(req) if !is_quick(&req.method) => {
+                    // May wait or run tools: keep it off the async worker threads.
                     let st = state.clone();
                     let mut c = Connection {
                         principal: conn.principal.clone(),
@@ -1414,6 +1432,42 @@ mod tests {
         assert!(v.to_string().contains("d-0123456789ab"));
     }
 
+    /// OPT-133: only what surely leaves the emulator alone lets its next stop go without a save.
+    #[test]
+    fn what_uses_an_emulator() {
+        let uses = |m: &str, p: Value| {
+            may_change_device(&Request {
+                jsonrpc: "2.0".into(),
+                id: Id::Num(1),
+                method: m.into(),
+                params: p,
+            })
+        };
+        for m in [
+            methods::PROJECT_RUN,
+            methods::APP_INSTALL,
+            methods::DEVICE_INPUT,
+            methods::PREVIEW_OPEN,
+            methods::DEVICE_ROTATE,
+            methods::MATE_INSTALL,
+            "some.new_method",
+        ] {
+            assert!(uses(m, Value::Null), "{m}");
+        }
+        for m in [
+            methods::DEVICE_BOOT,
+            methods::DEVICE_STOP,
+            methods::DEVICE_LIST,
+        ] {
+            assert!(!uses(m, Value::Null), "{m}");
+        }
+        assert!(!uses(
+            methods::SESSION_START,
+            json!({ "profile": "standard", "apk": null })
+        ));
+        assert!(uses(methods::SESSION_START, json!({ "apk": "C:/x.apk" })));
+    }
+
     /// USB-702: a method nobody gave a scope needs admin (fail closed).
     #[test]
     fn unknown_methods_need_admin() {
@@ -1501,9 +1555,17 @@ mod tests {
             required_scope(methods::INSTALL_STATUS),
             Some(Scope::Observe)
         );
-        assert!(is_slow(methods::INSTALL_PREPARE) && is_slow(methods::INSTALL_START));
-        assert!(!is_slow(methods::INSTALL_STATUS));
+        // OPT-109: whatever is not known to be quick stays off the async workers
+        assert!(!is_quick("some.new_method"));
         for m in [
+            methods::PROJECT_DETECT,
+            methods::COMPONENTS_CLEAN,
+            methods::DOCTOR,
+            methods::DEVICE_CREATE,
+            methods::DEVICE_PROFILES,
+            methods::PROJECT_CREATE_CHECK,
+            methods::INSTALL_PREPARE,
+            methods::INSTALL_START,
             methods::COMPONENTS_LIST,
             methods::ADMIN_RUN,
             methods::DEVICE_LIST,
@@ -1521,7 +1583,7 @@ mod tests {
             methods::SESSION_STATUS,
         ] {
             assert!(
-                is_slow(m),
+                !is_quick(m),
                 "{m} runs tools or waits on the user: blocking thread"
             );
         }

@@ -280,6 +280,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// OPT-122: old finished sessions go with their events; one that never ended stays.
+    #[test]
+    fn prune_drops_old_finished_sessions_with_their_events() {
+        let (mut db, dir) = db("prune");
+        let now = 1_800_000_000_i64;
+        let old = now - 100 * 86_400;
+        for (id, at) in [("s-old", old), ("s-open", old), ("s-new", now - 86_400)] {
+            db.insert_session(&new_row(id, at)).unwrap();
+            db.record_transition(id, "idle", "start", "preparing", None, None, None, at)
+                .unwrap();
+        }
+        for (id, at) in [("s-old", old), ("s-new", now - 86_400)] {
+            db.record_transition(id, "preparing", "stop", "stopped", None, None, None, at)
+                .unwrap();
+        }
+        db.prune(0, now).unwrap();
+        assert_eq!(db.recent_sessions(10).unwrap().len(), 3, "0 keeps all");
+        db.prune(90, now).unwrap();
+        let left: Vec<String> = db
+            .recent_sessions(10)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(left, ["s-new", "s-open"]);
+        assert_eq!(db.session_events("s-old", 9).unwrap(), []);
+        assert_eq!(db.session_events("s-open", 9).unwrap().len(), 1);
+        assert_eq!(db.session_events("s-new", 9).unwrap().len(), 2);
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn journal_records_transitions_and_finds_active_sessions() {
         let (mut db, dir) = db("j");

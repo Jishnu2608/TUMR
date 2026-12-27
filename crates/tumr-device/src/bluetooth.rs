@@ -44,17 +44,9 @@ impl Watch {
     }
 }
 
-/// The process ID of the Bluetooth service (Google's images and plain Android name it differently).
-#[must_use]
-pub fn pid(port: u16, serial: &str) -> Option<u32> {
-    let cmd = "pidof com.google.android.bluetooth com.android.bluetooth";
-    let out = adb::shell_bytes(port, serial, cmd, Duration::from_secs(5)).ok()?;
-    String::from_utf8_lossy(&out)
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()
-}
+/// Prints the process ID of the Bluetooth service (Google's images and plain Android name it
+/// differently).
+pub(crate) const PID: &str = "pidof com.google.android.bluetooth com.android.bluetooth";
 
 /// Switches Bluetooth off, and on again when `on`. `cmd bluetooth_manager` is there since
 /// Android 13, `svc bluetooth` before it.

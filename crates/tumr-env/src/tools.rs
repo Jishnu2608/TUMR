@@ -12,62 +12,56 @@ use crate::model::{Health, Origin, Tool};
 use crate::pathsearch::{find, normalize};
 use crate::runner::{run, CHECK_TIMEOUT};
 
-/// Detects all tools. `child_env` is the isolated environment for functional checks.
+/// Detects all tools, each at the same time (OPT-106). `child_env` is the isolated environment for
+/// functional checks.
 #[must_use]
 pub fn detect(
     ctx: &ScanContext,
-    sdk_roots: &[String],
+    sdk_roots: &[PathBuf],
     child_env: &HashMap<String, String>,
-) -> (Vec<Tool>, Option<PathBuf>) {
-    let mut tools = Vec::new();
-    tools.extend(flutter(ctx));
-    tools.extend(simple(
-        ctx,
-        "node",
-        "node",
-        &["--version"],
-        &managed_bins(ctx, "node", &[""]),
-        child_env,
-    ));
-    for (name, exe) in [
-        ("npm", "npm"),
-        ("pnpm", "pnpm"),
-        ("yarn", "yarn"),
-        ("bun", "bun"),
-    ] {
-        tools.extend(simple(ctx, name, exe, &["--version"], &[], child_env));
-    }
-    // INS-008: the managed MinGit is `<toolchains>\git\<version>\cmd\git.exe`
-    tools.extend(simple(
-        ctx,
-        "git",
-        "git",
-        &["--version"],
-        &managed_bins(ctx, "git", &["cmd"]),
-        child_env,
-    ));
+) -> Vec<Tool> {
     let android_cli_extra: Vec<PathBuf> = sdk_roots
         .iter()
         .map(|r| {
-            Path::new(r)
-                .join("cmdline-tools")
+            r.join("cmdline-tools")
                 .join("latest")
                 .join("bin")
                 .join("android.exe")
         })
         .collect();
-    tools.extend(simple(
-        ctx,
-        "android-cli",
-        "android",
-        &["-V", "--no-metrics"],
-        &android_cli_extra,
-        child_env,
-    ));
-    let studio = android_studio(ctx);
-    let studio_home = studio.as_ref().map(|t| PathBuf::from(&t.path));
-    tools.extend(studio);
-    (tools, studio_home)
+    let version: &[&str] = &["--version"];
+    let named = |name: &'static str, extra: Vec<PathBuf>| (name, name, version, extra);
+    let checks: Vec<(&str, &str, &[&str], Vec<PathBuf>)> = vec![
+        named("node", managed_bins(ctx, "node", &[""])),
+        named("npm", vec![]),
+        named("pnpm", vec![]),
+        named("yarn", vec![]),
+        named("bun", vec![]),
+        // INS-008: the managed MinGit is `<toolchains>\git\<version>\cmd\git.exe`
+        named("git", managed_bins(ctx, "git", &["cmd"])),
+        (
+            "android-cli",
+            "android",
+            &["-V", "--no-metrics"],
+            android_cli_extra,
+        ),
+    ];
+    let mut tools = flutter(ctx);
+    tools.extend(
+        crate::runner::side_by_side(&checks, |(name, exe, args, extra)| {
+            simple(ctx, name, exe, args, extra, child_env)
+        })
+        .into_iter()
+        .flatten(),
+    );
+    tools.extend(android_studio(ctx));
+    tools
+}
+
+/// Android Studio's folder, which brings a JDK.
+#[must_use]
+pub fn studio_home(ctx: &ScanContext) -> Option<PathBuf> {
+    android_studio(ctx).map(|t| PathBuf::from(t.path))
 }
 
 /// A tool found on PATH or at extra locations, checked with `args`.
@@ -214,7 +208,9 @@ fn flutter(ctx: &ScanContext) -> Vec<Tool> {
 }
 
 /// Flutter version from `bin/cache/flutter.version.json` (`frameworkVersion`) or the legacy `version` file.
-fn flutter_version(root: &Path) -> Option<String> {
+/// The version a Flutter SDK says it has.
+#[must_use]
+pub fn flutter_version(root: &Path) -> Option<String> {
     if let Ok(text) =
         std::fs::read_to_string(root.join("bin").join("cache").join("flutter.version.json"))
     {

@@ -442,11 +442,16 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
     // and shows "isn't responding" over the app: choose Wait for the user
     if let Some(weak) = state.self_ref.get().cloned() {
         let serial = boot.serial.clone();
+        let news = crate::run_api::AnrNews::new(state, &serial);
         let _ = std::thread::Builder::new()
             .name("tumr-anr-guard".into())
             .spawn(move || {
-                for _ in 0..30 {
+                for i in 1..=30 {
                     std::thread::sleep(std::time::Duration::from_secs(3));
+                    // OPT-127: at once when the log tells of one, else every 15 s
+                    if !news.came() && i % 5 != 0 {
+                        continue;
+                    }
                     let Some(st) = weak.upgrade() else { return };
                     crate::diag_api::clear_system_anr(&st.diag, st.adb_port, &serial);
                 }

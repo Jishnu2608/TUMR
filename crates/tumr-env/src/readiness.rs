@@ -133,6 +133,7 @@ pub(crate) mod tests {
         EnvReport {
             scanned_unix: 0,
             duration_ms: 0,
+            probes: vec![],
             host: HostInfo {
                 windows_build: 26100,
                 windows_display_version: None,

@@ -52,16 +52,42 @@ pub fn parse_badging_package(text: &str) -> Option<String> {
     Some(line[at..end].to_string())
 }
 
-/// The class of the activity an APK opens with, also in a build without an icon.
-#[must_use]
-pub fn apk_activity(aapt2: &Path, apk: &Path) -> Option<String> {
+/// OPT-114: what `aapt2 dump badging` says about an APK. One install asks several questions; the
+/// answer of the last APK is kept for its path, size and time, so aapt2 runs once.
+///
+/// # Errors
+/// aapt2 does not run, or cannot read the file.
+pub fn badging(aapt2: &Path, apk: &Path) -> Result<std::sync::Arc<str>, String> {
+    use std::sync::{Arc, Mutex, PoisonError};
+    type Key = (std::path::PathBuf, u64, std::time::SystemTime);
+    static LAST: Mutex<Option<(Key, Arc<str>)>> = Mutex::new(None);
+    let last = || LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = std::fs::metadata(apk)
+        .and_then(|m| Ok((apk.to_path_buf(), m.len(), m.modified()?)))
+        .ok();
+    if let Some((_, text)) = last().as_ref().filter(|(k, _)| Some(k) == key.as_ref()) {
+        return Ok(text.clone());
+    }
     let out = Command::new(aapt2)
         .args(["dump", "badging"])
         .arg(apk)
         .stdin(Stdio::null())
         .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
+        .map_err(|e| format!("cannot run aapt2: {e}"))?;
+    let text: Arc<str> = String::from_utf8_lossy(&out.stdout).into();
+    if parse_badging_package(&text).is_none() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    if let Some(key) = key {
+        *last() = Some((key, text.clone()));
+    }
+    Ok(text)
+}
+
+/// The class of the activity an APK opens with, also in a build without an icon.
+#[must_use]
+pub fn apk_activity(aapt2: &Path, apk: &Path) -> Option<String> {
+    let text = badging(aapt2, apk).ok()?;
     let line = text
         .lines()
         .find_map(|l| l.strip_prefix("launchable-activity: name='"))?;
@@ -70,19 +96,9 @@ pub fn apk_activity(aapt2: &Path, apk: &Path) -> Option<String> {
 
 /// Package name of an APK (`<build-tools>/aapt2 dump badging`).
 pub fn apk_package(aapt2: &Path, apk: &Path) -> Result<String, String> {
-    let out = Command::new(aapt2)
-        .args(["dump", "badging"])
-        .arg(apk)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot run aapt2: {e}"))?;
-    parse_badging_package(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| {
-        format!(
-            "cannot read the package name of {}: {}",
-            apk.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        )
-    })
+    badging(aapt2, apk)
+        .and_then(|t| parse_badging_package(&t).ok_or_else(String::new))
+        .map_err(|e| format!("cannot read the package name of {}: {e}", apk.display()))
 }
 
 /// Newest `aapt2.exe` under `<sdk>/build-tools/*`.
@@ -138,13 +154,7 @@ fn wait_install(mut child: Child, port: u16, serial: &str) -> Result<Output, Str
 /// The version an APK carries: its name and its number, which decides what is newer.
 #[must_use]
 pub fn apk_version(aapt2: &Path, apk: &Path) -> Option<(String, u64)> {
-    let out = Command::new(aapt2)
-        .args(["dump", "badging"])
-        .arg(apk)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    parse_version(&String::from_utf8_lossy(&out.stdout))
+    parse_version(&badging(aapt2, apk).ok()?)
 }
 
 /// `package: name='x' versionCode='7' versionName='1.2' …`
@@ -238,6 +248,8 @@ pub fn explain_install_failure(reason: &str) -> String {
         "the app needs a newer Android version than the device has (its minSdk is higher)"
     } else if has("INSTALL_FAILED_NO_MATCHING_ABIS") {
         "the app has no native code for this device's CPU type; build it for the device's CPU"
+    } else if reason.contains("allow TUMR Mate to install apps") {
+        "Android does not let TUMR Mate install apps yet. Allow it on the phone (Settings → Apps → TUMR Mate → Install unknown apps), then run again"
     } else if has("INSTALL_FAILED_USER_RESTRICTED") {
         "the phone refused installs over USB. Allow them on the phone: accept the install prompt if one shows, or turn on Developer options → \"Install via USB\" (Xiaomi and some other makers)"
     } else if has("INSTALL_FAILED_ABORTED") || has("INSTALL_FAILED_USER_REJECTED") {
@@ -252,6 +264,9 @@ pub fn explain_install_failure(reason: &str) -> String {
         "another app on the device already defines the same permission or content provider (often an older copy under another package name). Uninstall that app, then run again"
     } else if has("INSTALL_FAILED_INVALID_APK") || has("INSTALL_PARSE_FAILED") {
         "the device could not read the APK. Rebuild (`tumr reload full`) and run again"
+    } else if reason.trim() == "Performing Streamed Install" {
+        // adb says no more than that when the phone hung up in the middle
+        "the connection to the phone ended before the install did. Look at the phone, then run again"
     } else if reason.contains("device offline") || reason.contains("not found") {
         "the device was disconnected during the install. Check the cable and run again"
     } else {
@@ -536,6 +551,20 @@ pub fn force_stop(port: u16, serial: &str, package: &str) -> Result<(), String> 
     adb::shell(port, serial, &format!("am force-stop {package}"))
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// OPT-111: lets Android check an app's code once instead of at every start: a freshly installed
+/// debug app is read straight from its APK. Measured on the emulator: 1.9 s once, then the Kotlin
+/// sample opens in 0.8 s instead of 2.1 s. The app goes on running, and nothing in it changes. Only
+/// for TUMR's own emulator (on phones TUMR leaves this out on purpose, TB-88).
+pub fn check_code_once(port: u16, serial: &str, package: &str) {
+    if !serial.starts_with("emulator-") || !valid_package(package) {
+        return;
+    }
+    let cmd = format!(
+        "dumpsys package {package} | grep -q 'status=run-from-apk' && cmd package compile -m verify {package}"
+    );
+    let _ = adb::shell_bytes(port, serial, &cmd, Duration::from_secs(60));
 }
 
 /// USB-207: stops an app gently (`am stop-app`, Android 14+): its scheduled alarms and jobs
@@ -902,6 +931,8 @@ mod tests {
             "Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]"
         )
         .contains("Install via USB"));
+        let wifi = super::explain_install_failure("Failure [INSTALL_FAILED_USER_RESTRICTED: allow TUMR Mate to install apps on the phone, then try again]");
+        assert!(wifi.contains("Install unknown apps") && !wifi.contains("USB"));
         assert!(
             super::explain_install_failure("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]")
                 .contains("versionCode")

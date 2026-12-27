@@ -47,6 +47,7 @@ fn main() {
         entry: None,
         config: None,
         activity: None,
+        demo: false,
     };
     let start = Instant::now();
     let answer = link

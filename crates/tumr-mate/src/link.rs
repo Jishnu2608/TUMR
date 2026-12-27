@@ -48,6 +48,9 @@ pub struct Project {
     /// Kotlin and Java: the screen to open, its class name or the last part of it (MATE-117).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
+    /// MATE-050: a finished copy that runs without this PC; `entry` is its first file.
+    #[serde(default)]
+    pub demo: bool,
 }
 
 /// Where the card of a limit is.
@@ -169,6 +172,9 @@ impl std::fmt::Display for LinkError {
 }
 
 impl std::error::Error for LinkError {}
+
+/// What Mate says when a token is not the newest one.
+const WRONG_TOKEN: &str = "refused: wrong token";
 
 /// Mate's answer to `hello`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -336,6 +342,26 @@ impl Link {
         }
     }
 
+    /// MATE-124: does `f` with a token. Mate knows only the newest one, so another message of TUMR
+    /// (the list of own apps, held back while a phone froze Mate) can take it away in between. Mate
+    /// refuses then before it does anything, so `f` is simply done again with a new token.
+    ///
+    /// # Errors
+    /// Those of `f` and of [`Self::hello`].
+    pub fn with_token<T>(
+        &self,
+        mut hello: Hello,
+        mut f: impl FnMut(Hello) -> Result<T, LinkError>,
+    ) -> Result<T, LinkError> {
+        for _ in 0..3 {
+            match f(hello) {
+                Err(LinkError::Refused(e)) if e == WRONG_TOKEN => hello = self.hello()?,
+                other => return other,
+            }
+        }
+        f(hello)
+    }
+
     /// Sends a project, with its file when the engine needs one, and opens it. Returns the bytes
     /// sent. `ok` from Mate means that the project's process runs.
     ///
@@ -348,7 +374,7 @@ impl Link {
         project: &Project,
         file: Option<&Path>,
     ) -> Result<u64, LinkError> {
-        if project.engine.needs_file() != file.is_some() {
+        if (project.engine.needs_file() || project.demo) != file.is_some() {
             return Err(LinkError::Local(
                 match project.engine {
                     Engine::Apk => "a Kotlin or Java project needs its APK",
@@ -366,7 +392,8 @@ impl Link {
             "project": {
                 "id": project.id, "name": project.name, "framework": project.engine.wire(),
                 // Mate names the project's files and React Native's entry with it
-                "entry": if project.engine == Engine::ReactNative {
+                "demo": project.demo,
+                "entry": if project.engine == Engine::ReactNative || project.demo {
                     project.entry.as_deref().unwrap_or("index")
                 } else {
                     &project.id
@@ -633,6 +660,7 @@ mod tests {
             entry: None,
             config: None,
             activity: None,
+            demo: false,
         }
     }
 
@@ -654,6 +682,11 @@ mod tests {
             .open(again, &project(Engine::Apk), Some(&f))
             .unwrap_err();
         assert_eq!(e, LinkError::Refused("refused: wrong token".into()));
+        // another message took the token away: a new one is asked for
+        let stale = link.hello().unwrap();
+        link.hello().unwrap();
+        let sent = link.with_token(stale, |h| link.open(h, &project(Engine::Apk), Some(&f)));
+        assert_eq!(sent, Ok(3_000_000));
         // no file for a dev server's project, and none missing for the others
         let h = || link.hello().unwrap();
         assert!(matches!(

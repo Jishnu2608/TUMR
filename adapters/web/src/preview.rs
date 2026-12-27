@@ -67,6 +67,47 @@ impl std::fmt::Debug for WebPreview {
     }
 }
 
+/// MATE-050: the finished pages of the project, made by its own `build` script; the folder they are in.
+///
+/// # Errors
+/// There is no such script, it failed, or it makes something only a server can run.
+pub fn demo(ctx: &AdapterContext, sink: &Sink) -> Result<std::path::PathBuf, AdapterError> {
+    let root = &ctx.project;
+    let package: serde_json::Value = std::fs::read_to_string(root.join("package.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    if package["scripts"]["build"].is_null() {
+        // plain pages need none
+        return if root.join("index.html").is_file() && package.is_null() {
+            Ok(root.clone())
+        } else {
+            Err(AdapterError::Failed(
+                "its package.json has no `build` script".into(),
+            ))
+        };
+    }
+    let pm = crate::package_manager(root);
+    if !crate::dependencies_installed(root) {
+        crate::run_tool(ctx, pm, &["install"], sink)?;
+    }
+    let begun = std::time::SystemTime::now();
+    crate::run_tool(ctx, pm, &["run", "build"], sink)?;
+    ["dist", "build", "out", "www", "public"]
+        .iter()
+        .map(|d| root.join(d))
+        .find(|d| {
+            std::fs::metadata(d.join("index.html"))
+                .and_then(|m| m.modified())
+                .is_ok_and(|m| m + Duration::from_secs(2) > begun)
+        })
+        .ok_or_else(|| {
+            AdapterError::Failed(
+                "its build made no folder with an index.html (dist, build or out). A demo is made of finished pages; Next.js makes them with `output: \"export\"`".into(),
+            )
+        })
+}
+
 impl WebPreview {
     fn link(&self) -> Result<(), AdapterError> {
         let p = format!("tcp:{}", self.port);

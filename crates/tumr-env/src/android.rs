@@ -23,9 +23,9 @@ const FAMILIES: &[&str] = &[
     "sources",
 ];
 
-/// Detects Android SDKs. `child_env` is used for the functional checks (isolated environment).
+/// Where Android SDKs are (nothing is checked yet: a look at a few folders).
 #[must_use]
-pub fn detect(ctx: &ScanContext, child_env: &HashMap<String, String>) -> Vec<AndroidSdk> {
+pub fn roots(ctx: &ScanContext) -> Vec<(PathBuf, Vec<Origin>)> {
     let mut found: Vec<(PathBuf, Origin)> = Vec::new();
     for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
         if let Some(v) = ctx.var(var) {
@@ -54,8 +54,24 @@ pub fn detect(ctx: &ScanContext, child_env: &HashMap<String, String>) -> Vec<And
     }
     merged
         .into_iter()
-        .map(|(_, root, origins)| inspect(ctx, &root, origins, child_env))
+        .map(|(_, root, origins)| (root, origins))
         .collect()
+}
+
+/// Checks the SDKs in `roots`. `child_env` is used for the functional checks (isolated
+/// environment).
+#[must_use]
+pub fn detect(
+    ctx: &ScanContext,
+    roots: &[(PathBuf, Vec<Origin>)],
+    child_env: &HashMap<String, String>,
+) -> Vec<AndroidSdk> {
+    crate::runner::side_by_side(roots, |(root, origins)| {
+        Some(inspect(ctx, root, origins.clone(), child_env))
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn inspect(
@@ -132,15 +148,15 @@ fn check(ctx: &ScanContext, exe: &Path, args: &[&str], env: &HashMap<String, Str
 #[must_use]
 pub fn accel_check(
     ctx: &ScanContext,
-    sdks: &[AndroidSdk],
+    roots: &[(PathBuf, Vec<Origin>)],
     env: &HashMap<String, String>,
 ) -> Option<String> {
     if !ctx.run_checks {
         return None;
     }
-    let exe = sdks
+    let exe = roots
         .iter()
-        .map(|s| Path::new(&s.root).join("emulator").join("emulator.exe"))
+        .map(|(root, _)| root.join("emulator").join("emulator.exe"))
         .find(|p| p.is_file())?;
     run(&exe, &["-accel-check"], env, CHECK_TIMEOUT)
         .ok()
@@ -294,7 +310,7 @@ mod tests {
             root.join("managed"),
             &[("ANDROID_HOME", &root.display().to_string())],
         );
-        let sdks = detect(&ctx, &HashMap::new());
+        let sdks = detect(&ctx, &roots(&ctx), &HashMap::new());
         assert_eq!(sdks.len(), 1);
         assert!(sdks[0].cmdline_tools);
         assert!(
@@ -327,7 +343,7 @@ mod tests {
     #[test]
     fn wrong_android_home_is_kept_for_reporting() {
         let ctx = ScanContext::for_test(r"C:\none".into(), &[("ANDROID_HOME", r"Z:\nope\sdk")]);
-        let sdks = detect(&ctx, &HashMap::new());
+        let sdks = detect(&ctx, &roots(&ctx), &HashMap::new());
         assert_eq!(sdks.len(), 1);
         assert_eq!(sdks[0].packages, Vec::<SdkPackage>::new());
     }

@@ -30,10 +30,13 @@ pub use names::{identifier, slug, snake};
 pub mod versions {
     /// `create-expo-app` (Expo's official project creator).
     pub const CREATE_EXPO_APP: &str = "5.0.0";
+    /// TMW-08: the Expo SDK of a new project. The same as TUMR Mate's, so that it opens there at
+    /// once; without it the tool takes the newest one, which Mate may not have yet.
+    pub const EXPO_SDK: &str = "58";
     /// `@react-native-community/cli` (React Native's official `init`).
     pub const REACT_NATIVE_CLI: &str = "21.0.0";
-    /// React Native release the CLI creates.
-    pub const REACT_NATIVE: &str = "0.88.1";
+    /// React Native release the CLI creates: TUMR Mate's (TMW-08).
+    pub const REACT_NATIVE: &str = "0.88.2";
     /// Android Gradle plugin of the Java template (the Android CLI's own template uses it).
     pub const JAVA_AGP: &str = "9.0.1";
     /// `compileSdk` / `targetSdk` of the Java template (as the Android CLI's template).

@@ -212,15 +212,126 @@ struct Crop {
     view: (u32, u32, u32, u32),
 }
 
-/// Streams frames of `emu` at `size` into `out` until aborted. An emulator that is stopped, starts
+/// OPT-108: the newest picture of the emulator and nothing else. A picture that comes while the
+/// window is still busy takes the place of the one before it, so the last one of a movement always
+/// arrives, and only a picture that is really sent is copied.
+#[derive(Debug, Default)]
+struct Newest {
+    /// The stream the slot belongs to now, and its picture.
+    slot: Mutex<(u64, Option<Picture>)>,
+    came: tokio::sync::Notify,
+}
+
+#[derive(Debug)]
+struct Picture {
+    img: tumr_device::grpc::Image,
+    request: (u32, u32),
+    crop: Option<Crop>,
+    seq: u32,
+    /// When it came from the emulator.
+    at_us: u64,
+}
+
+impl Newest {
+    /// Forgets the picture there is and every later one of the stream before; the number of the
+    /// new stream.
+    fn begin(&self) -> u64 {
+        let mut s = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        *s = (s.0 + 1, None);
+        s.0
+    }
+
+    /// Whether an older picture went that nobody had taken; `None` when the stream is over.
+    fn put(&self, stream: u64, p: Picture) -> Option<bool> {
+        let mut s = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if s.0 != stream {
+            return None;
+        }
+        let late = s.1.replace(p).is_some();
+        drop(s);
+        self.came.notify_one();
+        Some(late)
+    }
+
+    async fn next(&self) -> Picture {
+        loop {
+            let p = self
+                .slot
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .1
+                .take();
+            if let Some(p) = p {
+                return p;
+            }
+            self.came.notified().await;
+        }
+    }
+}
+
+impl Picture {
+    fn message(&self) -> Message {
+        let img = &self.img;
+        let (w, h) = img
+            .format
+            .as_ref()
+            .map_or(self.request, |f| (f.width, f.height));
+        // the emulator sent the whole screen: cut out the cover screen here
+        let cut = self
+            .crop
+            .and_then(|c| protocol::crop_view(&img.image, (w, h), c.screen, c.view));
+        Message::Binary(match &cut {
+            Some((rgb, cw, ch)) => protocol::frame(*cw, *ch, self.seq, self.at_us, rgb),
+            None => protocol::frame(w, h, self.seq, self.at_us, &img.image),
+        })
+    }
+}
+
+/// Sends messages and pictures to the window until all senders are gone. Messages go first: what
+/// "hello" says about the device is known before its first picture.
+async fn write(
+    mut sink: impl futures_util::Sink<Message> + Unpin,
+    mut messages: mpsc::Receiver<Message>,
+    pictures: Arc<Newest>,
+    inner: Arc<Inner>,
+) {
+    loop {
+        let m = tokio::select! {
+            biased;
+            m = messages.recv() => match m {
+                Some(m) => m,
+                None => break,
+            },
+            p = pictures.next() => {
+                let t0 = Instant::now();
+                let m = p.message();
+                inner
+                    .stats
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .frame(us(t0.elapsed()));
+                m
+            }
+        };
+        if sink.send(m).await.is_err() {
+            break;
+        }
+    }
+    let _ = sink.close().await;
+}
+
+/// Streams frames of `emu` at `size` into `pictures` until aborted. An emulator that is stopped, starts
 /// or restarts ends the stream: it is opened again until it works.
 fn spawn_frames(
     emu: Emulator,
     size: (u32, u32),
     crop: Option<Crop>,
     out: mpsc::Sender<Message>,
+    pictures: &Arc<Newest>,
     inner: Arc<Inner>,
 ) -> tokio::task::JoinHandle<()> {
+    let pictures = pictures.clone();
+    let stream = pictures.begin();
     // with a cover screen, ask for the whole screen large enough that its cover part has `size`
     // (the emulator may send only the cover part; then it is just scaled)
     let request = crop.map_or(size, |c| {
@@ -247,7 +358,26 @@ fn spawn_frames(
                 Ok(mut s) => {
                     while let Ok(Some(img)) = s.message().await {
                         (away, told) = (None, false);
-                        if !forward(&img, request, crop, &mut seq, &out, &inner) {
+                        let p = Picture {
+                            img,
+                            request,
+                            crop,
+                            seq,
+                            at_us: now_us(),
+                        };
+                        seq = seq.wrapping_add(1);
+                        match pictures.put(stream, p) {
+                            None => return,
+                            Some(true) => {
+                                inner
+                                    .stats
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner)
+                                    .dropped += 1;
+                            }
+                            Some(false) => {}
+                        }
+                        if out.is_closed() {
                             return;
                         }
                     }
@@ -266,36 +396,6 @@ fn spawn_frames(
             tokio::time::sleep(AGAIN).await;
         }
     })
-}
-
-/// Sends one picture to the window; false when the window is gone.
-fn forward(
-    img: &tumr_device::grpc::Image,
-    request: (u32, u32),
-    crop: Option<Crop>,
-    seq: &mut u32,
-    out: &mpsc::Sender<Message>,
-    inner: &Inner,
-) -> bool {
-    let t0 = Instant::now();
-    let (w, h) = img.format.as_ref().map_or(request, |f| (f.width, f.height));
-    // the emulator sent the whole screen: cut out the cover screen here
-    let cut = crop.and_then(|c| protocol::crop_view(&img.image, (w, h), c.screen, c.view));
-    let bytes = match &cut {
-        Some((rgb, cw, ch)) => protocol::frame(*cw, *ch, *seq, now_us(), rgb),
-        None => protocol::frame(w, h, *seq, now_us(), &img.image),
-    };
-    *seq = seq.wrapping_add(1);
-    let stats = |f: &dyn Fn(&mut crate::stats::Stats)| {
-        f(&mut inner.stats.lock().unwrap_or_else(PoisonError::into_inner));
-    };
-    match out.try_send(Message::Binary(bytes)) {
-        Ok(()) => stats(&|s| s.frame(us(t0.elapsed()))),
-        // the window is still busy with the previous frame: skip, never queue latency
-        Err(mpsc::error::TrySendError::Full(_)) => stats(&|s| s.dropped += 1),
-        Err(mpsc::error::TrySendError::Closed(_)) => return false,
-    }
-    true
 }
 
 #[allow(clippy::too_many_lines, clippy::result_large_err)] // one connection's life; tungstenite's handshake error type is large
@@ -327,17 +427,12 @@ async fn handle(stream: TcpStream, inner: Arc<Inner>) {
     let interact = grant.unwrap_or(false);
     inner.clients.fetch_add(1, Ordering::SeqCst);
     let _guard = ClientGuard(inner.clone());
-    let (mut sink, mut source) = ws.split();
-    // small queue: frames beyond it are skipped (see spawn_frames)
-    let (out, mut out_rx) = mpsc::channel::<Message>(3);
-    let writer = tokio::spawn(async move {
-        while let Some(m) = out_rx.recv().await {
-            if sink.send(m).await.is_err() {
-                break;
-            }
-        }
-        let _ = sink.close().await;
-    });
+    let (sink, mut source) = ws.split();
+    // messages and a phone's video, where every packet counts; an emulator's pictures go through
+    // `pictures`, where only the newest does
+    let (out, out_rx) = mpsc::channel::<Message>(3);
+    let pictures = Arc::new(Newest::default());
+    let writer = tokio::spawn(write(sink, out_rx, pictures.clone(), inner.clone()));
     let mut target_rx = inner.target.subscribe();
     let mut canvas = (540u32, 1200u32);
     'device: loop {
@@ -415,11 +510,19 @@ async fn handle(stream: TcpStream, inner: Arc<Inner>) {
         } else {
             None
         };
-        let mut frames = spawn_frames(emu.clone(), size, crop, out.clone(), inner.clone());
+        let mut frames = spawn_frames(
+            emu.clone(),
+            size,
+            crop,
+            out.clone(),
+            &pictures,
+            inner.clone(),
+        );
         loop {
             tokio::select! {
                 r = target_rx.changed() => {
                     frames.abort();
+                    pictures.begin();
                     if r.is_err() { break 'device; }
                     continue 'device;
                 }
@@ -434,8 +537,9 @@ async fn handle(stream: TcpStream, inner: Arc<Inner>) {
                                 if next != size {
                                     size = next;
                                     frames.abort();
+                                    pictures.begin();
                                     let _ = out.send(Message::Text(hello(size))).await;
-                                    frames = spawn_frames(emu.clone(), size, crop, out.clone(), inner.clone());
+                                    frames = spawn_frames(emu.clone(), size, crop, out.clone(), &pictures, inner.clone());
                                 }
                             }
                             ClientMsg::Stats(ui) => {
@@ -765,6 +869,68 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(srv.clients(), 0);
+    }
+
+    /// OPT-108: a window that reads slowly gets fewer pictures, but always the last one, and the
+    /// messages before the pictures.
+    #[tokio::test]
+    async fn a_slow_window_still_gets_the_last_picture() {
+        let picture = |seq: u32| Picture {
+            img: tumr_device::grpc::Image {
+                image: vec![u8::try_from(seq).unwrap(); 12],
+                ..Default::default()
+            },
+            request: (2, 2),
+            crop: None,
+            seq,
+            at_us: 0,
+        };
+        let srv = PreviewServer::start().await.unwrap();
+        let newest = Arc::new(Newest::default());
+        let (out, rx) = mpsc::channel(3);
+        // the window's side: takes one message every 20 ms
+        let (tx, mut window) = mpsc::channel::<Message>(1);
+        let sink = Box::pin(futures_util::sink::unfold(tx, |tx, m| async move {
+            tx.send(m).await.map(|()| tx)
+        }));
+        let writer = tokio::spawn(write(sink, rx, newest.clone(), srv.inner.clone()));
+        let reader = tokio::spawn(async move {
+            let (mut texts, mut seqs) = (Vec::new(), Vec::new());
+            while let Some(m) = window.recv().await {
+                match m {
+                    Message::Text(t) => texts.push(t),
+                    Message::Binary(b) => {
+                        seqs.push(u32::from_le_bytes(b[9..13].try_into().unwrap()));
+                    }
+                    _ => {}
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            (texts, seqs)
+        });
+        let old = newest.begin();
+        let stream = newest.begin();
+        assert_eq!(newest.put(old, picture(1)), None, "that stream is over");
+        let mut late = 0;
+        for seq in 10..60 {
+            late += u32::from(newest.put(stream, picture(seq)).unwrap());
+            if seq % 10 == 0 {
+                out.send(Message::Text(format!("m{seq}"))).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(out);
+        writer.await.unwrap();
+        let (texts, seqs) = reader.await.unwrap();
+        assert_eq!(texts, ["m10", "m20", "m30", "m40", "m50"]);
+        assert_eq!(seqs.last(), Some(&59), "the last picture arrives");
+        assert!(seqs.windows(2).all(|w| w[0] < w[1]), "{seqs:?}");
+        assert!(
+            late > 10 && seqs.len() < 40,
+            "{late} late, {} sent",
+            seqs.len()
+        );
     }
 
     /// A stopped emulator left "emulator gRPC on port 8554: transport error" in the window for good.

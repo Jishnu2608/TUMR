@@ -184,10 +184,20 @@ pub fn up_to_date_apk(
     (tree <= built && files.is_none_or(|t| t <= built)).then_some(apk)
 }
 
+/// OPT-117: puts the debug APK for the device's CPU type back in its place, when an earlier build
+/// made one; [`up_to_date_apk`] then decides about it as about any other.
+pub fn apk_of_cpu(root: &Path, module: &str, cpu: &str, fits: impl Fn(&Path) -> bool) -> bool {
+    debug_apk(root, module).is_some_and(|apk| {
+        let build = root.join(module).join("build");
+        tumr_adapter::per_cpu::bring_back(&apk, &[STAMP], &build, cpu, fits)
+    })
+}
+
 /// The file next to the APK whose time is the start of the last successful build.
 fn stamp_path(apk: &Path) -> PathBuf {
-    apk.with_file_name(".tumr-built")
+    apk.with_file_name(STAMP)
 }
+const STAMP: &str = ".tumr-built";
 
 /// Which APK file a build left: its size and time of writing (TB-16).
 /// TB-25: and the signing key chosen for it, so that another choice builds again.
@@ -353,7 +363,7 @@ impl Adapter for GradleAndroid {
         let package = install(ctx, &apk, &sink)?;
         launch(ctx, &package, &sink)?;
         if reused {
-            warm_up(ctx, &module);
+            warm_up(ctx, &module, &package);
         }
         Ok(Box::new(GradleApp {
             ctx: ctx.clone(),
@@ -381,7 +391,7 @@ impl Adapter for GradleAndroid {
         };
         app.open(&apk, &sink)?;
         if reused {
-            warm_up(ctx, &app.module);
+            warm_up(ctx, &app.module, app.host.package());
         }
         Ok(Box::new(app))
     }
@@ -698,8 +708,25 @@ fn warm_up_name(ctx: &AdapterContext) -> String {
 /// ADP-002b: a run that reuses an unchanged APK never starts Gradle, so the first edit paid for
 /// a cold Gradle daemon (45 s instead of 7 s on the Kotlin sample, 2026-11-19). This starts a
 /// no-change build in the background (nothing is rebuilt: the APK is up to date) so the daemon
-/// is warm by the time the user saves.
-pub fn warm_up(ctx: &AdapterContext, module: &str) {
+/// is warm by the time the user saves. OPT-127: it begins when Android is calm (the app that has
+/// just opened needs the processors more), and not at all when the app is gone or is built then.
+/// `package`: the app that shows the project.
+pub fn warm_up(ctx: &AdapterContext, module: &str, package: &str) {
+    let (ctx, module, package) = (ctx.clone(), module.to_string(), package.to_string());
+    std::thread::spawn(move || {
+        let (port, serial) = (ctx.device.adb.port, ctx.device.serial.clone());
+        let wanted = || {
+            !ctx.supervisor.is_running(&format!("gradle:{}", ctx.group))
+                && tumr_device::app::pid(port, &serial, &package).is_some()
+        };
+        if tumr_device::load::wait_calm(port, &serial, tumr_device::load::LONGEST, wanted) {
+            tumr_device::app::check_code_once(port, &serial, &package);
+            start_warm_up(&ctx, &module);
+        }
+    });
+}
+
+fn start_warm_up(ctx: &AdapterContext, module: &str) {
     let name = warm_up_name(ctx);
     let log = ctx
         .log_dir
@@ -1140,7 +1167,8 @@ fn build_once(
                 problems,
             });
         }
-        std::thread::sleep(Duration::from_millis(300));
+        // OPT-121: goes on as soon as Gradle ends
+        let _ = ctx.supervisor.wait_exit(&name, Duration::from_millis(300));
     };
     read_new(&mut pos, &mut pending, &mut problems, &mut tasks, &mut held);
     if !pending.trim().is_empty() {

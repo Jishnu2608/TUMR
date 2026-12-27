@@ -5,3 +5,4 @@ pub mod check;
 pub mod limits;
 pub mod link;
 pub mod qr;
+pub mod wifi;

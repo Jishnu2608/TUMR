@@ -20,6 +20,20 @@ fn size(bytes: u64) -> String {
     }
 }
 
+/// OPT-118: which projects use a part (`None`: nothing is known about it).
+fn used_line(names: &Value) -> Option<String> {
+    let names: Vec<&str> = names.as_array()?.iter().filter_map(Value::as_str).collect();
+    Some(match names.as_slice() {
+        [] => "used by no project TUMR knows".into(),
+        few if few.len() <= 4 => format!("used by {}", few.join(", ")),
+        many => format!(
+            "used by {} and {} more",
+            many[..3].join(", "),
+            many.len() - 3
+        ),
+    })
+}
+
 /// y/N question; non-interactive without `yes` = no.
 fn confirm(question: &str, yes: bool) -> Result<bool, String> {
     if yes {
@@ -45,11 +59,15 @@ async fn client(target: &CoreTarget) -> Result<tumr_api::client::Client, ExitCod
     }
 }
 
+#[allow(clippy::too_many_lines)] // the list, the disk, the states, the Mates
 pub async fn components(target: &CoreTarget, json_out: bool) -> ExitCode {
     let mut c = match client(target).await {
         Ok(c) => c,
         Err(code) => return code,
     };
+    if !json_out {
+        eprintln!("Counting the disk space (the first time can take half a minute) ...");
+    }
     let v: Value = match c.call(methods::COMPONENTS_LIST, Value::Null).await {
         Ok(v) => v,
         Err(e) => return fail(&e.to_string()),
@@ -75,6 +93,10 @@ pub async fn components(target: &CoreTarget, json_out: bool) -> ExitCode {
         );
         if let Some(p) = &h.problem {
             println!("       problem: {p}");
+        }
+        // Android CLI's own runtime belongs to no project
+        if let Some(line) = used_line(&v["used_by"][&h.id]).filter(|_| h.source == "managed") {
+            println!("       {line}");
         }
         if let Some(n) = &h.note {
             println!("       note: {n}");
@@ -110,6 +132,38 @@ pub async fn components(target: &CoreTarget, json_out: bool) -> ExitCode {
                 "; `tumr clean` frees it"
             } else {
                 ""
+            }
+        );
+        let left = s["leftover_bytes"].as_u64().unwrap_or(0);
+        if left > 0 {
+            println!(
+                "  {:<24} {:>9}  of it never used; `tumr clean --leftovers` frees it",
+                "",
+                size(left)
+            );
+        }
+    }
+    // MATE-123
+    let mates = v["custom_mates"].as_array().cloned().unwrap_or_default();
+    if !mates.is_empty() {
+        println!("TUMR Mates built on this PC (`tumr clean` drops their build output, `tumr remove <id>` all of it):");
+    }
+    for m in &mates {
+        let projects: Vec<&str> = m["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        println!(
+            "  {:<12} {:>9}  {} for {}",
+            m["id"].as_str().unwrap_or("?"),
+            size(m["bytes"].as_u64().unwrap_or(0)),
+            m["name"].as_str().unwrap_or("?"),
+            if projects.is_empty() {
+                "nothing (a build that did not finish)".into()
+            } else {
+                projects.join(", ")
             }
         );
     }
@@ -178,11 +232,24 @@ pub async fn repair(target: &CoreTarget, project: Option<String>, yes: bool) -> 
     }
 }
 
-pub async fn clean(target: &CoreTarget) -> ExitCode {
+pub async fn clean(target: &CoreTarget, leftovers: bool) -> ExitCode {
     let mut c = match client(target).await {
         Ok(c) => c,
         Err(code) => return code,
     };
+    if leftovers {
+        let params = json!({ "leftovers": true });
+        return match c.call::<Value>(methods::COMPONENTS_CLEAN, params).await {
+            Ok(v) => {
+                println!(
+                    "Freed {} (states of stopped emulators that TUMR never loads; the emulators, their apps and quick-start states stay).",
+                    size(v["freed_bytes"].as_u64().unwrap_or(0))
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(&e.to_string()),
+        };
+    }
     match c
         .call::<Value>(methods::COMPONENTS_CLEAN, Value::Null)
         .await
@@ -199,6 +266,9 @@ pub async fn clean(target: &CoreTarget) -> ExitCode {
                     size(s["bytes"].as_u64().unwrap_or(0)),
                     s["unused_days"]
                 );
+            }
+            if let Some(b) = v["custom_mate_bytes"].as_u64().filter(|b| *b > 0) {
+                println!("  Build output of TUMR Mates made on this PC: {} (the apps stay; their next build takes as long as the first)", size(b));
             }
             ExitCode::SUCCESS
         }

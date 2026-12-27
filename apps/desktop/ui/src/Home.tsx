@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { Bot, CircleAlert, FolderOpen, Play, Plus, Smartphone, Sparkles, Wrench } from "lucide-react";
 import { agentCli, call, openPreview, openProblems } from "./api";
+import { MateList, MateProject, useMateAtHand } from "./MateProjects";
 
 interface Recent {
   path: string;
@@ -21,7 +22,7 @@ interface FeedItem {
 export interface HomeSummary {
   recent: Recent[];
   session: { state: string; profile: string; app?: string | null; serial?: string | null; project?: string | null } | null;
-  run: { project: string; adapter: string; package: string; serial: string } | null;
+  run: { project: string; adapter: string; package: string; serial: string; route?: string } | null;
   problems: { total: number; by_category: Record<string, number> };
   feed: FeedItem[];
   fixed_today: number;
@@ -77,6 +78,47 @@ export function useHome(): HomeSummary | null {
   return h;
 }
 
+interface Plugged {
+  id: string;
+  model?: string | null;
+}
+
+/** TB-94: the USB phones that can run an app now, and which device the buttons of this screen use
+ * (`undefined`: the emulator). Asked only while somebody works in this window: each question keeps
+ * TUMR's adb running, and a phone it holds is not free for Android Studio (USB-D12 a). */
+function useOpenOn(): { phones: Plugged[]; device?: string; choose: (id: string) => void } {
+  const [phones, setPhones] = useState<Plugged[]>([]);
+  const [chosen, setChosen] = useState<string>(() => localStorage.getItem("tumr.openOn") ?? "");
+  useEffect(() => {
+    if (!localStorage.getItem("tumr.openOn"))
+      call<{ run_on?: string }>("settings.run_on")
+        .then((v) => v.run_on === "phone" && setChosen("phone"))
+        .catch(() => undefined);
+    const ask = () => {
+      if (document.hidden || !document.hasFocus()) return;
+      call<{ registry?: (Plugged & { kind: string; status: string })[] }>("device.list")
+        .then((v) => {
+          const now = (v.registry ?? []).filter((d) => d.kind !== "emulator" && d.status === "authorised").map(({ id, model }) => ({ id, model }));
+          setPhones((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
+        })
+        .catch(() => undefined);
+    };
+    ask();
+    const t = window.setInterval(ask, 4000);
+    window.addEventListener("focus", ask);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener("focus", ask);
+    };
+  }, []);
+  const choose = (id: string) => {
+    localStorage.setItem("tumr.openOn", id || "emulator");
+    setChosen(id);
+  };
+  const device = phones.find((p) => p.id === chosen)?.id ?? (chosen === "phone" ? phones[0]?.id : undefined);
+  return { phones, device, choose };
+}
+
 /** TB-72: apps that were open while TUMR was installed or updated and must be started again. */
 function useRestartNeeded(): string[] {
   const [names, setNames] = useState<string[]>([]);
@@ -101,6 +143,8 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
   const [running, setRunning] = useState<string | null>(null);
   const [result, setResult] = useState<Record<string, string>>({});
   const restart = useRestartNeeded();
+  const mate = useMateAtHand();
+  const { phones, device, choose } = useOpenOn();
   if (!summary) return <p className="busy">Loading…</p>;
   const { session, run, problems, feed, recent } = summary;
   const live = !!run && !!session && !["stopped", "idle"].includes(session.state);
@@ -109,7 +153,7 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
     setRunning(path);
     setResult((r) => ({ ...r, [path]: "" }));
     try {
-      const v = await call<{ status: string; error?: string; seconds?: number }>("project.run", { path, watch: true });
+      const v = await call<{ status: string; error?: string; seconds?: number }>("project.run", { path, watch: true, device });
       if (v.status === "running") {
         openPreview().catch(() => undefined);
         setResult((r) => ({ ...r, [path]: `Running (${v.seconds ?? "?"} s)` }));
@@ -167,7 +211,7 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
               )}
             </p>
             <p className="small muted">
-              {live ? `${FRAMEWORK[run!.adapter] ?? run!.adapter} · ${run!.package} on ${session!.serial ?? run!.serial} (${session!.profile} size)` : "Run a recent project below, or set up a new one."}
+              {live ? `${FRAMEWORK[run!.adapter] ?? run!.adapter} · ${run!.route === "preview" ? "open in TUMR Mate" : run!.package} on ${session!.serial ?? run!.serial} (${session!.profile} size)` : "Run a recent project below, or set up a new one."}
             </p>
           </div>
           {live && (
@@ -188,6 +232,21 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
       </div>
 
       <h3>Recent projects</h3>
+      {phones.length > 0 && (
+        <p className="home-on">
+          <label>
+            Open on{" "}
+            <select value={device ?? ""} disabled={!!running} onChange={(e) => choose(e.target.value)}>
+              <option value="">the emulator</option>
+              {phones.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.model ? `USB phone ${p.model}` : "USB phone"}
+                </option>
+              ))}
+            </select>
+          </label>
+        </p>
+      )}
       {recent.length === 0 && <p className="muted">No project has run yet.</p>}
       <ul className="home-list">
         {recent.map((r) => (
@@ -206,6 +265,7 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
                   Set up this project
                 </button>
               )}
+              {mate && <MateProject path={r.path} device={device} exists={r.exists} busy={!!running} onBusy={setRunning} onResult={(t) => setResult((x) => ({ ...x, [r.path]: t }))} />}
             </div>
             <button className="secondary" onClick={() => onSetup(r.path)} title="Check what this project needs (Plan)">
               <Wrench aria-hidden /> Check
@@ -224,6 +284,8 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
           <Plus aria-hidden /> Set up an existing project
         </button>
       </p>
+
+      {mate && <MateList />}
 
       <h3>Your agent's work</h3>
       {summary.fixed_today > 0 && (

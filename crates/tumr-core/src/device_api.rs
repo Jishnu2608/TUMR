@@ -81,6 +81,7 @@ pub(crate) fn ensure_tracker(state: &ApiState) -> Result<(), RpcError> {
         tracing::info!(port = state.adb_port, "adb tracking started");
         *slot = Some(t);
         start_idle_watch(state);
+        crate::wifi_api::attach_all(state);
     }
     Ok(())
 }
@@ -1568,6 +1569,7 @@ fn apps_gone_note(apps: &[String]) -> Option<String> {
 }
 
 /// Boots an AVD (or returns the running report); shared by `device.boot` and `session.start`.
+#[allow(clippy::too_many_lines)] // the start in order: mode, tools, options, result
 pub(crate) fn boot_avd(
     state: &ApiState,
     avd: &tumr_device::avd::AvdInfo,
@@ -1642,6 +1644,7 @@ pub(crate) fn boot_avd(
     // HW-07: a graphics driver update invalidates a `host` snapshot
     opts.gpu_driver =
         tumr_env::capabilities::driver_fingerprint(&tumr_env::capabilities::system_gpus());
+    crate::run_api::warn_low_memory(state, crate::run_api::EMULATOR_NEEDS, "the emulator");
     tracing::info!(avd = %avd.name, cold, "booting emulator");
     // DEV-003b: the console token lands in the user profile whatever the environment says
     let token = tumr_device::console::auth_token_file();
@@ -1685,7 +1688,12 @@ pub(crate) fn boot_avd(
 /// TB-46: how long the focus stays away before the screen counts as frozen: `LOST` checks, one
 /// every `CHECK`. An app that opens has no focus for a moment only.
 const CHECK: Duration = Duration::from_secs(4);
+/// OPT-113: after a look that found everything in order (each one makes Android's window manager
+/// stop for a moment).
+const CHECK_FINE: Duration = Duration::from_secs(8);
 const LOST: u32 = 3;
+/// OPT-129: with full processors a slow screen looks like a frozen one: 40 s then.
+const LOST_BUSY: u32 = 10;
 /// After this many repairs in a row without effect the watcher only keeps looking.
 const REPAIRS: u32 = 3;
 
@@ -1709,23 +1717,34 @@ fn watch_screen(state: &ApiState, serial: String) {
     std::thread::spawn(move || {
         let (mut lost, mut failed) = (0, 0);
         let (mut bluetooth, mut healed) = (tumr_device::bluetooth::Watch::default(), false);
+        let mut pause = CHECK;
         loop {
-            std::thread::sleep(CHECK);
+            std::thread::sleep(pause);
             let Some(state) = weak.upgrade() else { break };
             if !running(&state).iter().any(|r| r.serial == serial) {
                 break;
             }
-            let pid = tumr_device::bluetooth::pid(port, &serial);
+            let (focus, pid) = tumr_device::focus::state_and_bluetooth(port, &serial);
+            pause = if focus == tumr_device::focus::Focus::Fine {
+                CHECK_FINE
+            } else {
+                CHECK
+            };
             if bluetooth.see(pid, std::time::Instant::now()) {
                 heal_bluetooth(&state, &serial, !healed);
                 healed = true;
             }
-            match tumr_device::focus::state(port, &serial) {
+            match focus {
                 tumr_device::focus::Focus::Lost => lost += 1,
                 tumr_device::focus::Focus::Fine => (lost, failed) = (0, 0),
                 tumr_device::focus::Focus::Unknown => {}
             }
             if lost < LOST || failed >= REPAIRS {
+                continue;
+            }
+            let busy =
+                tumr_device::load::now(port, &serial).is_some_and(tumr_device::load::Load::busy);
+            if busy && lost < LOST_BUSY {
                 continue;
             }
             lost = 0;
@@ -1842,6 +1861,20 @@ pub(crate) fn stop_broken_avd(state: &ApiState, name: &str) -> bool {
     stop_avd_as(state, name, false)
 }
 
+/// Takes an emulator out of the running ones, to stop it. OPT-133: a phone window sends its touches
+/// past the API, so where one was open the emulator counts as used.
+fn take_emulator(state: &ApiState, name: &str) -> Option<tumr_device::emulator::Instance> {
+    let mut inst = state
+        .emulators
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(name)?;
+    if state.preview.get().is_some() {
+        inst.mark_used();
+    }
+    Some(inst)
+}
+
 fn stop_instance(inst: tumr_device::emulator::Instance, name: &str, keep: bool) {
     let start = std::time::Instant::now();
     let kept = if keep {
@@ -1855,11 +1888,7 @@ fn stop_instance(inst: tumr_device::emulator::Instance, name: &str, keep: bool) 
 }
 
 fn stop_avd_as(state: &ApiState, name: &str, keep: bool) -> bool {
-    let inst = state
-        .emulators
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(name);
+    let inst = take_emulator(state, name);
     let stopped = inst.is_some();
     if let Some(i) = inst {
         // the phone windows wait for the next device instead of asking the one that stops
@@ -1893,11 +1922,7 @@ pub fn stop(state: &ApiState, id: Id, p: &DeviceRefParams) -> Response {
 /// Takes the AVD's emulator out of the running set and stops it on a background thread (a device
 /// switch boots the next one meanwhile).
 pub(crate) fn stop_avd_background(state: &ApiState, name: &str) {
-    let inst = state
-        .emulators
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(name);
+    let inst = take_emulator(state, name);
     if let Some(i) = inst {
         let name = name.to_string();
         let dir = avd_home(state).join(format!("{name}.avd"));
@@ -1914,11 +1939,16 @@ pub(crate) fn stop_avd_background(state: &ApiState, name: &str) {
 
 /// Stops every emulator the product started (Core shutdown).
 pub fn stop_all(state: &ApiState) {
-    let all: Vec<_> = state
+    let names: Vec<String> = state
         .emulators
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .drain()
+        .keys()
+        .cloned()
+        .collect();
+    let all: Vec<_> = names
+        .into_iter()
+        .filter_map(|n| take_emulator(state, &n).map(|i| (n, i)))
         .collect();
     // side by side: each may take some seconds to save
     std::thread::scope(|s| {

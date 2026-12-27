@@ -41,7 +41,9 @@ fn status_text(v: &Value) -> String {
         let api = v["api"].as_u64().map(|a| format!(" (API {a})"));
         lines.push(format!("Device: {d}{}", api.unwrap_or_default()));
         let mates = v["mates"].as_array().map_or(&[][..], Vec::as_slice);
-        if mates.is_empty() {
+        if v["preview_supported"] == false {
+            lines.push("TUMR Mate: needs Android 11 (API 30) or newer; `tumr run` runs projects here as their own app".into());
+        } else if mates.is_empty() {
             lines.push("TUMR Mate: not installed".into());
         }
         for m in mates {
@@ -117,7 +119,7 @@ fn check_text(v: &Value) -> String {
         ),
         "custom-mate" => (
             "Needs a custom Mate",
-            format!("TUMR Mate does not contain all of its modules. As its own app: {run}"),
+            format!("TUMR Mate lacks its modules or its version of React Native. A Mate made for it: `tumr mate build \"{project}\"`. As its own app: {run}"),
         ),
         "full-only" => ("Full only", format!("it runs as its own app: {run}")),
         "not-on-this-device" => ("Not on this device", "it needs a newer Android".into()),
@@ -131,12 +133,7 @@ fn check_text(v: &Value) -> String {
         } else {
             ""
         };
-        lines.push(format!(
-            "  - {}{}{note}  [{}]",
-            s("text"),
-            silent(r),
-            s("file")
-        ));
+        lines.push(format!("  - {}{}{note}{}", s("text"), silent(r), place(r)));
     }
     let expo = v["mate"]["expo"].as_str().unwrap_or("?");
     let sdk = expo.split('.').next().unwrap_or(expo);
@@ -231,6 +228,147 @@ fn install_text(v: &Value) -> String {
     )
 }
 
+/// What `tumr mate build` was asked for.
+#[derive(Debug, Clone, Default)]
+pub struct Build {
+    pub paths: Vec<std::path::PathBuf>,
+    pub only: bool,
+    pub source: Option<std::path::PathBuf>,
+    pub device: Option<String>,
+    pub yes: bool,
+    pub json: bool,
+}
+
+/// TMW-05: `tumr mate build`: looks, shows, asks, builds, installs.
+pub async fn build(target: &CoreTarget, a: Build) -> ExitCode {
+    use std::io::IsTerminal;
+    if let Some(p) = a.paths.iter().find(|p| !p.is_dir()) {
+        eprintln!("tumr: {} is not a folder", p.display());
+        return ExitCode::from(2);
+    }
+    let paths: Vec<String> = a
+        .paths
+        .iter()
+        .map(|p| crate::session_cmd::absolute(p))
+        .collect();
+    let source = a.source.as_deref().map(crate::session_cmd::absolute);
+    let params = |confirmed: bool| {
+        json!({ "paths": paths, "only": a.only, "source": source, "target": a.device,
+            "confirmed": confirmed })
+    };
+    let show = |v: &Value| {
+        if a.json {
+            println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+        }
+    };
+    let plan = match call(target, methods::MATE_BUILD, params(false)).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    if !a.json {
+        println!("{}", build_text(&plan));
+    }
+    if plan["needless"] == true {
+        show(&plan);
+        return ExitCode::SUCCESS;
+    }
+    if plan["tools_missing"].is_string() {
+        show(&plan);
+        return ExitCode::from(3);
+    }
+    if !a.yes {
+        if a.json || !std::io::stdin().is_terminal() {
+            show(&plan);
+            eprintln!(
+                "tumr: nobody can answer here; nothing was built (`--yes` builds without asking)"
+            );
+            return ExitCode::from(3);
+        }
+        if !matches!(ask("Build it now? [y/N] ").as_str(), "y" | "yes") {
+            println!("Nothing was built.");
+            return ExitCode::from(3);
+        }
+    }
+    let done =
+        crate::run_cmd::with_progress(target, methods::MATE_BUILD, params(true), a.json).await;
+    match done {
+        Ok(v) => {
+            show(&v);
+            if !a.json {
+                let on = v["device"].as_str().map_or_else(
+                    || {
+                        format!(
+                            "No device is in use; its file: {}",
+                            v["apk"].as_str().unwrap_or("?")
+                        )
+                    },
+                    |d| format!("It is on {d}, beside the standard TUMR Mate."),
+                );
+                println!(
+                    "{} is ready ({}). {on}",
+                    v["name"].as_str().unwrap_or("The custom Mate"),
+                    duration(v["seconds"].as_u64().unwrap_or(0))
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(&e),
+    }
+}
+
+fn duration(seconds: u64) -> String {
+    if seconds < 90 {
+        format!("{seconds} s")
+    } else {
+        format!("{} min {} s", seconds / 60, seconds % 60)
+    }
+}
+
+fn build_text(v: &Value) -> String {
+    let list = |x: &Value| {
+        let all = x.as_array().into_iter().flatten();
+        all.filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+    };
+    let projects = list(&v["projects"]);
+    if v["needless"] == true {
+        return format!(
+            "{projects}: TUMR Mate has all native parts already; no custom Mate is needed."
+        );
+    }
+    let mut lines = vec![format!(
+        "{} for {projects}, with:",
+        v["name"].as_str().unwrap_or("A custom TUMR Mate")
+    )];
+    if let Some(rn) = v["react_native"].as_str() {
+        lines.push(format!("  React Native {rn}, the project's own"));
+    }
+    for p in v["parts"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "  {} {} (for {})",
+            p["name"].as_str().unwrap_or("?"),
+            p["version"].as_str().unwrap_or("?"),
+            list(&p["projects"])
+        ));
+    }
+    lines.push("  An app of its own on the device; the standard TUMR Mate stays as it is.".into());
+    if let Some(m) = v["tools_missing"].as_str() {
+        lines.push(format!("  {m}"));
+    }
+    // MATE-123
+    let gb = |k: &str| v[k].as_u64().map(|b| b / 1_000_000_000);
+    if let (Some(needs), Some(free)) = (gb("needs_bytes"), gb("free_bytes")) {
+        let drive = v["folder"].as_str().and_then(|f| f.get(..2)).unwrap_or("");
+        lines.push(format!(
+            "  Building needs {needs} GB on {drive} ({free} GB are free). About 1 GB stays; the rest goes a day after the last build, or with `tumr clean`."
+        ));
+    }
+    lines.push(match v["last_seconds"].as_u64() {
+        Some(s) if s > 0 => format!("  The last build took {}.", duration(s)),
+        _ => "  The first build takes some minutes; later ones are shorter.".into(),
+    });
+    lines.join("\n")
+}
+
 /// What `tumr mate start` was asked for.
 #[derive(Debug, Clone, Default)]
 pub struct Start {
@@ -250,10 +388,13 @@ enum Way {
     Preview,
     Full,
     Install,
+    /// A custom Mate, then in it (TMW-05).
+    Build,
 }
 
 /// `tumr mate start`: opens the project and stays: it says what happens to the project and closes
 /// it at Ctrl+C. Without a person at the terminal it ends as soon as the project is open.
+#[allow(clippy::too_many_lines)] // one command from its options to its exit code
 pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
     use std::io::IsTerminal;
     let folder = crate::session_cmd::absolute(&a.path);
@@ -264,6 +405,7 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
     let person = !a.json && std::io::stdin().is_terminal();
     let mut route = a.route;
     let mut installed = false;
+    let mut built = false;
     let v = loop {
         let params = json!({ "path": folder, "route": route, "accept_limits": route == "preview",
             "show_icon": a.show_icon, "device": a.device, "profile": a.profile });
@@ -300,11 +442,33 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
                 }
                 installed = true;
             }
+            Some(Way::Build) if !built => {
+                let done = build(
+                    target,
+                    Build {
+                        paths: vec![a.path.clone()],
+                        device: a.device.clone(),
+                        yes: a.yes,
+                        ..Build::default()
+                    },
+                )
+                .await;
+                if done != ExitCode::SUCCESS {
+                    return done;
+                }
+                built = true;
+            }
             _ => return ExitCode::from(3),
         }
     };
     if a.json {
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+    }
+    if v["status"] == "installed" {
+        if !a.json {
+            println!("{}.", v["note"].as_str().unwrap_or("Installed"));
+        }
+        return ExitCode::SUCCESS;
     }
     if v["status"] != "running" {
         if !a.json {
@@ -347,6 +511,13 @@ fn choose(reason: &str, person: bool, install: bool) -> Option<Way> {
         "no-mate" => {
             match ask("Install TUMR Mate now, or run it as its own app? [i/f/N] ").as_str() {
                 "i" | "install" => Some(Way::Install),
+                "f" | "full" => Some(Way::Full),
+                _ => None,
+            }
+        }
+        "custom-mate" => {
+            match ask("Build a TUMR Mate for it, or run it as its own app? [b/f/N] ").as_str() {
+                "b" | "build" => Some(Way::Build),
                 "f" | "full" => Some(Way::Full),
                 _ => None,
             }
@@ -522,6 +693,137 @@ pub async fn qr(target: &CoreTarget) -> ExitCode {
     }
 }
 
+/// `tumr mate pair`: connects a phone over Wi-Fi.
+#[derive(Debug, Clone, Default)]
+pub struct Pair {
+    pub list: bool,
+    pub forget: Option<String>,
+    pub on: Option<bool>,
+}
+
+pub async fn pair(target: &CoreTarget, a: Pair) -> ExitCode {
+    use std::io::IsTerminal;
+    let state = match call(target, methods::MATE_WIFI, json!({ "on": a.on })).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    let phones = |v: &Value| v["phones"].as_array().cloned().unwrap_or_default();
+    if let Some(wanted) = &a.forget {
+        let found = phones(&state).into_iter().find(|p| {
+            [&p["name"], &p["id"], &p["device"]]
+                .iter()
+                .any(|v| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(wanted)))
+        });
+        let Some(p) = found else {
+            return fail(&format!(
+                "no paired phone is called {wanted}; `tumr mate pair --list` shows them"
+            ));
+        };
+        return match call(target, methods::MATE_WIFI, json!({ "forget": p["id"] })).await {
+            Ok(_) => {
+                println!(
+                    "{} is no longer paired.",
+                    p["name"].as_str().unwrap_or(wanted)
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(&e),
+        };
+    }
+    if a.list || a.on.is_some() {
+        println!("{}", phones_text(&state));
+        return ExitCode::SUCCESS;
+    }
+    if !std::io::stdin().is_terminal() {
+        eprintln!("tumr: a code connects whoever scans it, so only a person can show it: run `tumr mate pair` in a terminal, or press \"Phone\" in TUMR's window");
+        return ExitCode::from(3);
+    }
+    println!("This shows a code that connects one phone in your Wi-Fi to TUMR on this PC. Show it only to your own phone.");
+    if !matches!(ask("Show the code? [y/N] ").as_str(), "y" | "yes") {
+        println!("Nothing was shown.");
+        return ExitCode::from(3);
+    }
+    let offer = match call(target, methods::MATE_PAIR, Value::Null).await {
+        Ok(v) => v,
+        Err(e) => return fail(&e),
+    };
+    println!(
+        "\nConnect to this PC\n\n{}\nSame Wi-Fi. Scan with the phone's camera and open the code in TUMR Mate. It shows the number {}.\nWorks once, for 5 minutes. Waiting for the phone (Ctrl+C ends it) ...",
+        offer["terminal"].as_str().unwrap_or_default(),
+        offer["digits"].as_str().unwrap_or("?")
+    );
+    let before = state["paired"].as_u64().unwrap_or(0);
+    let hide = || call(target, methods::MATE_WIFI, json!({ "hide_code": true }));
+    let quit = tokio::signal::ctrl_c();
+    tokio::pin!(quit);
+    loop {
+        tokio::select! {
+            _ = &mut quit => {
+                let _ = hide().await;
+                println!("The code no longer works.");
+                return ExitCode::from(3);
+            }
+            () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+        }
+        let Ok(v) = call(target, methods::MATE_WIFI, json!({})).await else {
+            continue;
+        };
+        if v["paired"].as_u64().unwrap_or(0) > before {
+            println!("Paired: {}.", v["last"].as_str().unwrap_or("the phone"));
+            println!("{}", phones_text(&v));
+            return ExitCode::SUCCESS;
+        }
+        if v["code_seconds"].is_null() {
+            println!("Code expired. Run `tumr mate pair` again.");
+            return ExitCode::FAILURE;
+        }
+    }
+}
+
+fn phones_text(v: &Value) -> String {
+    let phones = v["phones"].as_array().cloned().unwrap_or_default();
+    if phones.is_empty() {
+        return "No phone is paired. `tumr mate pair` shows a code for one.".into();
+    }
+    let mut lines = vec![if v["on"] == true {
+        "Phones paired over Wi-Fi:".to_string()
+    } else {
+        "Phones paired over Wi-Fi (switched off; `tumr mate pair --on`):".to_string()
+    }];
+    for p in &phones {
+        let s = |k: &str| p[k].as_str().unwrap_or("?");
+        lines.push(format!(
+            "  {:<24} {}  {}",
+            s("name"),
+            s("device"),
+            if p["connected"] == true {
+                "connected"
+            } else {
+                "not here now; open TUMR Mate on it"
+            }
+        ));
+    }
+    lines.push("Open a project there: tumr mate start --device <id>".into());
+    lines.join("\n")
+}
+
+/// `tumr mate demo`.
+pub async fn demo(target: &CoreTarget, path: &std::path::Path, device: Option<String>) -> ExitCode {
+    let folder = crate::session_cmd::absolute(path);
+    let params = json!({ "path": folder, "target": device });
+    match crate::run_cmd::with_progress(target, methods::MATE_DEMO, params, false).await {
+        Ok(v) => {
+            println!(
+                "The demo is open on {} ({} MB). It stays in TUMR Mate's list and runs without this PC.",
+                v["device"].as_str().unwrap_or("the device"),
+                v["bytes"].as_u64().unwrap_or(0).div_ceil(1_000_000)
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(&e),
+    }
+}
+
 /// What the person types, in lower case.
 fn ask(question: &str) -> String {
     use std::io::Write;
@@ -541,14 +843,26 @@ fn choice_text(c: &Value, folder: &str) -> String {
     )];
     for r in c["reasons"].as_array().into_iter().flatten() {
         let s = |k: &str| r[k].as_str().unwrap_or_default();
-        lines.push(format!("  - {}{}  [{}]", s("text"), silent(r), s("file")));
+        lines.push(format!("  - {}{}{}", s("text"), silent(r), place(r)));
     }
     lines.push(match c["reason"].as_str() {
         Some("no-mate") => format!("Install it with `tumr mate install`. {own_app}"),
+        Some("custom-mate") => {
+            format!("A TUMR Mate made for it: `tumr mate build \"{folder}\"`. {own_app}")
+        }
+        Some("packages") => return lines.join("\n"),
         Some("limits") => format!("To open it anyway: `tumr mate start --preview`. {own_app}"),
         _ => own_app,
     });
     lines.join("\n")
+}
+
+/// The file a reason comes from; one about the device has none.
+fn place(reason: &Value) -> String {
+    match reason["file"].as_str() {
+        Some(f) if !f.is_empty() => format!("  [{f}]"),
+        _ => String::new(),
+    }
 }
 
 /// MATE-073: what a person has to know before, as nothing tells later.
@@ -694,6 +1008,11 @@ mod tests {
             t.contains("tumr mate install") && !t.contains("--preview"),
             "{t}"
         );
+        let t = choice_text(
+            &json!({ "reason": "packages", "message": "run `npm install`" }),
+            "x",
+        );
+        assert!(t.contains("npm install") && !t.contains("--full"), "{t}");
     }
 
     #[test]
@@ -778,5 +1097,12 @@ mod tests {
             assert!(t.contains(part), "{part} in {t}");
         }
         assert!(status_text(&on_device(&[])).contains("not installed"));
+        let mut old = on_device(&[]);
+        old["preview_supported"] = false.into();
+        let t = status_text(&old);
+        assert!(
+            t.contains("needs Android 11") && !t.contains("not installed"),
+            "{t}"
+        );
     }
 }

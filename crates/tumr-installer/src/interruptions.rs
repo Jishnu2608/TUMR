@@ -211,12 +211,13 @@ fn twenty_random_interruptions_always_recover() {
     let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut kills = 0;
     let mut round = 0;
-    while kills < 20 && round < 40 {
+    while kills < 20 && round < 60 {
         round += 1;
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
-        let after = Duration::from_millis(100 + seed % 1400);
+        // OPT-104: two parts at a time are done sooner; later kills found nothing to interrupt
+        let after = Duration::from_millis(60 + seed % 1000);
         let mut child = std::process::Command::new(&exe)
             .args([
                 "--exact",

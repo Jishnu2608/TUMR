@@ -1,7 +1,7 @@
 // MATE-082: TUMR Mate on a phone without a cable: a QR code with the address of its signed release.
 // Nothing is shown before Mate has a release (`mate.release` then has no address).
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 
 export interface MateRelease {
@@ -10,6 +10,17 @@ export interface MateRelease {
   bytes: number;
   /** One string per row, `1` for a dark square. */
   rows: string[];
+}
+
+/** Whether TUMR Mate can be on a phone: it has a release, or this PC installed it from a file. */
+export function useMateAtHand(): boolean {
+  const [there, setThere] = useState(false);
+  useEffect(() => {
+    call<{ url?: string | null; at_hand?: boolean }>("mate.release", {})
+      .then((r) => setThere(!!r?.url || !!r?.at_hand))
+      .catch(() => undefined);
+  }, []);
+  return there;
 }
 
 /** Mate's release; `null` while it is asked for and when there is none. */
@@ -54,6 +65,130 @@ export function InstallMate({ release }: { release: MateRelease }) {
         </button>
       </p>
       <p className="small muted">Or plug the phone in: TUMR installs it over USB.</p>
+    </div>
+  );
+}
+
+interface Phone {
+  id: string;
+  name: string;
+  connected: boolean;
+}
+interface Wifi {
+  on: boolean;
+  phones: Phone[];
+  code_seconds: number | null;
+  paired: number;
+  last: string;
+}
+interface Offer {
+  rows: string[];
+  digits: string;
+}
+
+/**
+ * MATE-101, code 2: "Connect to this PC". The code is a key, so it shows only after a click, and it
+ * stops working when this card goes away.
+ */
+export function ConnectPhone() {
+  const [wifi, setWifi] = useState<Wifi | null>(null);
+  const [offer, setOffer] = useState<Offer | null>(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [asked, setAsked] = useState("");
+  const before = useRef(0);
+  const shown = useRef(false);
+  const look = useCallback(async (params: object = {}) => {
+    const w = await call<Wifi>("mate.wifi", params);
+    setWifi(w);
+    return w;
+  }, []);
+  useEffect(() => {
+    look().catch(() => undefined);
+    return () => {
+      if (shown.current) call("mate.wifi", { hide_code: true }).catch(() => undefined);
+    };
+  }, [look]);
+  useEffect(() => {
+    const id = window.setInterval(async () => {
+      try {
+        const w = await look();
+        if (!shown.current) return;
+        if (w.paired > before.current) {
+          setNote(`Paired: ${w.last}`);
+        } else if (w.code_seconds === null) {
+          setNote("Code expired. Show a new one.");
+        } else return;
+        shown.current = false;
+        setOffer(null);
+      } catch {
+        /* TUMR is starting again: next tick */
+      }
+    }, offer ? 1000 : 5000);
+    return () => window.clearInterval(id);
+  }, [look, offer]);
+  const act = async (what: () => Promise<unknown>) => {
+    setBusy(true);
+    setNote("");
+    try {
+      await what();
+    } catch (e) {
+      setNote(String(e));
+    }
+    setBusy(false);
+  };
+  const show = () =>
+    act(async () => {
+      before.current = (await look()).paired;
+      const o = await call<Offer>("mate.pair", {});
+      shown.current = true;
+      setOffer(o);
+    });
+  return (
+    <div className="mate-code">
+      <h3>Connect to this PC</h3>
+      <p className="small">Same Wi-Fi. Open the code in TUMR Mate. Works once, for 5 minutes.</p>
+      {offer ? (
+        <>
+          <QrCode rows={offer.rows} label="QR code: connect TUMR Mate to this PC" />
+          <p className="small">
+            Your phone shows the number <strong className="mate-digits">{offer.digits}</strong>
+          </p>
+          <p className="small muted" role="status">Waiting for the phone…</p>
+        </>
+      ) : (
+        <button type="button" className="secondary" disabled={busy} onClick={show}>Show code</button>
+      )}
+      <p className="small" role="status">{note}</p>
+      {wifi?.phones.map((p) => (
+        <div key={p.id} className="mate-line">
+          <span className="small">
+            <strong>{p.name}</strong> <span className="muted">{p.connected ? "connected" : "not here now"}</span>
+          </span>
+          {asked === p.id ? (
+            <>
+              <button type="button" className="secondary" disabled={busy} onClick={() => act(async () => { await look({ forget: p.id }); setAsked(""); })}>Forget it</button>
+              <button type="button" className="link" onClick={() => setAsked("")}>Keep</button>
+            </>
+          ) : (
+            <button type="button" className="link" onClick={() => setAsked(p.id)}>Forget this phone</button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The setup's last step: "Work without the cable", which nobody has to do. */
+export function ConnectCard() {
+  const there = useMateAtHand();
+  const [open, setOpen] = useState(true);
+  if (!there || !open) return null;
+  return (
+    <div className="card">
+      <h3>Work without the cable</h3>
+      <ConnectPhone />
+      <button type="button" className="link" onClick={() => setOpen(false)}>Not now</button>
     </div>
   );
 }

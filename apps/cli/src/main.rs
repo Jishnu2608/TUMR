@@ -108,6 +108,33 @@ enum MateAction {
     /// The QR code that installs TUMR Mate on a phone without a cable: scan it with the phone's
     /// camera. Exit codes: 0 shown, 1 TUMR Mate has no release yet.
     Qr,
+    /// Connect a phone over Wi-Fi, without a cable: shows a QR code for TUMR Mate on the phone,
+    /// after asking. The code works once, for five minutes. Exit codes: 0 paired, 1 the code
+    /// expired or it failed, 3 no person confirmed it.
+    Pair {
+        /// The paired phones, and whether they are here.
+        #[arg(long, conflicts_with_all = ["forget", "off", "on"])]
+        list: bool,
+        /// End the pairing of a phone (its name or id).
+        #[arg(long, value_name = "PHONE", conflicts_with_all = ["off", "on"])]
+        forget: Option<String>,
+        /// No phone may connect over Wi-Fi; the pairings stay.
+        #[arg(long, conflicts_with = "on")]
+        off: bool,
+        /// Paired phones may connect again.
+        #[arg(long)]
+        on: bool,
+    },
+    /// A finished copy of a web, React Native or Expo project in TUMR Mate that runs without this
+    /// PC, to show it to somebody. An entry of its own in Mate's list; the project stays beside it.
+    Demo {
+        /// Project folder.
+        #[arg(default_value = ".")]
+        path: std::path::PathBuf,
+        /// Phone id or emulator serial (default: the device in use).
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// Install or update TUMR Mate on the device: downloads its release (or takes `--apk`), shows
     /// what happens and asks first. An update keeps the projects in Mate. Exit codes: 0 installed, 1 failed, 2 wrong use, 3 it was not
     /// confirmed or cannot replace the Mate on the device.
@@ -121,6 +148,29 @@ enum MateAction {
         /// Install without asking.
         #[arg(long)]
         yes: bool,
+    },
+    /// Build a TUMR Mate with the native modules of your projects, for a project that needs modules
+    /// TUMR Mate does not have. It is an app of its own beside the standard one and holds what the
+    /// projects it was built for need together. Shows what goes in and asks first. Exit codes:
+    /// 0 built and installed, or not needed, 1 failed, 2 wrong use, 3 not confirmed or tools missing.
+    Build {
+        /// Project folders.
+        #[arg(default_value = ".")]
+        paths: Vec<std::path::PathBuf>,
+        /// Leave out what earlier projects needed.
+        #[arg(long)]
+        only: bool,
+        /// Folder of TUMR Mate's source (default: its release).
+        #[arg(long)]
+        source: Option<std::path::PathBuf>,
+        /// Phone id or emulator serial (default: the device in use).
+        #[arg(long)]
+        device: Option<String>,
+        /// Build without asking.
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Open a project in TUMR Mate, without installing it: React Native, Expo, Flutter, web, Kotlin
     /// or Java. Saved changes show in the open project; Kotlin and Java are built and opened
@@ -424,6 +474,9 @@ enum Command {
         /// Do not open the preview window.
         #[arg(long)]
         no_preview: bool,
+        /// Show how long each stage took: checks, device, build, install, start.
+        #[arg(long)]
+        timings: bool,
         #[arg(long)]
         json: bool,
     },
@@ -575,7 +628,11 @@ enum Command {
     },
     /// Delete the download cache, old logs and the quick-start states of emulators not started
     /// for 14 days (their apps and data stay).
-    Clean,
+    Clean {
+        /// Only the states that the emulator wrote by itself and TUMR never loads.
+        #[arg(long)]
+        leftovers: bool,
+    },
     /// The install folder on your user PATH, so `tumr` works in any new terminal (off by default):
     /// `status`, `add`, `remove`. `restore` (the installer) adds it back only if you chose it.
     Path {
@@ -1197,7 +1254,7 @@ fn run() -> ExitCode {
             Command::Device {
                 action: DeviceAction::Logs { delete: true, .. },
             } => Some("Deleting kept device logs"),
-            Command::Remove { .. } | Command::Clean => Some("Removing installed components"),
+            Command::Remove { .. } | Command::Clean { .. } => Some("Removing installed components"),
             Command::Admin { .. } => Some("An administrator action"),
             _ => None,
         };
@@ -1239,7 +1296,7 @@ fn run() -> ExitCode {
                 };
                 manage_cmd::repair(&target, dir, yes).await
             }
-            Command::Clean => manage_cmd::clean(&target).await,
+            Command::Clean { leftovers } => manage_cmd::clean(&target, leftovers).await,
             Command::Path {
                 action,
                 keep_choice,
@@ -1345,7 +1402,15 @@ fn run() -> ExitCode {
                     mate_cmd::check(&target, &path, device, mate, json).await
                 }
                 MateAction::Install { apk, device, yes } => mate_cmd::install(&target, apk.as_deref(), device, yes).await,
+                MateAction::Build { paths, only, source, device, yes, json } => {
+                    mate_cmd::build(&target, mate_cmd::Build { paths, only, source, device, yes, json }).await
+                }
                 MateAction::Qr => mate_cmd::qr(&target).await,
+                MateAction::Pair { list, forget, off, on } => {
+                    let on = (off || on).then_some(on);
+                    mate_cmd::pair(&target, mate_cmd::Pair { list, forget, on }).await
+                }
+                MateAction::Demo { path, device } => mate_cmd::demo(&target, &path, device).await,
                 MateAction::Start { path, device, profile, preview, full, show_icon, yes, json } => {
                     let route = if full { "full" } else if preview { "preview" } else { "auto" };
                     let a = mate_cmd::Start { path, device, profile, route, show_icon, yes, json };
@@ -1420,6 +1485,7 @@ fn run() -> ExitCode {
                 no_preview,
                 device,
                 module,
+                timings,
                 ..
             } => {
                 // AC-CLI-01: the app appears in the docked window (phones: USB-301, later)
@@ -1428,7 +1494,7 @@ fn run() -> ExitCode {
                         eprintln!("tumr: preview window: {e}");
                     }
                 }
-                run_cmd::run(&target, path, profile, device, cold, gpu, module, !no_watch, json).await
+                run_cmd::run(&target, path, profile, device, cold, gpu, module, !no_watch, timings, json).await
             }
             Command::Preview { action, dock } => match action {
                 None => preview_cmd::open(&target, &dock).await,
@@ -1446,7 +1512,7 @@ fn run() -> ExitCode {
             }
             Command::Update { check, yes, relaunch, json } => update_cmd::run(&target, check, yes, relaunch, json).await,
             Command::Mcp { list_tools: true, .. } => {
-                println!("{}", serde_json::to_string_pretty(&tumr_mcp::tools::catalogue()).unwrap_or_default());
+                println!("{}", serde_json::to_string_pretty(&tumr_mcp::tools::catalogue(false)).unwrap_or_default());
                 ExitCode::SUCCESS
             }
             Command::Mcp { client, .. } => mcp_cmd::run(&target, &client).await,
@@ -1775,10 +1841,23 @@ async fn doctor(target: &CoreTarget, json: bool) -> ExitCode {
         }
         println!("\nScanning the development environment…");
     }
+    // OPT-106: the phone list needs TUMR's adb, which takes seconds to start: begun meanwhile
+    let arm = std::env::var("PROCESSOR_IDENTIFIER").is_ok_and(|p| p.starts_with("ARM"));
+    let adb = (!json && !arm).then(|| {
+        let target = target.clone();
+        tokio::spawn(async move {
+            if let Ok((mut c, _)) = target.connect_or_start().await {
+                let _ = c.call::<Value>(methods::DEVICE_LIST, Value::Null).await;
+            }
+        })
+    });
     let env: tumr_env::EnvReport = match client.call(methods::ENV_SCAN, Value::Null).await {
         Ok(r) => r,
         Err(e) => return fail(&format!("environment scan failed: {e}")),
     };
+    if let Some(adb) = adb {
+        let _ = adb.await;
+    }
     if json {
         let out = serde_json::json!({ "checks": report.checks, "environment": env });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());

@@ -226,8 +226,12 @@ pub fn parse_mingit(json: &str) -> Result<Artifact, InstallError> {
 
 // ---- Flutter ------------------------------------------------------------------------------
 
-/// Stable Flutter release: the exact `pinned` version, else the current stable if it is at
-/// least `min`, else the newest stable at least `min`.
+/// The Flutter that TUMR Mate carries (`mateFlutter`; a test in `tumr-core` compares them). A
+/// Flutter project opens in Mate only when it was built with exactly this one (MATE-127).
+pub const MATE_FLUTTER: &str = "3.50.0";
+
+/// Stable Flutter release: the exact `pinned` version; else Mate's, where it is at least `min`; else
+/// the current stable if it is at least `min`, else the newest stable at least `min`.
 pub fn parse_flutter(
     json: &str,
     pinned: Option<&str>,
@@ -255,7 +259,12 @@ pub fn parse_flutter(
     } else {
         releases
             .iter()
-            .find(|r| current.is_some_and(|c| r["hash"] == c) && ok_min(r))
+            .find(|r| r["version"] == MATE_FLUTTER && ok_min(r))
+            .or_else(|| {
+                releases
+                    .iter()
+                    .find(|r| current.is_some_and(|c| r["hash"] == c) && ok_min(r))
+            })
             .or_else(|| {
                 releases.iter().filter(|r| ok_min(r)).max_by(|a, b| {
                     let va = a["version"].as_str().and_then(Version::parse);
@@ -582,6 +591,26 @@ This is the Android Software Development Kit License Agreement &amp; more.</lice
             parse_flutter(j, Some("3.51.0-0.1.pre"), None).is_err(),
             "beta never chosen"
         );
+    }
+
+    /// MATE-127: a newer one has come out; Mate still carries its own.
+    #[test]
+    fn a_project_that_pins_nothing_gets_the_flutter_of_mate() {
+        let release = |v: &str, hash: &str| {
+            format!(
+                r#"{{"hash":"{hash}","channel":"stable","version":"{v}","archive":"{v}.zip","sha256":"a"}}"#
+            )
+        };
+        let j = format!(
+            r#"{{"base_url":"https://x","current_release":{{"stable":"n"}},"releases":[{},{}]}}"#,
+            release("99.0.0", "n"),
+            release(MATE_FLUTTER, "m")
+        );
+        let v = |pinned, min| parse_flutter(&j, pinned, min).unwrap().version;
+        assert_eq!(v(None, None), MATE_FLUTTER);
+        assert_eq!(v(None, Some("3.0.0")), MATE_FLUTTER);
+        assert_eq!(v(None, Some("50.0.0")), "99.0.0", "the project needs more");
+        assert_eq!(v(Some("99.0.0"), None), "99.0.0");
     }
 
     #[test]

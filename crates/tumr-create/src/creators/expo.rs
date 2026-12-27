@@ -62,6 +62,7 @@ impl Creator for Expo {
         let npx = self.tools.npx()?;
         let staging = Staging::new(&self.tools.staging_root)?;
         let slug = slug(&v.name);
+        let template = format!("blank-typescript@sdk-{}", versions::EXPO_SDK);
         let package = format!("create-expo-app@{}", versions::CREATE_EXPO_APP);
         tool::run(
             "create-expo-app",
@@ -71,7 +72,7 @@ impl Creator for Expo {
                 &package,
                 &slug,
                 "--template",
-                "blank-typescript",
+                &template,
                 "--no-install",
                 "--no-agents-md",
             ],

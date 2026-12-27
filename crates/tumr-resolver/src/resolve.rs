@@ -196,6 +196,10 @@ pub fn platform_package(pack: &Pack, api: &str) -> String {
         .unwrap_or_else(|| format!("platforms/android-{api}"))
 }
 
+/// OPT-103: the oldest Android whose image is good enough for a web project: Chrome 113 of the
+/// API 34 image knows today's CSS and JavaScript (Vite's default target is Chrome 107).
+const WEB_LOWEST_API: &str = "34";
+
 /// System image package for an API level, using the same `android-<n>` name as the platform.
 #[must_use]
 pub fn system_image_package(pack: &Pack, api: &str) -> String {
@@ -257,7 +261,13 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
 
     match facts.framework {
         Framework::Flutter => resolve_flutter(&mut c, facts),
-        Framework::ReactNative | Framework::Expo => resolve_node(&mut c, facts),
+        Framework::ReactNative | Framework::Expo => {
+            resolve_node(&mut c, facts);
+            // TMW-05: TUMR Mate carries Flutter's engine beside React Native
+            if facts.flutter_pinned.is_some() {
+                resolve_flutter(&mut c, facts);
+            }
+        }
         // WEB-MOBILE-01: Node for the dev server; a plain HTML folder needs nothing
         Framework::Web
             if std::path::Path::new(&facts.root)
@@ -338,7 +348,10 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
         // names the lowest API that works, never the newest one the pack would download
         format!(
             "emulator system image for API {} or newer ({}, {})",
-            project_api.as_deref().unwrap_or(&api),
+            project_api
+                .as_deref()
+                .or((facts.framework == Framework::Web).then_some(WEB_LOWEST_API))
+                .unwrap_or(&api),
             pack.defaults.system_image_tag,
             pack.defaults.system_image_abi
         ),
@@ -350,7 +363,10 @@ pub fn resolve(facts: &ProjectFacts, pack: &Pack) -> Resolution {
         .iter_mut()
         .find(|r| r.component == "android-system-image")
     {
-        r.min = project_api;
+        // OPT-103: a web project names no Android version, so any image with a Chrome of today does;
+        // without a lowest version the plan asked for a second image of 2 GB
+        r.min = project_api
+            .or_else(|| (facts.framework == Framework::Web).then(|| WEB_LOWEST_API.to_string()));
     }
     // UX-AUDIT-01 C-10, measured on clean Windows VMs (Clean Machine, 2026-12-10): the first
     // Gradle build downloads the project's libraries (Gradle cache 3.5 GB for the Flutter sample,
@@ -1105,6 +1121,11 @@ mod tests {
             req(&r, "node").reason
         );
         assert!(r.requirements.iter().all(|x| x.component != "jdk"));
+        // OPT-103: an installed image is reused; a PC without one gets the newest
+        let image = req(&r, "android-system-image");
+        assert_eq!(image.min.as_deref(), Some("34"));
+        assert_eq!(image.version.as_deref(), Some("37.0"));
+        assert!(image.reason.contains("API 34 or newer"), "{}", image.reason);
         assert!(r
             .requirements
             .iter()

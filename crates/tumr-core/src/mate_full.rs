@@ -294,10 +294,11 @@ fn tell(state: &ApiState, serial: &str, news: Option<&News>, told: &mut Vec<Stri
             continue;
         }
         let l = link(state, serial, m);
-        if let Err(e) = l
-            .hello()
-            .and_then(|h| l.own_apps(h, &apps, started.as_deref(), failed.as_deref()))
-        {
+        if let Err(e) = l.hello().and_then(|h| {
+            l.with_token(h, |h| {
+                l.own_apps(h, &apps, started.as_deref(), failed.as_deref())
+            })
+        }) {
             tracing::debug!(mate = %m, error = %e, "Mate's list of own apps");
             all = false;
         } else {
@@ -482,7 +483,7 @@ fn remove(state: &ApiState, serial: &str, at: &MatePlace, forget: bool) -> Resul
         crate::mate_api::bring_to_front(state.adb_port, serial, &at.mate)?;
         let l = link(state, serial, &at.mate);
         l.wait_ready(crate::mate_api::READY, || {})
-            .and_then(|h| l.forget(h, &at.id))
+            .and_then(|h| l.with_token(h, |h| l.forget(h, &at.id)))
             .map_err(|e| e.to_string())?;
         at.mate.clear();
         save_place(state, &at);

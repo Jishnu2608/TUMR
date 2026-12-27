@@ -219,6 +219,31 @@ fn metro(line: &str, root: &Path) -> Option<Problem> {
             "metro",
         ));
     }
+    // TB-95: Expo's words for the same: `Unable to resolve "x" from "app\index.tsx"`
+    if let Some((wanted, from)) = t
+        .strip_prefix("Unable to resolve \"")
+        .and_then(|r| r.split_once("\" from \""))
+    {
+        let from = from.trim_end_matches('"');
+        // a package that is not there: say how to get it (`@scope/name/file` → `@scope/name`)
+        let parts = if wanted.starts_with('@') { 2 } else { 1 };
+        let package: Vec<&str> = wanted.split('/').take(parts).collect();
+        let package = package.join("/");
+        let own = wanted.starts_with(['.', '/', '\\', '#']) || wanted.contains(':');
+        let fix = if !own && !root.join("node_modules").join(&package).is_dir() {
+            format!(": the package is not installed; run `npx expo install {package}` in the project's folder")
+        } else {
+            String::new()
+        };
+        return Some(problem(
+            Severity::Error,
+            &format!("Unable to resolve \"{wanted}\"{fix}"),
+            Some(relative(from, root)),
+            None,
+            None,
+            "metro",
+        ));
+    }
     let t = t.strip_prefix("ERROR").map_or(t, str::trim_start);
     // React Native's invariant errors at run time: `ERROR  Invariant Violation: …`
     if let Some(rest) = t.strip_prefix("Invariant Violation: ") {
@@ -494,6 +519,28 @@ mod tests {
 
     fn root() -> &'static Path {
         Path::new(r"C:\work\demo")
+    }
+
+    /// TB-95: seen with Expo SDK 57 on 2026-12-26; the run said only that Metro failed.
+    #[test]
+    fn expos_words_for_a_missing_module() {
+        let p = parse_line(
+            r#"Unable to resolve "@scope/kit/x" from "app\index.tsx""#,
+            Path::new(r"C:\nowhere"),
+        )
+        .unwrap();
+        assert_eq!(p.file.as_deref(), Some("app/index.tsx"));
+        assert!(
+            p.message.contains("npx expo install @scope/kit`"),
+            "{}",
+            p.message
+        );
+        let p = parse_line(
+            r#"Unable to resolve "./x" from "App.tsx""#,
+            Path::new(r"C:\p"),
+        )
+        .unwrap();
+        assert_eq!(p.message, r#"Unable to resolve "./x""#);
     }
 
     #[test]

@@ -41,6 +41,8 @@ fn the_same_from_another_app_is_none() {
         "12-25 18:22:55.577   805  1089 I ActivityTaskManager: START u0 {act=android.intent.action.VIEW dat=shop://open/... xflg=0x4} with LAUNCH_MULTIPLE from uid 102345 (sr=1) result code=-91",
         // a web page that no app opens is no matter of Mate
         "12-25 18:22:55.577   805  1089 I ActivityTaskManager: START u0 {act=android.intent.action.VIEW dat=https://example.com/... xflg=0x4} with LAUNCH_MULTIPLE from uid 10234 (sr=1) result code=-91",
+        // MATE-120: Media3 asks on every device whether the phone is in a car
+        "12-26 04:32:01.061  6316  6316 E ActivityThread: Failed to find provider info for androidx.car.app.connection",
         // it was opened
         "12-25 18:22:55.577   805  1089 I ActivityTaskManager: START u0 {cmp=com.tumr.mate/.MainActivity} with LAUNCH_SINGLE_TOP from uid 2000 (sr=1) result code=0",
         "",

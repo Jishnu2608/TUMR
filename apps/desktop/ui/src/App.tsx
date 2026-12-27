@@ -9,7 +9,8 @@ import { CreateWizard } from "./Create";
 import { STEP_WHY, Why } from "./why";
 import { Approvals, CopyAll } from "./Problems";
 // the product mark, shared with the website and the app icon (brand/)
-import logo from "../../../../brand/logo-mark.svg";
+import logo from "../../../../brand/logo.svg";
+import logoDark from "../../../../brand/logo-dark.svg";
 import { InstallMate, useMateRelease } from "./MatePhone";
 
 const STEPS: { id: Step; label: string }[] = [
@@ -128,8 +129,10 @@ export function App() {
     <div className="shell">
       <header>
         <h1 className="brand">
-          <img src={logo} alt="" width={30} height={30} />
-          Toolchain Universal Mobile Runtime
+          <picture>
+            <source srcSet={logoDark} media="(prefers-color-scheme: dark)" />
+            <img src={logo} alt="TUMR, Toolchain Universal Mobile Runtime" width={115} height={32} />
+          </picture>
         </h1>
         <p className="sub">
           {view === "create"
@@ -835,6 +838,13 @@ const DISK_GROUPS: [RegExp, string, string][] = [
   [/^flutter@/, "Flutter SDK", "with its Dart SDK and engine files"],
   [/^node/, "Node.js", "runs Metro for React Native"],
 ];
+/** MATE-123: a TUMR Mate that was built on this PC. */
+interface CustomMate {
+  id: string;
+  name: string;
+  projects: string[];
+  bytes: number;
+}
 interface SavedState {
   avd: string;
   bytes: number;
@@ -845,7 +855,7 @@ const stateName = (avd: string) => {
   const n = avd.replace(/^tumr_/, "").replace(/_api\d+$/, "").replace(/[_-]/g, " ");
   return n.charAt(0).toUpperCase() + n.slice(1);
 };
-function DiskBreakdown({ components, disk, states: listed = [], unusedAfter = 14 }: { components: any[]; disk: any; states?: SavedState[]; unusedAfter?: number }) {
+function DiskBreakdown({ components, disk, states: listed = [], unusedAfter = 14, mates = [] }: { components: any[]; disk: any; states?: SavedState[]; unusedAfter?: number; mates?: CustomMate[] }) {
   const [clean, setClean] = useState<{ busy?: boolean; done?: boolean; text?: string }>({});
   const old = (s: SavedState) => s.unused_days >= unusedAfter;
   const states = listed.filter((s) => !(clean.done && old(s)));
@@ -873,6 +883,20 @@ function DiskBreakdown({ components, disk, states: listed = [], unusedAfter = 14
   }
   add("Emulators", "your virtual phones with their apps, data and quick-start snapshots", disk.android_user_home_bytes);
   add("Download cache", "installers kept to resume or repair; safe to clean", disk.download_cache_bytes);
+  const [gone, setGone] = useState<string[]>([]);
+  const [asked, setAsked] = useState("");
+  const own = mates.filter((m) => !gone.includes(m.id));
+  add("Your own TUMR Mates", "built on this PC for your projects", own.reduce((n, m) => n + m.bytes, 0));
+  const removeMate = async (m: CustomMate) => {
+    setAsked("");
+    try {
+      const r = await call<{ freed_bytes: number }>("mate.remove_custom", { id: m.id });
+      setGone([...gone, m.id]);
+      setClean({ text: `Freed ${size(r.freed_bytes)}.` });
+    } catch (e) {
+      setClean({ text: String(e) });
+    }
+  };
   add("Temporary files and logs", "build and install leftovers", disk.temp_bytes + disk.logs_bytes + disk.staging_bytes);
   const list = [...rows.entries()].sort((a, b) => b[1].bytes - a[1].bytes);
   if (!list.length) return null;
@@ -891,6 +915,29 @@ function DiskBreakdown({ components, disk, states: listed = [], unusedAfter = 14
           ))}
         </tbody>
       </table>
+      {own.length > 0 && (
+        <table>
+          <tbody>
+            {own.map((m) => (
+              <tr key={m.id}>
+                <td className="num">{size(m.bytes)}</td>
+                <td>
+                  {m.name} <span className="muted small">{m.projects.length ? `for ${m.projects.join(", ")}` : "a build that did not finish"}</span>{" "}
+                  {asked === m.id ? (
+                    <>
+                      <span className="small">Delete it from this PC? The app on your device stays.</span>{" "}
+                      <button className="secondary" onClick={() => removeMate(m)}>Delete</button>{" "}
+                      <button className="link" onClick={() => setAsked("")}>Keep</button>
+                    </>
+                  ) : (
+                    <button className="link" onClick={() => setAsked(m.id)}>Remove</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       {/* SNAP-004 */}
       {states.length > 0 && (
         <>
@@ -913,7 +960,7 @@ function DiskBreakdown({ components, disk, states: listed = [], unusedAfter = 14
       )}
       <p>
         {freeable > 0 && (
-          <button className="secondary" disabled={clean.busy} onClick={cleanUp} title={`Deletes the download cache, old logs and the quick-start states not used for ${unusedAfter} days. Apps and their data stay; the next start of such an emulator takes about a minute.`}>
+          <button className="secondary" disabled={clean.busy} onClick={cleanUp} title={`Deletes the download cache, old logs, the build output of your own TUMR Mates and the quick-start states not used for ${unusedAfter} days. Apps and their data stay; the next start of such an emulator takes about a minute.`}>
             {clean.busy ? "Cleaning up…" : `Clean up ${size(freeable)}`}
           </button>
         )}{" "}
@@ -927,21 +974,41 @@ function DiskBreakdown({ components, disk, states: listed = [], unusedAfter = 14
   );
 }
 
+/** The place of the disk view while its sizes are counted. */
+function DiskSkeleton() {
+  return (
+    <div className="disk-wait" role="status">
+      <span className="small muted">Counting the disk space…</span>
+      {[62, 48, 55].map((w) => (
+        <div key={w} className="skeleton-row" aria-hidden="true">
+          <span className="skeleton" />
+          <span className="skeleton" style={{ width: `${w}%` }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ReadyStep({ path, onRestart, onNext }: { path: string; onRestart: () => void; onNext: () => void }) {
-  const { data, error, loading, reload } = useAsync(() => call("components.list"), []);
+  // TB-97: the components answer at once; counting their files can take many seconds
+  const { data, error, loading, reload } = useAsync(() => call("components.list", { sizes: false }), []);
+  const sizes = useAsync(() => call("components.list"), []);
   if (loading) return <Busy text="Checking the installed tools…" />;
   if (error) return <Problem text={error} retry={reload} />;
   const r: any = data;
+  const full: any = sizes.data;
   const broken = r.components.filter((c: any) => !c.ok);
   return (
     <section>
       <h2>{broken.length ? "Almost ready" : "Ready"}</h2>
       <Why step="ready" />
       <p>
-        {r.components.length} components installed and checked ({size(r.disk.total_bytes)}).
+        {r.components.length} components installed and checked{full ? ` (${size(full.disk.total_bytes)})` : ""}.
         {broken.length > 0 && <strong className="warn"> {broken.length} need repair — run setup again.</strong>}
       </p>
-      <DiskBreakdown components={r.components} disk={r.disk} states={r.saved_states} unusedAfter={r.unused_after_days} />
+      {full && <DiskBreakdown components={full.components} disk={full.disk} states={full.saved_states} unusedAfter={full.unused_after_days} mates={full.custom_mates} />}
+      {sizes.loading && <DiskSkeleton />}
+      {sizes.error && <p className="small muted">The disk space could not be counted: {sizes.error}</p>}
       <p>
         Project: <code>{path}</code>
       </p>

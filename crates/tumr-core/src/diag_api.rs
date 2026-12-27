@@ -707,7 +707,10 @@ struct Poll {
     project: PathBuf,
     /// Metro's port (TB-49); it stays the same while the app runs.
     bundler: Option<u16>,
-    polls: u64,
+    /// When Android's own "isn't responding" dialog was looked for.
+    anr_looked: Option<std::time::Instant>,
+    /// The app's processes at the last look (OPT-113).
+    pids: HashSet<u32>,
     whose: Whose,
     /// Metro's answers per bundle position (`None`: not in the project / no answer), so an error
     /// that repeats on every render is mapped once.
@@ -950,9 +953,12 @@ impl Poll {
     }
 
     fn run(&mut self, store: &Mutex<DiagStore>) {
-        // AUD-P1-9: every 10th poll (~15 s), Android's own "isn't responding" dialog
-        self.polls += 1;
-        if self.polls % 10 == 1 {
+        // AUD-P1-9: about every 15 s, Android's own "isn't responding" dialog
+        if self
+            .anr_looked
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(15))
+        {
+            self.anr_looked = Some(std::time::Instant::now());
             clear_system_anr(store, self.port, &self.serial);
         }
         let since = since_arg(self.since_ms);
@@ -1010,7 +1016,8 @@ impl Poll {
             self.last_ms = self.since_ms;
             self.seen_at_last.clear();
         }
-        let ids: std::collections::HashSet<u32> = procs.iter().map(|(p, _)| *p).collect();
+        let ids: HashSet<u32> = procs.iter().map(|(p, _)| *p).collect();
+        self.pids.clone_from(&ids);
         let text = if ids.len() == 1 {
             self.shell(&format!(
                 "logcat -d -v epoch --pid={main} -t {}",
@@ -1160,7 +1167,8 @@ pub fn collect_crash(
         project: project.to_path_buf(),
         bundler: None,
         mapped: HashMap::new(),
-        polls: 0,
+        anr_looked: None,
+        pids: HashSet::new(),
         whose: Whose::App,
     };
     poll.run(store);
@@ -1171,7 +1179,15 @@ pub fn collect_crash(
         .any(|e| e.diagnostic.category == Category::Crash)
 }
 
-/// Starts reading `package`'s crashes, ANRs and log lines on the device.
+/// OPT-113: how long the device is left alone while its live log says nothing about the app; then
+/// it is asked all the same, in case the live log missed something.
+const ASK_ANYWAY: Duration = Duration::from_secs(10);
+
+/// OPT-113: where the live log of the run's device is, if it is followed.
+pub type LiveLog = Box<dyn Fn() -> Option<Arc<Mutex<crate::device_logs::Buffer>>> + Send>;
+
+/// Starts reading `package`'s crashes, ANRs and log lines on the device: every 1.5 s while the
+/// device's live log has news about the app, else every 10 s.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn start_collector(
@@ -1183,6 +1199,7 @@ pub fn start_collector(
     project: &Path,
     bundler: Option<u16>,
     route: crate::run_api::Route,
+    live: LiveLog,
 ) -> Collector {
     // TB-63: the first start counts like a reload
     lock(&store).reloaded = Some(std::time::Instant::now());
@@ -1201,7 +1218,8 @@ pub fn start_collector(
         project: project.to_path_buf(),
         bundler,
         mapped: HashMap::new(),
-        polls: 0,
+        anr_looked: None,
+        pids: HashSet::new(),
         whose: match route {
             crate::run_api::Route::Preview => Whose::InMate,
             _ if crate::mate_api::is_mate(package) => Whose::Mate,
@@ -1211,9 +1229,20 @@ pub fn start_collector(
     let _ = std::thread::Builder::new()
         .name("tumr-diagnostics".into())
         .spawn(move || {
+            let (mut seen, mut asked) = (0, None::<std::time::Instant>);
             while !flag.load(Ordering::SeqCst) {
                 let begun = std::time::Instant::now();
-                poll.run(&store);
+                // without a live log every look goes to the device, as before
+                let news = live().is_none_or(|b| {
+                    let b = b.lock().unwrap_or_else(PoisonError::into_inner);
+                    let (news, next) = b.news(seen, &poll.pids);
+                    seen = next;
+                    news
+                });
+                if news || asked.is_none_or(|t| t.elapsed() >= ASK_ANYWAY) {
+                    asked = Some(begun);
+                    poll.run(&store);
+                }
                 lock(&store).looked = Some(begun);
                 for _ in 0..15 {
                     if flag.load(Ordering::SeqCst) {
@@ -1784,7 +1813,8 @@ mod tests {
             project: PathBuf::from(project),
             bundler: None,
             mapped: HashMap::new(),
-            polls: 0,
+            anr_looked: None,
+            pids: HashSet::new(),
             whose: Whose::App,
         }
     }

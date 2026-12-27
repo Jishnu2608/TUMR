@@ -22,6 +22,8 @@ roxmltree = "0.20"
 sha2 = "0.10"
 sha1 = "0.10"
 getrandom = "0.3"
+# OPT-112: the time of each install step in the Core's log.
+tracing = "0.1"
 tumr-storage = { path = "../tumr-storage" }
 tumr-resolver = { path = "../tumr-resolver" }
 tumr-env = { path = "../tumr-env" }

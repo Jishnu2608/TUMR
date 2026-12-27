@@ -18,6 +18,12 @@ a terminal, where they accept the licences); you cannot do it for them. \
 select_device, run_project and run_tests (new folders), clear_app_data and uninstall_app \
 wait for the user's approval; never work around a refusal with `tumr` shell commands.";
 
+/// TMW-06: added when TUMR Mate is at hand.
+pub const MATE: &str = "\
+ TUMR Mate is an Android app that opens projects without installing them: check_project says what of \
+a project will not work there, run_project with route `preview` opens it. The loop stays the same: \
+save, runtime_status, fix. `needs_choice` is the user's decision: ask them.";
+
 /// LOOP-09: comes first for Codex, whose stop hook cannot reach the runtime. (Grok Build gets the
 /// same step from its rule file, which it always loads.)
 pub const FINISH_FIRST: &str = "\
@@ -86,6 +92,15 @@ Runtime. Its MCP server (`tumr`) lets you see and drive it.
 - `device_logs`: the whole device's log, read live while a session runs; `package`, `grep`,
   `minutes`. `level` is the lowest level shown: `W` returns warnings **and** errors. Some phones
   keep only seconds of log (the result says so in a `note`). Keep `limit` small.
+
+## TUMR Mate
+Only when `run_project` has the argument `route`: TUMR Mate is an Android app that opens projects
+without installing them.
+- `check_project` says what of the project will not work there, before anything is built.
+- `run_project` with `route: \"preview\"` opens it. The loop above stays the same: saved changes show,
+  `runtime_status` names the open project, problems come with `file:line`.
+- Status `needs_choice`: tell the user the listed reasons and ask. After their yes to `limits`, call
+  again with `accept_limits: true` (they confirm it once); else `route: \"app\"`.
 
 ## Rules
 - Problems have an `origin`: `app` = the project's own code (fix it); `environment` = toolchain,

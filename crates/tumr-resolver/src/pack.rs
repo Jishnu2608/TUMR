@@ -199,6 +199,22 @@ pub struct MateRelease {
     pub url: String,
     pub sha256: String,
     pub bytes: u64,
+    /// The same for the Android Emulator (`x86_64`); the file above is for phones (MATE-054).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emulator: Option<MateSource>,
+    /// Its source, from which TUMR builds custom Mates (TMW-05).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<MateSource>,
+}
+
+/// Another file of the same release: the source of TUMR Mate as a ZIP file (OD-13), or the APK for
+/// the emulator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MateSource {
+    pub url: String,
+    pub sha256: String,
+    pub bytes: u64,
 }
 
 impl MateRelease {
@@ -269,6 +285,18 @@ impl Pack {
             }
             if m.sha256.len() != 64 || !m.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
                 e.push("mate: sha256 must be 64 hex digits".into());
+            }
+            for (what, s) in [("source", &m.source), ("emulator", &m.emulator)] {
+                let Some(s) = s else { continue };
+                if !s.url.starts_with(MateRelease::PLACE) {
+                    e.push(format!(
+                        "mate {what}: url must start with {}",
+                        MateRelease::PLACE
+                    ));
+                }
+                if s.sha256.len() != 64 || !s.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    e.push(format!("mate {what}: sha256 must be 64 hex digits"));
+                }
             }
         }
         let sources = &self.sources;

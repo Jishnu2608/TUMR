@@ -42,6 +42,7 @@ use tumr_supervisor::{ProcessSpec, RunState};
 
 pub mod cdp;
 mod preview;
+pub use preview::demo;
 pub mod server;
 pub mod sourcemap;
 
@@ -99,8 +100,9 @@ fn dialog_problem(title: &str, emulator: bool) -> Problem {
 }
 
 /// TB-26: looks for a Chrome dialog right after the page opens, then every 3 seconds for 30
-/// seconds in the background: a fresh Chrome asks about 15 seconds after it starts, and the
-/// screen cannot be read while the page still loads. Reported once, as a problem of the run.
+/// seconds, all in the background: a fresh Chrome asks about 15 seconds after it starts, and the
+/// screen cannot be read while the page still loads (OPT-102: that first look took 5 to 8 seconds
+/// of every run). Reported once, as a problem of the run.
 fn watch_for_dialog(dev: &AdbTarget, sink: &Sink) {
     let look = |port: u16, serial: &str| {
         tumr_device::ui::dump(port, serial)
@@ -108,14 +110,12 @@ fn watch_for_dialog(dev: &AdbTarget, sink: &Sink) {
             .and_then(|n| chrome_dialog(&n))
     };
     let emulator = dev.emulator();
-    if let Some(t) = look(dev.port, &dev.serial) {
-        sink(Event::Problem(dialog_problem(&t, emulator)));
-        return;
-    }
     let (port, serial, sink) = (dev.port, dev.serial.clone(), sink.clone());
     std::thread::spawn(move || {
-        for _ in 0..10 {
-            std::thread::sleep(Duration::from_secs(3));
+        for i in 0..11 {
+            if i > 0 {
+                std::thread::sleep(Duration::from_secs(3));
+            }
             if let Some(t) = look(port, &serial) {
                 sink(Event::Problem(dialog_problem(&t, emulator)));
                 return;
@@ -298,22 +298,30 @@ fn port_open(port: u16) -> bool {
 }
 
 /// Runs a one-shot tool (dependency install) in the run's group; waits for it.
-fn run_tool(ctx: &AdapterContext, pm: &str, sink: &Sink) -> Result<(), AdapterError> {
-    let pname = format!("{pm}-install:{}", ctx.group);
+fn run_tool(
+    ctx: &AdapterContext,
+    pm: &str,
+    args: &[&str],
+    sink: &Sink,
+) -> Result<(), AdapterError> {
+    let what = args.join("-");
+    let shown = args.join(" ");
+    let pname = format!("{pm}-{what}:{}", ctx.group);
     let log = ctx
         .log_dir
-        .join(format!("{pm}-install-{}.log", ctx.group.replace(':', "-")));
-    let mut spec = ProcessSpec::new(&pname, "cmd.exe", &log).args(["/d", "/c", pm, "install"]);
+        .join(format!("{pm}-{what}-{}.log", ctx.group.replace(':', "-")));
+    let mut spec = ProcessSpec::new(&pname, "cmd.exe", &log)
+        .args(["/d", "/c", pm].iter().chain(args).copied());
     spec.env = env_for(ctx, 0);
     spec.cwd = Some(ctx.project.clone());
     spec.group = Some(ctx.group.clone());
     sink(Event::Phase {
         phase: Phase::Building,
-        message: format!("{pm} install"),
+        message: format!("{pm} {shown}"),
     });
     ctx.supervisor
         .start(spec)
-        .map_err(|e| AdapterError::Failed(format!("cannot start {pm} install: {e}")))?;
+        .map_err(|e| AdapterError::Failed(format!("cannot start {pm} {shown}: {e}")))?;
     let start = Instant::now();
     loop {
         let st = ctx.supervisor.status(&pname);
@@ -326,17 +334,17 @@ fn run_tool(ctx: &AdapterContext, pm: &str, sink: &Sink) -> Result<(), AdapterEr
                 return Ok(());
             }
             return Err(AdapterError::BuildFailed {
-                summary: format!("`{pm} install` failed ({code:?}): {}", tail(&log, 8)),
+                summary: format!("`{pm} {shown}` failed ({code:?}): {}", tail(&log, 8)),
                 problems: Vec::new(),
             });
         }
         if start.elapsed() > SLOW {
             ctx.supervisor.stop(&pname);
             return Err(AdapterError::Failed(format!(
-                "`{pm} install` did not finish"
+                "`{pm} {shown}` did not finish"
             )));
         }
-        std::thread::sleep(Duration::from_millis(300));
+        let _ = ctx.supervisor.wait_exit(&pname, Duration::from_millis(300));
     }
 }
 
@@ -379,7 +387,7 @@ enum Serving {
 fn start_serving(ctx: &AdapterContext, sink: &Sink) -> Result<(Serving, u16, bool), AdapterError> {
     let root = &ctx.project;
     if server::has_dependencies(root) && !dependencies_installed(root) {
-        run_tool(ctx, package_manager(root), sink)?;
+        run_tool(ctx, package_manager(root), &["install"], sink)?;
     }
     let port = own_port(&ctx.log_dir.with_file_name("web-ports.json"), root, sink)?;
     let kind = server::kind(root, port);
@@ -540,7 +548,7 @@ fn start_dev_server(
                 log.display()
             )));
         }
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -636,7 +644,7 @@ impl Adapter for Web {
     ) -> Result<tumr_adapter::testing::Tested, AdapterError> {
         let pm = package_manager(&ctx.project);
         if server::has_dependencies(&ctx.project) && !dependencies_installed(&ctx.project) {
-            run_tool(ctx, pm, sink)?;
+            run_tool(ctx, pm, &["install"], sink)?;
         }
         tumr_adapter::testing::run_script(ctx, env_for(ctx, 0), pm, sink)
     }

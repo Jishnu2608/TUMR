@@ -1,17 +1,21 @@
 //! ADP-006: file watching for `project.run`.
 //!
 //! The project folder is watched recursively (`ReadDirectoryChangesW` via `notify`). Changes in
-//! generated folders are dropped ([`tumr_adapter::ignored`]); after 300 ms without new changes the
-//! adapter decides what the saved files need ([`tumr_adapter::Adapter::change_kind`]): the
+//! generated folders are dropped ([`tumr_adapter::ignored`]); after 300 ms without new changes
+//! (150 ms for one file that needs only a hot reload) the adapter decides what the saved files need ([`tumr_adapter::Adapter::change_kind`]): the
 //! strongest of them is run as one reload. React Native JS changes need nothing (Metro's Fast
 //! Refresh applies them), so the watcher stays out of its way.
+//!
+//! OPT-110: when very much is written at once (`npm install`, a build), Windows drops events, and
+//! the library does not say so. After such a burst, after every reload and after an error of the
+//! watcher, the project's own files are compared with what was handled ([`Handled`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use notify::{EventKind, RecursiveMode, Watcher};
 use tumr_adapter::{Event, ReloadKind};
@@ -20,6 +24,13 @@ use crate::api_server::ApiState;
 
 /// Quiet time after the last change before reloading (editors save in bursts).
 pub const DEBOUNCE: Duration = Duration::from_millis(300);
+/// OPT-120: the same for a single file that needs a hot reload: a second one costs very little.
+pub const DEBOUNCE_HOT: Duration = Duration::from_millis(150);
+/// OPT-110: so many changes in generated folders count as a burst that may have cost events.
+const BURST: usize = 200;
+/// The look at the files comes this long after the burst, or this often while it goes on.
+const BURST_OVER: Duration = Duration::from_millis(500);
+const BURST_LOOK: Duration = Duration::from_secs(3);
 /// AUD-P2-25: how long a React Native Fast Refresh may take to report its errors.
 const FAST_REFRESH_SETTLE: Duration = Duration::from_millis(2500);
 
@@ -68,6 +79,75 @@ pub fn fast_refreshed(rels: &BTreeSet<String>) -> bool {
             .iter()
             .any(|e| r.ends_with(e))
     })
+}
+
+/// OPT-110: which saves were handled, by path and change time.
+#[derive(Debug)]
+struct Handled {
+    root: PathBuf,
+    since: SystemTime,
+    files: HashMap<String, SystemTime>,
+}
+
+impl Handled {
+    fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            since: SystemTime::now(),
+            files: HashMap::new(),
+        }
+    }
+
+    fn time(&self, rel: &str) -> Option<SystemTime> {
+        self.root.join(rel).metadata().ok()?.modified().ok()
+    }
+
+    /// These are handled now, as they are on the disk.
+    fn note(&mut self, rels: &BTreeSet<String>) {
+        for r in rels {
+            if let Some(t) = self.time(r) {
+                self.files.insert(r.clone(), t);
+            }
+        }
+    }
+
+    /// Whether this very save was handled already (its event came late).
+    fn knows(&self, rel: &str) -> bool {
+        self.files
+            .get(rel)
+            .is_some_and(|t| self.time(rel) == Some(*t))
+    }
+
+    /// The project's own files saved since the watcher started that nobody handled.
+    fn missed(&self) -> Vec<String> {
+        let (mut found, mut left) = (Vec::new(), 60_000);
+        self.look(&self.root, &mut found, &mut left);
+        found
+    }
+
+    fn look(&self, dir: &Path, found: &mut Vec<String>, left: &mut usize) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if *left == 0 {
+                return;
+            }
+            *left -= 1;
+            let path = e.path();
+            let Some(rel) = relative(&self.root, &path) else {
+                continue;
+            };
+            let Ok(kind) = e.file_type() else { continue };
+            if tumr_adapter::ignored(&rel) || rel == ".git" {
+                continue;
+            }
+            if kind.is_dir() {
+                self.look(&path, found, left);
+            } else if let Some(t) = e.metadata().ok().and_then(|m| m.modified().ok()) {
+                if t > self.since && self.files.get(&rel) != Some(&t) {
+                    found.push(rel);
+                }
+            }
+        }
+    }
 }
 
 fn kind_name(k: ReloadKind) -> &'static str {
@@ -123,23 +203,30 @@ fn spawn(
         .get()
         .cloned()
         .ok_or("the Core state is not shared yet")?;
-    let (tx, rx) = channel::<PathBuf>();
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        if let Ok(ev) = res {
-            if matches!(
-                ev.kind,
-                EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
-            ) {
-                for p in ev.paths {
-                    let _ = tx.send(p);
+    // `None`: the watcher reported an error, so something may be missing
+    let (tx, rx) = channel::<Option<PathBuf>>();
+    let mut watcher =
+        notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
+            Ok(ev) => {
+                if matches!(
+                    ev.kind,
+                    EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+                ) {
+                    for p in ev.paths {
+                        let _ = tx.send(Some(p));
+                    }
                 }
             }
-        }
-    })
-    .map_err(|e| format!("cannot watch files: {e}"))?;
+            Err(e) => {
+                tracing::warn!(error = %e, "file watcher");
+                let _ = tx.send(None);
+            }
+        })
+        .map_err(|e| format!("cannot watch files: {e}"))?;
     watcher
         .watch(root, RecursiveMode::Recursive)
         .map_err(|e| format!("cannot watch {}: {e}", root.display()))?;
+    let mut handled = Handled::new(root);
     let stop = Arc::new(AtomicBool::new(false));
     let (stop2, root2, id) = (stop.clone(), root.to_path_buf(), adapter_id.to_string());
     std::thread::Builder::new()
@@ -154,31 +241,74 @@ fn spawn(
             };
             let mut pending = BTreeSet::new();
             let mut last_change = Instant::now();
+            // OPT-110: changes in generated folders since the last look at the project's files
+            let (mut burst, mut last_burst, mut last_look) = (0, Instant::now(), Instant::now());
+            let save = |pending: &mut BTreeSet<String>, rel: String| {
+                pending.insert(rel);
+                if let Some(s) = weak.upgrade() {
+                    s.saves.fetch_add(1, Ordering::SeqCst);
+                    s.watch_busy.store(true, Ordering::SeqCst);
+                }
+            };
             loop {
                 if stop2.load(Ordering::SeqCst) {
                     return;
                 }
-                match rx.recv_timeout(Duration::from_millis(100)) {
-                    Ok(p) => {
+                if burst >= BURST
+                    && last_look.elapsed() >= BURST_OVER
+                    && (last_burst.elapsed() >= BURST_OVER || last_look.elapsed() >= BURST_LOOK)
+                {
+                    burst = 0;
+                    let missed = handled.missed();
+                    last_look = Instant::now();
+                    for r in missed {
+                        if !pending.contains(&r) {
+                            tracing::info!(file = %r, "a save without an event from Windows");
+                            save(&mut pending, r);
+                            last_change = Instant::now();
+                        }
+                    }
+                }
+                let quiet = if pending.len() == 1
+                    && decide(adapter.as_ref(), &pending) == Some(ReloadKind::Hot)
+                {
+                    DEBOUNCE_HOT
+                } else {
+                    DEBOUNCE
+                };
+                // OPT-120: exactly until the quiet time is over
+                let wait = if pending.is_empty() {
+                    Duration::from_millis(100)
+                } else {
+                    quiet
+                        .saturating_sub(last_change.elapsed())
+                        .min(Duration::from_millis(100))
+                };
+                match rx.recv_timeout(wait) {
+                    Ok(Some(p)) => {
                         if let Some(r) = relative(&root2, &p) {
-                            if !tumr_adapter::ignored(&r) {
-                                pending.insert(r);
+                            if tumr_adapter::ignored(&r) {
+                                burst += 1;
+                                last_burst = Instant::now();
+                            } else if !handled.knows(&r) {
+                                save(&mut pending, r);
                                 last_change = Instant::now();
-                                if let Some(s) = weak.upgrade() {
-                                    s.saves.fetch_add(1, Ordering::SeqCst);
-                                    s.watch_busy.store(true, Ordering::SeqCst);
-                                }
                             }
                         }
+                        continue;
+                    }
+                    Ok(None) => {
+                        (burst, last_burst) = (BURST, Instant::now());
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => return,
                     Err(RecvTimeoutError::Timeout) => {}
                 }
-                if pending.is_empty() || last_change.elapsed() < DEBOUNCE {
+                if pending.is_empty() || last_change.elapsed() < quiet {
                     continue;
                 }
                 let files = std::mem::take(&mut pending);
+                handled.note(&files);
                 let Some(state) = weak.upgrade() else { return };
                 if let Some(r) = &retry {
                     let list: Vec<&str> = files.iter().map(String::as_str).take(5).collect();
@@ -223,6 +353,8 @@ fn spawn(
                     Ok(v) => tracing::info!(status = %v["status"], ms = %v["ms"], "watch reload"),
                     Err(e) => tracing::warn!(error = %e.message, "watch reload"),
                 }
+                // OPT-110: a build writes much: look whether a save got lost meanwhile
+                (burst, last_burst) = (BURST, Instant::now());
                 // files saved during the reload are already pending again
                 state
                     .watch_busy
@@ -281,6 +413,83 @@ mod tests {
             !state.watch_busy.load(Ordering::SeqCst),
             "busy cleared after the stop"
         );
+    }
+
+    /// OPT-110: a save that Windows told nobody about is found, once.
+    #[test]
+    fn a_save_without_an_event_is_found_once() {
+        let tmp = crate::test_support::TempRoot::new("watch-missed");
+        let root = tmp.path().join("app");
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules/x")).unwrap();
+        std::fs::write(root.join("lib/old.dart"), "1").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let mut h = Handled::new(&root);
+        assert!(h.missed().is_empty(), "nothing was saved since");
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(root.join("lib/main.dart"), "1").unwrap();
+        std::fs::write(root.join("node_modules/x/i.js"), "1").unwrap();
+        assert_eq!(h.missed(), ["lib/main.dart"]);
+        let set: BTreeSet<String> = h.missed().into_iter().collect();
+        h.note(&set);
+        assert!(h.missed().is_empty() && h.knows("lib/main.dart"), "handled");
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(root.join("lib/main.dart"), "2").unwrap();
+        assert!(!h.knows("lib/main.dart"), "saved again");
+        assert_eq!(h.missed(), ["lib/main.dart"]);
+    }
+
+    /// OPT-110: thousands of files written into `node_modules`, a source file saved in the middle:
+    /// each save is seen, whatever Windows drops. `TUMR_WATCH_ROUNDS` for a long run.
+    #[test]
+    fn a_save_in_the_middle_of_a_flood_is_seen() {
+        let rounds: usize = std::env::var("TUMR_WATCH_ROUNDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        let per_round = if rounds > 1 { 20_000 } else { 3_000 };
+        let tmp = crate::test_support::TempRoot::new("watch-flood");
+        let auth =
+            crate::auth::AuthStore::load(&tmp.path().join("clients.json"), "tumr_admin").unwrap();
+        let db = tumr_storage::Db::open_in(tmp.path()).unwrap();
+        let state = Arc::new(ApiState::new(tmp.path().to_path_buf(), auth, db));
+        let _ = state.self_ref.set(Arc::downgrade(&state));
+        let project = tmp.path().join("project");
+        std::fs::create_dir_all(project.join("app/src")).unwrap();
+        std::fs::create_dir_all(project.join("node_modules")).unwrap();
+        let _w = start(&state, &project, "gradle-android").unwrap();
+        for round in 0..rounds {
+            let before = state.saves.load(Ordering::SeqCst);
+            let dir = project.join(format!("node_modules/r{round}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::thread::scope(|s| {
+                for part in 0..4 {
+                    let dir = &dir;
+                    s.spawn(move || {
+                        for i in 0..per_round / 4 {
+                            let _ = std::fs::write(dir.join(format!("{part}-{i}.js")), "x");
+                        }
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                std::fs::write(project.join("app/src/Main.kt"), format!("// {round}")).unwrap();
+            });
+            let t = Instant::now();
+            while state.saves.load(Ordering::SeqCst) == before
+                && t.elapsed() < Duration::from_secs(20)
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(
+                state.saves.load(Ordering::SeqCst) > before,
+                "the save of round {round} was lost"
+            );
+            // the next round begins with nothing pending
+            while state.watch_busy.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(25) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

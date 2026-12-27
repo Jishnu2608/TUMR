@@ -29,7 +29,8 @@ export class PreviewPanel {
         localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, "media", "ui")],
       },
     );
-    panel.iconPath = vscode.Uri.joinPath(context.extensionUri, "media", "icon.png");
+    const icon = (file: string) => vscode.Uri.joinPath(context.extensionUri, "media", file);
+    panel.iconPath = { light: icon("tab-light.svg"), dark: icon("tab-dark.svg") };
     // PLUG-004 (owner decision 2026-11-20): the phone opens to the right of the code (Beside),
     // without taking the focus from the editor; if the user moves it, it stays there
     PreviewPanel.current = new PreviewPanel(panel, context, core);

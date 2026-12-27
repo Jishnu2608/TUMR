@@ -111,9 +111,6 @@ pub struct Report {
     pub kind: &'static str,
     pub answer: Answer,
     pub reasons: Vec<Reason>,
-    /// MATE-117: Kotlin and Java with a start screen: the activity it opens, which Mate shows first.
-    #[serde(skip)]
-    pub next_screen: Option<String>,
 }
 
 impl Report {
@@ -197,7 +194,7 @@ pub fn best(
     folder: &Path,
     mates: &[Contents],
     api: Option<u32>,
-    pub_caches: &[PathBuf],
+    dart: &Dart,
 ) -> Option<(usize, Report)> {
     let rank = |a: Answer| match a {
         Answer::Ready => 0,
@@ -213,7 +210,7 @@ pub fn best(
             let with = Against {
                 mate: m.clone(),
                 api,
-                pub_caches: pub_caches.to_vec(),
+                dart: dart.clone(),
             };
             check(folder, &with)
         })
@@ -233,14 +230,104 @@ pub fn feature_text(feature: &str, what: &str, folder: &str) -> Option<String> {
     )
 }
 
+/// TMW-05: a native part of a project, for a custom Mate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    /// The npm or Dart package.
+    pub name: String,
+    pub version: String,
+    /// Its folder on this PC.
+    pub home: PathBuf,
+    /// A Flutter plugin; else a module of React Native or Expo.
+    pub flutter: bool,
+}
+
+impl Part {
+    /// Its name in a Mate's `native-modules.json`.
+    #[must_use]
+    pub fn key(&self) -> String {
+        if self.flutter {
+            format!("{FLUTTER_PLUGIN}{}", self.name)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+/// Dart and npm have packages with the same name.
+const FLUTTER_PLUGIN: &str = "flutter:";
+
+/// Whether a part opens a project made with another version of it, maybe with a word about it.
+fn serves(needed: &str, has: &str) -> bool {
+    fits(needed, has) || older_patch(needed, has)
+}
+
+/// Whether a part has all that a project made with version `needed` of it can ask for.
+#[must_use]
+pub fn covers(needed: &str, has: &str) -> bool {
+    fits(needed, has)
+}
+
+/// The versions of the project's engines, as installed: `react`, `react-native` and `expo`.
+#[must_use]
+pub fn engines(folder: &Path) -> BTreeMap<&'static str, String> {
+    ["react", "react-native", "expo"]
+        .into_iter()
+        .filter_map(|e| Some((e, package_version(&installed(folder, e)?))))
+        .collect()
+}
+
+/// The native parts this project uses and the Mate does not have, or has in a version that does
+/// not fit.
+#[must_use]
+pub fn missing_parts(folder: &Path, with: &Against) -> Vec<Part> {
+    let c = Check {
+        folder,
+        with,
+        found: Vec::new(),
+    };
+    let all = if folder.join("pubspec.yaml").is_file() {
+        c.flutter_plugins()
+    } else {
+        let deps = names(&json(&folder.join("package.json"))["dependencies"]);
+        let expo = deps.contains_key("expo");
+        c.native_modules(&deps, expo)
+            .into_iter()
+            .filter_map(|(name, version)| {
+                Some(Part {
+                    home: installed(folder, &name)?,
+                    name,
+                    version,
+                    flutter: false,
+                })
+            })
+            .collect()
+    };
+    all.into_iter()
+        .filter(|p| {
+            let has = with.mate.modules.get(&p.key());
+            !has.is_some_and(|h| fits(&p.version, h))
+        })
+        .collect()
+}
+
 /// What the check needs besides the project.
 #[derive(Debug, Clone)]
 pub struct Against {
     pub mate: Contents,
     /// The Android version (API level) of the device, when there is one.
     pub api: Option<u32>,
+    pub dart: Dart,
+}
+
+/// What this PC has for Flutter projects.
+#[derive(Debug, Clone, Default)]
+pub struct Dart {
     /// Where Dart keeps downloaded packages.
-    pub pub_caches: Vec<PathBuf>,
+    pub caches: Vec<PathBuf>,
+    /// MATE-127: the version of the Flutter that TUMR builds the project with, when it is known. The
+    /// project opens only with exactly Mate's: its code and Mate's engine belong together.
+    pub flutter: Option<String>,
 }
 
 /// A regular expression that is compiled once.
@@ -352,7 +439,6 @@ struct Check<'a> {
     folder: &'a Path,
     with: &'a Against,
     found: Vec<(String, Vec<String>, PathBuf)>,
-    next_screen: Option<String>,
 }
 
 impl Check<'_> {
@@ -373,7 +459,6 @@ impl Check<'_> {
     }
 
     fn report(self, kind: &'static str) -> Report {
-        let next_screen = self.next_screen;
         let reasons: Vec<Reason> = self
             .found
             .into_iter()
@@ -413,7 +498,6 @@ impl Check<'_> {
             kind,
             answer,
             reasons,
-            next_screen,
         }
     }
 
@@ -427,7 +511,7 @@ impl Check<'_> {
         let path = main.join("AndroidManifest.xml");
         let text = read(&path);
         if let Ok(doc) = roxmltree::Document::parse(text.trim_start_matches('\u{feff}')) {
-            self.manifest(&doc, &path, &main, hosted);
+            self.manifest(&doc, &path, hosted);
         } else if hosted || path.is_file() {
             self.add("unreadable", "AndroidManifest.xml", &path);
         }
@@ -439,9 +523,28 @@ impl Check<'_> {
             let file = app.join(g);
             let text = with_catalog(app, &code(&read(&file)));
             for (library, feature) in &RULES.dependencies {
-                if text.contains(library.as_str()) {
+                if names_library(&text, library) {
                     self.add(feature, library, &file);
                 }
+            }
+        }
+        if hosted {
+            self.started_in_mate();
+        }
+    }
+
+    /// MATE-070: Mate starts the libraries of a hosted app itself. `WorkManager` is tried: what it
+    /// has planned waits until the project is open again.
+    fn started_in_mate(&mut self) {
+        let Some(i) = self.found.iter().position(|f| f.0 == "self-starting") else {
+            return;
+        };
+        let (_, what, file) = self.found.remove(i);
+        for w in what {
+            if w.starts_with("androidx.work:") {
+                self.add("background-work", w, &file);
+            } else if !w.starts_with("androidx.lifecycle:") {
+                self.add("started-library", w, &file);
             }
         }
     }
@@ -507,7 +610,7 @@ impl Check<'_> {
         })
     }
 
-    fn manifest(&mut self, doc: &roxmltree::Document, path: &Path, main: &Path, hosted: bool) {
+    fn manifest(&mut self, doc: &roxmltree::Document, path: &Path, hosted: bool) {
         let all = |tag: &'static str| {
             doc.descendants()
                 .filter(move |n| n.has_tag_name(tag))
@@ -525,10 +628,14 @@ impl Check<'_> {
                     .map_or_else(|| name_of(&e), str::to_string);
                 launcher = Some(short(&target));
             } else if hosted {
+                // MATE-023: ordinary ones open; Mate cannot give them a task or a process
+                let own = |a: &str| e.attribute((ANDROID, a)).unwrap_or_default().to_string();
+                let alone = own("launchMode").starts_with("singleTask")
+                    || own("launchMode").starts_with("singleInstance")
+                    || !own("process").is_empty();
                 let name = short(&name_of(&e));
-                // one with a filter can be opened from outside; else somebody has to name it
                 let outside = e.children().any(|c| c.has_tag_name("intent-filter"));
-                if outside || self.is_named(&name) {
+                if alone && (outside || self.is_named(&name)) {
                     self.add("activities", name, path);
                 }
             }
@@ -577,28 +684,6 @@ impl Check<'_> {
                 }
             }
             self.found.retain(|f| !f.1.is_empty());
-            self.start_screen(main, &l);
-        }
-    }
-
-    /// A first screen that opens another activity and ends itself: a start screen, no feature.
-    fn start_screen(&mut self, main: &Path, launcher: &str) {
-        let (kt, java) = (format!("{launcher}.kt"), format!("{launcher}.java"));
-        for f in sources(main, &|n| n == kt || n == java) {
-            let text = code(&read(&f));
-            if text.contains("startActivity(") && re!(r"\bfinish\(\)").is_match(&text) {
-                self.found.retain(|f| f.0 != "activities");
-                self.next_screen = re!(r"(\w+)(?:::class\.java|\.class)\s*\)")
-                    .captures(&text)
-                    .map(|c| c[1].to_string())
-                    .filter(|n| n != launcher);
-                let feature = if self.next_screen.is_some() {
-                    "start"
-                } else {
-                    "start-unknown"
-                };
-                self.add(feature, launcher, &f);
-            }
         }
     }
 
@@ -679,6 +764,14 @@ impl Check<'_> {
                 self.add(feature, d, &file);
             }
         }
+        // Mate's camera has no code scanner: it would be Google's ML Kit
+        if deps.contains_key("expo-camera") {
+            let code = Imports::of(self.folder).code.unwrap_or_default();
+            let scans = ["onBarcodeScanned", "launchScanner", "scanFromURLAsync"];
+            if let Some(s) = scans.iter().find(|s| code.contains(**s)) {
+                self.add("barcode-scanner", *s, &file);
+            }
+        }
         let app = self.folder.join("app.json");
         let config = &json(&app)["expo"];
         if let Some(s) = first_text(&config["scheme"]) {
@@ -705,8 +798,12 @@ impl Check<'_> {
         }
     }
 
-    /// The project's native modules against Mate's.
-    fn modules(&mut self, deps: &BTreeMap<String, String>, expo: bool, file: &Path) {
+    /// The native modules the project's code uses, with their versions.
+    fn native_modules(
+        &self,
+        deps: &BTreeMap<String, String>,
+        expo: bool,
+    ) -> BTreeMap<String, String> {
         let mut native = if expo {
             expo_modules(self.folder, deps)
         } else {
@@ -726,14 +823,17 @@ impl Check<'_> {
             }
         }
         let imports = Imports::of(self.folder);
-        for (name, has) in native {
-            if RULES.parts_of_a_whole_app.contains(&name) {
-                continue;
-            }
-            // MATE-071: only in package.json: Preview runs the code, and the code never asks for it
-            if deps.contains_key(&name) && !imports.reach(self.folder, deps, &name) {
-                continue;
-            }
+        native.retain(|name, _| {
+            !RULES.parts_of_a_whole_app.contains(name)
+                // MATE-071: only in package.json: Preview runs the code, and the code never asks for it
+                && (!deps.contains_key(name) || imports.reach(self.folder, deps, name))
+        });
+        native
+    }
+
+    /// The project's native modules against Mate's.
+    fn modules(&mut self, deps: &BTreeMap<String, String>, expo: bool, file: &Path) {
+        for (name, has) in self.native_modules(deps, expo) {
             match self.with.mate.modules.get(&name).cloned() {
                 None => {
                     // MATE-093: a missing function fails when it is called; a missing view leaves a
@@ -763,6 +863,28 @@ impl Check<'_> {
 
     // ---- Flutter ------------------------------------------------------------------------------
 
+    /// The packages of a Flutter project with code for Android.
+    fn flutter_plugins(&self) -> Vec<Part> {
+        let text = read(&self.folder.join("pubspec.yaml"));
+        let (root, lock, used) = dart_lock(self.folder, &text);
+        dart_packages(&root, &text, &lock, &self.with.dart.caches)
+            .into_iter()
+            .filter(|(name, _)| used.as_ref().is_none_or(|u| u.contains(name)))
+            .filter_map(|(name, home)| {
+                let home = home?;
+                let spec = read(&home.join("pubspec.yaml"));
+                has_android_code(&spec).then(|| Part {
+                    version: re!(r"(?m)^version:\s*([\d.]+)")
+                        .captures(&spec)
+                        .map_or_else(|| "0.0.0".into(), |v| v[1].to_string()),
+                    name,
+                    home,
+                    flutter: true,
+                })
+            })
+            .collect()
+    }
+
     fn flutter(&mut self) {
         let file = self.folder.join("pubspec.yaml");
         let text = read(&file);
@@ -778,6 +900,9 @@ impl Check<'_> {
                     .captures(&c[1])
                     .map(|f| f[1].trim().trim_matches(['"', '\'']).to_string())
             });
+        // what builds the project decides, also where the project names another one
+        let here = self.with.dart.flutter.clone();
+        let here = here.filter(|h| version(h) != version(&has));
         match (pinned, wanted) {
             (Some(p), _) if version(&p) != version(&has) => {
                 self.add(
@@ -793,24 +918,44 @@ impl Check<'_> {
                     &file,
                 );
             }
-            _ => {}
+            _ => {
+                if let Some(here) = here {
+                    self.add(
+                        "engine-version",
+                        format!("Flutter {here}, which is on this PC; Mate has {has}"),
+                        &file,
+                    );
+                }
+            }
         }
-        let lock = read(&self.folder.join("pubspec.lock"));
+        let (root, lock, used) = dart_lock(self.folder, &text);
         if lock.is_empty() {
             self.add("packages-missing", "no pubspec.lock", &file);
         }
+        for p in self.flutter_plugins() {
+            match self.with.mate.modules.get(&p.key()) {
+                Some(m) if version(m) == version(&p.version) => {}
+                // a plugin's Dart and Android sides belong together, also between two patches
+                Some(m) if serves(&p.version, m) => {
+                    let what = format!("{} {}, Mate has {m}", p.name, p.version);
+                    self.add("plugin-version", what, &file);
+                }
+                Some(m) => {
+                    let what = format!("{} {}, Mate has {m}", p.name, p.version);
+                    self.add("module-version", what, &file);
+                }
+                None => self.add("module-missing", &p.name, &file),
+            }
+        }
         let mut gone = Vec::new();
-        for (name, home) in dart_packages(self.folder, &text, &lock, &self.with.pub_caches) {
-            let Some(home) = home else {
+        let all = dart_packages(&root, &text, &lock, &self.with.dart.caches);
+        for (name, home) in all
+            .into_iter()
+            .filter(|(name, _)| used.as_ref().is_none_or(|u| u.contains(name)))
+        {
+            if home.is_none() {
                 gone.push(name);
                 continue;
-            };
-            let plugin = read(&home.join("pubspec.yaml"));
-            let on_android = re!(
-                r"(?ms)^flutter:.*?^\s+plugin:.*?^\s+android:.*?(pluginClass|ffiPlugin|dartPluginClass)"
-            );
-            if on_android.is_match(&plugin) {
-                self.add("module-missing", &name, &file);
             }
             if let Some(feature) = RULES.dependencies.get(&name) {
                 self.add(feature, &name, &file);
@@ -900,6 +1045,16 @@ fn with_catalog(app: &Path, text: &str) -> String {
         }
     }
     out
+}
+
+/// Whether a build file names this library: `play-services-auth` is not `play-services-auth-api-phone`.
+/// A rule that ends in `-` stands for every library that begins so.
+fn names_library(text: &str, library: &str) -> bool {
+    text.match_indices(library).any(|(i, _)| {
+        library.ends_with('-')
+            || !text[i + library.len()..]
+                .starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    })
 }
 
 /// Where Node.js would find a package: `node_modules` here or in a folder above.
@@ -1070,6 +1225,63 @@ fn configured_libraries(folder: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Whether a Dart package has code for Android: some plugins have only a Dart class there.
+fn has_android_code(pubspec: &str) -> bool {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let mut lines = pubspec
+        .lines()
+        .skip_while(|l| !l.starts_with("flutter:"))
+        .skip_while(|l| l.trim() != "android:");
+    let Some(head) = lines.next() else {
+        return false;
+    };
+    lines
+        .take_while(|l| l.trim().is_empty() || indent(l) > indent(head))
+        .any(|l| {
+            let l = l.trim();
+            l.starts_with("ffiPlugin: true")
+                || (l.starts_with("pluginClass:") && l != "pluginClass: none")
+        })
+}
+
+/// The lock file of a Flutter project and its folder. The members of a Dart workspace share one, in
+/// a folder above; then also the packages this member needs, from the graph `pub get` writes.
+fn dart_lock(folder: &Path, pubspec: &str) -> (PathBuf, String, Option<BTreeSet<String>>) {
+    let own = read(&folder.join("pubspec.lock"));
+    if !own.is_empty() || !re!(r"(?m)^resolution:\s*workspace").is_match(pubspec) {
+        return (folder.to_path_buf(), own, None);
+    }
+    let Some(root) = folder
+        .ancestors()
+        .skip(1)
+        .find(|d| d.join("pubspec.lock").is_file())
+    else {
+        return (folder.to_path_buf(), own, None);
+    };
+    let graph = json(&root.join(".dart_tool").join("package_graph.json"));
+    let needs: BTreeMap<&str, Vec<&str>> = graph["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let all = p["dependencies"].as_array().into_iter().flatten();
+            Some((p["name"].as_str()?, all.filter_map(Value::as_str).collect()))
+        })
+        .collect();
+    let name = re!(r"(?m)^name:\s*(\w+)")
+        .captures(pubspec)
+        .map_or("", |c| c.get(1).map_or("", |m| m.as_str()));
+    let mut used = BTreeSet::new();
+    let mut open = vec![name];
+    while let Some(p) = open.pop() {
+        if used.insert(p.to_string()) {
+            open.extend(needs.get(p).into_iter().flatten());
+        }
+    }
+    let used = needs.contains_key(name).then_some(used);
+    (root.to_path_buf(), read(&root.join("pubspec.lock")), used)
+}
+
 /// Every package of a Flutter project and its folder; `None`: not downloaded.
 fn dart_packages(
     folder: &Path,
@@ -1145,7 +1357,6 @@ pub fn check(folder: &Path, with: &Against) -> Report {
         folder,
         with,
         found: Vec::new(),
-        next_screen: None,
     };
     let package = json(&folder.join("package.json"));
     let (deps, dev) = (

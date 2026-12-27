@@ -553,6 +553,164 @@ pub fn run(job: &Job, prepared: &Prepared, ctx: &RunContext<'_>) {
     run_part(job, prepared, ctx, true);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepState {
+    Waiting,
+    /// It loads (Android CLI loads and unpacks in one go).
+    Loading,
+    /// Its archive is here and is being unpacked: the line is free for the next one.
+    Unpacking,
+    Ended,
+}
+
+struct Queue {
+    state: Vec<StepState>,
+    failed: Option<InstallError>,
+}
+
+/// OPT-104: the waiting step that may begin now. One step loads at a time: two would share the
+/// line and gain nothing (measured). The largest archive goes first, so that the others load while
+/// it is unpacked. A package of Android CLI waits for the JDK, for Android CLI itself and for every
+/// package before it.
+fn next_step(steps: &[Step], state: &[StepState]) -> Option<usize> {
+    if state.contains(&StepState::Loading) {
+        return None;
+    }
+    let sdk = |s: &Step| matches!(s.kind, StepKind::SdkPackage { .. });
+    let needed = |s: &Step| sdk(s) || matches!(&*s.component, "jdk" | "android-cmdline-tools");
+    let waiting = || (0..steps.len()).filter(|&i| state[i] == StepState::Waiting);
+    waiting()
+        .filter(|&i| !sdk(&steps[i]))
+        .max_by_key(|&i| (steps[i].approx_download_bytes, std::cmp::Reverse(i)))
+        .or_else(|| {
+            waiting().find(|&i| (0..i).all(|k| !needed(&steps[k]) || state[k] == StepState::Ended))
+        })
+}
+
+/// Runs one step and keeps its item up to date.
+#[allow(clippy::too_many_lines)] // the two kinds of steps, then what the item says
+fn run_step(
+    job: &Job,
+    i: usize,
+    step: &Step,
+    ctx: &RunContext<'_>,
+    log: &std::path::Path,
+    loaded: &dyn Fn(),
+) -> Result<(), InstallError> {
+    // OPT-112: what each part of a step took, for the log
+    let begun = std::time::Instant::now();
+    let mut stages: Vec<(Stage, std::time::Instant)> = Vec::new();
+    let mut on = |stage: Stage, done: u64, total: Option<u64>| {
+        if stages.last().is_none_or(|(s, _)| *s != stage) {
+            stages.push((stage, std::time::Instant::now()));
+            if stage == Stage::Extracting {
+                loaded();
+            }
+        }
+        job.item(i, |it| {
+            it.state = match stage {
+                Stage::Downloading => ItemState::Downloading,
+                Stage::Extracting => ItemState::Extracting,
+                Stage::Committing => ItemState::Committing,
+                Stage::Installing => ItemState::Installing,
+            };
+            if stage == Stage::Downloading {
+                it.bytes_done = done;
+                it.bytes_total = total;
+            }
+        });
+    };
+    let result = match &step.kind {
+        StepKind::Archive {
+            component_id,
+            kind,
+            artifact,
+            target,
+            strip_top,
+            check,
+        } => txn::install_archive(
+            ctx.http,
+            ctx.layout,
+            ctx.db,
+            &ArchiveInstall {
+                component_id: component_id.clone(),
+                kind: kind.clone(),
+                artifact: artifact.clone(),
+                target: PathBuf::from(target),
+                strip_top: *strip_top,
+                check: PathBuf::from(check),
+            },
+            &mut on,
+            &job.cancel,
+        ),
+        StepKind::SdkPackage { package } => {
+            let sdk = ctx.layout.android_sdk();
+            txn::install_sdk_package(
+                ctx.db,
+                &SdkPackageInstall {
+                    package: package.clone(),
+                    android_exe: sdk
+                        .join("cmdline-tools")
+                        .join("latest")
+                        .join("bin")
+                        .join("android.exe"),
+                    sdk_root: sdk,
+                    env: ctx.android_env.clone(),
+                    log: log.to_path_buf(),
+                    timeout: ctx.sdk_timeout,
+                },
+                &mut on,
+                &job.cancel,
+            )
+        }
+        StepKind::Unsupported { reason } => {
+            job.item(i, |it| {
+                it.state = ItemState::Skipped;
+                it.message = Some(reason.clone());
+            });
+            return Ok(());
+        }
+    };
+    let ends = stages.iter().skip(1).map(|(_, t)| *t);
+    let parts: Vec<String> = stages
+        .iter()
+        .zip(ends.chain([std::time::Instant::now()]))
+        .map(|((s, from), to)| format!("{s:?} {:.1} s", (to - *from).as_secs_f64()))
+        .collect();
+    tracing::info!(component = %step.component, seconds = begun.elapsed().as_secs_f32(),
+        stages = %parts.join(", ").to_lowercase(), ok = result.is_ok(), "install step");
+    match result {
+        Ok(o) => {
+            job.item(i, |it| {
+                it.state = if o == Outcome::AlreadyInstalled {
+                    ItemState::AlreadyInstalled
+                } else {
+                    ItemState::Done
+                };
+                // INS-009b: e.g. a signature by a key this version does not know
+                if let Outcome::InstalledWithWarning(w) = &o {
+                    it.message = Some(w.clone());
+                }
+                if let Some(t) = it.bytes_total {
+                    it.bytes_done = t;
+                }
+            });
+            Ok(())
+        }
+        Err(e) => {
+            job.item(i, |it| {
+                it.state = if matches!(e, InstallError::Cancelled) {
+                    ItemState::Skipped
+                } else {
+                    ItemState::Failed
+                };
+                it.message = Some(e.to_string());
+            });
+            Err(e)
+        }
+    }
+}
+
 /// C-10: runs `prepared`'s steps as the job's next items (added with [`Job::append`] first).
 /// `last = false` leaves a successful job "running", so a watcher does not stop before the
 /// next part; the caller then appends more steps or calls [`Job::finish`].
@@ -571,112 +729,74 @@ pub fn run_part(job: &Job, prepared: &Prepared, ctx: &RunContext<'_>, last: bool
         return;
     }
     let log = PathBuf::from(job.status().log);
-    let mut failed: Option<InstallError> = None;
-    for (i, step) in prepared.steps.iter().enumerate() {
-        let i = i + offset;
-        if let Some(e) = &failed {
-            let msg = if matches!(e, InstallError::Cancelled) {
-                "cancelled"
-            } else {
-                "skipped after an earlier failure"
-            };
-            job.item(i, |it| {
-                it.state = ItemState::Skipped;
-                it.message = Some(msg.into());
-            });
-            continue;
-        }
-        let mut on = |stage: Stage, done: u64, total: Option<u64>| {
-            job.item(i, |it| {
-                it.state = match stage {
-                    Stage::Downloading => ItemState::Downloading,
-                    Stage::Extracting => ItemState::Extracting,
-                    Stage::Committing => ItemState::Committing,
-                    Stage::Installing => ItemState::Installing,
-                };
-                if stage == Stage::Downloading {
-                    it.bytes_done = done;
-                    it.bytes_total = total;
-                }
-            });
-        };
-        let result = match &step.kind {
-            StepKind::Archive {
-                component_id,
-                kind,
-                artifact,
-                target,
-                strip_top,
-                check,
-            } => txn::install_archive(
-                ctx.http,
-                ctx.layout,
-                ctx.db,
-                &ArchiveInstall {
-                    component_id: component_id.clone(),
-                    kind: kind.clone(),
-                    artifact: artifact.clone(),
-                    target: PathBuf::from(target),
-                    strip_top: *strip_top,
-                    check: PathBuf::from(check),
-                },
-                &mut on,
-                &job.cancel,
-            ),
-            StepKind::SdkPackage { package } => {
-                let sdk = ctx.layout.android_sdk();
-                txn::install_sdk_package(
-                    ctx.db,
-                    &SdkPackageInstall {
-                        package: package.clone(),
-                        android_exe: sdk
-                            .join("cmdline-tools")
-                            .join("latest")
-                            .join("bin")
-                            .join("android.exe"),
-                        sdk_root: sdk,
-                        env: ctx.android_env.clone(),
-                        log: log.clone(),
-                        timeout: ctx.sdk_timeout,
-                    },
-                    &mut on,
-                    &job.cancel,
-                )
+    // OPT-104: three workers take the steps, so that the next archive is loaded while up to two others are
+    // unpacked. Android CLI's packages stay one after the other, behind the parts they
+    // need: whether two of its processes may write one SDK folder is not known.
+    let queue = Mutex::new(Queue {
+        state: vec![StepState::Waiting; prepared.steps.len()],
+        failed: None,
+    });
+    let moved = std::sync::Condvar::new();
+    let work = || {
+        let mut q = queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            if q.failed.is_some() {
+                return;
             }
-            StepKind::Unsupported { reason } => {
-                job.item(i, |it| {
-                    it.state = ItemState::Skipped;
-                    it.message = Some(reason.clone());
-                });
+            let Some(i) = next_step(&prepared.steps, &q.state) else {
+                if q.state.iter().all(|s| *s != StepState::Waiting) {
+                    return;
+                }
+                // what is left waits for a step of the other worker
+                q = moved
+                    .wait(q)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 continue;
+            };
+            q.state[i] = StepState::Loading;
+            drop(q);
+            let loaded = || {
+                queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .state[i] = StepState::Unpacking;
+                moved.notify_all();
+            };
+            let result = run_step(job, i + offset, &prepared.steps[i], ctx, &log, &loaded);
+            q = queue
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            q.state[i] = StepState::Ended;
+            if let Err(e) = result {
+                // the first failure counts; the other worker ends the step it is in
+                q.failed.get_or_insert(e);
             }
+            moved.notify_all();
+        }
+    };
+    std::thread::scope(|s| {
+        s.spawn(work);
+        s.spawn(work);
+        work();
+    });
+    let q = queue
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let failed = q.failed;
+    if let Some(e) = &failed {
+        let msg = if matches!(e, InstallError::Cancelled) {
+            "cancelled"
+        } else {
+            "skipped after an earlier failure"
         };
-        match result {
-            Ok(o) => job.item(i, |it| {
-                it.state = if o == Outcome::AlreadyInstalled {
-                    ItemState::AlreadyInstalled
-                } else {
-                    ItemState::Done
-                };
-                // INS-009b: e.g. a signature by a key this version does not know
-                if let Outcome::InstalledWithWarning(w) = &o {
-                    it.message = Some(w.clone());
-                }
-                if let Some(t) = it.bytes_total {
-                    it.bytes_done = t;
-                }
-            }),
-            Err(e) => {
-                let msg = e.to_string();
-                job.item(i, |it| {
-                    it.state = if matches!(e, InstallError::Cancelled) {
-                        ItemState::Skipped
-                    } else {
-                        ItemState::Failed
-                    };
-                    it.message = Some(msg);
+        for (i, state) in q.state.iter().enumerate() {
+            if *state == StepState::Waiting {
+                job.item(i + offset, |it| {
+                    it.state = ItemState::Skipped;
+                    it.message = Some(msg.into());
                 });
-                failed = Some(e);
             }
         }
     }
@@ -901,6 +1021,49 @@ mod tests {
         assert!(prep.licences[0].text.contains("License Agreement"));
     }
 
+    /// OPT-104: archives go side by side; Android CLI's packages wait for what they need and
+    /// for each other.
+    #[test]
+    fn steps_side_by_side_keep_the_android_order() {
+        use StepState::{Ended, Loading, Unpacking, Waiting};
+        let step = |component: &str, mb: u64, sdk: bool| Step {
+            component: component.into(),
+            title: component.into(),
+            package: None,
+            version: None,
+            licences: vec![],
+            approx_download_bytes: mb,
+            kind: if sdk {
+                StepKind::SdkPackage {
+                    package: component.into(),
+                }
+            } else {
+                StepKind::Unsupported {
+                    reason: String::new(),
+                }
+            },
+        };
+        let steps = [
+            step("jdk", 182, false),
+            step("flutter", 1800, false),
+            step("android-cmdline-tools", 148, false),
+            step("android-platform", 66, true),
+            step("android-ndk", 782, true),
+        ];
+        let next = |state: [StepState; 5]| next_step(&steps, &state);
+        assert_eq!(next([Waiting; 5]), Some(1), "the largest first");
+        assert_eq!(next([Waiting, Loading, Waiting, Waiting, Waiting]), None);
+        let unpacks = [Waiting, Unpacking, Waiting, Waiting, Waiting];
+        assert_eq!(next(unpacks), Some(0), "the line is free");
+        assert_eq!(next([Ended, Unpacking, Waiting, Waiting, Waiting]), Some(2));
+        // the packages do not wait for Flutter, only for the JDK and Android CLI
+        assert_eq!(next([Unpacking, Ended, Ended, Waiting, Waiting]), None);
+        assert_eq!(next([Ended, Unpacking, Unpacking, Waiting, Waiting]), None);
+        assert_eq!(next([Ended, Unpacking, Ended, Waiting, Waiting]), Some(3));
+        assert_eq!(next([Ended, Unpacking, Ended, Loading, Waiting]), None);
+        assert_eq!(next([Ended, Ended, Ended, Ended, Waiting]), Some(4));
+    }
+
     #[test]
     fn run_refuses_without_licence_then_installs() {
         let f = fx("eng-run");
@@ -993,10 +1156,12 @@ mod tests {
         run(&job, &prep, &ctx);
         let st = job.status();
         assert_eq!(st.state, JobState::Failed);
-        assert_eq!(
-            (st.items[0].state, st.items[1].state),
-            (ItemState::Failed, ItemState::Skipped)
-        );
+        // OPT-104: the second worker may have begun the next step already; it then ends it
+        assert_eq!(st.items[0].state, ItemState::Failed);
+        assert!(matches!(
+            st.items[1].state,
+            ItemState::Done | ItemState::Skipped
+        ));
 
         let job = Job::new("c", &prep, &f.layout.logs().join("c.log"));
         job.cancel();

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="TUMR">
+  <rect width="16" height="16" rx="3.5" fill="#F2F0EA"/>
+  <g transform="translate(3 1)">
+    <path fill="#20252B" d="M3 14H2.5A2.5 2.5 0 0 1 0 11.5V2.5A2.5 2.5 0 0 1 2.5 0H3V1H2.5A1.5 1.5 0 0 0 1 2.5V11.5A1.5 1.5 0 0 0 2.5 13H3Z"/>
+    <path fill="#20252B" d="M4 0h1v1h-1ZM6 0h1v1h-1ZM8 2h1v1h-1ZM8 4h1v1h-1ZM8 6h1v1h-1Z"/>
+    <path fill="#4263EB" d="M4 8H10V10H8V12H6V14H4Z"/>
+  </g>
+</svg>

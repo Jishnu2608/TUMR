@@ -170,6 +170,8 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
     case "install.cancel":
       return { cancelling: true };
     case "components.list":
+      // the sizes take their time, as on a real PC
+      if ((_params as { sizes?: boolean } | undefined)?.sizes !== false) await new Promise((r) => setTimeout(r, 2500));
       return {
         components: [
           { id: "jdk/temurin@17.0.21+9", version: "17.0.21+9", ok: true, size_bytes: 317718528 },
@@ -183,6 +185,7 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
           { avd: "tumr_flip_api36", bytes: 1766850560, unused_days: 35 },
         ],
         unused_after_days: 14,
+        custom_mates: [{ id: "mate/58", name: "TUMR Mate 58 (custom)", projects: ["shop"], bytes: 780_000_000, unused_days: 3 }],
       };
     case "components.clean":
       await new Promise((r) => setTimeout(r, 800));
@@ -190,6 +193,12 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
     case "admin.run":
       return { action: "enable-whpx", status: "already-on", message: "Windows Hypervisor Platform is on and usable" };
     case "project.run":
+      if ((_params as any)?.route === "preview" && !(_params as any).accept_limits) {
+        const custom = String((_params as any).path).includes("shop");
+        return { status: "needs_choice", choice: custom
+          ? { reason: "custom-mate", message: "TUMR Mate does not have all native parts of this project", reasons: [{ text: "This project uses parts that TUMR Mate does not have: react-native-webview 17.2.0", file: "package.json" }] }
+          : { reason: "limits", message: "the project opens in TUMR Mate, but parts of it will not work there", reasons: [{ text: "Push messages do not arrive", file: "package.json", silent: true }] } };
+      }
       await new Promise((r) => setTimeout(r, 1500));
       return { status: "running", package: "com.example.my_app", serial: "emulator-5554", adapter: "flutter", seconds: 41, watching: true, capabilities: { hot_reload: true, hot_restart: true } };
     case "preview.open":
@@ -221,9 +230,22 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
     case "device.size_remove":
       return { removed: true };
     // `?mate=1`: as after Mate's first release (MATE-082); the squares are a stand-in
+    // TMW-07: the choices of TUMR Mate, by the project's name
+    case "mate.check":
+      return { answer: "limited", reasons: [{ text: "Push messages do not arrive", file: "package.json", silent: true }] };
+    case "mate.list":
+      return { device: "emulator-5554", projects: [{ id: "a", name: "sample-expo", folder: "D:\\apps\\sample-expo", kind: "react-native", route: "preview", in_mate: "com.tumr.mate", app: null }] };
+    case "mate.clean":
+      return { items: [], done: true };
+    case "mate.build":
+      return { name: "TUMR Mate (custom)", projects: ["sample-expo"], parts: [{ name: "react-native-webview", version: "17.2.0", projects: ["sample-expo"] }], last_seconds: 0, done: false };
+    case "mate.wifi":
+      return { on: true, phones: [{ id: "a", name: "Pixel 9", connected: true }], code_seconds: 300, paired: 0, last: "" };
+    case "mate.pair":
+      return { digits: "4812", rows: Array.from({ length: 53 }, (_, y) => Array.from({ length: 53 }, (_, x) => ((x * 7 + y * 13 + x * y) % 3 ? "0" : "1")).join("")) };
     case "mate.release":
       return new URLSearchParams(window.location.search).get("mate")
-        ? { url: "https://github.com/Jishnu2608/TUMR/releases/download/mate-v0.1.0/tumr-mate-0.1.0.apk", version: "0.1.0", bytes: 208_000_000, rows: Array.from({ length: 33 }, (_, y) => Array.from({ length: 33 }, (_, x) => ((x * 7 + y * 13 + x * y) % 3 ? "0" : "1")).join("")) }
+        ? { at_hand: true, url: "https://github.com/Jishnu2608/TUMR/releases/download/mate-v0.1.0/tumr-mate-0.1.0.apk", version: "0.1.0", bytes: 208_000_000, rows: Array.from({ length: 33 }, (_, y) => Array.from({ length: 33 }, (_, x) => ((x * 7 + y * 13 + x * y) % 3 ? "0" : "1")).join("")) }
         : { url: null };
     case "device.list": {
       // `?phone=ready` / `?phone=ask` plugs a phone in 4 s after the page opened (TB-79)

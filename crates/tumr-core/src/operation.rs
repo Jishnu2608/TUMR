@@ -131,6 +131,37 @@ impl Operation {
         });
     }
 
+    /// OPT-112: how long each stage took, in milliseconds and in the order they began; a stage
+    /// entered twice counts once, with both times.
+    #[must_use]
+    pub fn stages(&self) -> Vec<(OpState, u64)> {
+        let mut v: Vec<(OpState, u64)> = Vec::new();
+        for s in &self.steps {
+            let ms = s.ended_ms.map_or(0, |end| end.saturating_sub(s.started_ms));
+            match v.iter_mut().find(|(state, _)| *state == s.state) {
+                Some((_, sum)) => *sum += ms,
+                None => v.push((s.state, ms)),
+            }
+        }
+        v
+    }
+
+    /// The stages as one line for the log: `validating 0.2 s, building 3.1 s, launching 1.0 s`.
+    #[must_use]
+    pub fn stage_line(&self) -> String {
+        let part = |(state, ms): (OpState, u64)| {
+            let name = serde_json::to_value(state).unwrap_or_default();
+            format!(
+                "{} {}.{} s",
+                name.as_str().unwrap_or("?").replace('_', " "),
+                ms / 1000,
+                ms % 1000 / 100
+            )
+        };
+        let parts: Vec<String> = self.stages().into_iter().map(part).collect();
+        parts.join(", ")
+    }
+
     /// The adapter reported success: a run's app is running, a reload is applied.
     pub fn succeed(&mut self) {
         if self.state.is_final() {
@@ -238,6 +269,29 @@ impl Operations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OPT-112: the stages add up to the whole run.
+    #[test]
+    fn stages_add_up_to_the_whole() {
+        let mut op = Operation::start("run");
+        for s in [
+            OpState::WaitingForDevice,
+            OpState::Building,
+            OpState::Launching,
+            OpState::Building,
+        ] {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            op.enter(s);
+        }
+        op.succeed();
+        let stages = op.stages();
+        assert_eq!(stages.len(), 4, "building is one stage");
+        let sum: u64 = stages.iter().map(|(_, ms)| ms).sum();
+        assert_eq!(sum, op.ended_ms.unwrap() - op.started_ms);
+        assert!(op
+            .stage_line()
+            .starts_with("validating 0.0 s, waiting for device"));
+    }
 
     #[test]
     fn a_run_succeeds_only_at_the_end() {

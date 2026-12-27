@@ -177,6 +177,15 @@ fn needs_consent(method: &str, params: &Value) -> Option<(String, String, String
                 format!("project:{}", folder_key(&path)),
             ))
         }
+        // TMW-06: what will not work in TUMR Mate is the user's to accept, once per project
+        methods::PROJECT_RUN if params["accept_limits"] == true => {
+            let path = crate::run_api::normalise(params["path"].as_str().unwrap_or(""));
+            Some((
+                "open project in TUMR Mate, although parts of it do not work there".into(),
+                path.clone(),
+                format!("mate-limits:{}", folder_key(&path)),
+            ))
+        }
         methods::PROJECT_RUN | methods::PROJECT_TEST | methods::ADAPTER_CHECK => {
             let raw = params["path"].as_str().unwrap_or("");
             let path = crate::run_api::normalise(raw);
@@ -776,7 +785,15 @@ pub(crate) fn digest_value(state: &ApiState, since: Option<&str>) -> Value {
     };
     json!({
         "session": session.map(|s| json!({ "state": s.state, "profile": s.profile, "device": s.serial, "app": s.app })),
-        "run": run.map(|r| json!({ "adapter": r.adapter, "package": r.package, "alive": alive })),
+        "run": run.map(|r| {
+            let mut v = json!({ "adapter": r.adapter, "package": r.package, "alive": alive });
+            // TMW-06: the package is TUMR Mate's; what is open in it is the project
+            if r.route == crate::run_api::Route::Preview {
+                v["in"] = json!("TUMR Mate");
+                v["project"] = json!(r.project);
+            }
+            v
+        }),
         "problems": { "total": total, "by_category": counts, "new": n_new, "top": top },
         "last_event": last,
         "cursor": cursor,
@@ -1007,6 +1024,13 @@ mod tests {
                 .unwrap()
                 .2
         );
+        // TMW-06: a granted folder does not cover the limits of TUMR Mate
+        let (_, _, limits) = needs_consent(
+            methods::PROJECT_RUN,
+            &json!({"path": "C:\\x", "route": "preview", "accept_limits": true}),
+        )
+        .unwrap();
+        assert!(limits.starts_with("mate-limits:"));
         assert!(needs_consent(methods::SESSION_START, &json!({"profile": "large"})).is_some());
         assert!(needs_consent(methods::DEVICE_SELECT, &json!({"id": "d-0123456789ab"})).is_some());
         assert!(needs_consent(methods::PROJECT_RELOAD, &json!({})).is_none());

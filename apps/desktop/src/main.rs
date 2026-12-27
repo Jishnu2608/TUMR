@@ -77,6 +77,17 @@ const ALLOWED: &[&str] = &[
     methods::DEVICE_LIST,
     // MATE-082: the QR code that installs TUMR Mate
     methods::MATE_RELEASE,
+    // TMW-07: projects in TUMR Mate; what installs, builds or removes asks in the window first
+    methods::MATE_CHECK,
+    methods::MATE_LIST,
+    methods::MATE_CLEAN,
+    methods::MATE_INSTALL,
+    methods::MATE_BUILD,
+    // MATE-101: a phone over Wi-Fi; the code shows only after a click
+    methods::MATE_WIFI,
+    methods::MATE_PAIR,
+    // MATE-123: a custom Mate in the disk view, after a question
+    methods::MATE_REMOVE_CUSTOM,
     // AG-01: fix-loop settings in the Agents screen
     methods::AGENT_LOOP,
     methods::AGENT_LOOP_SET,
@@ -107,7 +118,14 @@ impl Bridge {
         let target = self.target.as_ref().map_err(Clone::clone)?;
         // AUD-P1-6: a run or a device switch takes minutes; on the shared connection every other
         // call (progress, Cancel, the problems) would wait behind it. They get their own.
-        if matches!(method, methods::PROJECT_RUN | methods::SESSION_START) {
+        if matches!(
+            method,
+            methods::PROJECT_RUN
+                | methods::SESSION_START
+                | methods::COMPONENTS_LIST
+                | methods::MATE_INSTALL
+                | methods::MATE_BUILD
+        ) {
             let (mut c, _) = target.connect_or_start().await?;
             return match c.call_raw(method, params).await {
                 Ok(v) => Ok(v),
@@ -336,6 +354,33 @@ fn dock_rect(work: (i32, i32, u32, u32), dock: Dock, scale: f64) -> (i32, i32, u
     )
 }
 
+/// BRAND-003: the symbol for a dark or a light ground, each size drawn on whole pixels.
+fn window_icon(dark: bool) -> &'static [u8] {
+    if dark {
+        include_bytes!("../icons/window-dark.ico")
+    } else {
+        include_bytes!("../icons/window-light.ico")
+    }
+}
+
+/// BRAND-003: the window's icons follow the theme of Windows and the scaling of the screen. By
+/// itself Tauri sets one large picture, and Windows shrinks it for the heading.
+fn follow_theme(win: &tauri::WebviewWindow) {
+    let Ok(h) = win.hwnd() else { return };
+    let h = h.0 as isize;
+    let set = move |dark: tumr_platform::theme::Dark| {
+        let (heading, taskbar) = (window_icon(dark.apps), window_icon(dark.taskbar));
+        let _ = tumr_platform::window::set_icons(h, heading, taskbar);
+    };
+    set(tumr_platform::theme::dark());
+    win.on_window_event(move |e| {
+        if matches!(e, tauri::WindowEvent::ScaleFactorChanged { .. }) {
+            set(tumr_platform::theme::dark());
+        }
+    });
+    std::thread::spawn(move || tumr_platform::theme::watch(set));
+}
+
 fn open_preview(app: &tauri::App, dock: Dock) -> tauri::Result<()> {
     let win = tauri::WebviewWindowBuilder::new(
         app,
@@ -347,6 +392,7 @@ fn open_preview(app: &tauri::App, dock: Dock) -> tauri::Result<()> {
     .min_inner_size(240.0, 400.0)
     .visible(false)
     .build()?;
+    follow_theme(&win);
     if let Some(m) = win.primary_monitor()? {
         let wa = m.work_area();
         let (x, y, w, h) = dock_rect(
@@ -369,11 +415,13 @@ fn open_preview(app: &tauri::App, dock: Dock) -> tauri::Result<()> {
 }
 
 fn open_wizard(app: &tauri::App) -> tauri::Result<()> {
-    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-        .title("Toolchain Universal Mobile Runtime")
-        .inner_size(960.0, 720.0)
-        .min_inner_size(720.0, 560.0)
-        .build()?;
+    let win =
+        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+            .title("Toolchain Universal Mobile Runtime")
+            .inner_size(960.0, 720.0)
+            .min_inner_size(720.0, 560.0)
+            .build()?;
+    follow_theme(&win);
     Ok(())
 }
 

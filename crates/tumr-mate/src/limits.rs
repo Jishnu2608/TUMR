@@ -102,6 +102,12 @@ pub fn met(line: &str, mate: &mut Watched, mates: impl FnOnce(u32) -> bool) -> O
     if feature == "activities" && what.starts_with("com.tumr.mate.") {
         return None;
     }
+    // MATE-120: providers of Android Auto and Google, which libraries ask for on every device
+    // (Media3: is the phone in a car?); as an own app they do not answer either
+    let of_others = ["androidx.car.", "com.google.android."];
+    if feature == "providers" && of_others.iter().any(|o| what.starts_with(o)) {
+        return None;
+    }
     // a page nobody can show is no matter of Mate
     if feature == "links" && what.starts_with("http") {
         return None;

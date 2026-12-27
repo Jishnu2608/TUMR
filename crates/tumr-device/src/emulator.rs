@@ -348,6 +348,9 @@ pub struct Instance {
     _leases: Vec<Lease>,
     /// TB-28: how to save the state at a stop; `None` for emulators that never start from one.
     keep: Option<Keep>,
+    /// OPT-133: somebody used it: an app, a touch, a setting. Until then the state it was loaded
+    /// from is still the right one, and a stop need not write it (2.6 to 3.6 GB) again.
+    used: bool,
     pub report: BootReport,
 }
 
@@ -371,6 +374,19 @@ impl Instance {
         self.supervisor.is_running(&self.name)
     }
 
+    /// OPT-133: from now on a stop saves the state.
+    pub fn mark_used(&mut self) {
+        self.used = true;
+    }
+
+    /// OPT-133: whether the state on the disk is still the one this emulator was loaded from.
+    fn unchanged(&self, avd_dir: &Path) -> bool {
+        !self.used
+            && self.report.mode == BootMode::Warm
+            && self.report.apps_gone.is_empty()
+            && read_record(avd_dir).is_some()
+    }
+
     /// TB-28: saves the emulator's state, then stops it. A warm start puts the whole disk back to
     /// the saved state, so without this every app and its data since then would be gone. Nothing
     /// is saved when the screen does not draw, or when none of the developer's apps is (or was)
@@ -391,6 +407,9 @@ impl Instance {
         if !self.is_running() || !self.report.health.ok {
             return Err("it had stopped or did not draw".into());
         }
+        if self.unchanged(&keep.avd_dir) {
+            return Err("nothing was done on it; the state before is kept".into());
+        }
         let serial = self.report.serial.clone();
         // asked first: with a stuck disk every other question below waits for its time limit
         if !disk_settles(keep.adb_port, &serial, DISK) {
@@ -398,14 +417,26 @@ impl Instance {
             return Err("its disk did not answer; the next start is a full one".into());
         }
         let apps = own_apps(keep.adb_port, &serial)?;
-        if apps.is_empty() && read_apps(&keep.avd_dir).is_empty() {
+        // OPT-101: the first stop after a cold start saves in any case: else there is no state
+        if apps.is_empty()
+            && read_apps(&keep.avd_dir).is_empty()
+            && read_record(&keep.avd_dir).is_some()
+        {
             return Err("no app was put on it".into());
         }
         // a quiet state: no app in front or in the background, everything written to the disk
         let _ = adb::shell(keep.adb_port, &serial, "input keyevent KEYCODE_HOME");
         // TB-84: `kill-all` leaves an app with a running service (TUMR Mate). A state saved with one
         // that had drawn often comes back with a broken picture: the next app is black.
-        let _ = adb::shell(keep.adb_port, &serial, &stop_apps(&apps));
+        let mut open = apps.clone();
+        // OPT-115: the emulator refuses to save while Chrome (a web project) draws with Vulkan
+        open.push(CHROME.into());
+        let chrome = crate::app::pid(keep.adb_port, &serial, CHROME).is_some();
+        let _ = adb::shell(keep.adb_port, &serial, &stop_apps(&open));
+        if chrome {
+            // it gives its graphics back a little later
+            std::thread::sleep(CHROME_ENDS);
+        }
         let _ = adb::shell(keep.adb_port, &serial, "am kill-all");
         let grpc = self
             .report
@@ -422,7 +453,14 @@ impl Instance {
             forget_record(&keep.avd_dir);
             return Err("it started no new apps; the next start is a fresh one".into());
         }
-        save_snapshot(&keep, &mut self.report)?;
+        if let Err(e) = save_snapshot(&keep, &mut self.report) {
+            // OPT-115: an app that has just ended may still hold the graphics for a moment
+            if !e.contains(SAVE_SKIPPED) {
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            save_snapshot(&keep, &mut self.report)?;
+        }
         write_apps(&keep.avd_dir, &apps);
         save_spare(&keep, &self.report);
         Ok(())
@@ -480,6 +518,12 @@ fn disk_settles(adb_port: u16, serial: &str, limit: Duration) -> bool {
     }
     false
 }
+
+/// Part of the system image, so it is not among the installed apps.
+const CHROME: &str = "com.android.chrome";
+const CHROME_ENDS: Duration = Duration::from_secs(4);
+/// The console's answer when an app that draws with Vulkan is still there.
+const SAVE_SKIPPED: &str = "Snapshot save is skipped";
 
 /// How long a healthy disk may take, on a slow PC too.
 const DISK: Duration = Duration::from_secs(10);
@@ -707,6 +751,7 @@ fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
         name: owner.clone(),
         _leases: vec![console_lease, grpc_lease],
         keep: None,
+        used: false,
         report: BootReport {
             avd: opts.avd.clone(),
             serial: serial.clone(),
@@ -827,6 +872,8 @@ pub struct SavedState {
     /// The emulator (`tumr_fold_api36`).
     pub avd: String,
     pub bytes: u64,
+    /// OPT-126: the part of `bytes` that TUMR never loads ([`QUICKBOOT`]).
+    pub leftover_bytes: u64,
     /// Whole days since the emulator was last started.
     pub unused_days: u64,
 }
@@ -842,15 +889,17 @@ pub fn saved_states(avd_home: &Path, now: SystemTime) -> Vec<SavedState> {
             let name = e.file_name().to_string_lossy().into_owned();
             let avd = name.strip_suffix(".avd")?.to_string();
             let dir = e.path();
+            let leftover_bytes = dir_size(&dir.join("snapshots").join(QUICKBOOT));
             let bytes = dir_size(&dir.join("snapshots").join(SNAPSHOT))
                 + dir_size(&dir.join("snapshots").join(SPARE))
-                + dir_size(&dir.join("snapshots").join(QUICKBOOT));
+                + leftover_bytes;
             if !avd.starts_with("tumr_") || bytes == 0 {
                 return None;
             }
             Some(SavedState {
                 avd,
                 bytes,
+                leftover_bytes,
                 unused_days: now
                     .duration_since(last_start(&dir)?)
                     .map_or(0, |d| d.as_secs())
@@ -960,7 +1009,11 @@ fn launch_saved(opts: &BootOptions, spare: bool) -> Result<Instance, String> {
                 inst.kill();
                 return Err("apps stayed black after its state was loaded".into());
             }
-            Ok(inst) => return Ok(inst),
+            Ok(mut inst) => {
+                // the first state is bad: the next stop writes a new one in any case
+                inst.used = state == SPARE;
+                return Ok(inst);
+            }
             Err(e) => last = format!("loading the snapshot failed: {e}"),
         }
     }
@@ -1047,13 +1100,6 @@ fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
                 inst.report.cold_reason =
                     Some("the emulator could not load the snapshot and booted cold".into());
                 forget_record(&opts.avd_dir);
-                if opts.save_snapshot {
-                    if let Err(e) = save_snapshot(&keep, &mut inst.report) {
-                        inst.report.cold_reason = Some(format!(
-                            "the emulator could not load the snapshot and booted cold; saving a new one failed: {e}"
-                        ));
-                    }
-                }
                 return Ok(inst);
             }
             Ok(inst) => {
@@ -1077,13 +1123,8 @@ fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
         return Err(format!("{RENDER_FAILED}: {problem}"));
     }
     if opts.save_snapshot {
+        // OPT-101: the first stop saves the state; here the user would wait about 10 s for it
         inst.keep = Some(keep.clone());
-        if let Err(e) = save_snapshot(&keep, &mut inst.report) {
-            inst.report.cold_reason = Some(format!(
-                "{}; saving the warm snapshot failed: {e}",
-                inst.report.cold_reason.clone().unwrap_or_default()
-            ));
-        }
     }
     Ok(inst)
 }

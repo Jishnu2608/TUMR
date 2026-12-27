@@ -28,8 +28,6 @@ pub struct MateHost {
     name: String,
     folder: String,
     engine: Engine,
-    /// Kotlin and Java with a start screen: the screen after it.
-    next_screen: Option<String>,
     state: Weak<ApiState>,
     flags: Arc<Flags>,
 }
@@ -76,7 +74,6 @@ impl MateHost {
         link: Link,
         project: &std::path::Path,
         engine: Engine,
-        next_screen: Option<String>,
     ) -> Self {
         Self {
             link,
@@ -84,16 +81,15 @@ impl MateHost {
             name: shown_name(project),
             folder: project.display().to_string(),
             engine,
-            next_screen,
             state: state.self_ref.get().cloned().unwrap_or_default(),
             flags: Arc::default(),
         }
     }
 
-    /// MATE-117: the screen Mate opens: the one after a start screen, else the one with the icon.
+    /// MATE-117: the screen Mate opens: the one with the icon.
     fn first_screen(&self, p: &PreviewProject) -> Option<String> {
-        if self.engine != Engine::Apk || self.next_screen.is_some() {
-            return self.next_screen.clone();
+        if self.engine != Engine::Apk {
+            return None;
         }
         let sdk = self.state.upgrade()?.toolchains.join("android-sdk");
         tumr_device::app::apk_activity(&tumr_device::app::find_aapt2(&sdk)?, p.file.as_deref()?)
@@ -367,6 +363,7 @@ impl PreviewHost for MateHost {
             entry: p.entry.clone(),
             config: p.config.clone(),
             activity: self.first_screen(p),
+            demo: false,
         };
         self.flags.busy.store(true, Ordering::SeqCst);
         self.flags.shown.store(false, Ordering::SeqCst);
@@ -384,7 +381,10 @@ impl PreviewHost for MateHost {
                         line: "TUMR Mate is starting".into(),
                     });
                 })
-                .and_then(|hello| self.link.open(hello, &project, p.file.as_deref()))
+                .and_then(|hello| {
+                    self.link
+                        .with_token(hello, |h| self.link.open(h, &project, p.file.as_deref()))
+                })
                 .map_err(|e| match e {
                     LinkError::Local(e) => AdapterError::Failed(e),
                     e => AdapterError::LaunchFailed(e.to_string()),

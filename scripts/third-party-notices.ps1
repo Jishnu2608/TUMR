@@ -48,6 +48,8 @@ $lines.Add("Toolchain Universal Mobile Runtime includes the following third-part
 $lines.Add("")
 $lines.Add("Tools the runtime downloads at the user's request (JDK, Android SDK and emulator, Flutter, Node.js, Gradle and others) are not part of this distribution; their licences are shown in the app before they are installed.")
 $lines.Add("")
+$lines.Add("The Android app TUMR Mate is a file of its own with its own licence (``apps/tumr-mate/LICENSE``). The software of others in it, with every licence text, is listed in the app under About TUMR Mate and in ``apps/tumr-mate/notices``.")
+$lines.Add("")
 $lines.Add("## Rust crates ($($rust.Count))")
 $lines.Add("")
 $lines.Add("| Crate | Version | Licence | Source |")

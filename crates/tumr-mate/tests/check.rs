@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use tumr_mate::check::{best, check, Against, Answer, Contents, Report};
+use tumr_mate::check::{best, check, Against, Answer, Contents, Dart, Report};
 
 struct Folder(PathBuf);
 
@@ -46,7 +46,10 @@ fn with() -> Against {
     Against {
         mate,
         api: Some(36),
-        pub_caches: Vec::new(),
+        dart: Dart {
+            caches: Vec::new(),
+            flutter: None,
+        },
     }
 }
 
@@ -86,20 +89,21 @@ fn kotlin_and_java() {
     let library = "dependencies { implementation(libs.androidx.lifecycle.process) }";
     // name, launcher, permissions, more of the manifest, code, build file, answer, features
     #[rustfmt::skip]
-    let projects: [(&str, &str, &str, &str, &str, &str, Answer, &[&str]); 16] = [
+    let projects: [(&str, &str, &str, &str, &str, &str, Answer, &[&str]); 17] = [
         ("k-clean", "MainActivity", no, no, main, no, Answer::Ready, &[]),
-        ("k-screens", "MainActivity", no, r#"<activity android:name=".DetailActivity" />"#, detail, no, Answer::Limited, &["activities"]),
+        ("k-screens", "MainActivity", no, r#"<activity android:name=".DetailActivity" />"#, detail, no, Answer::Ready, &[]),
+        ("k-alone", "MainActivity", no, r#"<activity android:name=".DetailActivity" android:launchMode="singleInstance" />"#, detail, no, Answer::Limited, &["activities"]),
         ("k-service", "MainActivity", &sync, r#"<service android:name=".Sync" />"#, main, no, Answer::Limited, &["services"]),
-        ("k-splash", "SplashActivity", no, r#"<activity android:name=".MainActivity" />"#, splash, no, Answer::Limited, &["start"]),
+        ("k-splash", "SplashActivity", no, r#"<activity android:name=".MainActivity" />"#, splash, no, Answer::Ready, &[]),
         ("k-key", "MainActivity", no, r#"<meta-data android:name="com.example.API_KEY" android:value="abc" />"#, main, no, Answer::Limited, &["manifest-values"]),
-        ("k-library", "MainActivity", no, no, main, library, Answer::Limited, &["self-starting"]),
+        ("k-library", "MainActivity", no, no, main, library, Answer::Ready, &[]),
         ("k-unused", "MainActivity", no, r#"<activity android:name=".OldActivity" />"#, old_one, no, Answer::Ready, &[]),
         ("j-clean", "MainActivity", no, no, main, no, Answer::Ready, &[]),
         ("j-provider", "MainActivity", no, r#"<provider android:name=".MainActivity$Notes" android:authorities="x" />"#, main, no, Answer::Limited, &["providers"]),
         ("j-reminder", "MainActivity", no, r#"<receiver android:name=".MainActivity$Remind" />"#, main, no, Answer::Limited, &["receivers"]),
         ("j-permission", "MainActivity", &contacts, no, main, no, Answer::Limited, &["permissions"]),
-        ("j-link", "MainActivity", no, link, main, no, Answer::Limited, &["activities", "links"]),
-        ("j-splash", "SplashActivity", no, r#"<activity android:name=".SplashActivity$Home" />"#, splash, no, Answer::Limited, &["start"]),
+        ("j-link", "MainActivity", no, link, main, no, Answer::Limited, &["links"]),
+        ("j-splash", "SplashActivity", no, r#"<activity android:name=".SplashActivity$Home" />"#, splash, no, Answer::Ready, &[]),
         ("camera, which Mate has", "MainActivity", &camera, no, main, no, Answer::Ready, &[]),
         ("a permission for older Android versions", "MainActivity", &old, no, main, no, Answer::Ready, &[]),
         ("a start screen only in a comment", "MainActivity", no, no, "class MainActivity { /* startActivity(x); finish() */ }", no, Answer::Ready, &[]),
@@ -119,7 +123,7 @@ fn kotlin_and_java() {
 #[test]
 fn libraries_are_found_in_every_form_of_a_build_file() {
     let toml = "[libraries]\nplay-billing = { group = \"com.android.billingclient\", name = \"billing\", version = \"8.0.0\" }\nandroidx-work-runtime-ktx = { module = \"androidx.work:work-runtime-ktx\", version = \"2.10.0\" }\ngoogle-auth = { module = \"com.google.android.gms:play-services-auth\", version.ref = \"x\" }\n";
-    let cases: [(&str, &[&str]); 6] = [
+    let cases: [(&str, &[&str]); 12] = [
         ("implementation(libs.play.billing)", &["payments"]),
         (
             r#"implementation "com.google.android.gms:play-services-maps:19.0.0""#,
@@ -127,9 +131,34 @@ fn libraries_are_found_in_every_form_of_a_build_file() {
         ),
         (
             "implementation(libs.androidx.work.runtime.ktx)",
-            &["self-starting"],
+            &["background-work"],
         ),
         ("implementation(libs.google.auth)", &["google-sign-in"]),
+        // MATE-074: whole names only, and every kind of library tied to the app's identity
+        (
+            "implementation('com.google.android.gms:play-services-auth-api-phone:18.3.1')",
+            &[],
+        ),
+        (
+            "implementation(\"androidx.credentials:credentials-play-services-auth:1.6.0\")\nimplementation(\"com.google.android.libraries.identity.googleid:googleid:1.2.1\")",
+            &["google-sign-in", "sign-in"],
+        ),
+        (
+            "implementation(\"com.google.android.play:app-update-ktx:2.1.0\")",
+            &["play-store"],
+        ),
+        (
+            "implementation(\"com.google.android.play:integrity:1.7.0\")",
+            &["app-integrity"],
+        ),
+        (
+            "implementation(\"com.google.android.gms:play-services-ads:25.6.0\")",
+            &["ads"],
+        ),
+        (
+            "implementation(\"com.google.android.gms:play-services-ads-identifier:18.3.0\")",
+            &[],
+        ),
         ("// implementation(libs.play.billing)", &[]),
         ("implementation(libs.play.billing.other)", &[]),
     ];
@@ -331,7 +360,7 @@ fn expo_projects() {
             "stepper",
             "1.0.0",
             r#""android""#,
-            Answer::FullOnly,
+            Answer::CustomMate,
             Some("module-version"),
         ),
     ] {
@@ -372,16 +401,59 @@ fn dart(f: &Folder, flutter: &str, lock: &str) {
         .file("app/android/app/src/main/java/io/GeneratedPluginRegistrant.java", "class GeneratedPluginRegistrant {}");
 }
 
+/// The members of a Dart workspace share the lock file above them; only what a member needs counts.
+#[test]
+fn a_workspace_member_has_its_own_plugins() {
+    let f = Folder::new("workspace");
+    let hosted = |n: &str| {
+        format!("  {n}:\n    dependency: transitive\n    description:\n      name: {n}\n    source: hosted\n    version: \"1.0.0\"\n")
+    };
+    let plugin = "name: p\nversion: 1.0.0\nflutter:\n  plugin:\n    platforms:\n      android:\n        package: x\n        pluginClass: P\n";
+    f.file("pubspec.lock", &format!("packages:\n{}{}sdks:\n", hosted("mine"), hosted("theirs") + &hosted("dart_only")))
+        .file(".dart_tool/package_graph.json", r#"{"packages":[{"name":"app","dependencies":["mine","dart_only"]},{"name":"dart_only","dependencies":[]},{"name":"mine","dependencies":[]},{"name":"theirs","dependencies":[]}]}"#)
+        .file("app/pubspec.yaml", "name: app\nresolution: workspace\ndependencies:\n  mine: any\n")
+        .file("cache/hosted/pub.dev/mine-1.0.0/pubspec.yaml", plugin)
+        .file("cache/hosted/pub.dev/dart_only-1.0.0/pubspec.yaml", "name: d\nversion: 1.0.0\nflutter:\n  plugin:\n    platforms:\n      android:\n        dartPluginClass: D\n      ios:\n        pluginClass: I\n")
+        .file("cache/hosted/pub.dev/theirs-1.0.0/pubspec.yaml", plugin);
+    let mut w = with();
+    w.dart.caches = vec![f.0.join("cache")];
+    let r = check(&f.0.join("app"), &w);
+    let missing: Vec<_> = r
+        .reasons
+        .iter()
+        .filter(|r| r.feature == "module-missing")
+        .collect();
+    assert_eq!(missing.len(), 1, "{r:?}");
+    assert_eq!(missing[0].what, ["mine"]);
+}
+
 #[test]
 fn flutter_projects() {
     let run = |f: &Folder| {
         let mut w = with();
-        w.pub_caches = vec![f.0.join("cache")];
+        w.dart.caches = vec![f.0.join("cache")];
         check(&f.0.join("app"), &w)
     };
     let f = Folder::new("flutter");
     dart(&f, "", "");
     expect("f-clean", &run(&f), "flutter", Answer::Ready, &[]);
+    // MATE-127: any version is fine for the project, but not for Mate
+    let mut w = with();
+    w.dart = Dart {
+        caches: vec![f.0.join("cache")],
+        flutter: Some("3.50.4".into()),
+    };
+    let r = check(&f.0.join("app"), &w);
+    expect(
+        "f-newer",
+        &r,
+        "flutter",
+        Answer::FullOnly,
+        &["engine-version"],
+    );
+    assert!(r.reasons[0].text.contains("3.50.4"), "{r:?}");
+    w.dart.flutter = Some(w.mate.flutter.clone());
+    assert_eq!(check(&f.0.join("app"), &w).answer, Answer::Ready);
     dart(&f, "  flutter: '>=3.51.0'\r\n", "");
     expect(
         "f-version",
@@ -536,7 +608,7 @@ fn the_mate_with_the_projects_engine_is_chosen() {
     let pick = |files: &dyn Fn(&Folder)| {
         let f = Folder::new("two-mates");
         files(&f);
-        let (i, r) = best(&f.0, &mates, Some(36), &[]).unwrap();
+        let (i, r) = best(&f.0, &mates, Some(36), &Dart::default()).unwrap();
         (i, r.answer)
     };
     let expo = |sdk: &'static str, rn: &'static str| {
@@ -652,35 +724,4 @@ fn libraries_that_start_themselves_are_found_after_a_build() {
         let r = check(&f.0, &with());
         assert_eq!(r.reasons[0].what, ["androidx.work:work-runtime"]);
     }
-}
-
-#[test]
-fn a_start_screen_leads_to_the_next_one() {
-    let manifest = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>
-        <activity android:name=".Splash"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
-        <activity android:name=".Home"/></application></manifest>"#;
-    let run = |body: &str| {
-        let f = Folder::new("start");
-        f.file("gradlew.bat", "")
-            .file("settings.gradle.kts", "include(\":app\")")
-            .file(
-                "app/build.gradle.kts",
-                "plugins { id(\"com.android.application\") }",
-            )
-            .file("app/src/main/AndroidManifest.xml", manifest)
-            .file("app/src/main/java/Splash.kt", body);
-        check(&f.0, &with())
-    };
-    let r = run(
-        "class Splash { fun go() { startActivity(Intent(this, Home::class.java)); finish() } }",
-    );
-    assert_eq!(r.next_screen.as_deref(), Some("Home"));
-    assert_eq!(r.answer, Answer::Limited);
-    let r = run("class Splash { fun go() { startActivity(next()); finish() } }");
-    assert_eq!((r.next_screen, r.answer), (None, Answer::FullOnly));
-    let r = run("class Splash { fun go() { startActivity(Intent(this, Home::class.java)) } }");
-    assert_eq!(
-        r.next_screen, None,
-        "it stays on the screen: no start screen"
-    );
 }
