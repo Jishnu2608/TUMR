@@ -9,6 +9,7 @@ release it drafts, so add that section before you run it. Changes not released y
 
 - **A new logo:** a phone, half real and half pixels, with its own pointer and the TUMR lettering. The desktop window, the installer, the Windows icons, TUMR Mate, the agent plugins, the website and the README show it. In the window's heading, the taskbar, the browser tab and TUMR Mate the symbol follows your dark or light theme, and it is drawn for each size, so it stays sharp.
 - **TUMR Mate tells you why a connection ended:** when you forget the phone on the PC, or a pairing code is too old, Mate says so in plain words.
+- **TUMR Mate's licence, version 1.2:** what you may do stays the same. It now names the copyright holder, holds in every country, and has an address for commercial requests.
 - **An installer that looks like TUMR:** the logo on each page, what setup does and what comes later in plain words, the Apache licence, and a link to the getting started guide at the end. Silent installs and updates work as before.
 - **Removing TUMR from the command line is silent:** `winget uninstall` now takes TUMR off without opening a window, and your data stays.
 - **Claude Desktop after an update:** when Claude Desktop was open while TUMR was installed or updated, the home screen, `tumr agent clients` and `tumr agent doctor` ask you to start it again, so its chats reach TUMR.

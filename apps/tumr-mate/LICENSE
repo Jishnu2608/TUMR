@@ -1,6 +1,7 @@
-TUMR Mate Licence, version 1.1
+TUMR Mate Licence, version 1.2
 
-Copyright 2026 the Toolchain Universal Mobile Runtime authors. All rights reserved.
+Copyright (c) 2026 Jishnudeep Borah. All rights reserved.
+Contact: jishnudeepborah@gmail.com
 
 In short: use the app freely, also at work. Read the source and build it to
 check it, or let TUMR build one for your own projects. Do not copy, change,
@@ -11,23 +12,25 @@ The terms below are what counts.
 
 "TUMR Mate" means the source code and other files in the folder
 apps/tumr-mate of https://github.com/Jishnu2608/TUMR, and the Android apps
-built from them. "We" means the copyright holders named above.
+built from them. "I", "me" and "my" mean Jishnudeep Borah, the copyright
+holder, and anyone who takes over the copyright later.
 
 It does not cover:
 - the rest of that repository, which is under the Apache License 2.0;
   this includes the proof of concept in poc/android-app;
 - software of others in TUMR Mate, and files that carry a licence of their
   own; those stay under their own licences, which the app lists under
-  "About";
-- your own projects. We claim no rights in what you run in TUMR Mate.
+  "About". Where such a licence gives you more rights in that software, this
+  licence does not take them away;
+- your own projects. I claim no rights in what you run in TUMR Mate.
 
 2. What you may do, free of charge
 
 a) Install and use the official releases of TUMR Mate for any purpose,
    including paid work.
 b) Read the source code.
-c) Build TUMR Mate on your own devices to check that it does what we say, to
-   look for security problems and report them to us, or to prepare a
+c) Build TUMR Mate on your own devices to check that it does what I say, to
+   look for security problems and report them to me, or to prepare a
    contribution to the project. You may change your private copy for these
    purposes only.
 d) Link to the official releases and quote short parts of the source code
@@ -36,7 +39,11 @@ e) Build a custom TUMR Mate with TUMR (`tumr mate build`), which adds the parts
    your own projects need, and use it on your own devices for any purpose,
    including paid work. Do not pass a custom TUMR Mate on to others.
 
-3. What you may not do without our written permission
+These permissions are not exclusive and cannot be transferred. They hold in
+every country and for as long as the copyright lasts, unless they end under
+section 6.
+
+3. What you may not do without my written permission
 
 a) Copy TUMR Mate or parts of it into other software.
 b) Distribute, publish, sell, rent or sublicense TUMR Mate or parts of it,
@@ -52,27 +59,55 @@ the repository.
 4. Rights that stay yours
 
 Nothing here limits rights that the law gives you and that cannot be
-excluded, such as fair use or fair dealing. The repository is hosted on
-GitHub: its Terms of Service let other users view and fork public
-repositories on GitHub. This licence gives no rights beyond that for a fork.
+excluded. The repository is hosted on GitHub: its Terms of Service let other
+users view and fork public repositories through GitHub's own functions. This
+licence gives no rights beyond that for a fork; in particular, it does not
+allow you to publish the code or an app built from it outside GitHub.
 
 5. Contributions
 
-You license any contribution you submit to TUMR Mate to us and to everyone
-who receives it from us under the Apache License 2.0. You agree that we may
-distribute it as part of TUMR Mate under this licence.
+You keep the copyright in what you contribute to TUMR Mate. By submitting a
+contribution you give me a non-exclusive, free of charge and irrevocable
+licence, in every country and for as long as the copyright lasts, to use,
+copy, change, publish and distribute it, alone or as part of TUMR Mate or
+other software, under this or any other terms, including paid ones, and to
+pass these rights on to others. The licence does not lapse if I do not use
+the contribution, also not within a year. It includes any patent of yours
+that your contribution would otherwise infringe.
+
+You confirm that the contribution is your own work, or that you have the right
+to submit it on these terms, and that you name any part that comes from others
+together with its licence. You are not paid for it.
+
+This section is a separate agreement in the sense of GitHub's Terms of Service
+and takes the place of the repository's other licence terms for contributions
+to TUMR Mate.
 
 6. End of this licence
 
-If you break these terms, your rights under this licence end. They come back
-if you stop and put it right within 30 days after you learn of the problem.
+If you break these terms, your rights under section 2 end. They come back if
+you stop and put it right within 30 days after you learn of the problem.
 
 7. No warranty, no liability
 
-TUMR Mate is provided "as is", without warranty of any kind, express or
-implied. As far as the law allows, we are not liable for any damages that
-arise from TUMR Mate or its use.
+TUMR Mate is free of charge and is provided "as is", without warranty of any
+kind, express or implied. As far as the law allows, I am not liable for any
+damages that arise from TUMR Mate or its use.
 
 8. Other permissions
 
-To ask for permission, open an issue or a discussion in the repository.
+To ask for permission, for example to pass TUMR Mate on, to include it in a
+product or for a commercial licence, write to jishnudeepborah@gmail.com. A
+permission counts only when I give it in writing.
+
+9. Versions of this licence
+
+Each version of TUMR Mate is under the licence that comes with it. A newer
+licence does not take back rights you have in a version you already received.
+
+10. Law
+
+The law of India applies to this licence, and the courts of India decide
+disputes about it. If you use TUMR Mate as a consumer, the protection that the
+law of your own country gives you stays. If one of these terms does not hold
+up in law, the others stay in force.
