@@ -165,20 +165,13 @@ fn prune(dir: &Path, keep: usize) {
 /// USB-601 / WEB-MOBILE-01: the phone shows the run's app (and, for a web app in the user's
 /// Chrome, the run's own tab); otherwise the screen is not read for an agent.
 fn own_screen(state: &ApiState, serial: &str) -> Result<(), RpcError> {
-    let app = crate::session_api::current(state).and_then(|s| s.app);
-    let front = tumr_device::adb::shell(
-        state.adb_port,
-        serial,
-        "dumpsys window | grep mCurrentFocus",
-    )
-    .ok()
-    .and_then(|d| tumr_device::anr::focused_package(&d));
-    if app.is_none() || front != app {
+    if crate::wifi_api::over_wifi(state, serial) {
         return Err(RpcError::new(
             codes::UNAVAILABLE,
-            "the phone is not showing your app right now (another app, the home screen or the lock screen is in front); for privacy TUMR only reads and touches the app it runs — ask the user to open it (a person at the terminal can add `--any-app`)",
+            "over Wi-Fi TUMR cannot see which app the phone shows, so it does not read or touch the screen; saved changes, crashes and problems still arrive. For screenshots, taps and the UI tree connect the phone by cable, or use the emulator",
         ));
     }
+    let app = in_front(state, serial)?;
     let shows_run = state
         .run_app
         .lock()
@@ -191,7 +184,54 @@ fn own_screen(state: &ApiState, serial: &str) -> Result<(), RpcError> {
             "Chrome on the phone is not showing the web app's tab right now (another tab or Chrome's own screens are in front); for privacy TUMR only captures the run's page — ask the user to switch back to it",
         ));
     }
-    Ok(())
+    uncovered(state, serial, &app, POP_UP)
+}
+
+/// The run's app, when it has the focus.
+fn in_front(state: &ApiState, serial: &str) -> Result<String, RpcError> {
+    let app = crate::session_api::current(state).and_then(|s| s.app);
+    let front = tumr_device::adb::shell(
+        state.adb_port,
+        serial,
+        "dumpsys window | grep mCurrentFocus",
+    )
+    .ok()
+    .and_then(|d| tumr_device::anr::focused_package(&d));
+    app.filter(|a| front.as_ref() == Some(a)).ok_or_else(|| {
+        RpcError::new(
+            codes::UNAVAILABLE,
+            "the phone is not showing your app right now (another app, the home screen or the lock screen is in front); for privacy TUMR only reads and touches the app it runs — ask the user to open it (a person at the terminal can add `--any-app`)",
+        )
+    })
+}
+
+/// TB-117: a notification pops up for about five seconds.
+const POP_UP: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// TB-117: nothing lies over the app that is none of an agent's business. Waits for a pop-up to go;
+/// a call or the open notification panel stays, and then the answer is no.
+fn uncovered(
+    state: &ApiState,
+    serial: &str,
+    app: &str,
+    limit: std::time::Duration,
+) -> Result<(), RpcError> {
+    let begun = std::time::Instant::now();
+    loop {
+        let over = match tumr_device::front::covered(state.adb_port, serial, app) {
+            Ok(None) => return Ok(()),
+            Ok(Some(what)) => what.to_string(),
+            // not known to be free: no
+            Err(e) => format!("something TUMR cannot name ({e})"),
+        };
+        if begun.elapsed() >= limit {
+            return Err(RpcError::new(
+                codes::UNAVAILABLE,
+                format!("{over} lies over your app on the phone; for privacy TUMR reads and touches only the app it runs — wait until it is gone, or ask the user to close it"),
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    }
 }
 
 /// TB-21: whether a phone's screen may only be read or touched while the run's app is in front.
@@ -204,7 +244,14 @@ pub(crate) fn own_app_check(
     any_app: bool,
     key: Option<&str>,
 ) -> bool {
-    !serial.starts_with("emulator-") && (own_app_only || !any_app) && key != Some("wakeup")
+    (!serial.starts_with("emulator-") || pretend_phone())
+        && (own_app_only || !any_app)
+        && key != Some("wakeup")
+}
+
+/// `TUMR_PRETEND_PHONE=1`: an emulator is guarded like a phone, to test it without one.
+fn pretend_phone() -> bool {
+    std::env::var_os("TUMR_PRETEND_PHONE").is_some()
 }
 
 pub fn screenshot(state: &ApiState, id: Id, p: &TargetParams) -> Response {
@@ -213,7 +260,8 @@ pub fn screenshot(state: &ApiState, id: Id, p: &TargetParams) -> Response {
         Err(e) => return Response::err(Some(id), e),
     };
     // USB-601, TB-21: a phone screen showing another app is never captured, unless a person asks
-    if own_app_check(&t.serial, p.own_app_only, p.any_app, None) {
+    let guarded = own_app_check(&t.serial, p.own_app_only, p.any_app, None);
+    if guarded {
         if let Err(e) = own_screen(state, &t.serial) {
             return Response::err(Some(id), e);
         }
@@ -242,6 +290,15 @@ pub fn screenshot(state: &ApiState, id: Id, p: &TargetParams) -> Response {
             Err(e) => return Response::err(Some(id), failed(e.to_string())),
         },
     };
+    // TB-117: while the picture was taken something may have popped up, or the person may have
+    // left the app; such a picture is never kept
+    if guarded {
+        let after = in_front(state, &t.serial)
+            .and_then(|app| uncovered(state, &t.serial, &app, std::time::Duration::ZERO));
+        if let Err(e) = after {
+            return Response::err(Some(id), e);
+        }
+    }
     let Some((width, height)) = png_size(&png) else {
         return Response::err(Some(id), failed("the device returned no PNG image"));
     };
@@ -361,6 +418,19 @@ pub fn ui(state: &ApiState, id: Id, p: &TargetParams) -> Response {
         Err(e) => return Response::err(Some(id), e),
     };
     let mut nodes = tumr_device::ui::parse_dump(&xml);
+    // TB-117: a notification may lie over the app; its text is nobody's business here
+    if own_app_check(&t.serial, p.own_app_only, p.any_app, None) {
+        let app = crate::session_api::current(state).and_then(|s| s.app);
+        if !tumr_device::ui::keep_only(&mut nodes, app.as_deref().unwrap_or_default()) {
+            return Response::err(
+                Some(id),
+                RpcError::new(
+                    codes::UNAVAILABLE,
+                    "something of the phone itself lies over your app (a notification, a call or a system panel); for privacy TUMR reads only the app it runs — wait until it is gone, or ask the user to close it",
+                ),
+            );
+        }
+    }
     add_page(state, &mut nodes);
     let mut v = serde_json::json!({
         "serial": t.shown, "count": nodes.len(), "nodes": nodes,

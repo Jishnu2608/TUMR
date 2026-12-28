@@ -1579,6 +1579,7 @@ fn run_now(
     let start = std::time::Instant::now();
     tracing::info!(adapter = adapter.id(), project = %path, "run");
     let shown_in = host.as_ref().map(crate::mate_host::MateHost::view);
+    let from = tumr_device::front::now(state.adb_port, &ctx.device.serial);
     let started = match host {
         None => adapter.start(&ctx, sink),
         Some(h) => adapter.preview(&ctx, Arc::new(h), sink),
@@ -1655,6 +1656,7 @@ fn run_now(
                 .run_info
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = Some(info.clone());
+            wait_drawn(state, &info, from.as_deref());
             let operation = end_operation(state, &run_id, crate::operation::Operation::succeed);
             note_busy_android(state, &ctx.device.serial);
             let note = crate::mate_full::after(state, &info);
@@ -2000,6 +2002,10 @@ pub(crate) fn reload_kind(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .reload_started(saved);
+    let from = device
+        .as_ref()
+        .filter(|_| kind != ReloadKind::Hot)
+        .and_then(|d| tumr_device::front::now(state.adb_port, &d.1));
     let r = app.reload(kind, &sink);
     drop(guard);
     // AUD-P2-25: the build is over; what it did not report again is fixed now (not before)
@@ -2043,6 +2049,14 @@ pub(crate) fn reload_kind(
                     .map(|i| i.serial.clone());
                 if let Some(serial) = serial {
                     check_drawn_later(state, serial);
+                }
+                let info = state
+                    .run_info
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                if let Some(info) = info {
+                    wait_drawn(state, &info, from.as_deref());
                 }
             }
             let operation = end_operation(state, &op_id, crate::operation::Operation::succeed);
@@ -2285,6 +2299,48 @@ pub(crate) fn warn_low_memory(state: &ApiState, needs: u64, what: &str) {
             .unwrap_or_else(PoisonError::into_inner)
             .log("tumr", 'W', None, None, &note);
     }
+}
+
+/// MATE-148: "ready" means that the app is there to be seen. An agent takes a screenshot right after
+/// it, and saw the home screen, the start screen or the version before.
+fn wait_drawn(state: &ApiState, info: &RunInfo, from: Option<&str>) {
+    use tumr_device::front::Drawn;
+    // Mate answers for a Flutter or web project itself once it is drawn; Flutter's own launch waits
+    let (how, limit) = match info.adapter.as_str() {
+        "gradle-android" => (Drawn::Displayed, 10),
+        "react-native" => (Drawn::ReactViews, 30),
+        _ => return,
+    };
+    let Some(from) = from else { return };
+    if crate::wifi_api::over_wifi(state, &info.serial) {
+        return; // Mate alone cannot tell
+    }
+    let begun = std::time::Instant::now();
+    let limit = std::time::Duration::from_secs(limit);
+    while begun.elapsed() < limit && !is_cancelled(state) && !has_errors(state) {
+        if tumr_device::front::drawn(state.adb_port, &info.serial, &info.package, how, from) {
+            // the new screen still slides in
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    tracing::info!(
+        s = begun.elapsed().as_secs(),
+        "the app's first picture was not seen; going on"
+    );
+}
+
+/// A broken app draws nothing: its error is the answer.
+fn has_errors(state: &ApiState) -> bool {
+    state
+        .diag
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .problems
+        .entries()
+        .iter()
+        .any(|e| e.diagnostic.severity == tumr_diagnostics::Severity::Error)
 }
 
 /// OPT-143: so little is free that a new build would make Windows swap.

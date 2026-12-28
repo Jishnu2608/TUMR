@@ -276,22 +276,41 @@ impl MateHost {
             std::thread::sleep(Duration::from_millis(300));
         }
         // no exception in the device's log: React Native gave up, or Android ended the process
-        let mut lines = text.lines();
-        let mut d = tumr_diagnostics::from_message(
-            "mate",
-            lines
-                .next()
-                .filter(|l| !l.is_empty())
-                .unwrap_or("it crashed"),
-            Category::Crash,
-        );
-        d.stack = lines.map(|l| l.trim().to_string()).collect();
+        let d = told_crash(text);
         state
             .diag
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .problem(d);
     }
+}
+
+/// A crash as Mate itself tells it: the exception, then its stack. Over Wi-Fi this is all there is,
+/// as the phone's log is not read there; a stack gives the file and line as the log would.
+fn told_crash(text: &str) -> tumr_diagnostics::Diagnostic {
+    let mut lines = text.lines().map(|l| l.trim().to_string());
+    let message = lines
+        .next()
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| "it crashed".into());
+    let stack: Vec<String> = lines.filter(|l| !l.is_empty()).collect();
+    if !stack.iter().any(|l| l.starts_with("at ")) {
+        let mut d = tumr_diagnostics::from_message("mate", &message, Category::Crash);
+        d.stack = stack;
+        return d;
+    }
+    let mut d = tumr_diagnostics::from_crash(&tumr_diagnostics::crash::CrashEvent {
+        kind: tumr_diagnostics::crash::CrashKind::Fatal,
+        package: None,
+        pid: None,
+        message,
+        stack,
+        file: None,
+        line: None,
+        epoch_ms: None,
+    });
+    d.source = "mate".into();
+    d
 }
 
 /// The folder's name: what the list in Mate shows.
@@ -454,5 +473,28 @@ impl PreviewHost for MateHost {
             .is_ok_and(|id| id.as_deref() == Some(self.id.as_str()));
         self.flags.open.store(there, Ordering::SeqCst);
         there
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MATE-150: the text Mate sent over Wi-Fi from a phone.
+    #[test]
+    fn a_crash_told_by_mate_has_its_file_and_line() {
+        let d = told_crash(
+            "java.lang.IllegalStateException: The mainspring broke\n    at kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:34)\n    at com.tumr.samples.halden.MainActivityKt$HaldenScreen$1$1.invokeSuspend(MainActivity.kt:98)\n    at android.os.Handler.handleCallback(Handler.java:1101)",
+        );
+        assert_eq!(d.category, Category::Crash);
+        assert_eq!(d.file.as_deref(), Some("MainActivity.kt"));
+        assert_eq!(d.line, Some(98));
+        assert!(d.message.contains("The mainspring broke"), "{}", d.message);
+        let d = told_crash("Android ended the process");
+        assert_eq!(
+            (d.message.as_str(), d.line),
+            ("Android ended the process", None)
+        );
+        assert_eq!(told_crash("").message, "it crashed");
     }
 }

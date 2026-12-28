@@ -36,6 +36,13 @@ pub struct UiNode {
     pub package: String,
 }
 
+/// Drops everything that does not belong to `app`; `false` when only others were there.
+pub fn keep_only(nodes: &mut Vec<UiNode>, app: &str) -> bool {
+    let all = nodes.len();
+    nodes.retain(|n| n.package == app);
+    all == 0 || !nodes.is_empty()
+}
+
 fn unescape(s: &str) -> String {
     s.replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -290,6 +297,31 @@ mod tests {
     use super::*;
 
     const DUMP: &str = r#"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.x" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1080,2400]"><node index="0" text="Hello &amp; welcome" resource-id="com.x:id/title" class="android.widget.TextView" package="com.x" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[42,200][1038,290]" /><node index="1" text="" resource-id="" class="android.widget.Button" package="com.x" content-desc="Increment" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="true" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[900,2100][1040,2240]" /></node></hierarchy>"#;
+
+    /// TB-117: a notification over the app was handed to an agent, with its sender and text.
+    #[test]
+    fn a_notification_over_the_app_is_not_read() {
+        let note = DUMP
+            .replace("com.x", "com.android.systemui")
+            .replace("Hello &amp; welcome", "a private message");
+        let mut nodes = parse_dump(&note);
+        assert_ne!(nodes.len(), 0);
+        assert!(
+            !keep_only(&mut nodes, "com.x"),
+            "only the notification was there"
+        );
+        assert_eq!(nodes.len(), 0);
+        assert!(
+            keep_only(&mut Vec::new(), "com.x"),
+            "an app without parts is no reason to refuse"
+        );
+        let mut both = parse_dump(DUMP);
+        let mine = both.len();
+        both.extend(parse_dump(&note));
+        assert!(keep_only(&mut both, "com.x"));
+        assert_eq!(both.len(), mine);
+        assert!(both.iter().all(|n| n.text != "a private message"));
+    }
 
     /// TB-53: numbers of the vivo X200T, 2026-12-23.
     #[test]

@@ -697,6 +697,19 @@ fn emulator_named_as_phone(device: &str) -> Option<String> {
     ))
 }
 
+/// MATE-150: a phone paired over Wi-Fi needs Mate open, not a cable.
+fn not_connected(state: &ApiState, device: &str) -> String {
+    let paired = state
+        .wifi
+        .get()
+        .is_some_and(|w| w.phones().iter().any(|p| p.id == device));
+    if paired {
+        format!("phone {device} is paired over Wi-Fi but not here now; open TUMR Mate on it, in the same Wi-Fi as this PC, and try again")
+    } else {
+        format!("phone {device} is not connected; plug it in (USB debugging on) and try again")
+    }
+}
+
 /// USB-106: the adb serial of an authorised phone, or why it cannot be used now
 /// (`Err((code, message))`; `UNAVAILABLE` = temporarily, e.g. unplugged or unauthorized).
 pub(crate) fn phone_serial(state: &ApiState, device: &str) -> Result<String, RpcError> {
@@ -720,7 +733,7 @@ pub(crate) fn phone_serial(state: &ApiState, device: &str) -> Result<String, Rpc
     let Some(view) = view else {
         return Err(RpcError::new(
             codes::UNAVAILABLE,
-            format!("phone {device} is not connected; plug it in (USB debugging on) and try again"),
+            not_connected(state, device),
         ));
     };
     if view.kind == DeviceKind::Emulator {
@@ -740,7 +753,7 @@ pub(crate) fn phone_serial(state: &ApiState, device: &str) -> Result<String, Rpc
         DeviceStatus::Disconnected => {
             return Err(RpcError::new(
                 codes::UNAVAILABLE,
-                format!("phone {device} is not connected; plug it in and try again"),
+                not_connected(state, device),
             ))
         }
         ref other => {
@@ -1672,6 +1685,7 @@ pub(crate) fn boot_avd(
                 snapshot_saved = r.snapshot_saved, cold_reason = ?r.cold_reason,
                 lit = r.health.lit, "emulator ready"
             );
+            tumr_device::emulator::make_audible(state.adb_port, &r.serial, &opts.avd_dir);
             state
                 .emulators
                 .lock()

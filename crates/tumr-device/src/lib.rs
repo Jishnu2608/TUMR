@@ -35,6 +35,7 @@ pub mod device_model;
 pub mod emulator;
 pub mod focus;
 pub mod foreign;
+pub mod front;
 pub mod grpc;
 pub mod health;
 pub mod load;

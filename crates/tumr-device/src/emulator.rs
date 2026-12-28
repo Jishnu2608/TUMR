@@ -118,6 +118,34 @@ pub fn forget_record(avd_dir: &Path) {
     let _ = std::fs::remove_file(avd_dir.join(RECORD_FILE));
 }
 
+/// TB-116: a new Android plays media at 5 of 15, which is hardly heard on a PC.
+const VOLUME: u8 = 12;
+const VOLUME_FILE: &str = "tumr-volume.txt";
+
+/// Whether the media volume was never changed: Android stores it only then.
+fn never_set(setting: &str) -> bool {
+    matches!(setting.trim(), "" | "null" | "5")
+}
+
+/// TB-116: makes a new emulator's sound audible, once. Afterwards the volume is the user's.
+pub fn make_audible(port: u16, serial: &str, avd_dir: &Path) {
+    let done = avd_dir.join(VOLUME_FILE);
+    if done.exists() {
+        return;
+    }
+    let ask = "settings get system volume_music_speaker";
+    let Ok(now) = adb::shell(port, serial, ask) else {
+        return; // the next start tries again
+    };
+    if never_set(&now) {
+        // done only when a later start still finds it: until then a saved state may bring 5 back
+        let set = format!("cmd audio set-volume 3 {VOLUME}");
+        let _ = adb::shell(port, serial, &set);
+        return;
+    }
+    let _ = std::fs::write(done, "the media volume was looked at once\n");
+}
+
 /// The memory in the emulator's `config.ini` (`hw.ramSize=4096`), in MB.
 fn ram_of(avd_dir: &Path) -> Option<u32> {
     std::fs::read_to_string(avd_dir.join("config.ini"))
@@ -301,6 +329,9 @@ impl BootOptions {
     }
 
     /// Command-line arguments for one launch.
+    ///
+    /// TB-116: with sound, so that apps can be heard on this PC. Its microphone stays out: only
+    /// `-allow-host-audio` would let it in.
     #[must_use]
     pub fn args(&self, console: u16, grpc: u16, state: Option<&str>) -> Vec<String> {
         let mut a: Vec<String> = [
@@ -308,7 +339,6 @@ impl BootOptions {
             &self.avd,
             "-gpu",
             &self.gpu,
-            "-no-audio",
             "-no-boot-anim",
             "-port",
             &console.to_string(),
@@ -324,6 +354,10 @@ impl BootOptions {
         .collect();
         if !self.window {
             a.push("-no-window".into());
+        }
+        // to compare with and without in the stress test
+        if std::env::var_os("TUMR_NO_SOUND").is_some() {
+            a.push("-no-audio".into());
         }
         if let Some(state) = state {
             a.extend(["-snapshot".into(), state.into()]);
@@ -1213,6 +1247,17 @@ fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TB-116: a volume that somebody chose stays.
+    #[test]
+    fn only_an_untouched_volume_is_raised() {
+        for untouched in ["null\n", "5\n", ""] {
+            assert!(never_set(untouched), "{untouched:?}");
+        }
+        for chosen in ["0\n", "3\n", "12\n", "15\n"] {
+            assert!(!never_set(chosen), "{chosen:?}");
+        }
+    }
 
     fn tmp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("tumr-emu-{tag}-{}", std::process::id()));

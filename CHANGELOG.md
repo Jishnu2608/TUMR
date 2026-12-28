@@ -26,6 +26,14 @@ release it drafts, so add that section before you run it. Changes not released y
 - **PCs with 8 GB:** setup recommends your phone, which leaves about 7 GB of memory free.
 - **One after the other on smaller PCs:** a build waits until a freshly started emulator is calm, and up to a minute when hardly any memory is free.
 - **Space back by itself:** a TUMR Mate that was built for your own projects goes when it was not used for 30 days.
+- **Crashes with file and line, also without a cable:** when a project crashes in TUMR Mate over Wi-Fi, TUMR names the place in your code.
+- **Hear your app:** the emulator plays the sound of your app on this PC.
+- **Flutter's hot reload without a cable:** a saved change reaches your phone over Wi-Fi in about half a second, and the app keeps its state.
+- **Your own videos and songs in TUMR Mate:** a Flutter project plays the media files it brings along.
+- **Your notifications stay yours:** while a message or a call lies over your app on the phone, or you are switching to another app, an agent gets no picture and no text of the screen, and its taps wait.
+- **"Ready" means visible:** a run is finished when your app is on the screen, so an agent's first picture shows it.
+- **Six new samples:** a watch and world clock (Kotlin), a music player (Flutter), a furniture shop (React Native), personal finance (Expo), a magazine (web) and a weather station (Java) take the place of the calculators.
+- **Hardware Scan:** the hardware test app is now a light desktop terminal with a key and a lamp for each piece of hardware. One key scans everything.
 - **TUMR Mate tells you why a connection ended:** when you forget the phone on the PC, or a pairing code is too old, Mate says so in plain words.
 - **TUMR Mate's licence, version 1.2:** what you may do stays the same. It now names the copyright holder, holds in every country, and has an address for commercial requests.
 - **An installer that looks like TUMR:** the logo on each page, what setup does and what comes later in plain words, the Apache licence, and a link to the getting started guide at the end. Silent installs and updates work as before.
