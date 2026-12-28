@@ -35,7 +35,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SAMPLES = ROOT / "sample-app"
 MATE = ROOT / "apps/tumr-mate"
-KOTLIN = SAMPLES / "sample-kotlin/app/src/main/kotlin/com/tumr/samples/kotlincalc/Calculator.kt"
+KOTLIN = SAMPLES / "Halden-Kotlin/app/src/main/kotlin/com/tumr/samples/halden/WorldTime.kt"
 LOW = 2048  # MB free: the emergency stop
 JAVA = ("gradle", "kotlin", "gclient", "gworker")
 TOOLS = (*JAVA, "core", "emulator", "dart", "node", "adb", "window", "native", "cli")
@@ -187,7 +187,7 @@ def day(r: Run, _):
     old = KOTLIN.read_bytes()
     try:
         put(KOTLIN, old + b"\n// stress\n")
-        r.do("kotlin run", "run", str(SAMPLES / "sample-kotlin"), "--no-preview")
+        r.do("kotlin run", "run", str(SAMPLES / "Halden-Kotlin"), "--no-preview")
         r.mark("30 saves")
         for i in range(30):
             put(KOTLIN, old + b"\n// stress %d\n" % i)
@@ -206,7 +206,7 @@ def day(r: Run, _):
     r.mark("app open, nobody works")
     time.sleep(30)
     for p in ("java", "dart", "react-native", "expo"):
-        r.do(f"change to {p}", "run", str(SAMPLES / f"sample-{p}"), "--no-preview")
+        r.do(f"change to {p}", "run", str(SAMPLES / {"java": "Alba-Java", "dart": "Orrin-Flutter", "react-native": "Maison-Vale-React_Native", "expo": "Tern-Expo"}[p]), "--no-preview")
     r.mark("rest after")
     time.sleep(20)
     r.do("tumr stop", "stop")
@@ -225,7 +225,7 @@ def clean(*patterns: str):
 def with_app(r: Run):
     """The emulator with an open app, calm."""
     r.cli("start")
-    r.cli("run", str(SAMPLES / "sample-java"), "--no-preview")
+    r.cli("run", str(SAMPLES / "Alba-Java"), "--no-preview")
     time.sleep(60)
 
 
@@ -257,7 +257,7 @@ def idle(r: Run, _):
     old = KOTLIN.read_bytes()
     try:
         put(KOTLIN, old + b"\n// stress\n")
-        r.do("kotlin run", "run", str(SAMPLES / "sample-kotlin"), "--no-preview")
+        r.do("kotlin run", "run", str(SAMPLES / "Halden-Kotlin"), "--no-preview")
         put(KOTLIN, old + b"\n// stress 2\n")
         time.sleep(3)
         running(r)

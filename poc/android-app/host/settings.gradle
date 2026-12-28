@@ -1,5 +1,5 @@
 // POC-04: Expo Modules are linked into this Kotlin host by Expo's own settings plugin. Its project
-// root is the parent folder: package.json there, node_modules linked to sample-app/sample-expo.
+// root is the parent folder: package.json there, node_modules linked to sample-app/Tern-Expo.
 // Groovy on purpose: with settings.gradle.kts Gradle did not find Expo's plugin.
 pluginManagement {
   repositories {

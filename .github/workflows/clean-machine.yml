@@ -92,13 +92,13 @@ jobs:
           . ./tests/env-matrix/fresh.ps1
           $env:TUMR_CORE_BIN = "$env:GITHUB_WORKSPACE\target\release\tumr-core.exe"
           $project = switch ('${{ inputs.project }}') {
-            'java'         { "$env:GITHUB_WORKSPACE\sample-app\sample-java" }
-            'flutter'      { "$env:GITHUB_WORKSPACE\sample-app\sample-dart" }
-            'react-native' { "$env:GITHUB_WORKSPACE\sample-app\sample-react-native" }
-            'expo'         { "$env:GITHUB_WORKSPACE\sample-app\sample-expo" }
-            'web'          { "$env:GITHUB_WORKSPACE\sample-app\sample-web" }
+            'java'         { "$env:GITHUB_WORKSPACE\sample-app\Alba-Java" }
+            'flutter'      { "$env:GITHUB_WORKSPACE\sample-app\Orrin-Flutter" }
+            'react-native' { "$env:GITHUB_WORKSPACE\sample-app\Maison-Vale-React_Native" }
+            'expo'         { "$env:GITHUB_WORKSPACE\sample-app\Tern-Expo" }
+            'web'          { "$env:GITHUB_WORKSPACE\sample-app\Pois-Web" }
             # a complete app with its Gradle wrapper (the env-matrix fixture is for plans only)
-            default        { "$env:GITHUB_WORKSPACE\sample-app\sample-kotlin" }
+            default        { "$env:GITHUB_WORKSPACE\sample-app\Halden-Kotlin" }
           }
           "TUMR_PROJECT=$project" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           if ('${{ inputs.proxy }}' -eq 'true') {

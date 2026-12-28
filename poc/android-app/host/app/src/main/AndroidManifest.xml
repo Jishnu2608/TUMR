@@ -7,7 +7,7 @@
     <!-- POC-20: Wi-Fi to the PC (a runtime permission from Android 17) and Full builds without a cable -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- POC-07: a hosted project can only ask for what Mate declares; the list of sample-hardware -->
+    <!-- POC-07: a hosted project can only ask for what Mate declares; the list of Hardware Scan -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />

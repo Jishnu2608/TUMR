@@ -9,7 +9,7 @@ from mate_start import *
 from poc01 import check
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-SAMPLES = ["sample-web", "sample-react-native", "sample-expo", "sample-dart", "sample-kotlin", "sample-java"]
+SAMPLES = ["Pois-Web", "Maison-Vale-React_Native", "Tern-Expo", "Orrin-Flutter", "Halden-Kotlin", "Alba-Java"]
 at = lambda s: os.path.join(REPO, "sample-app", s)
 quiet = lambda *_: None
 

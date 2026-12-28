@@ -141,8 +141,8 @@ def session(link, pairing):
     t0 = time.time()
     mate = link.ask({"cmd": "hello"})
     check("over Wi-Fi: Mate answers", "token" in mate, f"Android {mate.get('android')}, {time.time() - t0:.2f} s")
-    for name, kind, path in (("Kotlin sample", "apk", os.path.join(ROOT, "..", "..", "sample-app", "sample-kotlin", "app", "build", "outputs", "apk", "debug", "app-debug.apk")),
-                             ("Java sample", "apk", os.path.join(ROOT, "..", "..", "sample-app", "sample-java", "app", "build", "outputs", "apk", "debug", "app-debug.apk"))):
+    for name, kind, path in (("Kotlin sample", "apk", os.path.join(ROOT, "..", "..", "sample-app", "Halden-Kotlin", "app", "build", "outputs", "apk", "debug", "app-debug.apk")),
+                             ("Java sample", "apk", os.path.join(ROOT, "..", "..", "sample-app", "Alba-Java", "app", "build", "outputs", "apk", "debug", "app-debug.apk"))):
         data = open(path, "rb").read()
         token = link.ask({"cmd": "hello"})["token"]
         t0 = time.time()

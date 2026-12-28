@@ -13,7 +13,7 @@ from poc19 import at, mate_pid, project_pids, pss
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 100
 GAP = float(sys.argv[2]) if len(sys.argv) > 2 else 72
-APP = os.path.join(at("sample-react-native"), "App.tsx")
+APP = os.path.join(at("Maison-Vale-React_Native"), "App.tsx")
 ORIGINAL = open(APP, encoding="utf-8").read()
 seen = {}
 
@@ -32,7 +32,7 @@ def save(n):
 
 
 def main():
-    run = Run(at("sample-react-native"), say=lambda s: print(s, flush=True))
+    run = Run(at("Maison-Vale-React_Native"), say=lambda s: print(s, flush=True))
     times, late, lost, restarts = [], [], [], 0
     try:
         run.open()

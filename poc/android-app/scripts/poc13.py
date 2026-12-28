@@ -7,7 +7,7 @@ from mate_start import *
 from poc01 import check, tumr, ui
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-SAMPLES = ["sample-web", "sample-react-native", "sample-expo", "sample-dart", "sample-kotlin", "sample-java"]
+SAMPLES = ["Pois-Web", "Maison-Vale-React_Native", "Tern-Expo", "Orrin-Flutter", "Halden-Kotlin", "Alba-Java"]
 OUT = os.path.join(REPO, "poc", "android-app", "results", "poc-13")
 at = lambda s: os.path.join(REPO, "sample-app", s)
 
@@ -95,14 +95,14 @@ def firsts(samples):
 
 
 # one visible text per sample: the line above the calculator's result
-K = "app/src/main/kotlin/com/tumr/samples/kotlincalc/MainActivity.kt"
+K = "app/src/main/kotlin/com/tumr/samples/halden/MainActivity.kt"
 TEXT = {
-    "sample-web": ("app.js", ': "";', ': "%s";'),
-    "sample-react-native": ("App.tsx", "{calc.expression}</Text>", "{'%s'}</Text>"),
-    "sample-expo": ("App.tsx", "{calc.expression}</Text>", "{'%s'}</Text>"),
-    "sample-dart": ("lib/main.dart", "_calc.expression,\n                  textAlign", "'%s',\n                  textAlign"),
-    "sample-kotlin": (K, 'if (version >= 0) calc.expression else ""', '"%s"'),
-    "sample-java": ("app/src/main/java/com/tumr/samples/javacalc/MainActivity.java", "calc.expression()", '"%s"'),
+    "Pois-Web": ("app.js", "<h1>Pois</h1>", "<h1>%s</h1>"),
+    "Maison-Vale-React_Native": ("App.tsx", ">Maison Vale</Text>", ">{'%s'}</Text>"),
+    "Tern-Expo": ("App.tsx", ">Tern</Text>", ">{'%s'}</Text>"),
+    "Orrin-Flutter": ("lib/main.dart", "        song.title,\n        maxLines: 1,", "        '%s',\n        maxLines: 1,"),
+    "Halden-Kotlin": (K, 'Text(city.name, color = Ink, fontSize = 34.sp', 'Text("%s", color = Ink, fontSize = 34.sp'),
+    "Alba-Java": ("app/src/main/java/com/tumr/samples/alba/Weather.java", '"Lisbon"', '"%s"'),
 }
 
 
@@ -162,7 +162,7 @@ def changes(samples):
         with Edit(s) as e:
             try:
                 run, t = started(s)
-                for k in ("1", "2"):
+                for k in ():  # the calculators had number keys here
                     tap(t, k)
                 times, kept = [], 0
                 for n in range(1, 6):
@@ -183,17 +183,17 @@ def changes(samples):
 def errors():
     """Broken code: does the developer get the file and the line, and does Mate survive?"""
     mate = lambda: adb("shell", "pidof", PKG)
-    with Edit("sample-kotlin") as e:
-        run, _ = started("sample-kotlin")
+    with Edit("Halden-Kotlin") as e:
+        run, _ = started("Halden-Kotlin")
         pid = mate()
-        e.put("text = calc.display", "text = calc.dsplay")
+        e.put("Text(city.name, color = Ink, fontSize = 34.sp", "Text(city.nme, color = Ink, fontSize = 34.sp")
         try:
             run.changed()
             check("Kotlin: compile error", False, "built anyway")
         except Failed as x:
             check("Kotlin: compile error names file and line", "MainActivity.kt:" in str(x), str(x)[-160:])
-        check("Kotlin: the working version stays open", "7" in ui())
-        e.put("text = calc.display", 'text = if (calc.display == "0") error("POC-13 on purpose") else calc.display')
+        check("Kotlin: the working version stays open", "Now" in ui())
+        e.put("Text(city.name, color = Ink, fontSize = 34.sp", 'Text(if (city.name.isNotEmpty()) error("POC-13 on purpose") else "", color = Ink, fontSize = 34.sp')
         adb("logcat", "-c")
         run.changed()
         time.sleep(5)
@@ -201,10 +201,10 @@ def errors():
         check("Kotlin: runtime error is in the log with file and line", "POC-13 on purpose" in log and "MainActivity.kt:" in log)
         check("Kotlin: Mate survives", mate() == pid, f"{pid} -> {mate()}")
         run.stop()
-    with Edit("sample-react-native") as e:
-        run, _ = started("sample-react-native")
+    with Edit("Maison-Vale-React_Native") as e:
+        run, _ = started("Maison-Vale-React_Native")
         pid = mate()
-        e.put("{calc.expression}</Text>", "{calc.expression</Text>")
+        e.put(">Maison Vale</Text>", ">{'Maison Vale'</Text>")
         t, ok = until(lambda t: any("rror" in k or "App.tsx" in k for k in t), 25)
         check("React Native: syntax error shown on the phone", ok, str([k for k in t if k][:4]))
         print("      dev server:", [l.strip()[:160] for l in run.log if "App.tsx" in l][-2:])
@@ -224,7 +224,7 @@ def errors():
 
 
 def locks():
-    apk = open(os.path.join(at("sample-java"), "app/build/outputs/apk/debug/app-debug.apk"), "rb").read()
+    apk = open(os.path.join(at("Alba-Java"), "app/build/outputs/apk/debug/app-debug.apk"), "rb").read()
     sha = hashlib.sha256(apk).hexdigest()
     project = {"id": "lock-test", "framework": "apk", "name": "Lock test", "entry": "lock-test", "component": "L"}
 

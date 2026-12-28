@@ -8,8 +8,8 @@ import poc03
 from poc01 import check, home, tap, tumr, ui, wait
 from poc03 import close, has, set_mode
 
-APPS = {"sample-react-native": ("Open Sample RN (rn)", "com.tumr.samples.rncalc"), "sample-expo": ("Open Sample Expo (rn)", "com.tumr.calculator.expo"),
-        "sample-dart": ("Open Sample Flutter (dart)", "com.tumr.samples.dartcalc")}
+APPS = {"Maison-Vale-React_Native": ("Open Sample RN (rn)", "com.tumr.samples.maisonvale"), "Tern-Expo": ("Open Sample Expo (rn)", "com.tumr.samples.tern"),
+        "Orrin-Flutter": ("Open Sample Flutter (dart)", "com.tumr.samples.orrin")}
 
 
 def calculate(name, where):

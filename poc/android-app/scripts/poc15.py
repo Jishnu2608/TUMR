@@ -142,7 +142,7 @@ def packages():
 
 
 def remove():
-    other = os.path.abspath(os.path.join(ROOT, "..", "..", "sample-app", "sample-java", "app", "build", "outputs", "apk", "debug", "app-debug.apk"))
+    other = os.path.abspath(os.path.join(ROOT, "..", "..", "sample-app", "Alba-Java", "app", "build", "outputs", "apk", "debug", "app-debug.apk"))
     print("      installed:", adb("install", "-t", K_APK).split()[-1], adb("install", "-r", "-t", other).split()[-1])
     register()
     adb("shell", "am", "start", "-n", f"{PKG}/com.tumr.mate.poc.MainActivity")
@@ -201,11 +201,11 @@ def icons():
 
 def icons_others():
     """The same build step in projects of the other frameworks: is the launcher entry gone there too?"""
-    for s in ("sample-dart", "sample-react-native", "sample-expo", "sample-java"):
+    for s in ("Orrin-Flutter", "Maison-Vale-React_Native", "Tern-Expo", "Alba-Java"):
         folder = os.path.abspath(os.path.join(ROOT, "..", "..", "sample-app", s))
         folder = os.path.join(folder, "android") if os.path.exists(os.path.join(folder, "android")) else folder
         r = subprocess.run([os.path.join(folder, "gradlew.bat"), "--init-script", NO_ICON, ":app:tumrRemoveLauncherEntryDebug", "--console=plain"], cwd=folder,
-                           env=FLUTTER_ENV if s == "sample-dart" else ENV, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                           env=FLUTTER_ENV if s == "Orrin-Flutter" else ENV, capture_output=True, text=True, encoding="utf-8", errors="replace")
         places = [os.path.join(folder, "app", "build", "intermediates"), os.path.join(folder, "..", "build", "app", "intermediates")]
         found = [os.path.join(d, f) for base in places for d, _, files in os.walk(base) for f in files if "tumrRemoveLauncherEntry" in d and f.endswith(".xml")]
         text = open(found[0], encoding="utf-8").read() if found else ""

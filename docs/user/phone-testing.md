@@ -145,20 +145,20 @@ tumr stop
 
 ### Optional: hardware test app
 
-The repository's hardware test app checks the camera, microphone, fingerprint, location, sensors,
+The repository's hardware test app, **Hardware Scan**, checks the camera, microphone, fingerprint, location, sensors,
 Bluetooth, NFC, vibration and notifications with Android's own APIs (nothing is saved or sent).
 Clone the repository, then:
 
 ```powershell
-tumr trust sample-app/sample-hardware
-tumr run sample-app/sample-hardware --device <id>
+tumr trust "sample-app/Hardware Scan"
+tumr run "sample-app/Hardware Scan" --device <id>
 ```
 
-**Typing:** open `tumr preview`, click the text field at the top of the app and type `Hello 42, ok?` on the PC's
+**Typing:** open `tumr preview`, click the line at the bottom of the app's screen and type `Hello 42, ok?` on the PC's
 keyboard. The app then says `ok: typed correctly`.
 
-Tap each button on the phone and answer the permission prompts; each result appears under its
-button (for example `ok: photo 1920x1080, … not saved`). Note them, then:
+Press **Scan all** on the phone and answer the permission prompts, then the keys Biometric, Background
+and NFC; each result appears on the app's screen (for example `ok: photo 1920x1080, … not saved`). Note them, then:
 
 ```powershell
 tumr app permissions com.tumr.samples.hardware --target <id>

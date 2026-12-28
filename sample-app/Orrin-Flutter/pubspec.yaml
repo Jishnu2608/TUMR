@@ -1,0 +1,25 @@
+name: orrin
+description: "Orrin, a music player with three records, to try the Toolchain Universal Mobile Runtime."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  video_player: ^2.10.0
+  # the version inside TUMR Mate, so that Orrin opens there without a build
+  video_player_android: 2.13.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/music/

@@ -6,7 +6,7 @@ import os, re, subprocess, time
 from poc01 import ROOT, check, home, tap, tumr, ui, wait
 from poc03 import A, B, close, has, set_mode
 
-SAMPLE = os.path.abspath(os.path.join(ROOT, "..", "..", "sample-app", "sample-react-native"))
+SAMPLE = os.path.abspath(os.path.join(ROOT, "..", "..", "sample-app", "Maison-Vale-React_Native"))
 RN = os.path.join(ROOT, "projects", "rn")
 
 

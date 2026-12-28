@@ -22,7 +22,7 @@ dd if="$assets/flutter/a/kernel_blob.bin" of="$assets/flutter_assets/sdk_hash" b
 rm -rf "$assets/flutter/old" && cp -r "$assets/flutter/a" "$assets/flutter/old"
 printf '0123456789' | dd of="$assets/flutter/old/kernel_blob.bin" bs=1 seek=8 conv=notrunc 2>/dev/null
 # POC-11: TUMR's own Flutter sample
-cd "$here/../../sample-app/sample-dart"
+cd "$here/../../sample-app/Orrin-Flutter"
 "$flutter" --suppress-analytics pub get --offline >/dev/null
 "$flutter" --suppress-analytics build bundle --debug --target-platform android-x64 --no-pub
 rm -rf "$assets/flutter/sample" && mkdir -p "$assets/flutter/sample"

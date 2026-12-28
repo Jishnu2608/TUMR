@@ -91,7 +91,7 @@ The app tells you if anything is missing and turns on Windows Hypervisor Platfor
 
 ## Try it with the samples
 
-[`sample-app/`](sample-app) contains the same small calculator built four ways — [Kotlin](sample-app/sample-kotlin), [Java](sample-app/sample-java), [Dart / Flutter](sample-app/sample-dart) and [React Native](sample-app/sample-react-native), plus the same calculator as a [web app](sample-app/sample-web). Open one and run it to see the runtime at work.
+[`sample-app/`](sample-app) contains six small apps to try it with: [Halden](sample-app/Halden-Kotlin), a watch and world clock (Kotlin), [Orrin](sample-app/Orrin-Flutter), a music player (Flutter), [Maison Vale](sample-app/Maison-Vale-React_Native), a furniture shop (React Native), [Tern](sample-app/Tern-Expo), personal finance (Expo), [Pois](sample-app/Pois-Web), a magazine (web), and [Alba](sample-app/Alba-Java), a weather station (Java). Open one and run it to see the runtime at work.
 
 ## Documentation
 

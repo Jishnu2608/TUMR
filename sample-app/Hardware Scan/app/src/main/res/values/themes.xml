@@ -1,0 +1,5 @@
+<resources>
+    <style name="Case" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#E6E5DF</item>
+    </style>
+</resources>

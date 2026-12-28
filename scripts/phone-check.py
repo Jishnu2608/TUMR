@@ -12,19 +12,18 @@ import argparse, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-KEYS = ("['AC', '⌫', '%', '÷']", "['ZZ', '⌫', '%', '÷']")
-JS = (*KEYS, "\nconst broken = = 1;\n")
 KT = '\nval broken: Int = "text"\n'
 # file, text to change, changed text, broken line (None: no build step to break), text that shows the app is there
 SAMPLES = {
-    "kotlin": ("app/src/main/kotlin/com/tumr/samples/kotlincalc/MainActivity.kt", 'listOf("AC", "⌫", "%", "÷")', 'listOf("ZZ", "⌫", "%", "÷")', KT, "AC"),
-    "java": ("app/src/main/java/com/tumr/samples/javacalc/MainActivity.java", '{"AC", "⌫", "%", "÷"}', '{"ZZ", "⌫", "%", "÷"}', '\nclass Broken { int x = "text"; }\n', "AC"),
-    "dart": ("lib/main.dart", *KEYS, '\nint broken = "text";\n', "AC"),
-    "react-native": ("App.tsx", *JS, "AC"),
-    "expo": ("App.tsx", *JS, "AC"),
-    "web": ("index.html", ">AC<", ">ZZ<", None, "AC"),
-    "hardware": ("app/src/main/kotlin/com/tumr/samples/hardware/MainActivity.kt", 'Text("TUMR hardware tests"', 'Text("TUMR hardware ZZ"', KT, "hardware tests"),
+    "kotlin": ("app/src/main/kotlin/com/tumr/samples/halden/MainActivity.kt", 'travel == 0 -> "Now"', 'travel == 0 -> "ZZ"', KT, "Now"),
+    "java": ("app/src/main/java/com/tumr/samples/alba/Weather.java", '"Lisbon"', '"ZZ"', '\nclass Broken { int x = "text"; }\n', "Lisbon"),
+    "dart": ("lib/main.dart", "'Orrin',\n          style", "'ZZ',\n          style", '\nint broken = "text";\n', "Maple Leaf Rag"),
+    "react-native": ("App.tsx", ">Maison Vale<", ">ZZ<", "\nconst broken = = 1;\n", "Maison Vale"),
+    "expo": ("App.tsx", ">Tern<", ">ZZ<", "\nconst broken = = 1;\n", "Weekly limit"),
+    "web": ("app.js", "<h1>Pois</h1>", "<h1>ZZ</h1>", None, "A magazine about dots"),
+    "hardware": ("app/src/main/kotlin/com/tumr/samples/hardware/Panel.kt", 'Text("Hardware Scan"', 'Text("ZZ"', KT, "Hardware Scan"),
 }
+FOLDERS = {"kotlin": "Halden-Kotlin", "java": "Alba-Java", "dart": "Orrin-Flutter", "react-native": "Maison-Vale-React_Native", "expo": "Tern-Expo", "web": "Pois-Web", "hardware": "Hardware Scan"}
 
 args = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 args.add_argument("--device", help="the phone's id from `tumr device list` (d-...); without it: the emulator")
@@ -67,7 +66,7 @@ def seconds(until, limit):
 
 def check(name):
     file, old, new, broken, shown = SAMPLES[name]
-    folder = ROOT / "sample-app" / f"sample-{name}"
+    folder = ROOT / "sample-app" / FOLDERS[name]
     path, r = folder / file, {}
     source = path.read_bytes()
     text = source.decode("utf-8")
@@ -81,11 +80,6 @@ def check(name):
             return {"run": "failed: " + out.strip()[-400:]}
         r["run"] = round(time.time() - begun)
         r["shown"] = seconds(lambda: shown in ui(), 40)
-        key = re.search(r"^\s*\S+\s+7\s.*? at (\d+),(\d+)", ui(), re.M)
-        if key and name != "hardware":
-            tumr("input", "tap", key[1], key[2], *at, limit=30)
-            time.sleep(1)
-            r["tap"] = len(re.findall(r"^\s*\S+\s+7\s", ui(), re.M)) >= 2
         field = re.search(r"^.*Type: .*? at (\d+),(\d+)", ui(), re.M)
         if name == "hardware" and field:
             tumr("input", "tap", field[1], field[2], *at, limit=30)

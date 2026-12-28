@@ -25,7 +25,7 @@ android {
     ndk { abiFilters += listOf("x86_64", "arm64-v8a") }
     externalNativeBuild {
       cmake {
-        val sample = rootDir.resolve("../../../sample-app/sample-react-native/node_modules/react-native/ReactAndroid")
+        val sample = rootDir.resolve("../../../sample-app/Maison-Vale-React_Native/node_modules/react-native/ReactAndroid")
         arguments += listOf("-DANDROID_STL=c++_shared", "-DREACT_ANDROID_DIR=${sample.canonicalPath.replace('\\', '/')}")
         if (custom != null) arguments += "-DMATE_CUSTOM_JNI=${custom.resolve("jni").canonicalPath.replace('\\', '/')}"
       }

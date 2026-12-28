@@ -47,5 +47,5 @@ The checks hold these for a person; each is described in the plugin's README.
   back to Claude. The user can switch this to "Ask me" or "Off".
 
 To test: Windows 11 x64, install TUMR 0.1.40 or newer from the release page, open it once, then ask
-Claude Code to run the sample project `sample-app/sample-kotlin` of this repository. No account is
+Claude Code to run the sample project `sample-app/Halden-Kotlin` of this repository. No account is
 needed. The emulator needs hardware virtualization.

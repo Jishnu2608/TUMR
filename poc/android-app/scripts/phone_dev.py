@@ -63,7 +63,7 @@ servers = [
     subprocess.Popen(["node", os.path.join(REPO, "apps/desktop/ui/node_modules/vite/bin/vite.js"), WEB, "--host", "127.0.0.1", "--port", "5301", "--strictPort"], **quiet),
     subprocess.Popen([sys.executable, "-m", "http.server", "5302", "--bind", "127.0.0.1", "--directory", os.path.join(ROOT, "projects", "web-html")], **quiet),
     subprocess.Popen(["node", "node_modules/react-native/cli.js", "start", "--config", os.path.join(RN, "metro.config.js"), "--host", "127.0.0.1", "--port", "8081", "--no-interactive"],
-                     cwd=os.path.join(REPO, "sample-app", "sample-react-native"), **quiet),
+                     cwd=os.path.join(REPO, "sample-app", "Maison-Vale-React_Native"), **quiet),
 ]
 try:
     print("port links:", [adb("reverse", f"tcp:{p}", f"tcp:{p}") == 0 for p in PORTS])

@@ -248,7 +248,7 @@ def javascript():
             write(f"{i}/index.js", f"import {{ AppRegistry }} from 'react-native';\nimport App from './App';\nAppRegistry.registerComponent('{i}', () => App);\n")
             write(f"{i}/app.json", json.dumps({"name": i}) + "\n")
             write(f"{i}/metro.config.js", """const path = require('path');
-const sample = path.resolve(__dirname, '../../../../../sample-app/sample-react-native');
+const sample = path.resolve(__dirname, '../../../../../sample-app/Maison-Vale-React_Native');
 const modules = path.join(sample, 'node_modules');
 const { getDefaultConfig, mergeConfig } = require(require.resolve('@react-native/metro-config', { paths: [sample] }));
 module.exports = mergeConfig(getDefaultConfig(__dirname), {
@@ -341,7 +341,7 @@ WEB = {
 def web():
     for i, body in WEB.items():
         write(f"{i}/package.json", json.dumps({"name": i, "private": True, "scripts": {"dev": "node dev-server.mjs"}}) + "\n")
-        shutil.copy(os.path.join(ROOT, "..", "..", "sample-app", "sample-web", "dev-server.mjs"), os.path.join(OUT, i, "dev-server.mjs"))
+        shutil.copy(os.path.join(ROOT, "..", "..", "sample-app", "Pois-Web", "dev-server.mjs"), os.path.join(OUT, i, "dev-server.mjs"))
         write(f"{i}/index.html", f'<!doctype html><html><meta name="viewport" content="width=device-width" /><h1>{i}</h1><script src="app.js"></script></html>\n')
         write(f"{i}/app.js", f"const need = (v) => {{ if (v == null) throw new Error('not there'); return v; }};\nconst feature = async (key, use) => {{\n  try {{ await use(); console.log('CHECK {i} ' + key + ' ok'); }} catch (e) {{ console.log('CHECK {i} ' + key + ' failed ' + e.message); }}\n}};\nconsole.log('CHECK {i} opened');\n{body}\n")
 

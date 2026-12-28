@@ -10,7 +10,7 @@ from mate_check import check as mate_check
 from poc14_projects import ALL, ANDROID, EXPO, RN, ROOT, folder
 
 OUT = os.path.join(ROOT, "results", "poc-14")
-SAMPLE = os.path.join(ROOT, "..", "..", "sample-app", "sample-react-native")
+SAMPLE = os.path.join(ROOT, "..", "..", "sample-app", "Maison-Vale-React_Native")
 FACTS = os.path.join(OUT, "facts.json")
 
 
@@ -104,7 +104,7 @@ def rules():
             open(os.path.join(d, "app", "src", "main", "AndroidManifest.xml"), "w").write("<manifest/>")
             got = [x["key"] for x in mate_check(d)["reasons"]]
             check(f"build file: {build[:48]}", got == ([want] if want else []), str(got))
-    for s in ("sample-expo", "sample-react-native", "sample-dart", "sample-kotlin", "sample-java", "sample-web", "sample-hardware"):
+    for s in ("Tern-Expo", "Maison-Vale-React_Native", "Orrin-Flutter", "Halden-Kotlin", "Alba-Java", "Pois-Web", "Hardware Scan"):
         c = mate_check(os.path.join(ROOT, "..", "..", "sample-app", s))
         check(f"{s} is Ready, as it was in Mate", c["answer"] == "Ready", f"{c['seconds']} s {[x['what'] for x in c['reasons']]}")
 

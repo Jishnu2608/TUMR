@@ -33,7 +33,7 @@ What happens:
 3. `adb reverse` lets the device open `http://localhost:<port>/`.
 4. Chrome opens the page in one tab, reused on every run.
 
-Try it with the sample: `sample-app/sample-web` (a calculator, no dependencies).
+Try it with the sample: `sample-app/Pois-Web` (Pois, a small magazine, no dependencies).
 
 ## Saved files
 

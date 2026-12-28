@@ -5,7 +5,7 @@ set -e
 here=$(cd "$(dirname "$0")/.." && pwd -W 2>/dev/null || pwd)
 out="$here/host/app/src/main/assets/rn"
 mkdir -p "$out"
-cd "$here/../../sample-app/sample-react-native"
+cd "$here/../../sample-app/Maison-Vale-React_Native"
 for p in a b; do
   node node_modules/react-native/cli.js bundle --platform android --dev false --entry-file "$here/projects/rn/$p.js" \
     --config "$here/projects/rn/metro.config.js" --bundle-output "$out/$p.bundle"
@@ -28,7 +28,7 @@ for p in needs-battery needs-stepper1 needs-stepper2 needs-hardware; do
   node ../../node_modules/expo/bin/cli export:embed --platform android --dev false --entry-file index.js --bundle-output "$out/$p.bundle"
 done
 # POC-11: TUMR's own samples, which are also exported as standalone apps
-cd "$here/../../sample-app/sample-react-native"
+cd "$here/../../sample-app/Maison-Vale-React_Native"
 node node_modules/react-native/cli.js bundle --platform android --dev false --entry-file index.js --bundle-output "$out/sample-react-native.bundle"
-cd "$here/../../sample-app/sample-expo"
+cd "$here/../../sample-app/Tern-Expo"
 node node_modules/expo/bin/cli export:embed --platform android --dev false --entry-file index.ts --bundle-output "$out/sample-expo.bundle"

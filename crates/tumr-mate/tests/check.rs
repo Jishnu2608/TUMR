@@ -589,12 +589,7 @@ fn the_device_decides_too() {
 #[test]
 fn the_samples_are_ready() {
     let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample-app");
-    for s in [
-        "sample-kotlin",
-        "sample-java",
-        "sample-web",
-        "sample-hardware",
-    ] {
+    for s in ["Halden-Kotlin", "Alba-Java", "Pois-Web", "Hardware Scan"] {
         let r = check(&samples.join(s), &with());
         assert_eq!(r.answer, Answer::Ready, "{s}: {:?}", r.reasons);
     }

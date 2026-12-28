@@ -1,0 +1,10 @@
+{
+  "name": "pois",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pois, a magazine about dots: a web app for the Toolchain Universal Mobile Runtime, shown in the device's Chrome.",
+  "scripts": {
+    "dev": "node dev-server.mjs",
+    "test": "node --test"
+  }
+}
