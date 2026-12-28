@@ -10,6 +10,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { CoreClient } from "./core";
 import { findTumr } from "./locate";
+import { mateTask } from "./mate";
 import { PreviewPanel } from "./preview";
 import { place, RuntimeProblem } from "./problems";
 import { NO_PHONE, phoneItems } from "./phones";
@@ -155,7 +156,7 @@ export function activate(context: vscode.ExtensionContext): void {
   if (vscode.workspace.workspaceFolders?.some((f) => isAppFolder(f.uri.fsPath))) status.show();
   context.subscriptions.push(diagnostics, status, { dispose: () => core?.dispose() });
 
-  const cmd = (id: string, f: () => unknown) => context.subscriptions.push(vscode.commands.registerCommand(id, f));
+  const cmd = (id: string, f: (...args: any[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(id, f));
 
   cmd("tumr.run", async () => {
     const folder = await pickFolder();
@@ -223,6 +224,13 @@ export function activate(context: vscode.ExtensionContext): void {
     if (vscode.workspace.getConfiguration("tumr").get<boolean>("openPreviewOnRun", true)) {
       PreviewPanel.show(context, getCore);
     }
+  });
+  // MATE-136: the TUMR Mate tab. Not in the Command Palette: only the tab's three buttons use it
+  cmd("tumr.mateTask", async (m: { action?: unknown; device?: unknown }) => {
+    const task = mateTask(m ?? {});
+    if (!task || !(await requireTumr())) return;
+    const folder = await pickFolder();
+    if (folder) await tumrTask(task.title, task.folder ? [...task.args, folder] : task.args, folder);
   });
   cmd("tumr.reload", () => reload("hot", "Reload"));
   cmd("tumr.restart", () => reload("restart", "Restart"));

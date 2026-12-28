@@ -28,6 +28,13 @@ if (vscode) {
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 /** Inside a real app (desktop window or VS Code panel), not the browser mock. */
 export const inApp = inTauri || vscode !== null;
+/** Inside VS Code's Mobile Preview panel. */
+export const inEditor = vscode !== null;
+
+/** MATE-136: asks the extension to run one of three `tumr mate` commands in VS Code's terminal. */
+export function editorMate(action: "open" | "install" | "pair", device?: string): void {
+  vscode?.postMessage({ type: "mate", action, ...(device ? { device } : {}) });
+}
 
 export async function call<T = any>(method: string, params: unknown = null): Promise<T> {
   if (vscode) {
@@ -50,7 +57,7 @@ export async function agentCli<T = any>(request: { action: string; client?: stri
 
 export type Step = "scan" | "project" | "target" | "plan" | "licences" | "install" | "ready" | "run" | "agents";
 
-export type DocsPage = "getting-started" | "create-project" | "agents" | "troubleshooting" | "uninstall-and-data" | "privacy-and-security" | "cli-reference";
+export type DocsPage = "getting-started" | "create-project" | "agents" | "troubleshooting" | "uninstall-and-data" | "privacy-and-security" | "cli-reference" | "tumr-mate";
 
 /** The user guides (GitHub until the website has a domain, W2); the app opens fixed pages only. */
 const DOCS_BASE = "https://github.com/Jishnu2608/TUMR/blob/main/docs/user/";

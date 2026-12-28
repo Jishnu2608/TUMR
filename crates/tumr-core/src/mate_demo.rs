@@ -91,6 +91,7 @@ fn inner(state: &ApiState, p: &MateDemoParams) -> Result<Value, RpcError> {
             config: made.config,
             activity: None,
             demo: true,
+            sdk: String::new(), // `send_inner` chooses it
         };
         crate::mate_api::send_inner(
             state,

@@ -441,7 +441,7 @@ fn flutter_projects() {
     let mut w = with();
     w.dart = Dart {
         caches: vec![f.0.join("cache")],
-        flutter: Some("3.50.4".into()),
+        flutter: Some("3.999.0".into()),
     };
     let r = check(&f.0.join("app"), &w);
     expect(
@@ -451,7 +451,7 @@ fn flutter_projects() {
         Answer::FullOnly,
         &["engine-version"],
     );
-    assert!(r.reasons[0].text.contains("3.50.4"), "{r:?}");
+    assert!(r.reasons[0].text.contains("3.999.0"), "{r:?}");
     w.dart.flutter = Some(w.mate.flutter.clone());
     assert_eq!(check(&f.0.join("app"), &w).answer, Answer::Ready);
     dart(&f, "  flutter: '>=3.51.0'\r\n", "");
@@ -600,13 +600,14 @@ fn the_samples_are_ready() {
     }
 }
 
-/// AP-05: two standard Mates; the project's own versions choose.
+/// MATE-139: one Mate with two engines; the project's own versions choose.
 #[test]
-fn the_mate_with_the_projects_engine_is_chosen() {
+fn the_engine_with_the_projects_version_is_chosen() {
     let mates: Vec<Contents> = Contents::standards().into_iter().map(|m| m.1).collect();
     assert_eq!(mates.len(), 2);
+    assert_eq!([&mates[0].engine, &mates[1].engine], ["", "57"]);
     let pick = |files: &dyn Fn(&Folder)| {
-        let f = Folder::new("two-mates");
+        let f = Folder::new("two-engines");
         files(&f);
         let (i, r) = best(&f.0, &mates, Some(36), &Dart::default()).unwrap();
         (i, r.answer)

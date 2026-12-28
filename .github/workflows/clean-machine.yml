@@ -3,6 +3,9 @@ name: Clean machine
 # Manual only. Full first-run install on a fresh GitHub-hosted Windows VM:
 # real downloads (~6 GB), licence gate, a hard Core kill mid-download, resume, re-plan,
 # and a before/after diff of the global environment and the known leak locations.
+# The machine's own JDK, Node, Git and Android SDK are hidden (tests/env-matrix/fresh.ps1), so
+# that TUMR installs all it needs, as on a PC that never had developer tools. Then the project
+# is built with TUMR's tools only, and `tumr test` runs its unit tests.
 # With `proxy` (experiment 8, TB-37): everything goes through a local HTTPS proxy, and
 # TUMR, Android CLI and the JDK are blocked from going out directly.
 on:
@@ -13,9 +16,9 @@ on:
         type: boolean
         default: true
       project:
-        description: "Project to install for (flutter and expo also measure what Gradle downloads at the first build: UX-AUDIT-01 C-10)"
+        description: "Project to install for (all but web also measure what Gradle downloads at the first build: UX-AUDIT-01 C-10)"
         type: choice
-        options: [android-native, flutter, expo]
+        options: [android-native, java, flutter, react-native, expo, web]
         default: android-native
       proxy:
         description: "Install through a local HTTPS proxy; direct connections of TUMR, Android CLI and Java blocked (experiment 8)"
@@ -42,6 +45,7 @@ jobs:
       - name: Show toolchain and machine
         shell: pwsh
         run: |
+          rustup toolchain install
           rustup show active-toolchain
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
           Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}} | Format-Table
@@ -85,24 +89,27 @@ jobs:
       - name: Install from scratch (licences, kill, resume, re-plan)
         shell: pwsh
         run: |
-          # Hide the runner's pre-installed SDK/JDK variables from the product, like a fresh PC.
-          foreach ($v in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_NDK', 'ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT', 'ANDROID_NDK_LATEST_HOME') {
-            Remove-Item "Env:$v" -ErrorAction SilentlyContinue
-          }
-          Get-ChildItem Env: | Where-Object { $_.Name -like 'JAVA_HOME_*' } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+          . ./tests/env-matrix/fresh.ps1
           $env:TUMR_CORE_BIN = "$env:GITHUB_WORKSPACE\target\release\tumr-core.exe"
           $project = switch ('${{ inputs.project }}') {
-            'flutter' { "$env:GITHUB_WORKSPACE\sample-app\sample-dart" }
-            'expo'    { "$env:GITHUB_WORKSPACE\sample-app\sample-expo" }
+            'java'         { "$env:GITHUB_WORKSPACE\sample-app\sample-java" }
+            'flutter'      { "$env:GITHUB_WORKSPACE\sample-app\sample-dart" }
+            'react-native' { "$env:GITHUB_WORKSPACE\sample-app\sample-react-native" }
+            'expo'         { "$env:GITHUB_WORKSPACE\sample-app\sample-expo" }
+            'web'          { "$env:GITHUB_WORKSPACE\sample-app\sample-web" }
             # a complete app with its Gradle wrapper (the env-matrix fixture is for plans only)
-            default   { "$env:GITHUB_WORKSPACE\sample-app\sample-kotlin" }
+            default        { "$env:GITHUB_WORKSPACE\sample-app\sample-kotlin" }
           }
           "TUMR_PROJECT=$project" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           if ('${{ inputs.proxy }}' -eq 'true') {
             # experiment 8: TUMR, Android CLI and the JDK the plan installs may not go out
             # directly; loopback (the proxy) is not filtered by Windows Firewall
-            $items = (./target/release/tumr.exe plan $project --json | ConvertFrom-Json).plan.items
-            $jdk = ($items | Where-Object component -eq 'jdk').action.path
+            # (web projects need no JDK)
+            $jdk = $null
+            if ('${{ inputs.project }}' -ne 'web') {
+              $jdk = ./target/release/examples/clean_machine.exe $project --target jdk
+              if (-not $jdk) { throw "where the JDK goes is not known, so it cannot be blocked" }
+            }
             $blocked = @(
               $env:TUMR_CORE_BIN,
               "$env:TUMR_TOOLCHAINS\android-sdk\cmdline-tools\latest\bin\android.exe"
@@ -114,7 +121,7 @@ jobs:
             }
             ./target/release/tumr.exe stop
           }
-          $args = @($project, '--out', 'summary.json')
+          $args = @($project, '--out', 'summary.json', '--fresh')
           if ('${{ inputs.interrupt }}' -eq 'false') { $args += '--no-interrupt' }
           ./target/release/examples/clean_machine.exe @args
           $code = $LASTEXITCODE
@@ -154,18 +161,15 @@ jobs:
         # that TUMR installed (the runner's own are hidden, like on a fresh PC).
         # after the leak check above: the check is for TUMR's own install; Gradle's analytics
         # file (analytics.settings in .android) from this build would otherwise fail it
-        if: success()
+        if: success() && inputs.project != 'web'
         shell: pwsh
         run: |
-          foreach ($v in 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_NDK', 'ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT', 'ANDROID_NDK_LATEST_HOME') {
-            Remove-Item "Env:$v" -ErrorAction SilentlyContinue
-          }
-          Get-ChildItem Env: | Where-Object { $_.Name -like 'JAVA_HOME_*' } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+          . ./tests/env-matrix/fresh.ps1
           $tc = $env:TUMR_TOOLCHAINS
           $sdk = "$tc\android-sdk"
           $env:ANDROID_HOME = $sdk
-          # the JDK, Flutter and Node the plan uses (installed by TUMR, or reused when the PC had
-          # a fitting one): their paths come from `tumr plan --json`, not from folder guesses
+          # the JDK, Flutter, Node and Git that TUMR installed: their paths come from
+          # `tumr plan --json`, not from folder guesses
           $env:TUMR_CORE_BIN = "$env:GITHUB_WORKSPACE\target\release\tumr-core.exe"
           $items = (./target/release/tumr.exe plan $env:TUMR_PROJECT --json | ConvertFrom-Json).plan.items
           $at = { param($c) ($items | Where-Object component -eq $c).action.path }
@@ -196,7 +200,12 @@ jobs:
           $extra = @("$env:JAVA_HOME\bin")
           if ($flutter) { $extra += "$flutter\bin" }
           if ($node) { $extra += $(if (Test-Path $node -PathType Leaf) { Split-Path $node } else { $node }) }
-          "JDK $env:JAVA_HOME · Flutter $flutter · Node $node"
+          $git = & $at 'git'
+          if ($git) { $extra += $(if (Test-Path $git -PathType Leaf) { Split-Path $git } else { "$git\cmd" }) }
+          "JDK $env:JAVA_HOME · Flutter $flutter · Node $node · Git $git"
+          foreach ($t in $env:JAVA_HOME, $flutter, $node, $git) {
+            if ($t -and $t -notlike "$tc\*") { throw "not installed by TUMR: $t" }
+          }
           $env:PATH = (($extra + $env:PATH) -join ';')
           function Get-Packages {
             Get-ChildItem $sdk -Directory | ForEach-Object {
@@ -216,7 +225,7 @@ jobs:
           Push-Location $env:TUMR_PROJECT
           switch ('${{ inputs.project }}') {
             'flutter' { flutter --version; flutter pub get; flutter build apk --debug }
-            'expo'    { npm ci --no-audit --no-fund; Push-Location android; ./gradlew.bat assembleDebug --no-daemon; Pop-Location }
+            { $_ -in 'expo', 'react-native' } { npm ci --no-audit --no-fund; Push-Location android; ./gradlew.bat assembleDebug --no-daemon; Pop-Location }
             default   { ./gradlew.bat assembleDebug --no-daemon }
           }
           $code = $LASTEXITCODE
@@ -229,6 +238,23 @@ jobs:
             "SDK size: $sdkBefore MB before, $(Get-SizeMB $sdk) MB after"
             "Gradle cache (dependencies, wrapper): $(Get-SizeMB $env:GRADLE_USER_HOME) MB"
           ) | Tee-Object gradle-first-build.txt
+          ./target/release/tumr.exe stop
+          exit $code
+
+      - name: Unit tests through TUMR (tumr test)
+        # the product's own way from a trusted folder to test results, with the tools it installed.
+        # The folder is this repository's sample, on a machine that is thrown away afterwards.
+        # The Expo and web samples have no unit tests.
+        if: success() && inputs.project != 'expo' && inputs.project != 'web'
+        shell: pwsh
+        run: |
+          . ./tests/env-matrix/fresh.ps1
+          $env:TUMR_CORE_BIN = "$env:GITHUB_WORKSPACE\target\release\tumr-core.exe"
+          # what the build before has loaded
+          $env:GRADLE_USER_HOME = "$env:RUNNER_TEMP\gradle-home"
+          ./target/release/tumr.exe trust $env:TUMR_PROJECT --yes
+          ./target/release/tumr.exe test $env:TUMR_PROJECT
+          $code = $LASTEXITCODE
           ./target/release/tumr.exe stop
           exit $code
 

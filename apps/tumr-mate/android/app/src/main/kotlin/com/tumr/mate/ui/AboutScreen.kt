@@ -45,10 +45,14 @@ private fun Context.asset(name: String) = assets.open(name).use { it.readBytes()
 
 private fun load(context: Context): About {
   val modules = JSONObject(context.asset("native-modules.json"))
+  val older = runCatching { JSONObject(context.asset("older/native-modules.json")) }.getOrNull()
   val list = JSONArray(context.asset("notices/index.json"))
   return About(
     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(),
-    listOf("React Native" to "react-native", "Expo" to "expo", "Flutter" to "flutter").map { (name, key) -> name to modules.optString(key) },
+    listOf("React Native" to "react-native", "Expo" to "expo", "Flutter" to "flutter").map { (name, key) ->
+      // MATE-139: two versions of React Native and Expo are inside
+      name to listOfNotNull(modules.optString(key), older?.optString(key)).distinct().joinToString(", ")
+    },
     List(list.length()) { i ->
       list.getJSONObject(i).run { Notice(getString("name"), getString("version"), getString("in"), getString("licence"), getString("text")) }
     },

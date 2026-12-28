@@ -1,10 +1,10 @@
 {
-  "_": "What the standard TUMR Mates contain, the newest Expo SDK first (OD-9), for a check without a device. An installed Mate's own list wins.",
+  "_": "What TUMR Mate contains, one entry per engine it carries, the newest Expo SDK first (OD-9, MATE-139), for a check without a device. An installed Mate's own lists win.",
   "mates": [
     {
       "package": "com.tumr.mate",
       "react-native": "0.88.2",
-      "flutter": "3.50.0",
+      "flutter": "3.50.4",
       "modules": {
         "@expo/dom-webview": "58.0.2",
         "@expo/log-box": "58.0.16",
@@ -95,9 +95,10 @@
       ]
     },
     {
-      "package": "com.tumr.mate.sdk57",
+      "package": "com.tumr.mate",
+      "engine": "57",
       "react-native": "0.86.3",
-      "flutter": "3.50.0",
+      "flutter": "3.50.4",
       "modules": {
         "@expo/dom-webview": "57.0.1",
         "@expo/log-box": "57.0.5",

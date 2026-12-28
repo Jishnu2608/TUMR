@@ -43,7 +43,7 @@ export class PreviewPanel {
   ) {
     panel.webview.html = this.html(context);
     panel.webview.onDidReceiveMessage(
-      async (m: { type?: string; id?: number; method?: string; params?: unknown; url?: string }) => {
+      async (m: { type?: string; id?: number; method?: string; params?: unknown; url?: string; action?: unknown; device?: unknown }) => {
         if (m?.type === "rpc" && typeof m.id === "number" && typeof m.method === "string") {
           const c = core();
           if (!c) {
@@ -58,6 +58,8 @@ export class PreviewPanel {
           }
         } else if (m?.type === "openDocs" && typeof m.url === "string" && m.url.startsWith(DOCS)) {
           vscode.env.openExternal(vscode.Uri.parse(m.url));
+        } else if (m?.type === "mate") {
+          vscode.commands.executeCommand("tumr.mateTask", m);
         }
       },
       null,

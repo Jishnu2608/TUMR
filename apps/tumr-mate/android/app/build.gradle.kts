@@ -5,6 +5,12 @@ import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import java.security.MessageDigest
+import java.time.LocalDateTime
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
   alias(libs.plugins.android.application)
@@ -12,7 +18,10 @@ plugins {
   alias(libs.plugins.compose.compiler)
 }
 
-/** The Expo SDK of the second standard Mate (../../sdk57/android builds it from here), or null. */
+/**
+ * MATE-139: the Expo SDK of the older engine (../../sdk57/android builds it from here), or null. That
+ * build is no app for people: `:app:pack` makes the pack of it that the one TUMR Mate carries.
+ */
 val olderSdk: String? = providers.gradleProperty("mateSdk").orNull
 val androidApi = providers.gradleProperty("mateCompileSdk").get().toInt()
 /** MATE-054: a release is one file per phone type (`-PmateAbi=arm64-v8a`); without it both are in one. */
@@ -59,8 +68,8 @@ extensions.configure<ApplicationExtension> {
   providers.gradleProperty("mateBuildTools").orNull?.let { buildToolsVersion = it }
   ndkVersion = "27.1.12297006"
   defaultConfig {
-    applicationId = custom?.get("package") as String? ?: if (olderSdk == null) "com.tumr.mate" else "com.tumr.mate.sdk$olderSdk"
-    manifestPlaceholders["mateName"] = custom?.get("name") as String? ?: if (olderSdk == null) "TUMR Mate" else "TUMR Mate $olderSdk"
+    applicationId = custom?.get("package") as String? ?: "com.tumr.mate"
+    manifestPlaceholders["mateName"] = custom?.get("name") as String? ?: "TUMR Mate"
     // Android 11: the oldest with ResourcesLoader, which shows a project's own resources (ADR-12)
     minSdk = 30
     targetSdk = androidApi
@@ -99,13 +108,17 @@ extensions.configure<ApplicationExtension> {
       isDebuggable = false
       isJniDebuggable = false
       signingConfig = signingConfigs.getByName("shipped")
+      // MATE-142: React Native's engine here is the debug one, and its C++ classes have more fields
+      // than in a release. Mate's own C++ has to be built like it, or every project crashes
+      externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Debug" } }
     }
   }
 
   // An ordinary app numbers its resources from 0x7f. Mate uses 0x7e, so that a hosted Kotlin or
-  // Java app and Mate fit into one process without hiding each other's (POC-06)
+  // Java app and Mate fit into one process without hiding each other's (POC-06). The older engine has
+  // 0x7d: in its process both are there (MATE-139)
   androidResources {
-    additionalParameters += listOf("--allow-reserved-package-id", "--package-id", "0x7e")
+    additionalParameters += listOf("--allow-reserved-package-id", "--package-id", if (olderSdk == null) "0x7e" else "0x7d")
     // Expo puts Mate's own app config here; only the open project's may be found (MATE-017)
     ignoreAssetsPatterns += "!app.config"
   }
@@ -160,6 +173,93 @@ tasks.matching { it.name == "packageShipped" }.configureEach {
     if (System.getenv("MATE_KEYSTORE") == null || System.getenv("MATE_KEYSTORE_PASSWORD") == null) {
       throw GradleException("Mate's release key is missing: MATE_KEYSTORE (file) and MATE_KEYSTORE_PASSWORD (mate-release.yml sets them)")
     }
+  }
+}
+
+/**
+ * MATE-139: a mark of Mate's own code. The pack holds this app too, built with the older engines, and
+ * both talk to each other: a pack of other code must not get into a Mate.
+ */
+fun codeMark(): String {
+  val digest = MessageDigest.getInstance("SHA-256")
+  val main = projectDir.resolve("src")
+  listOf("main/kotlin", "main/res", "main/cpp", "main/AndroidManifest.xml", "standard").flatMap { main.resolve(it).walkTopDown().filter(File::isFile).toList() }
+    .sortedBy { it.relativeTo(main).invariantSeparatorsPath }
+    // the same on every PC, whatever git does with the ends of lines
+    .forEach { digest.update((it.relativeTo(main).invariantSeparatorsPath + "\n" + it.readText().replace("\r\n", "\n")).toByteArray()) }
+  return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** Makes the pack from the built APK of the older engines. */
+abstract class Pack : DefaultTask() {
+  @get:InputFile abstract val apk: RegularFileProperty
+  @get:Input abstract val sdk: Property<String>
+  @get:Input abstract val mark: Property<String>
+  @get:OutputDirectory abstract val out: DirectoryProperty
+
+  @TaskAction
+  fun make() {
+    val dir = out.get().asFile.apply { deleteRecursively(); mkdirs() }
+    ZipFile(apk.get().asFile).use { zip ->
+      fun bytes(name: String) = zip.getInputStream(zip.getEntry(name)).use { it.readBytes() }
+      fun put(name: String, to: String) = dir.resolve(to).apply { parentFile.mkdirs() }.writeBytes(bytes(name))
+      val names = zip.entries().asSequence().filter { !it.isDirectory }.map { it.name }.toList()
+      names.filter { it.endsWith(".dex") && "/" !in it }.forEach { put(it, it) }
+      // Flutter runs in the other processes only
+      names.filter { it.startsWith("lib/") && it.substringAfterLast("/") !in setOf("libflutter.so", "libdartjni.so") }.forEach { put(it, it) }
+      put("assets/native-modules.json", "native-modules.json")
+      names.filter { it.startsWith("assets/notices/") }.forEach { put(it, it.removePrefix("assets/")) }
+      // Android maps the table of resources into memory: not compressed, and at a multiple of 4,
+      // which it is as the first file (30 bytes of header and 14 of name)
+      ZipOutputStream(dir.resolve("res.apk").outputStream().buffered()).use { to ->
+        fun add(name: String, stored: Boolean) {
+          val data = bytes(name)
+          val entry = ZipEntry(name).apply { setTimeLocal(LocalDateTime.of(1981, 1, 1, 1, 1)) }
+          if (stored) entry.apply { method = ZipEntry.STORED; size = data.size.toLong(); crc = CRC32().apply { update(data) }.value }
+          to.putNextEntry(entry)
+          to.write(data)
+          to.closeEntry()
+        }
+        add("resources.arsc", true)
+        names.filter { n ->
+          n == "AndroidManifest.xml" || n.startsWith("res/") ||
+            n.startsWith("assets/") && listOf("flutter_assets/", "notices/").none { n.startsWith("assets/$it") }
+        }.forEach { add(it, false) }
+      }
+    }
+    dir.resolve("sdk").writeText(sdk.get())
+    dir.resolve("code").writeText(mark.get())
+    val digest = MessageDigest.getInstance("SHA-256")
+    dir.walkTopDown().filter(File::isFile).sortedBy { it.relativeTo(dir).invariantSeparatorsPath }.forEach { digest.update(it.readBytes()) }
+    // by this Mate knows on the phone that it has unpacked this very pack
+    dir.resolve("stamp").writeText(digest.digest().joinToString("") { "%02x".format(it) })
+  }
+}
+
+/** Puts the pack into the assets of the one TUMR Mate, for the phone types this build is for. */
+abstract class OlderEngine : DefaultTask() {
+  @get:Internal abstract val pack: DirectoryProperty
+  @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val files: ConfigurableFileCollection
+  @get:Input abstract val mark: Property<String>
+  @get:Input abstract val abis: ListProperty<String>
+  @get:Input abstract val build: Property<String>
+  @get:OutputDirectory abstract val out: DirectoryProperty
+
+  @TaskAction
+  fun make() {
+    val from = pack.get().asFile
+    val code = from.resolve("code").takeIf { it.isFile }?.readText()
+    if (code != mark.get()) {
+      throw GradleException((if (code == null) "The older engine is missing" else "The older engine was built from other code of Mate") + ": run `gradlew :app:pack` in ${build.get()} first.")
+    }
+    val to = out.get().asFile.apply { deleteRecursively() }.resolve("older")
+    from.walkTopDown().filter(File::isFile).forEach { f ->
+      val name = f.relativeTo(from).invariantSeparatorsPath
+      // the notices are in Mate's own list
+      if (name.startsWith("notices/") || name == "code" || name.startsWith("lib/") && name.split("/")[1] !in abis.get()) return@forEach
+      f.copyTo(to.resolve(name))
+    }
+    abis.get().forEach { if (!to.resolve("lib/$it").isDirectory) throw GradleException("The older engine has no libraries for $it.") }
   }
 }
 
@@ -233,6 +333,8 @@ abstract class Notices : DefaultTask() {
   @get:Internal abstract val flutterSdks: ListProperty<File>
   /** A custom Mate stays on its owner's devices: what its projects bring is named, not checked. */
   @get:Input abstract val custom: Property<Boolean>
+  /** MATE-139: the notices of the older engine, which is inside too. */
+  @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val older: ConfigurableFileCollection
   @get:OutputDirectory abstract val out: DirectoryProperty
 
   private fun fits(rule: String, name: String) = if (rule.endsWith("*")) name.startsWith(rule.dropLast(1)) else name == rule
@@ -275,7 +377,15 @@ abstract class Notices : DefaultTask() {
       dir.resolve("custom.txt").writeText("Added by \"tumr mate build\" for your own projects. Each part has the licence of its package.\n\n" + left.sorted().joinToString("\n") { it.removePrefix(":") } + "\n")
       listOf(linkedMapOf("name" to "Parts of your projects", "version" to "", "in" to "", "licence" to "their own", "text" to "custom"))
     }
-    dir.resolve("index.json").writeText(JsonOutput.toJson(shown + brought))
+    @Suppress("UNCHECKED_CAST")
+    val more = older.files.find { it.name == "index.json" }?.let { JsonSlurper().parse(it) as List<Map<String, Any>> }.orEmpty()
+    older.files.filter { it.name.endsWith(".txt") && !dir.resolve(it.name).exists() }.forEach { it.copyTo(dir.resolve(it.name)) }
+    // the same library in both: one line with both versions
+    val both = shown.map { p ->
+      val versions = listOf(p["version"], more.find { it["name"] == p["name"] }?.get("version")).filter { it != null && it != "" }.distinct()
+      p + ("version" to versions.joinToString(", "))
+    } + more.filter { m -> shown.none { it["name"] == m["name"] } }
+    dir.resolve("index.json").writeText(JsonOutput.toJson(both + brought))
   }
 }
 
@@ -303,8 +413,36 @@ val engineAssets = tasks.register<EngineAssets>("engineAssets") {
   lock = rootDir.resolve("../package-lock.json")
 }
 
+/** Where the older build leaves its pack, and the newest one takes it from. */
+val packFolder = mateFolder.resolve("pack")
+/** A custom Mate has only its own engines. */
+val carriesOlder = olderSdk == null && custom == null
+val olderFolder = "apps/tumr-mate/" + mateFolder.listFiles().orEmpty().filter { it.name.startsWith("sdk") }.joinToString { it.name } + "/android"
+
 androidComponents {
   onVariants { variant ->
+    if (carriesOlder) {
+      val older = tasks.register<OlderEngine>("${variant.name}OlderEngine") {
+        pack = packFolder
+        files.from(fileTree(packFolder))
+        mark = codeMark()
+        abis = oneAbi?.let(::listOf) ?: listOf("x86_64", "arm64-v8a")
+        build = olderFolder
+      }
+      variant.sources.assets?.addGeneratedSourceDirectory(older, OlderEngine::out)
+    }
+    // debug: only its engines take a project's code from the PC, as in every Mate (see `shipped`)
+    if (olderSdk != null && variant.name == "debug") {
+      tasks.register<Pack>("pack") {
+        group = "build"
+        description = "Makes the older engine that TUMR Mate carries (MATE-139)"
+        dependsOn("assembleDebug")
+        apk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+        sdk = olderSdk
+        mark = codeMark()
+        out = packFolder
+      }
+    }
     variant.sources.assets?.addGeneratedSourceDirectory(engineAssets, EngineAssets::out)
     val libraries = variant.runtimeConfiguration.incoming.resolutionResult.rootComponent.map { root ->
       val seen = linkedSetOf<ResolvedComponentResult>()
@@ -327,6 +465,7 @@ androidComponents {
       flutterVersion = project.providers.gradleProperty("mateFlutter")
       flutterSdks = flutterSdks()
       custom = customFolder.resolve("parts.json").isFile
+      if (carriesOlder) older.from(fileTree(packFolder.resolve("notices")))
     }
     variant.sources.assets?.addGeneratedSourceDirectory(notices, Notices::out)
   }

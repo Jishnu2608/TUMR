@@ -45,30 +45,61 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw "mate-v$v exists already: raise versionName and versionCode" }
           "version=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
           exit 0
+      # MATE-048: a word only. Whether a release waits for newer versions is the owner's decision
+      - name: Is Mate behind Expo, React Native or Flutter?
+        shell: pwsh
+        run: |
+          $said = python scripts/mate-versions.py
+          $said
+          if ($LASTEXITCODE -ne 0) {
+            $said | Where-Object { $_ -match '^\s*due:' } | ForEach-Object { "::warning title=TUMR Mate is behind::$($_.Trim())" }
+          }
+          exit 0
 
-  build:
-    name: Build and sign ${{ matrix.file }}
+  # MATE-139: there is one TUMR Mate. This builds no second app, only the engine for projects on the
+  # Expo SDK before the newest, a pack that travels inside Mate. It needs no key
+  older:
+    name: Engine for the older Expo SDK
     needs: version
     runs-on: windows-latest
     timeout-minutes: 120
-    strategy:
-      matrix:
-        # the two standard Mates, one per Expo SDK (OD-9, AP-05), with the same key
-        include:
-          - { mate: "apps/tumr-mate", file: "tumr-mate" }
-          - { mate: "apps/tumr-mate/sdk57", file: "tumr-mate-sdk57" }
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-      MATE: ${{ matrix.mate }}/android
-      FILE: ${{ matrix.file }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mate-setup
         with:
-          mate: ${{ matrix.mate }}
+          mate: apps/tumr-mate/sdk57
+      - name: Unit tests and the pack, both phone types
+        shell: pwsh
+        working-directory: apps/tumr-mate/sdk57/android
+        run: ./gradlew.bat :app:testDebugUnitTest :app:pack --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: older-engine
+          path: apps/tumr-mate/pack
+          retention-days: 3
+          if-no-files-found: error
+
+  build:
+    name: Build and sign TUMR Mate
+    needs: [version, older]
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      MATE: apps/tumr-mate/android
+      FILE: tumr-mate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mate-setup
+        with:
+          mate: apps/tumr-mate
+      - uses: actions/download-artifact@v4
+        with:
+          name: older-engine
+          path: apps/tumr-mate/pack
       - name: Unit tests
         shell: pwsh
-        working-directory: ${{ matrix.mate }}/android
+        working-directory: apps/tumr-mate/android
         run: ./gradlew.bat :app:testDebugUnitTest --console=plain
       - name: Build and sign
         shell: pwsh
@@ -95,7 +126,7 @@ jobs:
             Remove-Item $env:MATE_KEYSTORE -Force -ErrorAction SilentlyContinue
           }
           exit $code
-      - name: Check the signature
+      - name: Check the signature and what is inside
         shell: pwsh
         run: |
           $tools = Get-ChildItem "$env:ANDROID_HOME\build-tools" -Directory | Sort-Object { [version]($_.Name -replace '-.*', '') } | Select-Object -Last 1
@@ -107,6 +138,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "the APK's signature is not valid" }
             $have = [regex]::Match($out, 'certificate SHA-256 digest: ([0-9a-f]{64})').Groups[1].Value
             if ($have -ne $want) { throw "signed with $have, Mate's key is $want" }
+            # the one Mate, for this phone type only, not debuggable, with both engines (MATE-139)
+            $about = & "$($tools.FullName)\aapt2.exe" dump badging $apk | Out-String
+            if ($about -notmatch "package: name='com\.tumr\.mate' .*versionName='$([regex]::Escape($env:VERSION))'") { throw "$abi is not TUMR Mate $env:VERSION" }
+            if ($about -match 'application-debuggable') { throw "$abi is debuggable" }
+            if ($about -notmatch "(?m)^native-code: '$abi'\s*$") { throw "$abi holds the libraries of another phone type" }
+            $inside = & "$env:SystemRoot\System32\tar.exe" -tf $apk
+            if ($inside -notcontains 'assets/older/classes.dex' -or -not ($inside -like "assets/older/lib/$abi/*")) { throw "$abi lacks the engine for the older Expo SDK" }
             $size = (Get-Item $apk).Length
             if ($size -gt 150MB) { throw "$abi is $size bytes; the limit is 150 MB per phone type" }
             $name = if ($abi -eq "x86_64") { "$env:FILE-$env:VERSION-x86_64.apk" } else { "$env:FILE-$env:VERSION.apk" }
@@ -117,16 +155,30 @@ jobs:
           }
       # TMW-05, OD-13: from this file TUMR builds custom Mates; its checksum goes into the Knowledge Pack
       - name: Source for custom Mates
-        if: ${{ matrix.file == 'tumr-mate' }}
         shell: pwsh
         run: |
           git archive --format=zip --prefix=tumr-mate/ -o "out/tumr-mate-source-$env:VERSION.zip" "HEAD:apps/tumr-mate"
           if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
           $sum = (Get-FileHash "out/tumr-mate-source-$env:VERSION.zip" -Algorithm SHA256).Hash.ToLower()
           "$sum  tumr-mate-source-$env:VERSION.zip" | Out-File -Append -Encoding ascii "out/$env:FILE.sha256"
+      # TUMR learns of a Mate release from its Knowledge Pack; this is the entry for it (MateRelease)
+      - name: Entry for the Knowledge Pack
+        shell: pwsh
+        run: |
+          $entry = { param($name) [ordered]@{
+              url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/mate-v$env:VERSION/$name"
+              sha256 = (Get-FileHash "out/$name" -Algorithm SHA256).Hash.ToLower()
+              bytes = (Get-Item "out/$name").Length
+            } }
+          $mate = [ordered]@{ version = $env:VERSION } + (& $entry "$env:FILE-$env:VERSION.apk")
+          $mate.emulator = & $entry "$env:FILE-$env:VERSION-x86_64.apk"
+          $mate.source = & $entry "tumr-mate-source-$env:VERSION.zip"
+          $fence = '`' * 3
+          "### ``mate`` for the Knowledge Pack, once the release is public", "${fence}json", ($mate | ConvertTo-Json), $fence |
+            Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.file }}
+          name: tumr-mate
           path: out/*
           retention-days: 14
           if-no-files-found: error
@@ -150,9 +202,14 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
+          # drafts are seen only with the right to write, so not in the first job
+          if gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | .tag_name' | grep -qx "mate-v$VERSION"; then
+            echo "::error::a release or draft mate-v$VERSION exists already: delete the draft, or raise versionName and versionCode"
+            exit 1
+          fi
           cat out/*.sha256 > out/SHA256SUMS && rm out/*.sha256
           # pre-release and never latest: TUMR's own updates and downloads look at the latest release
           gh release create "mate-v$VERSION" out/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --latest=false \
             --target "$GITHUB_SHA" --title "TUMR Mate $VERSION" \
-            --notes "TUMR Mate $VERSION, the Android app that opens your projects from TUMR. tumr-mate-sdk57 is for projects on Expo SDK 57 (React Native 0.86); both can be installed. The file with x86_64 in its name is for the Android Emulator. Licence: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/apps/tumr-mate/LICENSE"
+            --notes "TUMR Mate $VERSION, the Android app that opens your projects from TUMR. It opens React Native, Expo (the newest two SDKs), Flutter, web, Kotlin and Java projects, on Android 11 or newer. Most people get it with \`tumr mate install\`. The file with x86_64 in its name is for the Android Emulator. Licence: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/apps/tumr-mate/LICENSE"
           echo "### Draft release mate-v$VERSION is ready. Review it under Releases and press Publish." >> "$GITHUB_STEP_SUMMARY"

@@ -88,10 +88,12 @@ fn get(port: u16, path: &str) -> Option<Value> {
     serde_json::from_str(body).ok()
 }
 
-/// Reads the kept messages of one page into `out`.
-fn read_page(port: u16, path: &str, start: Instant, out: &mut Vec<Logged>) -> Option<()> {
+type Debugger = tungstenite::WebSocket<TcpStream>;
+
+/// A debugger's connection to one page.
+fn debugger(port: u16, path: &str) -> Option<Debugger> {
     use tungstenite::client::IntoClientRequest;
-    use tungstenite::{http::HeaderValue, Message};
+    use tungstenite::http::HeaderValue;
     let mut request = format!("ws://127.0.0.1:{port}{path}")
         .into_client_request()
         .ok()?;
@@ -99,7 +101,20 @@ fn read_page(port: u16, path: &str, start: Instant, out: &mut Vec<Logged>) -> Op
     // up on `localhost`
     let own = HeaderValue::from_str(&format!("http://127.0.0.1:{port}")).ok()?;
     request.headers_mut().insert("Origin", own);
-    let (mut ws, _) = tungstenite::client::client(request, connect(port)?).ok()?;
+    let (ws, _) = tungstenite::client::client(request, connect(port)?).ok()?;
+    Some(ws)
+}
+
+/// Both sides say goodbye, so the app does not wait for a debugger that is gone.
+fn leave(mut ws: Debugger) {
+    let _ = ws.close(None);
+    let _ = ws.flush();
+}
+
+/// Reads the kept messages of one page into `out`.
+fn read_page(port: u16, path: &str, start: Instant, out: &mut Vec<Logged>) -> Option<()> {
+    use tungstenite::Message;
+    let mut ws = debugger(port, path)?;
     let ask = json!({ "id": 1, "method": "Runtime.enable" });
     ws.send(Message::text(ask.to_string())).ok()?;
     for _ in 0..MOST_MESSAGES {
@@ -117,10 +132,111 @@ fn read_page(port: u16, path: &str, start: Instant, out: &mut Vec<Logged>) -> Op
         }
         out.extend(logged(&v));
     }
-    // both sides say goodbye, so the app does not wait for a debugger that is gone
-    let _ = ws.close(None);
-    let _ = ws.flush();
+    leave(ws);
     Some(())
+}
+
+/// MATE-115: what React Native does itself with every change it takes (`HMRClient.js`), for the
+/// screen that opened a moment after that.
+const CLEAR: &str = "(() => { for (const [id, m] of __r.getModules()) if (m.isInitialized && /LogBox[\\\\/]LogBox\\.js$/.test(m.verboseName || '')) { __r.importDefault(id).clearAllLogs(); return true; } return false; })()";
+
+/// Errors within this time before a save can still be opening their screen.
+const OPENS_LATE: Duration = Duration::from_secs(15);
+/// Metro needs longer than this to make the code of a save, so an error that comes sooner belongs
+/// to the code before.
+const OLD_CODE: u64 = 200;
+/// By then the app has run the saved code.
+const HAS_RUN: Duration = Duration::from_millis(1800);
+/// How long an error in the log needs at most until it is in the problem list.
+const LISTED: Duration = Duration::from_millis(1500);
+
+/// MATE-115: a repair that is saved in the moment in which the error appears. React Native clears
+/// its error screen when the repair arrives, but that screen opens a little later and then stays
+/// over an app that is fine. Clears it when the newest error is from before the save, and says so,
+/// as the error may have reached the problem list after the repair too (TB-110).
+pub(crate) fn clear_late_screen(
+    ctx: &tumr_adapter::AdapterContext,
+    port: u16,
+    package: &str,
+    files: &[String],
+    sink: &tumr_adapter::Sink,
+) {
+    let (sink, files) = (sink.clone(), files.to_vec());
+    let saved = files
+        .iter()
+        .filter_map(|f| {
+            let at = std::fs::metadata(ctx.project.join(f))
+                .ok()?
+                .modified()
+                .ok()?;
+            at.duration_since(std::time::UNIX_EPOCH).ok()
+        })
+        .max();
+    let Some(saved) = saved else { return };
+    let (adb, serial) = (ctx.device.adb.port, ctx.device.serial.clone());
+    let package = package.to_string();
+    std::thread::spawn(move || {
+        let now = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+        };
+        std::thread::sleep((saved + HAS_RUN).saturating_sub(now()));
+        let shell = |cmd: &str| tumr_device::adb::shell(adb, &serial, cmd).unwrap_or_default();
+        // the save in the device's time
+        let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        let Ok(theirs) = shell("date +%s%3N").trim().parse::<u64>() else {
+            return;
+        };
+        let saved = theirs.saturating_sub(ms(now()).saturating_sub(ms(saved)));
+        let from = saved.saturating_sub(ms(OPENS_LATE));
+        let errors = || {
+            shell(&format!(
+                "logcat -d -v epoch -T {}.{:03} -s ReactNativeJS:E",
+                from / 1000,
+                from % 1000
+            ))
+        };
+        if late(&errors(), saved) {
+            for path in pages(&get(port, "/json/list").unwrap_or_default(), &package) {
+                let _ = run(port, &path, CLEAR);
+            }
+            // the error's last lines are read by now; and no newer error has come
+            std::thread::sleep(LISTED);
+            if late(&errors(), saved) {
+                sink(tumr_adapter::Event::Repaired { files });
+            }
+        }
+    });
+}
+
+/// Whether the newest error in the device's log (`-v epoch`) is of the code before the save.
+fn late(log: &str, saved: u64) -> bool {
+    let times = log.lines().filter_map(|l| {
+        let (s, ms) = l.split_whitespace().next()?.split_once('.')?;
+        Some(s.parse::<u64>().ok()? * 1000 + ms.get(..3)?.parse::<u64>().ok()?)
+    });
+    times.max().is_some_and(|t| t < saved + OLD_CODE)
+}
+
+/// Runs `code` in the app.
+fn run(port: u16, path: &str, code: &str) -> Option<Value> {
+    use tungstenite::Message;
+    let start = Instant::now();
+    let mut ws = debugger(port, path)?;
+    let ask = json!({ "id": 1, "method": "Runtime.evaluate",
+        "params": { "expression": code, "returnByValue": true } });
+    ws.send(Message::text(ask.to_string())).ok()?;
+    let mut answer = None;
+    while start.elapsed() < VISIT && answer.is_none() {
+        let Ok(m) = ws.read() else { break };
+        let Message::Text(t) = m else { continue };
+        answer = serde_json::from_str::<Value>(&t)
+            .ok()
+            .filter(|v| v["id"] == 1);
+    }
+    leave(ws);
+    answer
 }
 
 /// A debugger message → the error in it.
@@ -211,6 +327,17 @@ mod tests {
             "args": [{ "className": "Error", "subtype": "error", "type": "object", "objectId": "2",
                 "description": "Error: boom\n    at dot (http://localhost:8081/index.bundle//&platform=android&dev=true:86339:24)\n    at run (native)\n    at press (http://localhost:8081/index.bundle//&platform=android&dev=true:86201:19)" }],
             "stackTrace": { "callFrames": [{ "functionName": "overrideMethod", "lineNumber": 46546, "columnNumber": 38, "url": "http://localhost:8081/index.bundle" }] } } })
+    }
+
+    /// MATE-115
+    #[test]
+    fn only_an_error_from_before_the_save_is_cleared() {
+        let log = "--------- beginning of main\n         1798392012.544  7114  7150 E ReactNativeJS: { [Error: M115]\n         1798392012.600  7114  7150 E ReactNativeJS:   isComponentError: true }\n";
+        let error = 1_798_392_012_600;
+        assert!(late(log, error + 40), "repaired at once");
+        assert!(late(log, error - 100), "the clocks differ a little");
+        assert!(!late(log, error - 500), "the saved code has an error too");
+        assert!(!late("", error), "nothing to clear");
     }
 
     #[test]

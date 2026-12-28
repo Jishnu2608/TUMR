@@ -723,6 +723,49 @@ fn runs(console: u16) -> bool {
 
 /// Starts the emulator from the saved `state`, or cold.
 #[allow(clippy::too_many_lines)] // the start in order: ports, process, waiting, first look
+/// TB-99: a cold start with this text did nothing any more; a second one usually works.
+const HUNG: &str = "the emulator hung during its start";
+/// A cold start takes about 30 s, on a slow PC a few minutes.
+const HANG_AFTER: Duration = Duration::from_secs(90);
+
+/// Whether a process and its children do nothing for a while. A running Android always does
+/// something: an idle one uses 3 % of a processor or more.
+#[derive(Debug, Default)]
+pub struct Idle {
+    since: Option<(Instant, Duration)>,
+}
+
+impl Idle {
+    const LOOK: Duration = Duration::from_secs(20);
+
+    /// True when it used less than 0.5 % of a processor in the last 20 s; ask again and again.
+    pub fn hangs(&mut self, pid: u32) -> bool {
+        self.see(Instant::now(), tumr_platform::process::tree_cpu_time(pid))
+    }
+
+    fn see(&mut self, now: Instant, used: Duration) -> bool {
+        let Some((at, before)) = self.since else {
+            self.since = Some((now, used));
+            return false;
+        };
+        if now.duration_since(at) < Self::LOOK {
+            return false;
+        }
+        self.since = Some((now, used));
+        used.saturating_sub(before) < now.duration_since(at) / 200
+    }
+}
+
+/// The log of a failed start; the next start writes the usual one anew.
+fn kept_log(log: &Path) -> PathBuf {
+    log.with_extension("failed.log")
+}
+
+fn keep_log(log: &Path) {
+    let _ = std::fs::copy(log, kept_log(log));
+}
+
+#[allow(clippy::too_many_lines)] // one start in order: process, waiting, address, picture
 fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
     let warm = state.is_some();
     let owner = process_name(&opts.avd);
@@ -775,6 +818,7 @@ fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
     } else {
         opts.cold_timeout
     };
+    let mut idle = Idle::default();
     // TB-69: since when the emulator runs the loaded state while adb gets no answer
     let mut silent: Option<Instant> = None;
     loop {
@@ -790,12 +834,19 @@ fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
                 log_tail(&log, 15)
             ));
         }
+        // TB-99: a cold start that hangs uses no processor time; a slow PC uses all it has
+        if !warm && start.elapsed() > HANG_AFTER && inst.pid().is_some_and(|p| idle.hangs(p)) {
+            inst.kill();
+            keep_log(&log);
+            return Err(format!("{HUNG}; log: {}", kept_log(&log).display()));
+        }
         if start.elapsed() > timeout {
             inst.stop();
+            keep_log(&log);
             return Err(format!(
                 "the emulator did not finish booting within {} s; log: {}",
                 timeout.as_secs(),
-                log.display()
+                kept_log(&log).display()
             ));
         }
         let online = adb::devices(opts.adb_port)
@@ -1007,7 +1058,7 @@ fn launch_saved(opts: &BootOptions, spare: bool) -> Result<Instance, String> {
             // the spare is of the same moment: it would be as black
             Ok(inst) if inst.report.health.ok && !draws_apps(opts.adb_port, &inst.report) => {
                 inst.kill();
-                return Err("apps stayed black after its state was loaded".into());
+                return Err("Android did not open an app after its state was loaded".into());
             }
             Ok(mut inst) => {
                 // the first state is bad: the next stop writes a new one in any case
@@ -1030,8 +1081,13 @@ fn works(adb_port: u16, serial: &str) -> bool {
 /// opened and looked at (about a second); what cannot be looked at counts as drawn.
 fn draws_apps(adb_port: u16, report: &BootReport) -> bool {
     let shell = |c: &str| adb::shell(adb_port, &report.serial, c);
-    if shell("am start -W -n com.android.settings/.Settings").is_err() {
-        return true;
+    // TB-96: "no answer" and "timeout" are what a state that hangs says, and a busy Android too
+    let opened = shell("am start -W -n com.android.settings/.Settings");
+    if opened
+        .as_ref()
+        .map_or(true, |o| o.contains("Status: timeout"))
+    {
+        return answers(adb_port, &report.serial);
     }
     let grpc = report
         .grpc_port
@@ -1049,7 +1105,25 @@ fn draws_apps(adb_port: u16, report: &BootReport) -> bool {
         std::thread::sleep(Duration::from_millis(400));
     }
     let _ = shell("am force-stop com.android.settings; input keyevent KEYCODE_HOME");
-    drawn
+    drawn && crate::anr::system_anr(adb_port, &report.serial).is_none()
+}
+
+/// TB-96: whether Android itself answers: none of its own parts is reported as hanging, and one
+/// cheap question comes back within 20 s. A state saved from an Android that hung stays like that
+/// for minutes; a cold start takes half a minute.
+fn answers(adb_port: u16, serial: &str) -> bool {
+    let user = adb::shell_bytes(
+        adb_port,
+        serial,
+        "am get-current-user",
+        Duration::from_secs(20),
+    );
+    user.is_ok_and(|o| is_user(&String::from_utf8_lossy(&o)))
+        && crate::anr::system_anr(adb_port, serial).is_none()
+}
+
+fn is_user(out: &str) -> bool {
+    out.trim().parse::<u32>().is_ok()
 }
 
 /// Boots the AVD: warm when the recorded snapshot matches, cold otherwise; always health-checked.
@@ -1114,7 +1188,14 @@ fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
         forget_record(&opts.avd_dir);
         attempts += 1;
     }
-    let mut inst = launch(opts, None)?;
+    let mut inst = match launch(opts, None) {
+        Err(e) if e.starts_with(HUNG) => {
+            attempts += 1;
+            cold_reason = Some(format!("{e}; started again"));
+            launch(opts, None)?
+        }
+        other => other?,
+    };
     inst.report.cold_reason = cold_reason;
     inst.report.attempts = attempts;
     if !inst.report.health.ok {
@@ -1236,6 +1317,32 @@ mod tests {
         forget_record(&d);
         assert!(read_record(&d).is_none());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// TB-99, TB-98: no processor time for 20 s is a hang; a little is not.
+    #[test]
+    fn an_emulator_that_does_nothing_hangs() {
+        let at = |s: u64| Instant::now() + Duration::from_secs(s);
+        let cpu = Duration::from_millis;
+        let mut i = Idle::default();
+        assert!(!i.see(at(0), cpu(5_000)), "the first look only begins");
+        assert!(!i.see(at(10), cpu(5_000)), "too early");
+        assert!(i.see(at(21), cpu(5_010)));
+        assert!(
+            !i.see(at(42), cpu(5_700)),
+            "3 % of a processor: idle, not hanging"
+        );
+        assert!(!Idle::default().hangs(std::process::id()));
+    }
+
+    /// TB-96
+    #[test]
+    fn android_that_answers_names_its_user() {
+        assert!(is_user("0\n"));
+        assert!(!is_user(""));
+        assert!(!is_user(
+            "cmd: Failure calling service activity: Broken pipe (32)"
+        ));
     }
 
     #[test]

@@ -25,7 +25,7 @@ import java.net.URL
 import kotlin.concurrent.thread
 
 /** One React Native or Expo project. Expo's modules accept only an [AppCompatActivity]. */
-class ReactActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler, PermissionAwareActivity {
+open class ReactActivity : AppCompatActivity(), DefaultHardwareBackBtnHandler, PermissionAwareActivity {
   private var host: ReactHost? = null
   private var surface: ReactSurface? = null
   private var permissionListener: PermissionListener? = null

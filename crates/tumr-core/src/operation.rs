@@ -244,8 +244,12 @@ impl Operations {
         self.current = Some(op);
     }
 
-    /// Ends the current operation with `f` and keeps it; returns it.
-    pub fn end(&mut self, f: impl FnOnce(&mut Operation)) -> Option<Operation> {
+    /// Ends operation `id` with `f` and keeps it; returns it. TB-101: never another one: when a
+    /// new operation has replaced it meanwhile, its record says so already.
+    pub fn end(&mut self, id: &str, f: impl FnOnce(&mut Operation)) -> Option<Operation> {
+        if self.current.as_ref().is_none_or(|op| op.id != id) {
+            return self.recent.iter().rev().find(|op| op.id == id).cloned();
+        }
         let mut op = self.current.take()?;
         f(&mut op);
         self.keep(op.clone());
@@ -356,13 +360,19 @@ mod tests {
         let a = Operation::start("run");
         let a_id = a.id.clone();
         ops.begin(a);
-        ops.begin(Operation::start("run"));
+        let b = Operation::start("run");
+        let b_id = b.id.clone();
+        ops.begin(b);
         let old = &ops.recent(5)[0];
         assert_eq!(
             (old.id.as_str(), old.state),
             (a_id.as_str(), OpState::Cancelled)
         );
-        let done = ops.end(Operation::succeed).unwrap();
+        // TB-101: the replaced one ends late; the new one goes on
+        let late = ops.end(&a_id, Operation::succeed).unwrap();
+        assert_eq!(late.state, OpState::Cancelled);
+        assert!(ops.current.is_some());
+        let done = ops.end(&b_id, Operation::succeed).unwrap();
         assert_eq!(done.state, OpState::Running);
         assert!(ops.current.is_none());
         assert_eq!(ops.recent(5).len(), 2);

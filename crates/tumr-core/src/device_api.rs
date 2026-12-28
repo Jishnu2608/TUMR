@@ -344,8 +344,10 @@ pub fn list(state: &ApiState, id: Id) -> Response {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
             // USB-D12 (b, c)
-            "notes": usb_notes(&snapshot, &coexistence)
-                .into_iter()
+            "notes": emulators
+                .iter()
+                .filter_map(|e| frozen_note(&e.serial))
+                .chain(usb_notes(&snapshot, &coexistence))
                 .chain(
                     state
                         .adb_key_note
@@ -1694,8 +1696,34 @@ const CHECK_FINE: Duration = Duration::from_secs(8);
 const LOST: u32 = 3;
 /// OPT-129: with full processors a slow screen looks like a frozen one: 40 s then.
 const LOST_BUSY: u32 = 10;
+/// TB-98: questions without an answer in a row, one about every 17 s: under a minute when the
+/// emulator's process stands still as well, four minutes when it works.
+const SILENT_IDLE: u32 = 3;
+const SILENT: u32 = 14;
 /// After this many repairs in a row without effect the watcher only keeps looking.
 const REPAIRS: u32 = 3;
+
+/// TB-98: emulators that do not answer any more, though adb still lists them.
+static FROZEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn frozen() -> std::sync::MutexGuard<'static, Vec<String>> {
+    FROZEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// TB-98: what to say about a running emulator that does not answer.
+pub(crate) fn frozen_note(serial: &str) -> Option<String> {
+    frozen().iter().any(|s| s == serial).then(|| {
+        format!("The emulator {serial} does not answer any more. Start it fresh: `tumr device use standard --cold`")
+    })
+}
+
+/// TB-98: whether the emulator is frozen: it did not answer `silent` times in a row and its
+/// process does nothing, or it has been silent for minutes. A busy one works and answers late.
+fn is_frozen(silent: u32, idle: bool) -> bool {
+    (silent >= SILENT_IDLE && idle) || silent >= SILENT
+}
 
 /// TB-46: turns the screen of TUMR's emulator off and on when it froze, for as long as the
 /// emulator runs. One watcher per emulator: after a quick restart the old one goes on.
@@ -1718,6 +1746,7 @@ fn watch_screen(state: &ApiState, serial: String) {
         let (mut lost, mut failed) = (0, 0);
         let (mut bluetooth, mut healed) = (tumr_device::bluetooth::Watch::default(), false);
         let mut pause = CHECK;
+        let (mut silent, mut still) = (0, tumr_device::emulator::Idle::default());
         loop {
             std::thread::sleep(pause);
             let Some(state) = weak.upgrade() else { break };
@@ -1725,6 +1754,22 @@ fn watch_screen(state: &ApiState, serial: String) {
                 break;
             }
             let (focus, pid) = tumr_device::focus::state_and_bluetooth(port, &serial);
+            if focus == tumr_device::focus::Focus::Unknown && !answers(port, &serial) {
+                silent += 1;
+                let idle = emulator_pid(&state, &serial).is_some_and(|p| still.hangs(p));
+                if is_frozen(silent, idle) && frozen_note(&serial).is_none() {
+                    frozen().push(serial.clone());
+                    tracing::warn!(serial = %serial, silent, idle, "the emulator does not answer any more");
+                    say_warning(&state, &frozen_note(&serial).unwrap_or_default());
+                }
+                pause = CHECK;
+                continue;
+            }
+            (silent, still) = (0, tumr_device::emulator::Idle::default());
+            if frozen_note(&serial).is_some() {
+                frozen().retain(|s| *s != serial);
+                say_warning(&state, "the emulator answers again");
+            }
             pause = if focus == tumr_device::focus::Focus::Fine {
                 CHECK_FINE
             } else {
@@ -1762,8 +1807,30 @@ fn watch_screen(state: &ApiState, serial: String) {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .log("tumr", 'W', None, None, text);
         }
+        frozen().retain(|s| *s != serial);
         watched().retain(|s| *s != serial);
     });
+}
+
+/// Whether the device's shell says anything at all within 5 s.
+fn answers(port: u16, serial: &str) -> bool {
+    tumr_device::adb::shell_bytes(port, serial, "echo 1", Duration::from_secs(5)).is_ok()
+}
+
+fn emulator_pid(state: &ApiState, serial: &str) -> Option<u32> {
+    let map = state
+        .emulators
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.values().find(|i| i.report.serial == serial)?.pid()
+}
+
+fn say_warning(state: &ApiState, text: &str) {
+    state
+        .diag
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .log("tumr", 'W', None, None, text);
 }
 
 /// TB-73: ends the crash loop of an emulator's Bluetooth service; the second time (`on` is false)
@@ -1963,6 +2030,17 @@ pub fn stop_all(state: &ApiState) {
 
 #[cfg(test)]
 mod usb_tests {
+    use super::{frozen_note, is_frozen};
+
+    #[test]
+    fn a_frozen_emulator_is_told_from_a_busy_one() {
+        assert!(!is_frozen(2, true), "a moment without an answer");
+        assert!(is_frozen(3, true));
+        assert!(!is_frozen(10, false), "busy: it works, and answers late");
+        assert!(is_frozen(14, false));
+        assert_eq!(frozen_note("emulator-1"), None);
+    }
+
     #[test]
     fn gone_apps_are_named() {
         assert_eq!(super::apps_gone_note(&[]), None);

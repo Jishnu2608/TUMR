@@ -12,6 +12,15 @@ at once. It works on the emulator and on your phone, over a cable or over Wi-Fi.
 | PC | TUMR, with your project set up once ([Getting started](getting-started.md)) |
 | First connection | A USB cable, or the phone's camera for a code |
 
+**In the desktop app** you find TUMR Mate in three places, each with the same steps (get the app,
+connect, open your project):
+
+- **In the setup:** choose **TUMR Mate on my phone** in the step **Run on**. Setup then leaves out
+  the emulator, and **Run** opens your projects in TUMR Mate.
+- **In the phone window:** the tab **TUMR Mate** beside **Emulator** moves the running project to
+  your phone. **Switch back to the emulator** brings it back.
+- **On the home screen:** **Use TUMR Mate**, and **Open in TUMR Mate** at each project.
+
 ## 1. Put TUMR Mate on the phone
 
 **Over the cable:** plug the phone in ([Your phone over USB](phones.md)), then:
@@ -22,9 +31,9 @@ tumr mate install
 
 TUMR shows the version and who signed it, and asks before it installs.
 
-**With a code:** press **Phone** in TUMR's preview window, or run `tumr mate qr`, and scan the code
+**With a code:** open the **TUMR Mate** tab of the phone window, or run `tumr mate qr`, and scan the code
 with the phone's camera. Android asks whether your browser may install apps; allow it, and install
-TUMR Mate. The file is about 80 MB.
+TUMR Mate. The file is about 110 MB.
 
 ## 2. Open a project
 
@@ -42,18 +51,19 @@ they run; Flutter, Kotlin and Java projects are built and opened again. Ctrl+C c
 |---|---|
 | `tumr mate check` | What of a project works in TUMR Mate, before anything is built |
 | `tumr mate start --device <id>` | On your phone (`tumr device list` shows its id) |
-| `tumr mate start --full` | As its own app, next to TUMR Mate, for push messages, background services and the like |
+| `tumr mate start --full` | As its own app, next to TUMR Mate, for push messages, background services and the like. For an Expo project TUMR offers to make the `android` folder it needs, and does it after your yes |
 | `tumr mate list`, `tumr mate clean` | Your projects on the device, and removing them |
 | `tumr mate stop` | Close the open project |
 
-Projects you opened stay in TUMR Mate's list. Tap one to open it again; the menu beside it opens its
-own app, shows both side by side, or forgets the project and its data.
+Projects you opened stay in TUMR Mate's list. Tap one to open it again: TUMR starts it on your PC by
+itself, and a project you closed a moment ago is back in seconds. The menu beside it opens its own app,
+shows both side by side, or forgets the project and its data.
 
 ## 3. Work without the cable
 
 Phone and PC in the same Wi-Fi:
 
-1. On the PC, press **Phone** in TUMR's preview window and then **Show code**, or run
+1. On the PC, open the **TUMR Mate** tab of the phone window and press **Show code**, or run
    `tumr mate pair`.
 2. Scan the code with the phone's camera and tap **Connect**.
 3. TUMR Mate shows the name of your PC and a number of four digits. When the same number stands on
@@ -90,7 +100,8 @@ A web project needs a `build` script that makes finished pages (`dist`, `build` 
 - **A native module that TUMR Mate does not have:** `tumr mate build` makes a TUMR Mate with the
   modules of your projects, as an app of its own beside the standard one. TUMR says first how much
   space the build needs; about 1 GB stays on your PC. **Setup → Ready → Where the GB go** and
-  `tumr components` list these, and you remove one there.
+  `tumr components` list these, and you remove one there. One that opened no project for 30 days goes by
+  itself; the app on your phone stays.
 - **Something only an app of its own can do:** a card on the phone says so while the project runs,
   with **Run as its own app**.
 

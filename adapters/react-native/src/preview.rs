@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use tumr_adapter::problems::LogFollower;
 use tumr_adapter::{
     AdapterContext, AdapterError, Event, Phase, PreviewHost, PreviewProject, ReloadKind,
     RunningApp, Sink,
@@ -48,6 +49,7 @@ pub(crate) fn start(
         ctx: ctx.clone(),
         host,
         metro: None,
+        settings: Vec::new(),
     };
     match app.start(sink) {
         Ok(()) => Ok(Box::new(app)),
@@ -63,12 +65,29 @@ struct RnPreview {
     ctx: AdapterContext,
     host: Arc<dyn PreviewHost>,
     metro: Option<Metro>,
+    /// The project's settings as Metro has read them (MATE-119).
+    settings: Vec<Option<std::time::SystemTime>>,
 }
 
 impl RnPreview {
     /// The dev server, then the project in the host, then its first bundle.
     fn start(&mut self, sink: &Sink) -> Result<(), AdapterError> {
         self.host.wake();
+        // MATE-119: the person closed the project a moment ago and wants it again
+        if let Some(mut m) = crate::parked::take(&self.ctx) {
+            let p = format!("tcp:{}", m.port);
+            adb(&self.ctx, &["reverse", &p, &p])?;
+            // what it says from now on
+            m.follower = LogFollower::from_end(&m.log);
+            sink(Event::Phase {
+                phase: Phase::Building,
+                message: format!("Metro on localhost:{} is still ready", m.port),
+            });
+            self.settings = crate::parked::settings(&self.ctx.project);
+            self.metro = Some(m);
+            return self.open(sink);
+        }
+        self.settings = crate::parked::settings(&self.ctx.project);
         let m = start_metro(&self.ctx, mode(&self.ctx.project), false, sink)?;
         let port = m.port;
         let log = m.log.clone();
@@ -223,6 +242,9 @@ impl RunningApp for RnPreview {
                 good = false;
             }
         }
+        if good && self.host.is_open() {
+            crate::logged::clear_late_screen(&self.ctx, port, self.host.package(), files, sink);
+        }
         // the project crashed: Fast Refresh reaches nobody, the repaired code needs a new start
         if good && !self.host.is_open() {
             sink(Event::Phase {
@@ -296,9 +318,15 @@ impl RunningApp for RnPreview {
     }
 
     fn stop(mut self: Box<Self>) {
+        // closed on the device, not by a command on the PC
+        let by_person = !self.host.is_open();
         self.host.close();
         if let Some(m) = self.metro.take() {
-            end_metro(&self.ctx, &m);
+            if by_person {
+                crate::parked::park(&self.ctx, m, std::mem::take(&mut self.settings));
+            } else {
+                end_metro(&self.ctx, &m);
+            }
         }
     }
 }

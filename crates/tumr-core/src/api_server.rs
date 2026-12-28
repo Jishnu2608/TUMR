@@ -556,6 +556,7 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
                 serde_json::json!({
                     "run_on": saved.unwrap_or_default().as_str(),
                     "chosen": saved.is_some(),
+                    "mate": saved.is_some() && meta(state, "run_in_mate").as_deref() == Some("yes"),
                 }),
             )
         }
@@ -573,18 +574,28 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
                         "run_on must be emulator, phone or both",
                     ),
                 ),
-                Some(r) => match state
-                    .db
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .meta_set("run_on", r.as_str())
-                {
-                    Ok(()) => Response::ok(id, serde_json::json!({ "run_on": r.as_str() })),
-                    Err(e) => Response::err(
-                        Some(id),
-                        RpcError::new(codes::INTERNAL_ERROR, e.to_string()),
-                    ),
-                },
+                Some(r) => {
+                    // MATE-135: any other choice ends "in TUMR Mate"
+                    let mate =
+                        req.params.get("mate").and_then(serde_json::Value::as_bool) == Some(true);
+                    let db = state
+                        .db
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let saved = db
+                        .meta_set("run_on", r.as_str())
+                        .and_then(|()| db.meta_set("run_in_mate", if mate { "yes" } else { "no" }));
+                    match saved {
+                        Ok(()) => Response::ok(
+                            id,
+                            serde_json::json!({ "run_on": r.as_str(), "mate": mate }),
+                        ),
+                        Err(e) => Response::err(
+                            Some(id),
+                            RpcError::new(codes::INTERNAL_ERROR, e.to_string()),
+                        ),
+                    }
+                }
             }
         }
         methods::PROJECT_DETECT => with_params(id, &req.params, |id, p: ProjectPathParams| {
@@ -1109,6 +1120,7 @@ pub(crate) fn build_plan(
             .flatten()
             .filter(|(at, _)| *at >= newest_install)
             .and_then(|(_, json)| serde_json::from_str::<tumr_env::EnvReport>(&json).ok())
+            .filter(|r| r.tumr == env!("CARGO_PKG_VERSION"))
     };
     let env = match stored {
         Some(env) => env,
@@ -1156,16 +1168,17 @@ pub(crate) fn build_plan(
     Ok((facts, plan))
 }
 
-/// OPT-9: the user's saved "run on" choice, if they made one.
-fn saved_run_on(state: &ApiState) -> Option<tumr_resolver::resolve::RunOn> {
-    state
+fn meta(state: &ApiState, key: &str) -> Option<String> {
+    let db = state
         .db
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .meta_get("run_on")
-        .ok()
-        .flatten()
-        .and_then(|v| tumr_resolver::resolve::RunOn::parse(&v))
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    db.meta_get(key).ok().flatten()
+}
+
+/// OPT-9: the user's saved "run on" choice, if they made one.
+fn saved_run_on(state: &ApiState) -> Option<tumr_resolver::resolve::RunOn> {
+    meta(state, "run_on").and_then(|v| tumr_resolver::resolve::RunOn::parse(&v))
 }
 
 /// OPT-9: the target a plan is built for: the request's `target`, else the saved choice, else

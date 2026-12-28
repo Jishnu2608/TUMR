@@ -75,7 +75,7 @@ Other phone sizes: `tumr run --profile large` (or `compact`, `standard`, `fold`,
 
 ## 4. Connect your agent
 ```powershell
-tumr agent setup claude-code     # or: codex, cursor, claude-desktop, vscode, antigravity
+tumr agent setup claude-code     # or: codex, grok-build, claude-desktop, vscode, antigravity
 ```
 It shows exactly what it will write (the MCP server entry and short instructions for the agent) and asks first. The wizard's **Agent** step does the same with buttons:
 

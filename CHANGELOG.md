@@ -8,6 +8,17 @@ release it drafts, so add that section before you run it. Changes not released y
 ## Unreleased
 
 - **A new logo:** a phone, half real and half pixels, with its own pointer and the TUMR lettering. The desktop window, the installer, the Windows icons, TUMR Mate, the agent plugins, the website and the README show it. In the window's heading, the taskbar, the browser tab and TUMR Mate the symbol follows your dark or light theme, and it is drawn for each size, so it stays sharp.
+- **TUMR notices an emulator that hangs:** at a start it tries again by itself, and while you work it says so and names the command for a fresh start.
+- **A React Native app that lost the screen while loading is opened again** after a few seconds, with a word about it.
+- **Flutter apps start on an emulator that is still busy:** TUMR waits until the app is there instead of giving up early.
+- **TUMR Mate where you look for your phone:** choose it in the setup, switch to it in the phone window's own tab, or start it from the home screen. Each place shows the code for the app, the connection and your project.
+- **An Expo project as its own app, in one step:** TUMR offers to make the `android` folder it needs, says what changes in the project, and goes on after your yes. Coding agents now always ask you before they install a project as its own app.
+- **Tap a project in TUMR Mate's list and it opens:** TUMR starts it on your PC by itself. A React Native or Expo project you closed a moment ago is back in seconds, because its dev server stays ready for ten minutes.
+- **A quick fix always shows:** when you repair a React Native error in the moment it appears, the error screen goes by itself, and live changes go on.
+- **TUMR Mate in VS Code:** the Mobile Preview has a TUMR Mate tab with the same three steps: get the app, connect, open your project.
+- **Update Flutter whenever you like:** TUMR notices another Flutter, gets the packages again and builds the app anew, so the first start fits. With several Flutter versions of its own, TUMR takes the newest.
+- **Newest Flutter in TUMR Mate:** TUMR Mate opens projects built with Flutter 3.50.4.
+- **Space back by itself:** a TUMR Mate that was built for your own projects goes when it was not used for 30 days.
 - **TUMR Mate tells you why a connection ended:** when you forget the phone on the PC, or a pairing code is too old, Mate says so in plain words.
 - **TUMR Mate's licence, version 1.2:** what you may do stays the same. It now names the copyright holder, holds in every country, and has an address for commercial requests.
 - **An installer that looks like TUMR:** the logo on each page, what setup does and what comes later in plain words, the Apache licence, and a link to the getting started guide at the end. Silent installs and updates work as before.

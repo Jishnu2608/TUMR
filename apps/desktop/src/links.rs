@@ -19,6 +19,7 @@ const PAGES: &[&str] = &[
     "uninstall-and-data",
     "privacy-and-security",
     "cli-reference",
+    "tumr-mate",
 ];
 
 /// The docs address for a page and an optional section, or why it is refused.

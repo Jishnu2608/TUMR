@@ -2,7 +2,7 @@
   "name": "tumr-mate-sdk57",
   "private": true,
   "license": "SEE LICENSE IN ../LICENSE",
-  "description": "React Native and Expo of the second standard TUMR Mate, one Expo SDK behind the newest (OD-9, AP-05). Used with -PmateSdk=57.",
+  "description": "React Native and Expo of the older engine in TUMR Mate, one Expo SDK behind the newest (OD-9, MATE-139). `gradlew :app:pack` in android/ makes the pack that Mate carries.",
   "dependencies": {
     "@expo/ui": "57.0.26",
     "@react-native-async-storage/async-storage": "2.2.0",

@@ -17,7 +17,9 @@ $leakDirs = @(
     "$env:TEMP\avd",
     "$env:APPDATA\.flutter_settings",
     "$env:APPDATA\dart",
-    "$env:LOCALAPPDATA\Pub\Cache"
+    "$env:LOCALAPPDATA\Pub\Cache",
+    "$env:LOCALAPPDATA\npm-cache",
+    "$env:USERPROFILE\.gradle"
 )
 $leaks = [ordered]@{}
 foreach ($d in $leakDirs) {

@@ -167,9 +167,13 @@ pub fn reusable_apk(root: &Path) -> Option<PathBuf> {
     inputs.iter().flatten().all(|t| *t <= built).then_some(apk)
 }
 
-/// TB-25: [`reusable_apk`], unless another signing key was chosen since it was built.
+/// TB-25: [`reusable_apk`], unless another signing key was chosen since it was built, or (TB-109)
+/// another Flutter: its engine refuses the code of any other version.
 fn current_apk(ctx: &AdapterContext) -> Option<PathBuf> {
     let apk = reusable_apk(&ctx.project)?;
+    if !same_flutter(&ctx.project, &apk, ctx.flutter_root.as_deref()) {
+        return None;
+    }
     let built = std::fs::read_to_string(key_note(&apk)).unwrap_or_default();
     (built == signing::build_choice(&ctx.env).unwrap_or_default()).then_some(apk)
 }
@@ -185,6 +189,45 @@ fn key_note(apk: &Path) -> PathBuf {
     apk.with_file_name(KEY_NOTE)
 }
 const KEY_NOTE: &str = ".tumr-key";
+/// The file next to the APK that names the Flutter it was built with (TB-109).
+const FLUTTER_NOTE: &str = ".tumr-flutter";
+
+fn same_flutter(root: &Path, apk: &Path, flutter: Option<&Path>) -> bool {
+    let Some(now) = flutter.and_then(tumr_env::tools::flutter_version) else {
+        return true;
+    };
+    if let Ok(built) = std::fs::read_to_string(apk.with_file_name(FLUTTER_NOTE)) {
+        return built == now;
+    }
+    // built by an earlier TUMR: the packages say which Flutter resolved them, before the build
+    let config = root.join(PACKAGES);
+    let at = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    resolved_by(&config).is_none_or(|(_, v)| v == now) && at(&config) <= at(apk)
+}
+
+const PACKAGES: &str = ".dart_tool/package_config.json";
+
+/// The Flutter that wrote `package_config.json`: its folder and version.
+fn resolved_by(config: &Path) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(config).ok()?).ok()?;
+    let text = |k: &str| v[k].as_str().map(String::from);
+    Some((text("flutterRoot")?, text("flutterVersion")?))
+}
+
+/// `file:///D:/my%20tools/flutter/` and `D:\my tools\flutter` are the same folder.
+fn same_folder(url: &str, folder: &Path) -> bool {
+    let plain = |s: &str| {
+        s.replace("%20", " ")
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase()
+    };
+    let url = url.trim_start_matches("file:///");
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    plain(url) == plain(&folder.display().to_string())
+        // the link of a version manager (FVM) and what it leads to
+        || real(Path::new(&url.replace("%20", " "))).is_some_and(|a| real(folder) == Some(a))
+}
 
 fn note_key(ctx: &AdapterContext) {
     let apk = ctx.project.join(APK);
@@ -192,6 +235,12 @@ fn note_key(ctx: &AdapterContext) {
     // no note means no chosen key
     if apk.is_file() && (!key.is_empty() || key_note(&apk).is_file()) {
         let _ = std::fs::write(key_note(&apk), key);
+    }
+    let flutter = ctx.flutter_root.as_deref();
+    if let Some(v) = flutter.and_then(tumr_env::tools::flutter_version) {
+        if apk.is_file() {
+            let _ = std::fs::write(apk.with_file_name(FLUTTER_NOTE), v);
+        }
     }
 }
 
@@ -497,8 +546,18 @@ fn cached_component(apk: &Path, resolve: impl FnOnce() -> Option<String>) -> Opt
 }
 
 /// Dependencies are resolved (`.dart_tool/package_config.json` newer than the pubspec files):
-/// `flutter run --no-pub` skips `pub get`.
-fn pub_resolved(root: &Path) -> bool {
+/// `flutter run --no-pub` skips `pub get`. Not when another Flutter resolved them (TB-109): they
+/// name the folder of its framework, and the project would be built from that one.
+fn pub_resolved(root: &Path, flutter: Option<&Path>) -> bool {
+    let other = flutter.is_some_and(|f| {
+        resolved_by(&root.join(PACKAGES)).is_some_and(|(folder, v)| {
+            !same_folder(&folder, f)
+                || tumr_env::tools::flutter_version(f).is_some_and(|now| now != v)
+        })
+    });
+    if other {
+        return false;
+    }
     let t = |p: &str| {
         std::fs::metadata(root.join(p))
             .and_then(|m| m.modified())
@@ -519,7 +578,7 @@ const PUB_SILENT: Duration = Duration::from_secs(180);
 
 /// `flutter pub get`, when the packages are not resolved yet.
 fn pub_get(ctx: &AdapterContext, sink: &Sink) -> Result<(), AdapterError> {
-    if pub_resolved(&ctx.project) {
+    if pub_resolved(&ctx.project, ctx.flutter_root.as_deref()) {
         return Ok(());
     }
     let name = format!("flutter-pub:{}", ctx.group);
@@ -733,7 +792,7 @@ fn launch_tool(
         args.push("--dart-define=flutter.inspector.structuredErrors=false".into());
         args.extend(gradle_properties(ctx));
     }
-    if attach.is_none() && pub_resolved(&ctx.project) {
+    if attach.is_none() && pub_resolved(&ctx.project, ctx.flutter_root.as_deref()) {
         args.push("--no-pub".into());
     }
     // AC-CLI-01: no native change since the last build → install that APK and sync the current
@@ -818,15 +877,19 @@ fn attach_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Option<Sessio
         serial,
         &format!("am force-stop {package}; am start -W -n {component}"),
     )
-    .ok()?;
+    .unwrap_or_else(|e| e.to_string());
     let (ok, ..) = tumr_device::app::parse_am_start(&out);
-    if !ok {
+    // TB-104: a busy Android says "timeout" for an app that is on its way: its log decides
+    if !ok && !tumr_device::app::transient_launch_failure(&out) {
         return None;
     }
-    // the app logs its VM service address right after start
+    // the app logs its VM service address right after start; an emulator that has just started
+    // needs longer for it
+    let busy = tumr_device::load::now(port, serial).is_some_and(tumr_device::load::Load::busy);
+    let limit = Duration::from_secs(if busy { 60 } else { 15 });
     let start = Instant::now();
     let (dev_port, path) = loop {
-        if start.elapsed() > Duration::from_secs(15) {
+        if start.elapsed() > limit {
             sink(Event::Phase {
                 phase: Phase::Building,
                 message: "the app did not announce its VM service; running it instead".into(),
@@ -875,7 +938,7 @@ fn run_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Result<Session, 
     {
         tumr_adapter::per_cpu::bring_back(
             &ctx.project.join(APK),
-            &[KEY_NOTE],
+            &[KEY_NOTE, FLUTTER_NOTE],
             &ctx.project.join("build"),
             cpu,
             |apk| made_for(apk, &cpus),
@@ -1283,7 +1346,7 @@ fn run_build(ctx: &AdapterContext, sink: &Sink, what: Vec<String>) -> Result<(),
     if gradle {
         args.extend(gradle_properties(ctx));
     }
-    if pub_resolved(&ctx.project) {
+    if pub_resolved(&ctx.project, ctx.flutter_root.as_deref()) {
         args.push("--no-pub".into());
     }
     let spec = tool_spec(ctx, &name, &log, args)?;
@@ -1436,7 +1499,7 @@ impl Adapter for Flutter {
             .log_dir
             .join(format!("flutter-test-{}.log", ctx.group.replace(':', "-")));
         let mut args = vec!["test".to_string(), "--machine".into()];
-        if pub_resolved(&ctx.project) {
+        if pub_resolved(&ctx.project, ctx.flutter_root.as_deref()) {
             args.push("--no-pub".into());
         }
         sink(Event::Phase {
@@ -2006,6 +2069,44 @@ mod tests {
         );
         assert_eq!(st.problems[1].message, "StateError: something else");
         assert_eq!(st.problems[1].file, None);
+    }
+
+    /// TB-109: after a new Flutter the packages are resolved again, and the app is built again.
+    #[test]
+    fn another_flutter_means_new_packages_and_a_new_build() {
+        let d = std::env::temp_dir().join(format!("tumr-fl-other-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let write = |p: &Path, t: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        let sdk = |v: &str| {
+            let root = d.join("my tools").join(v);
+            write(&root.join("version"), v);
+            root
+        };
+        let (old, new) = (sdk("3.50.0"), sdk("3.50.4"));
+        let p = d.join("app");
+        let url = old
+            .display()
+            .to_string()
+            .replace('\\', "/")
+            .replace(' ', "%20");
+        write(&p.join("pubspec.yaml"), "name: x");
+        write(
+            &p.join(PACKAGES),
+            &json!({ "flutterRoot": format!("file:///{url}"), "flutterVersion": "3.50.0" })
+                .to_string(),
+        );
+        let apk = p.join(APK);
+        write(&apk, "x");
+        assert!(pub_resolved(&p, Some(&old)) && pub_resolved(&p, None));
+        assert!(!pub_resolved(&p, Some(&new)));
+        // built by an earlier TUMR, without a note
+        assert!(same_flutter(&p, &apk, Some(&old)) && !same_flutter(&p, &apk, Some(&new)));
+        write(&apk.with_file_name(FLUTTER_NOTE), "3.50.4");
+        assert!(same_flutter(&p, &apk, Some(&new)) && !same_flutter(&p, &apk, Some(&old)));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

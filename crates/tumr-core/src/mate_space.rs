@@ -13,6 +13,11 @@ use crate::api_server::ApiState;
 pub(crate) const NEEDS: u64 = 14_000_000_000;
 /// The build output stays this long after the last build.
 const QUICK: Duration = Duration::from_secs(24 * 3600);
+/// MATE-138 (owner, 2026-12-27): a custom Mate that opened no project for this long goes. The app on
+/// the device stays; only the next build for it takes as long as the first.
+pub(crate) const UNUSED_DAYS: u64 = 30;
+/// Touched whenever a project opens in it.
+const USED: &str = "used";
 const LOOK_EVERY: Duration = Duration::from_secs(3600);
 /// Written before a build and removed after it.
 pub(crate) const BUILDING: &str = "building";
@@ -26,6 +31,7 @@ pub(crate) struct CustomMate {
     pub name: String,
     pub projects: Vec<String>,
     pub bytes: u64,
+    /// Since a project was last opened in it, or since its last build.
     pub unused_days: u64,
 }
 
@@ -38,7 +44,7 @@ pub(crate) fn list(state: &ApiState) -> Vec<CustomMate> {
             name: crate::mate_build::label_of(&name(&r)),
             projects: crate::mate_build::projects_of(&r),
             bytes: bytes(&r),
-            unused_days: age(&r).as_secs() / 86_400,
+            unused_days: unused(&r).as_secs() / 86_400,
         })
         .collect()
 }
@@ -95,6 +101,43 @@ fn age(root: &Path) -> Duration {
         .or_else(|| of(root.to_path_buf()))
         .and_then(|t| SystemTime::now().duration_since(t).ok())
         .unwrap_or_default()
+}
+
+/// Since it was last built or a project was opened in it.
+fn unused(root: &Path) -> Duration {
+    let used = std::fs::metadata(root.join(USED))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok());
+    used.map_or_else(|| age(root), |u| u.min(age(root)))
+}
+
+/// The folder of a custom Mate's package: `customrn85` is in `rn85`, `custom` in that of the newest
+/// Expo SDK. `None` for a standard Mate.
+fn folder_of(package: &str, newest: &str) -> Option<String> {
+    let rest = package.strip_prefix("com.tumr.mate.custom")?;
+    Some(if rest.is_empty() { newest } else { rest }.to_string())
+}
+
+/// A project was opened in this Mate.
+pub(crate) fn used(state: &ApiState, package: &str) {
+    let expo = tumr_mate::check::Contents::standard().modules["expo"].clone();
+    let newest = expo.split('.').next().unwrap_or_default();
+    if let Some(folder) = folder_of(package, newest) {
+        let root = state.toolchains.join("mate").join(folder);
+        if root.is_dir() {
+            let _ = std::fs::write(root.join(USED), "");
+        }
+    }
+}
+
+/// Whether it has been unused for too long. One from before this was counted starts to count now.
+fn too_old(root: &Path) -> bool {
+    if !root.join(USED).exists() {
+        let _ = std::fs::write(root.join(USED), "");
+        return false;
+    }
+    !root.join(BUILDING).exists() && unused(root) >= Duration::from_secs(UNUSED_DAYS * 86_400)
 }
 
 /// The folders a build made, and nothing else: `build` only beside a Gradle file.
@@ -189,7 +232,7 @@ pub(crate) fn delete(root: &Path) -> Result<u64, String> {
         .map(|()| bytes)
 }
 
-/// Looks once an hour for custom Mates that nobody built since yesterday.
+/// Looks once an hour for custom Mates that nobody built since yesterday, or used for a month.
 pub(crate) fn start_idle_watch(state: &std::sync::Arc<ApiState>) {
     let weak: Weak<ApiState> = std::sync::Arc::downgrade(state);
     let _ = std::thread::Builder::new()
@@ -198,6 +241,15 @@ pub(crate) fn start_idle_watch(state: &std::sync::Arc<ApiState>) {
             std::thread::sleep(LOOK_EVERY);
             let Some(state) = weak.upgrade() else { return };
             for root in roots(&state) {
+                if too_old(&root) {
+                    match delete(&root) {
+                        Ok(bytes) => {
+                            tracing::info!(mate = %name(&root), bytes, days = UNUSED_DAYS, "unused custom Mate deleted");
+                        }
+                        Err(e) => tracing::warn!(error = %e, "an unused custom Mate stays"),
+                    }
+                    continue;
+                }
                 // only where the finished app is kept apart
                 if root.join(APK).is_file() && age(&root) > QUICK {
                     let freed = tidy(&root);
@@ -212,6 +264,35 @@ pub(crate) fn start_idle_watch(state: &std::sync::Arc<ApiState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MATE-138: counted from the last use, not from the last build.
+    #[test]
+    fn a_custom_mate_goes_a_month_after_its_last_use() {
+        let t = crate::test_support::TempRoot::new("mate-unused");
+        let root = t.path();
+        let days_ago = |file: &str, days: u64| {
+            let f = std::fs::File::create(root.join(file)).unwrap();
+            let then = SystemTime::now() - Duration::from_secs(days * 86_400 + 60);
+            f.set_modified(then).unwrap();
+        };
+        days_ago("mate.json", 90);
+        assert!(!too_old(root), "from before: counts from today");
+        assert!(root.join(USED).is_file());
+        days_ago(USED, 29);
+        assert!(!too_old(root));
+        days_ago(USED, 30);
+        assert!(too_old(root));
+        std::fs::write(root.join(BUILDING), "").unwrap();
+        assert!(!too_old(root), "never during a build");
+        std::fs::remove_file(root.join(BUILDING)).unwrap();
+        days_ago("mate.json", 1);
+        assert!(!too_old(root), "built yesterday");
+
+        assert_eq!(folder_of("com.tumr.mate.custom", "58").unwrap(), "58");
+        assert_eq!(folder_of("com.tumr.mate.custom57", "58").unwrap(), "57");
+        assert_eq!(folder_of("com.tumr.mate.customrn85", "58").unwrap(), "rn85");
+        assert_eq!(folder_of("com.tumr.mate", "58"), None);
+    }
 
     #[test]
     fn only_what_a_build_made_goes() {

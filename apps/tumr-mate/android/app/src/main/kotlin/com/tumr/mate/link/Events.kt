@@ -21,6 +21,9 @@ enum class EventKind(val wire: String) {
 
   /** What a person chose at a limit: `full` or `stay`, then the limit (MATE-040). */
   CHOICE("choice"),
+
+  /** The person wants the project whose dev server is off: TUMR starts it ([AskPc]). */
+  START("start"),
 }
 
 data class MateEvent(val seq: Long, val at: Long, val kind: EventKind, val project: String, val text: String)

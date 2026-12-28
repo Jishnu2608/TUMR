@@ -4,9 +4,9 @@ Phase 1 exit criterion: provisioning experiments **1, 3, 6, 7, 8, 10** pass on c
 VMs, with **no change** to the user's or the system's `PATH`, `JAVA_HOME`, `ANDROID_HOME`
 (registry diff), and no files left in the known leak locations.
 
-> The planning document references these experiment numbers without listing them. The table
-> below is the working definition derived from the spec's acceptance criteria — **to be
-> confirmed by the owner** (todo TEST-001).
+The GitHub workflow **Clean machine** covers 1, 8 and 10 for each project type. GitHub's machines
+are not empty: `fresh.ps1` hides their JDK, Node, Git and Android SDK from TUMR, and the run fails
+when the plan would reuse any tool.
 
 | # | Scenario (VM starting state) | Setup | Must hold |
 |---|---|---|---|

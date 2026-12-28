@@ -257,7 +257,7 @@ pub fn start(state: &ApiState, id: Id, p: &StartSessionParams) -> Response {
                     false,
                     true,
                     None,
-                    (run.route, true),
+                    (run.route, crate::run_api::Yes::Limits),
                 );
                 return ok(
                     id,
@@ -782,6 +782,8 @@ pub fn status(state: &ApiState, id: Id) -> Response {
         id,
         &serde_json::json!({
             "session": s,
+            // TB-98: the emulator runs, but does not answer
+            "device_note": boot.as_ref().and_then(|b| device_api::frozen_note(&b.serial)),
             "boot": boot,
             "events": events,
             "processes": state.supervisor.list(),

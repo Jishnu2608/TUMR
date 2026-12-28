@@ -6275,6 +6275,7 @@ dependencies = [
  "sha2",
  "tumr-adapter",
  "tumr-device",
+ "tumr-env",
  "tumr-supervisor",
  "zip",
 ]
@@ -6296,6 +6297,7 @@ dependencies = [
  "tumr-adapter",
  "tumr-adapter-gradle",
  "tumr-device",
+ "tumr-platform",
  "tumr-supervisor",
  "tungstenite",
 ]

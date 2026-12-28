@@ -104,6 +104,44 @@ pub fn started_at(pid: u32) -> io::Result<SystemTime> {
     })
 }
 
+/// The processor time of a process and everything it started, since their start. What ended or
+/// cannot be asked counts as nothing.
+#[must_use]
+pub fn tree_cpu_time(pid: u32) -> Duration {
+    let children = descendants(pid).unwrap_or_default();
+    std::iter::once(pid)
+        .chain(children.iter().map(|p| p.pid))
+        .filter_map(|p| cpu_time(p).ok())
+        .sum()
+}
+
+fn cpu_time(pid: u32) -> io::Result<Duration> {
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    with_process(pid, |h| {
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        // SAFETY: `h` is valid and all four results point at local values.
+        let ok = unsafe {
+            GetProcessTimes(
+                h,
+                &raw mut created,
+                &raw mut exited,
+                &raw mut kernel,
+                &raw mut user,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // steps of 100 ns
+        let steps = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+        Ok(Duration::from_micros((steps(kernel) + steps(user)) / 10))
+    })
+}
+
 /// All descendants (children, grandchildren, …) of `pid`.
 pub fn descendants(pid: u32) -> io::Result<Vec<ProcessInfo>> {
     let all = list_processes()?;

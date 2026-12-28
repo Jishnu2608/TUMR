@@ -63,7 +63,8 @@ without installing them.
 - `run_project` with `route: "preview"` opens it. The loop above stays the same: saved changes show,
   `runtime_status` names the open project, problems come with `file:line`.
 - Status `needs_choice`: tell the user the listed reasons and ask. After their yes to `limits`, call
-  again with `accept_limits: true` (they confirm it once); else `route: "app"`.
+  again with `accept_limits: true` (they confirm it once). `route: "app"` installs the project as
+  its own app on their device: only after their yes too.
 
 ## Rules
 - Problems have an `origin`: `app` = the project's own code (fix it); `environment` = toolchain,

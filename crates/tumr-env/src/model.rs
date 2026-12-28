@@ -153,6 +153,9 @@ pub struct ProfileReadiness {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvReport {
     pub scanned_unix: u64,
+    /// The TUMR that made it: another version may look elsewhere or sort differently (MATE-143).
+    #[serde(default)]
+    pub tumr: String,
     pub duration_ms: u64,
     /// OPT-112: each group of checks with its milliseconds; they run at the same time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

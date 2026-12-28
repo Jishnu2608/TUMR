@@ -13,7 +13,7 @@ There are two ways in, and they do the same thing on the same engine (a test che
 |---|---|---|---|
 | **Expo** | `create-expo-app` 5.0.0, `blank-typescript` template | Node.js | React Native with Expo in TypeScript, set up for **Expo Go**: it runs without a native Android build. A native build (`expo prebuild`) can be added later. |
 | **React Native** | `@react-native-community/cli` 21.0.0, React Native 0.88.1 | Node.js | React Native in TypeScript with its native `android` project. `App.tsx` is a minimal screen showing the app's name instead of the welcome demo. |
-| **Flutter** | `flutter create --empty --platforms android` (Flutter 3.50.0) | Flutter SDK and Git | Flutter and Dart with the Android platform project. |
+| **Flutter** | `flutter create --empty --platforms android` (Flutter 3.50.4) | Flutter SDK and Git | Flutter and Dart with the Android platform project. |
 | **Kotlin** | Google's Android CLI, `empty-activity` (Jetpack Compose) | JDK and the Android command-line tools | Native Android in Kotlin. The Android CLI template contains a sample app; TUMR keeps the official project and replaces the sample with one screen that shows the app's name. The Gradle file still lists the libraries the sample used. |
 | **Java** | TUMR's own template (the Android CLI has only Kotlin templates) | Nothing | Native Android in Java with an XML layout: one activity, one layout, no libraries, Android Gradle plugin 9.0.1, compile SDK 37. It ships the official Gradle 9.1.0 wrapper; its checksum is checked before every creation. |
 

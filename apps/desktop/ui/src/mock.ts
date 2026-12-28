@@ -6,7 +6,10 @@ let accepted = false;
 let approvalAnswered = false;
 let polls = 0;
 let mockAngle = 180;
-let mockRunOn: string | null = null; // OPT-9
+// `?runon=mate`: as if "TUMR Mate on my phone" was chosen in the setup
+const startOn = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("runon");
+let mockRunOn: string | null = startOn === "mate" ? "phone" : startOn;
+let mockMate = startOn === "mate";
 const mockLoop: Record<string, any> = {}; // AG-01
 /** `?fold=book|flip` makes the mock device a foldable. */
 function mockFold(): string | null {
@@ -19,13 +22,13 @@ const plan = {
   items: [
     { component: "jdk", title: "Eclipse Temurin JDK", version: "17.0.21", action: { kind: "reuse", path: "D:\\TUMR\\jdks\\temurin-17.0.21_9" }, approx_download_bytes: 0, reason: "AGP 9.0.1 needs JDK 17+" },
     { component: "android-platform", title: "Android SDK Platform", package: "platforms/android-36", version: "36", action: { kind: "install" }, approx_download_bytes: 124780544, reason: "compileSdk = 36" },
-    { component: "android-system-image", title: "Android system image (Google APIs, x86_64)", package: "system-images/android-36/google_apis/x86_64", version: "36", action: { kind: "install" }, approx_download_bytes: 4585422848, reason: "emulator image for API 36" },
+    { component: "android-system-image", title: "Android system image (Google APIs, x86_64)", package: "system-images/android-36/google_apis/x86_64", version: "36", action: { kind: "install" }, approx_download_bytes: 2415919104, reason: "emulator image for API 36" },
   ],
   licences: [{ id: "android-sdk", title: "Android Software Development Kit License Agreement", url: "https://developer.android.com/studio/terms", requires_acceptance: true }],
   admin_actions: [],
   conflicts: [],
   notes: [],
-  total_download_bytes: 4710203392,
+  total_download_bytes: 2540699648,
   total_disk_bytes: 4710203392,
   disk_free_bytes: 290000000000,
   disk_ok: true,
@@ -99,7 +102,7 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       return {
         host: { windows_build: 26300, windows_11: true, ram_total_bytes: 17179869184, disk_free_bytes: 290000000000, long_paths_enabled: true, virtualization: { whpx: "usable", acceleration_available: true } },
         jdks: [{ home: "D:\\TUMR\\jdks\\temurin-17.0.21_9", major: 17, is_jdk: true, health: { state: "ok" } }],
-        android_sdks: [{ root: "D:\\TUMR\\android-sdk", packages: [1, 2, 3, 4, 5, 6] }],
+        android_sdks: [{ root: "C:\\Users\\you\\AppData\\Local\\Android\\Sdk", packages: [1, 2, 3, 4, 5, 6] }],
         tools: [{ name: "node", version: "24.15.0" }, { name: "git", version: "2.52.0" }],
         conflicts: [],
         readiness: [
@@ -176,7 +179,7 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
         components: [
           { id: "jdk/temurin@17.0.21+9", version: "17.0.21+9", ok: true, size_bytes: 317718528 },
           { id: "android/platforms/android-36", version: "2", ok: true, size_bytes: 105906176 },
-          { id: "android/system-images/android-36/google_apis/x86_64", version: "7", ok: true, size_bytes: 4585422848 },
+          { id: "android/system-images/android-36/google_apis/x86_64", version: "7", ok: true, size_bytes: 2415919104 },
         ],
         disk: { total_bytes: 6764573491, android_user_home_bytes: 11811160064, download_cache_bytes: 733930, temp_bytes: 0, logs_bytes: 0, staging_bytes: 0 },
         saved_states: [
@@ -199,6 +202,8 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
           ? { reason: "custom-mate", message: "TUMR Mate does not have all native parts of this project", reasons: [{ text: "This project uses parts that TUMR Mate does not have: react-native-webview 17.2.0", file: "package.json" }] }
           : { reason: "limits", message: "the project opens in TUMR Mate, but parts of it will not work there", reasons: [{ text: "Push messages do not arrive", file: "package.json", silent: true }] } };
       }
+      if ((_params as any)?.route === "full" && !(_params as any).prebuild)
+        return { status: "needs_choice", choice: { reason: "prebuild", own_app: true, message: "to run as its own app, this Expo project needs an android folder, which Expo's own tool can make", reasons: [{ text: "Expo's tool adds the folder and may change app.json and package.json (npx expo prebuild --platform android)" }, { text: "From then on TUMR always builds this project as its own app instead of opening it in Expo Go. To go back, delete the folder" }] } };
       await new Promise((r) => setTimeout(r, 1500));
       return { status: "running", package: "com.example.my_app", serial: "emulator-5554", adapter: "flutter", seconds: 41, watching: true, capabilities: { hot_reload: true, hot_restart: true } };
     case "preview.open":
@@ -233,6 +238,10 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
     // TMW-07: the choices of TUMR Mate, by the project's name
     case "mate.check":
       return { answer: "limited", reasons: [{ text: "Push messages do not arrive", file: "package.json", silent: true }] };
+    case "mate.status":
+      return { device: "Pixel 11", mates: [] };
+    case "mate.install":
+      return { device: "Pixel 11", version: "0.1.0", installed: null, bytes: 208_000_000, refused: null };
     case "mate.list":
       return { device: "emulator-5554", projects: [{ id: "a", name: "sample-expo", folder: "D:\\apps\\sample-expo", kind: "react-native", route: "preview", in_mate: "com.tumr.mate", app: null }] };
     case "mate.clean":
@@ -345,9 +354,10 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       return rest;
     }
     case "settings.run_on":
-      return { run_on: mockRunOn ?? "emulator", chosen: mockRunOn !== null };
+      return { run_on: mockRunOn ?? "emulator", chosen: mockRunOn !== null, mate: mockMate };
     case "settings.set_run_on":
       mockRunOn = (_params as { run_on: string }).run_on;
+      mockMate = (_params as { mate?: boolean }).mate === true;
       return { run_on: mockRunOn };
     case "project.plan": {
       const p = _params as { framework?: string };
@@ -362,7 +372,7 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       const items = (tools[p.framework] ?? []).map(([component, title]) => ({
         component,
         title,
-        version: component === "flutter" ? "3.50.0" : "",
+        version: component === "flutter" ? "3.50.4" : "",
         action: component === "flutter" && !flutterInstalled ? { kind: "install" } : { kind: "reuse", path: "D:\\TUMR" },
         approx_download_bytes: component === "flutter" && !flutterInstalled ? 1073741824 : 0,
         reason: "",

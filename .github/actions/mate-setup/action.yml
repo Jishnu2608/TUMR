@@ -2,7 +2,7 @@ name: Set up the TUMR Mate build
 description: JDK, Node.js, Expo's and React Native's packages, the parts of the Flutter SDK that Mate ships, Gradle's cache.
 inputs:
   mate:
-    description: "Folder of the Mate: `apps/tumr-mate` (newest Expo SDK) or `apps/tumr-mate/sdk57` (AP-05). No `/./` in it: GitHub refuses that in path patterns"
+    description: "Folder of the engine: `apps/tumr-mate` (newest Expo SDK) or `apps/tumr-mate/sdk57` (the older one, MATE-139). No `/./` in it: GitHub refuses that in path patterns"
     default: apps/tumr-mate
 runs:
   using: composite

@@ -19,36 +19,61 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  android:
-    name: ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # the two standard Mates, one per Expo SDK (OD-9, AP-05): same app, other engines
-        include:
-          - { name: "Mate, Expo SDK 58", mate: "apps/tumr-mate" }
-          - { name: "Mate, Expo SDK 57", mate: "apps/tumr-mate/sdk57" }
+  # MATE-139: one TUMR Mate with two engines. The older one is built first and becomes a pack inside it
+  older:
+    name: Engine for the older Expo SDK
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mate-setup
         with:
-          mate: ${{ matrix.mate }}
+          mate: apps/tumr-mate/sdk57
+      - name: Unit tests and the pack, both phone types
+        shell: pwsh
+        working-directory: apps/tumr-mate/sdk57/android
+        run: ./gradlew.bat :app:testDebugUnitTest :app:pack --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: older-engine
+          path: apps/tumr-mate/pack
+          retention-days: 3
+          if-no-files-found: error
+
+  android:
+    name: TUMR Mate
+    needs: older
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mate-setup
+        with:
+          mate: apps/tumr-mate
+      - uses: actions/download-artifact@v4
+        with:
+          name: older-engine
+          path: apps/tumr-mate/pack
       - name: Unit tests
         shell: pwsh
-        working-directory: ${{ matrix.mate }}/android
+        working-directory: apps/tumr-mate/android
         run: ./gradlew.bat :app:testDebugUnitTest --console=plain
       # also checks that every library in the app has a checked licence (MATE-045)
       - name: Build, both phone types
         shell: pwsh
-        working-directory: ${{ matrix.mate }}/android
+        working-directory: apps/tumr-mate/android
         run: ./gradlew.bat :app:assembleDebug --console=plain
+      # MATE-141: the release build checks more than a debug build. Its checks, not the file itself,
+      # which needs Mate's key
+      - name: The checks of the release build
+        shell: pwsh
+        working-directory: apps/tumr-mate/android
+        run: ./gradlew.bat :app:lintVitalShipped :app:compileShippedKotlin "-PmateAbi=x86_64" --console=plain
       - name: Test results
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: mate-test-results-${{ strategy.job-index }}
-          path: ${{ matrix.mate }}/android/app/build/reports/tests/**
+          name: mate-test-results
+          path: apps/tumr-mate/android/app/build/reports/tests/**
           retention-days: 7
           if-no-files-found: ignore

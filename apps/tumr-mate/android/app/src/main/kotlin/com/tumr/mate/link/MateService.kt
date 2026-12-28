@@ -133,6 +133,9 @@ object Running {
   /** The name of the project that is being opened, for Mate's own screen. */
   var opening by mutableStateOf<String?>(null)
 
+  /** The project that TUMR was asked to start on the PC ([AskPc]). */
+  var asked by mutableStateOf<Asked?>(null)
+
   /** Why the last one did not open, in words, or null. */
   var failure by mutableStateOf<String?>(null)
 
@@ -159,7 +162,7 @@ object Running {
         here = now
         events.add(EventKind.OPENED, now.id)
         MateService.stayAwake(app, now.id)
-        now.awake = ProjectAwake.hold(app, m.data.getBoolean(Report.APK))
+        now.awake = ProjectAwake.hold(app, m.data.getString(Report.AWAKE)!!)
         // false: it has ended already
         runCatching { now.alive.linkToDeath({ gone(app, now) }, 0) }.onFailure { gone(app, now) }
       }

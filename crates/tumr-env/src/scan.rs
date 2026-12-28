@@ -69,6 +69,7 @@ pub fn scan(ctx: &ScanContext) -> EnvReport {
     let (sdks, tools, conflicts, jdks, host) = (sdks.0, tools.0, conflicts.0, jdks.0, host.0);
 
     let mut report = EnvReport {
+        tumr: env!("CARGO_PKG_VERSION").into(),
         scanned_unix: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs()),

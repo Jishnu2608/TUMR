@@ -51,6 +51,9 @@ pub struct Project {
     /// MATE-050: a finished copy that runs without this PC; `entry` is its first file.
     #[serde(default)]
     pub demo: bool,
+    /// MATE-139: the engine inside Mate that opens it, [`crate::check::Contents::engine`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sdk: String,
 }
 
 /// Where the card of a limit is.
@@ -204,6 +207,8 @@ pub enum EventKind {
     Error,
     /// The user chose on a card.
     Choice,
+    /// MATE-140: the user tapped a project whose dev server is off.
+    Start,
     /// From a newer Mate.
     #[serde(other)]
     Unknown,
@@ -392,7 +397,7 @@ impl Link {
             "project": {
                 "id": project.id, "name": project.name, "framework": project.engine.wire(),
                 // Mate names the project's files and React Native's entry with it
-                "demo": project.demo,
+                "demo": project.demo, "sdk": project.sdk,
                 "entry": if project.engine == Engine::ReactNative || project.demo {
                     project.entry.as_deref().unwrap_or("index")
                 } else {
@@ -491,10 +496,42 @@ impl Link {
         &self,
         from: Option<&Cursor>,
         open: impl FnOnce(Option<&str>),
+        each: impl FnMut(Event) -> bool,
+    ) -> Result<Cursor, (LinkError, Option<Cursor>)> {
+        self.read_events(from, false, open, each)
+    }
+
+    /// MATE-140: the same, and Mate knows that a project a person taps is started here
+    /// ([`EventKind::Start`], answered with [`Self::starting`]).
+    ///
+    /// # Errors
+    /// The connection ended: Mate or the device is gone.
+    pub fn taps(&self, each: impl FnMut(Event) -> bool) -> Result<Cursor, LinkError> {
+        self.read_events(None, true, |_| (), each).map_err(|e| e.0)
+    }
+
+    /// Answers [`EventKind::Start`]: the project starts, or why it does not.
+    ///
+    /// # Errors
+    /// Mate does not answer.
+    pub fn starting(&self, project: &str, error: Option<&str>) -> Result<(), LinkError> {
+        let request =
+            json!({ "cmd": "starting", "project": project, "error": error.unwrap_or_default() });
+        self.ask(&request, None, ANSWER).map(|_| ())
+    }
+
+    fn read_events(
+        &self,
+        from: Option<&Cursor>,
+        starts: bool,
+        open: impl FnOnce(Option<&str>),
         mut each: impl FnMut(Event) -> bool,
     ) -> Result<Cursor, (LinkError, Option<Cursor>)> {
         let no = |e: String| LinkError::NoAnswer(e);
         let mut request = json!({ "cmd": "events" });
+        if starts {
+            request["starts"] = true.into();
+        }
         if let Some(c) = from {
             request["run"] = c.run.clone().into();
             request["since"] = c.seq.into();
@@ -661,6 +698,7 @@ mod tests {
             config: None,
             activity: None,
             demo: false,
+            sdk: String::new(),
         }
     }
 

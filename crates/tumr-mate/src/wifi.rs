@@ -271,7 +271,19 @@ impl Wifi {
                     TcpListener::bind((Ipv4Addr::UNSPECIFIED, saved.port)).ok()
                 })
                 .ok_or_else(|| io::Error::other("no port is free"))?,
-            p => TcpListener::bind((Ipv4Addr::UNSPECIFIED, p))?,
+            p => {
+                // off and on again at once: the one before may need a moment to let go of the port
+                let mut tries = 0;
+                loop {
+                    match TcpListener::bind((Ipv4Addr::UNSPECIFIED, p)) {
+                        Err(e) if e.kind() == io::ErrorKind::AddrInUse && tries < 20 => {
+                            tries += 1;
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                        r => break r?,
+                    }
+                }
+            }
         };
         {
             let mut s = lock(&self.saved);
@@ -472,10 +484,6 @@ impl Wifi {
             return stream.send_line(&json!({ "ok": true }));
         }
         if hello["control"] == true {
-            if !lock(&self.saved).on {
-                return Ok(());
-            }
-            stream.send_line(&json!({ "ok": true, "name": self.name }))?;
             let facts = serde_json::from_value(hello["facts"].clone()).unwrap_or_default();
             self.stay(stream, &phone, facts);
             return Ok(());
@@ -571,7 +579,23 @@ impl Wifi {
                 .clone(),
             gone: AtomicBool::new(false),
         });
-        if let Some(old) = lock(&self.here).insert(phone.id.clone(), here.clone()) {
+        let before = {
+            // TB-108: known here first, then told: a phone that has its answer can be forgotten, and
+            // its next connection comes after this one. `forget` and `set_on` change what is saved
+            // before they look here, so one of the two sees the other
+            let mut all = lock(&self.here);
+            let still = {
+                let s = lock(&self.saved);
+                s.on && s.phones.iter().any(|p| p.id == phone.id)
+            };
+            let hello = format!("{}\n", json!({ "ok": true, "name": self.name }));
+            if !still || here.control.send(hello.as_bytes()).is_err() {
+                here.end();
+                return;
+            }
+            all.insert(phone.id.clone(), here.clone())
+        };
+        if let Some(old) = before {
             old.end();
         }
         let ports = lock(&here.reversed).clone();

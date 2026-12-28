@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **TUMR Mate in the Mobile Preview:** a second tab opens your folder on your phone without installing it: get the app, connect the phone, open the project. Each button runs a `tumr` command in the terminal, where you see it and answer its questions (needs the next version of Toolchain Universal Mobile Runtime).
+
 ## 0.1.11
 
 - The Mobile Preview's size menu shows each device size next to its name and offers **Your own size…**: a fast size on the standard emulator, or an exact one with an emulator of its own (needs Toolchain Universal Mobile Runtime 0.1.40).

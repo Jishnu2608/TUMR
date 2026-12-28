@@ -77,6 +77,7 @@ const ALLOWED: &[&str] = &[
     methods::DEVICE_LIST,
     // MATE-082: the QR code that installs TUMR Mate
     methods::MATE_RELEASE,
+    methods::MATE_STATUS,
     // TMW-07: projects in TUMR Mate; what installs, builds or removes asks in the window first
     methods::MATE_CHECK,
     methods::MATE_LIST,

@@ -3,4 +3,6 @@
     <style name="Theme.Mate" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
     </style>
+    <!-- set by Older.kt from the pack's own resources -->
+    <style name="Theme.Mate.Older" parent="Theme.AppCompat.DayNight.NoActionBar" />
 </resources>

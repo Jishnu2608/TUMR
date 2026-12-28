@@ -2,15 +2,21 @@
 //! Test-only: it is an example, not part of the shipped CLI.
 //!
 //! ```text
-//! cargo run --release -p tumr-cli --example clean_machine -- <project> [--out summary.json] [--no-interrupt]
+//! cargo run --release -p tumr-cli --example clean_machine -- <project> [--out summary.json] [--no-interrupt] [--fresh]
+//! cargo run --release -p tumr-cli --example clean_machine -- <project> --target jdk
 //! ```
 //!
 //! 1. `install.prepare` for the project; accepts the licences through the API, as a user does
 //!    in the wizard (the product's CLI only accepts licences typed into a terminal).
+//!    With `--fresh` the plan must install everything: a reused tool of the machine means that
+//!    TUMR's own download of it is not tested.
 //! 2. `install.start`; while a download is running, the Runtime Core is **killed** (hard), then
 //!    started again: recovery must leave no broken component.
 //! 3. `install.start` again: the install must finish (downloads resume).
 //! 4. Re-plan: every component must now be reused.
+//!
+//! `--target <component>` only prints the folder that component will be installed to (the proxy
+//! test blocks its programs before they exist).
 //!
 //! Exit code 0 = all checks passed.
 
@@ -172,8 +178,27 @@ async fn accept_licences(c: &mut Client, run: &mut Run, project: &str) -> Result
     Ok(prep)
 }
 
+/// The folder `component` will be installed to; nothing is installed.
+async fn target_folder(project: &str, component: &str) -> Result<String, String> {
+    let mut c = connect(&CoreTarget::resolve()?).await?;
+    let prep = call(&mut c, methods::INSTALL_PREPARE, json!({ "path": project })).await?;
+    prep["prepared"]["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| s["component"] == component)
+        .and_then(|s| s["kind"]["target"].as_str())
+        .map(String::from)
+        .ok_or_else(|| format!("the plan does not install {component}"))
+}
+
 #[allow(clippy::too_many_lines)] // one linear test scenario
-async fn scenario(project: &str, interrupt: bool, run: &mut Run) -> Result<(), String> {
+async fn scenario(
+    project: &str,
+    interrupt: bool,
+    fresh: bool,
+    run: &mut Run,
+) -> Result<(), String> {
     run.watch_android("before the Core started");
     let target = CoreTarget::resolve()?;
     let mut c = connect(&target).await?;
@@ -186,6 +211,19 @@ async fn scenario(project: &str, interrupt: bool, run: &mut Run) -> Result<(), S
     run.watch_android("Core start + core.info");
     let prep = accept_licences(&mut c, run, project).await?;
     run.watch_android("install.prepare (scan, metadata) + licences");
+    if fresh {
+        let reused: Vec<&str> = prep["plan"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|i| i["action"]["kind"] != "install")
+            .map(|i| i["component"].as_str().unwrap_or("?"))
+            .collect();
+        run.check(
+            reused.is_empty(),
+            &format!("fresh machine: TUMR installs everything itself (not installed: {reused:?})"),
+        );
+    }
     let host_accel = call(&mut c, methods::ENV_SCAN, Value::Null).await?["host"]["virtualization"]
         ["acceleration_available"]
         == true;
@@ -206,10 +244,13 @@ async fn scenario(project: &str, interrupt: bool, run: &mut Run) -> Result<(), S
             "install job {job_id} started; will kill the Core during a download"
         ));
         if let Some(st) = follow(&mut c, run, &job_id, Some(5)).await? {
-            run.say(format!(
-                "install finished before the kill point ({}); interruption step skipped",
-                st["state"]
-            ));
+            run.check(
+                false,
+                &format!(
+                    "the Core is killed during a download (the install ended before: {})",
+                    st["state"]
+                ),
+            );
         } else {
             {
                 let pid = info["pid"].as_u64().unwrap_or(0);
@@ -283,7 +324,7 @@ async fn scenario(project: &str, interrupt: bool, run: &mut Run) -> Result<(), S
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(project) = args.first().cloned() else {
-        eprintln!("usage: clean_machine <project> [--out summary.json] [--no-interrupt]");
+        eprintln!("usage: clean_machine <project> [--out summary.json] [--no-interrupt] [--fresh]");
         return ExitCode::from(2);
     };
     let out = args
@@ -292,6 +333,7 @@ fn main() -> ExitCode {
         .and_then(|i| args.get(i + 1))
         .cloned();
     let interrupt = !args.iter().any(|a| a == "--no-interrupt");
+    let fresh = args.iter().any(|a| a == "--fresh");
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -302,12 +344,28 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Some(component) = args
+        .iter()
+        .position(|a| a == "--target")
+        .and_then(|i| args.get(i + 1))
+    {
+        return match rt.block_on(target_folder(&project, component)) {
+            Ok(folder) => {
+                println!("{folder}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let mut run = Run {
         log: Vec::new(),
         failures: Vec::new(),
         android_seen: false,
     };
-    let result = rt.block_on(scenario(&project, interrupt, &mut run));
+    let result = rt.block_on(scenario(&project, interrupt, fresh, &mut run));
     if let Err(e) = &result {
         run.say(format!("[FAIL] scenario stopped: {e}"));
         run.failures.push(e.clone());

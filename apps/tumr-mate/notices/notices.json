@@ -1,5 +1,5 @@
 {
-  "about": "What TUMR Mate ships from others, checked by hand (MATE-045). The build puts the versions in and stops when a library is in no entry. 'modules' are Gradle groups or group:name, a name may end with *; 'projects' are the Expo modules linked from node_modules; an entry without either is inside another one (React Native, OkHttp ...). One list for both standard Mates: each shows what is in it.",
+  "about": "What TUMR Mate ships from others, checked by hand (MATE-045). The build puts the versions in and stops when a library is in no entry. 'modules' are Gradle groups or group:name, a name may end with *; 'projects' are the Expo modules linked from node_modules; an entry without either is inside another one (React Native, OkHttp ...). One list for both engines of Mate (MATE-139): each build takes what is in it, and Mate shows both together.",
   "parts": [
     { "name": "AndroidSVG", "licence": "Apache-2.0", "text": "apache-2.0", "modules": ["com.caverock"] },
     { "name": "AndroidX and Jetpack Compose", "licence": "Apache-2.0", "text": "apache-2.0", "modules": ["androidx.*"] },

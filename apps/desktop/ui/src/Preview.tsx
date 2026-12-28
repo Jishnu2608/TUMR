@@ -5,12 +5,13 @@
 // in-display fingerprint sensor while the lock screen or an app's biometric prompt waits for one.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, Power, RefreshCw, RotateCwSquare, ScrollText, Smartphone, Square, TriangleAlert, Volume1, Volume2 } from "lucide-react";
+import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, Power, RefreshCw, RotateCwSquare, ScrollText, Square, TriangleAlert, Volume1, Volume2 } from "lucide-react";
 import { call, inApp, inTauri, setWindowTitle, widenWindow } from "./api";
 import { createRenderer, FrameRenderer, percentiles, type Renderer } from "./gl";
 import { Approvals, DiagnosticsPanel, RunBanner, useProblems } from "./Problems";
 import { UpdateToast } from "./Update";
-import { ConnectPhone, InstallMate, useMateAtHand, useMateRelease } from "./MatePhone";
+import { useMateAtHand } from "./MatePhone";
+import { MateTab } from "./MateStart";
 
 interface Hello {
   type: "hello";
@@ -153,11 +154,18 @@ export function Preview() {
   const [phones, setPhones] = useState<Phone[]>([]);
   /** The emulator does not answer: the status says so until its next picture. */
   const paused = useRef(false);
+  const frozen = useRef(false);
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState(false);
-  const mate = useMateRelease();
   const mateThere = useMateAtHand();
-  const [matePanel, setMatePanel] = useState(false);
+  // MATE-135: the phone's picture, or TUMR Mate
+  const [tab, setTab] = useState<"screen" | "mate">("screen");
+  useEffect(() => {
+    // chosen in the setup, and nothing to look at yet
+    Promise.all([call<{ mate?: boolean }>("settings.run_on"), call<{ session?: unknown }>("session.status")])
+      .then(([on, now]) => on?.mate && !now?.session && setTab("mate"))
+      .catch(() => undefined);
+  }, []);
   // AUD-P2-26: "Open the Problems panel" in the setup window (a fresh request, under 30 s old)
   useEffect(() => {
     const check = () => {
@@ -201,8 +209,18 @@ export function Preview() {
   useEffect(() => {
     let last = "";
     const tick = () =>
-      call<{ session?: { app?: string | null; profile?: string; state?: string } | null }>("session.status")
+      call<{ session?: { app?: string | null; profile?: string; state?: string } | null; device_note?: string | null }>("session.status")
         .then((s) => {
+          // TB-98: the emulator is there but does not answer; ends with the next picture, or here
+          if (s.device_note) {
+            frozen.current = true;
+            paused.current = true;
+            setStatus(s.device_note);
+          } else if (frozen.current) {
+            frozen.current = false;
+            paused.current = false;
+            setStatus("");
+          }
           // the device may be switched from elsewhere (CLI, agent, setup window): follow it once
           // the switch has finished, so the menus (hinge control) match the device on screen
           const p = s.session?.profile;
@@ -868,7 +886,18 @@ export function Preview() {
 
   return (
     <div className="pv">
-      <div className="pv-bar">
+      {/* MATE-135: from Mate's first release on */}
+      {mateThere && (
+        <div className="pv-tabs" role="tablist" aria-label="Where your app shows">
+          <button type="button" role="tab" id="pv-tab-screen" aria-selected={tab === "screen"} aria-controls="pv-screen" className={tab === "screen" ? "on" : ""} onClick={() => setTab("screen")}>
+            {profile === "phone" ? "Phone screen" : "Emulator"}
+          </button>
+          <button type="button" role="tab" id="pv-tab-mate" aria-selected={tab === "mate"} aria-controls="pv-mate" className={tab === "mate" ? "on" : ""} onClick={() => setTab("mate")}>
+            TUMR Mate <span className="muted">on your phone</span>
+          </button>
+        </div>
+      )}
+      <div className="pv-bar" hidden={tab === "mate"}>
         <select
           className="pv-select pv-sizes"
           value={chosen}
@@ -980,10 +1009,6 @@ export function Preview() {
             <Square />
           </IconButton>
         </span>
-        {/* MATE-082: from Mate's first release on */}
-        {mateThere && (
-          <IconButton label="Phone: install TUMR Mate or connect it over Wi-Fi" pressed={matePanel} onClick={() => setMatePanel(!matePanel)}><Smartphone /></IconButton>
-        )}
         {inTauri && <ProjectMenu disabled={busy} onRun={(path, name) => act(`Running ${name}`, async () => {
           const r = await call<{ status: string; package?: string; error?: string }>("project.run", { path, watch: true });
           return r.status === "running" ? `Running ${r.package ?? name}` : `${name}: ${r.error ?? r.status}`;
@@ -1112,7 +1137,13 @@ export function Preview() {
         }}
       />
       <div className="pv-main">
-      <div className="pv-stage" ref={stageRef}>
+      {/* over the picture, which stays connected behind it */}
+      {tab === "mate" && (
+        <div id="pv-mate" role="tabpanel" aria-labelledby="pv-tab-mate" className="pv-mate">
+          <MateTab onOpened={() => setTab("screen")} />
+        </div>
+      )}
+      <div className={tab === "mate" ? "pv-stage behind" : "pv-stage"} id="pv-screen" ref={stageRef}>
         <div
           className={["pv-phone", landscape && "land", bent && `bent ${bent}`, fold?.cover && "cover", kind && `foldable ${kind}`].filter(Boolean).join(" ")}
           style={phoneStyle(stage, device, landscape)}
@@ -1179,16 +1210,6 @@ export function Preview() {
           )}
         </div>
       </div>
-      {matePanel && (
-        <aside className="mate-panel" aria-label="Use your phone">
-          <div className="mate-panel-head">
-            <h2>Use your phone</h2>
-            <button type="button" className="secondary" onClick={() => setMatePanel(false)}>Close</button>
-          </div>
-          {mate && <InstallMate release={mate} />}
-          <ConnectPhone />
-        </aside>
-      )}
       {panel && (
         <DiagnosticsPanel
           problems={problems}

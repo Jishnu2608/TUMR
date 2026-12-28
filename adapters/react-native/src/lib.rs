@@ -19,6 +19,7 @@
 
 pub mod bundler;
 pub mod logged;
+pub mod parked;
 mod preview;
 pub use preview::demo;
 mod saved;
@@ -48,6 +49,8 @@ pub const SLOW: Duration = Duration::from_secs(30 * 60);
 pub const LOAD_IDLE: Duration = Duration::from_secs(3 * 60);
 /// TB-50: how long a started app may have no process before the wait gives up.
 const GONE: Duration = Duration::from_secs(8);
+/// TB-103: an app in front asks Metro for its code within a few seconds.
+const LOST_SCREEN: Duration = Duration::from_secs(25);
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ReactNative;
@@ -234,6 +237,41 @@ fn env_for(ctx: &AdapterContext) -> std::collections::HashMap<String, String> {
     env
 }
 
+/// MATE-126: makes the `android` folder of an Expo project with Expo's own tool. Only after a
+/// person's yes: it writes into the project.
+///
+/// # Errors
+/// The packages could not be installed, or Expo's tool failed.
+pub fn prebuild(ctx: &AdapterContext, sink: &Sink) -> Result<(), AdapterError> {
+    if !dependencies_installed(&ctx.project) {
+        let pm = package_manager(&ctx.project);
+        run_tool(ctx, pm, &[pm, "install"], sink)?;
+    }
+    let mut quiet = ctx.clone();
+    // it would ask about changes that are not committed yet; the person has been asked here
+    quiet.env.insert("EXPO_NO_GIT_STATUS".into(), "1".into());
+    run_tool(
+        &quiet,
+        "prebuild",
+        &[
+            "npx",
+            "expo",
+            "prebuild",
+            "--platform",
+            "android",
+            "--no-install",
+        ],
+        sink,
+    )?;
+    if ctx.project.join("android").join("gradlew.bat").is_file() {
+        Ok(())
+    } else {
+        Err(AdapterError::Failed(
+            "Expo's tool ended without an android folder".into(),
+        ))
+    }
+}
+
 fn adb(ctx: &AdapterContext, args: &[&str]) -> Result<(), AdapterError> {
     let out = std::process::Command::new(&ctx.device.adb.adb_exe)
         .args([
@@ -375,6 +413,8 @@ fn start_metro(
     open: bool,
     sink: &Sink,
 ) -> Result<Metro, AdapterError> {
+    // MATE-119: its port and its memory
+    parked::end();
     let port = metro_port()?;
     // ADP-007: the device reaches Metro on localhost through adb
     adb(
@@ -529,6 +569,21 @@ fn why_ended(log: &str) -> String {
     chosen.join(" ")
 }
 
+/// Opens the project's own app; a dev build (EXPO-001) from Metro's present port.
+fn open_app(ctx: &AdapterContext, package: &str, metro: u16) -> Result<(), AdapterError> {
+    let (port, serial) = (ctx.device.adb.port, &ctx.device.serial);
+    match dev_client_scheme(&ctx.project) {
+        Some(scheme) => {
+            tumr_device::adb::shell(port, serial, &open_dev_client_cmd(&scheme, metro, package))
+                .map(|_| ())
+                .map_err(|e| AdapterError::LaunchFailed(e.to_string()))
+        }
+        None => tumr_device::app::launch(port, serial, package, None)
+            .map(|_| ())
+            .map_err(AdapterError::LaunchFailed),
+    }
+}
+
 /// Waits for Metro's bundle and the app process.
 fn wait_ready(
     ctx: &AdapterContext,
@@ -545,6 +600,7 @@ fn wait_ready(
     let log_len = |p: &Path| std::fs::metadata(p).map_or(0, |md| md.len());
     let mut last_len = log_len(&m.log);
     let mut active_at = Instant::now();
+    let mut again = false;
     loop {
         let len = log_len(&m.log);
         if len != last_len {
@@ -583,6 +639,20 @@ fn wait_ready(
             }
         } else {
             gone = None;
+        }
+        // TB-103: an app that lost the screen before it loaded never asks Metro again
+        if started && running && !bundled_ok && !again && active_at.elapsed() > LOST_SCREEN {
+            again = true;
+            let (port, serial) = (ctx.device.adb.port, &ctx.device.serial);
+            if !tumr_device::app::in_front(port, serial, package) {
+                sink(Event::Phase {
+                    phase: Phase::Launching,
+                    message: "another app came in front before yours had loaded; starting yours again. Keep it in front until it shows".into(),
+                });
+                let _ = tumr_device::adb::shell(port, serial, &format!("am force-stop {package}"));
+                open_app(ctx, package, m.port)?;
+                active_at = Instant::now();
+            }
         }
         if running && !bundled_ok && idle_too_long(active_at.elapsed()) {
             return Err(AdapterError::Failed(format!(
@@ -1235,10 +1305,15 @@ impl RunningApp for RnApp {
         let Some(port) = self.metro.as_ref().map(|m| m.port) else {
             return;
         };
+        let mut good = true;
         for f in files {
             if let Some(p) = saved::error_in(port, f, &self.ctx.project) {
                 sink(Event::Problem(p));
+                good = false;
             }
+        }
+        if good {
+            logged::clear_late_screen(&self.ctx, port, &self.package, files, sink);
         }
     }
 
@@ -1287,21 +1362,7 @@ impl RunningApp for RnApp {
                         tumr_device::adb::shell(port, &serial, &open_expo_go(mport))
                             .map_err(|e| AdapterError::Failed(e.to_string()))?;
                     }
-                    Mode::Native => match dev_client_scheme(&self.ctx.project) {
-                        // EXPO-001: a dev build opens from Metro's current port
-                        Some(scheme) => {
-                            tumr_device::adb::shell(
-                                port,
-                                &serial,
-                                &open_dev_client_cmd(&scheme, mport, &self.package),
-                            )
-                            .map_err(|e| AdapterError::LaunchFailed(e.to_string()))?;
-                        }
-                        None => {
-                            tumr_device::app::launch(port, &serial, &self.package, None)
-                                .map_err(AdapterError::LaunchFailed)?;
-                        }
-                    },
+                    Mode::Native => open_app(&self.ctx, &self.package, mport)?,
                 }
                 let pkg = self.package.clone();
                 let mut m = self

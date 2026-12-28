@@ -51,7 +51,6 @@ export function InstallMate({ release }: { release: MateRelease }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="mate-code">
-      <h3>Install TUMR Mate</h3>
       <QrCode rows={release.rows} label="QR code: install TUMR Mate" />
       <p className="small">Scan with the phone's camera. Android asks to allow installs from your browser.</p>
       <p className="small muted">
@@ -64,7 +63,6 @@ export function InstallMate({ release }: { release: MateRelease }) {
           {copied ? "Address copied" : "Copy the address"}
         </button>
       </p>
-      <p className="small muted">Or plug the phone in: TUMR installs it over USB.</p>
     </div>
   );
 }
@@ -146,7 +144,6 @@ export function ConnectPhone() {
     });
   return (
     <div className="mate-code">
-      <h3>Connect to this PC</h3>
       <p className="small">Same Wi-Fi. Open the code in TUMR Mate. Works once, for 5 minutes.</p>
       {offer ? (
         <>

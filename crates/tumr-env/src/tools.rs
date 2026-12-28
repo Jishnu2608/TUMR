@@ -155,6 +155,14 @@ fn managed_bins(ctx: &ScanContext, family: &str, rel: &[&str]) -> Vec<PathBuf> {
     out
 }
 
+/// `3.50.4` as numbers, so that `3.9` comes before `3.10`.
+fn numbers(version: &str) -> Vec<u32> {
+    version
+        .split(['.', '-'])
+        .map_while(|n| n.parse().ok())
+        .collect()
+}
+
 fn flutter(ctx: &ScanContext) -> Vec<Tool> {
     let mut roots: Vec<(PathBuf, Origin)> = Vec::new();
     if let Some(bat) = find(ctx, "flutter") {
@@ -162,13 +170,15 @@ fn flutter(ctx: &ScanContext) -> Vec<Tool> {
             roots.push((root.to_path_buf(), Origin::Path));
         }
     }
-    for dir in std::fs::read_dir(ctx.managed_root.join("flutter"))
+    // MATE-143: the newest first. A project that pins none gets it, and TUMR Mate has that one
+    let mut managed: Vec<PathBuf> = std::fs::read_dir(ctx.managed_root.join("flutter"))
         .into_iter()
         .flatten()
         .flatten()
-    {
-        roots.push((dir.path(), Origin::Managed));
-    }
+        .map(|d| d.path())
+        .collect();
+    managed.sort_by_key(|p| std::cmp::Reverse(numbers(&flutter_version(p).unwrap_or_default())));
+    roots.extend(managed.into_iter().map(|p| (p, Origin::Managed)));
     let mut out: Vec<Tool> = Vec::new();
     for (root, origin) in roots {
         if !root.join("bin").join("flutter.bat").is_file() {
@@ -295,6 +305,23 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].version.as_deref(), Some("3.47.9"));
         assert!(matches!(f[0].health, Health::NotChecked(_)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// MATE-143: `3.9` is older than `3.50`, whatever the folder's list says.
+    #[test]
+    fn the_newest_flutter_of_tumr_comes_first() {
+        let base = std::env::temp_dir().join(format!("tumr-flutters-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for v in ["3.50.0", "3.50.4", "3.9.0"] {
+            let bin = base.join("flutter").join(v).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("flutter.bat"), "").unwrap();
+            std::fs::write(bin.with_file_name("version"), v).unwrap();
+        }
+        let f = flutter(&ScanContext::for_test(base.clone(), &[]));
+        let v: Vec<_> = f.iter().filter_map(|t| t.version.as_deref()).collect();
+        assert_eq!(v, ["3.50.4", "3.50.0", "3.9.0"]);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

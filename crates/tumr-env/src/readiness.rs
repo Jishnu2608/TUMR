@@ -132,6 +132,7 @@ pub(crate) mod tests {
     pub(crate) fn empty_report() -> EnvReport {
         EnvReport {
             scanned_unix: 0,
+            tumr: String::new(),
             duration_ms: 0,
             probes: vec![],
             host: HostInfo {

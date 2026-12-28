@@ -36,6 +36,7 @@ pub mod mate_full;
 pub mod mate_host;
 pub(crate) mod mate_limits;
 pub(crate) mod mate_space;
+pub(crate) mod mate_tap;
 pub mod operation;
 pub mod paths;
 pub mod preview_api;

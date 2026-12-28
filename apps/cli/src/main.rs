@@ -1711,6 +1711,16 @@ async fn status(target: &CoreTarget, json: bool) -> ExitCode {
                 if !info.toolchains_root.is_empty() && info.toolchains_root != info.data_root {
                     println!("  toolchains {}", info.toolchains_root);
                 }
+                // TB-98
+                let session: Result<Value, _> =
+                    client.call(methods::SESSION_STATUS, Value::Null).await;
+                if let Some(note) = session
+                    .ok()
+                    .as_ref()
+                    .and_then(|s| s["device_note"].as_str())
+                {
+                    println!("\n{note}");
+                }
             }
             ExitCode::SUCCESS
         }

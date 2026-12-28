@@ -33,12 +33,14 @@ data class Project(
   val activity: String = "",
   /** MATE-050: a finished copy that runs without the PC (web, React Native, Expo); [entry] is its first file. */
   val demo: Boolean = false,
+  /** MATE-139: React Native and Expo: the Expo SDK of the older engine, when it needs that one ([com.tumr.mate.engine.Older]). */
+  val sdk: String = "",
 ) {
   /** TUMR sends the project as a file; the others come from the dev server. */
   val needsFile get() = engine.isFile || demo
 
   fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("framework", engine.wire)
-    .put("url", url).put("entry", entry).put("component", component).put("activity", activity).put("demo", demo)
+    .put("url", url).put("entry", entry).put("component", component).put("activity", activity).put("demo", demo).put("sdk", sdk)
 
   companion object {
     /** Where a demo's files are in the project's folder. */
@@ -59,6 +61,7 @@ data class Project(
         o.optString("component"),
         o.optString("activity"),
         o.optBoolean("demo"),
+        o.optString("sdk"),
       )
     }
   }

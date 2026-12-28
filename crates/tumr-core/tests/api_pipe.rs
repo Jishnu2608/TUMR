@@ -147,6 +147,30 @@ async fn several_clients_at_once() {
     }
 }
 
+/// MATE-135: "in TUMR Mate" is part of the choice where apps run, and any other choice ends it.
+#[tokio::test]
+async fn the_choice_of_tumr_mate_is_kept() {
+    let f = Fixture::start("run-in-mate");
+    let mut c = f.client().await;
+    let v = c.call_raw(methods::SETTINGS_RUN_ON, Value::Null).await;
+    assert_eq!(v.unwrap()["mate"], false, "nothing chosen yet");
+    for (choice, mate) in [
+        (json!({ "run_on": "phone", "mate": true }), true),
+        (json!({ "run_on": "phone" }), false),
+        (json!({ "run_on": "phone", "mate": true }), true),
+        (json!({ "run_on": "emulator" }), false),
+    ] {
+        let set = methods::SETTINGS_SET_RUN_ON;
+        c.call_raw(set, choice.clone()).await.unwrap();
+        let v = c.call_raw(methods::SETTINGS_RUN_ON, Value::Null).await;
+        let v = v.unwrap();
+        assert_eq!(
+            (&v["run_on"], &v["mate"]),
+            (&choice["run_on"], &json!(mate))
+        );
+    }
+}
+
 #[tokio::test]
 async fn malformed_and_oversized_messages_are_rejected() {
     let f = Fixture::start("bad-input");

@@ -155,16 +155,16 @@ struct Line {
     package: String,
     /// The name under its icon.
     label: String,
-    /// The older standard Mate builds from `sdk57`, with older build tools.
+    /// The older engine builds from `sdk57`, with older build tools.
     older: Option<String>,
     own: Option<Own>,
 }
 
 impl Line {
-    fn of(standard: &str, contents: &Contents) -> Self {
+    fn of(contents: &Contents) -> Self {
         let expo = contents.modules.get("expo").map_or("0", String::as_str);
         let sdk = expo.split('.').next().unwrap_or("0").to_string();
-        let older = standard != MATE;
+        let older = !contents.engine.is_empty();
         let suffix = if older { sdk.as_str() } else { "" };
         Self {
             package: format!("{MATE}.custom{suffix}"),
@@ -184,14 +184,10 @@ impl Line {
         let older = Contents::standards()
             .into_iter()
             .skip(1)
-            .find_map(|(p, c)| {
-                // the build tools of the standard Mate that is nearest from above
+            .find_map(|(_, c)| {
+                // the build tools of the engine that is nearest from above
                 let its = self::minor(&c.react_native)?;
-                (minor <= its).then(|| {
-                    p.trim_start_matches(MATE)
-                        .trim_start_matches('.')
-                        .to_string()
-                })
+                (minor <= its).then(|| format!("sdk{}", c.engine))
             });
         Self {
             name: format!("rn{minor}"),
@@ -281,10 +277,10 @@ fn line_of(folders: &[String], dart: &dyn Fn(&Path) -> Dart) -> Result<(Line, Co
             return Ok((Line::with(own), contents));
         }
     }
-    let mut line: Option<(String, Contents, String)> = None;
+    let mut line: Option<(Contents, String)> = None;
     let mut any = None;
     for f in folders {
-        let (package, contents, report) = crate::mate_api::choose(
+        let (_, contents, report) = crate::mate_api::choose(
             Path::new(f),
             Contents::standards(),
             None,
@@ -306,21 +302,21 @@ fn line_of(folders: &[String], dart: &dyn Fn(&Path) -> Dart) -> Result<(Line, Co
         }
         // Flutter, web, Kotlin and Java fit into every Mate
         if !matches!(report.kind, "react-native" | "expo") {
-            any.get_or_insert((package, contents, name));
+            any.get_or_insert((contents, name));
             continue;
         }
         match &line {
-            Some((p, _, first)) if *p != package => {
+            Some((c, first)) if c.engine != contents.engine => {
                 return Err(invalid(format!(
                     "{first} and {name} have different versions of React Native; build a custom Mate for each"
                 )));
             }
             Some(_) => {}
-            None => line = Some((package, contents, name)),
+            None => line = Some((contents, name)),
         }
     }
-    let (package, contents, _) = line.or(any).ok_or_else(|| invalid("no project"))?;
-    Ok((Line::of(&package, &contents), contents))
+    let (contents, _) = line.or(any).ok_or_else(|| invalid("no project"))?;
+    Ok((Line::of(&contents), contents))
 }
 
 #[allow(clippy::too_many_lines)]
@@ -550,6 +546,7 @@ const MADE: &[&str] = &[
     "x",
     "custom",
     "local",
+    "pack", // the older engine: a custom Mate has only its own (MATE-139)
     // apps/tumr-mate/flutter/plugins
     "plugins",
 ];

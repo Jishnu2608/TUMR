@@ -458,6 +458,15 @@ impl DiagStore {
         }
     }
 
+    /// TB-110: an error that appeared in the moment its repair was saved reached the list after the
+    /// repair. The runtime errors in the `saved` files go; the app has run the new code since.
+    pub fn repaired(&mut self, saved: &BTreeSet<String>) {
+        self.problems.retain(|e| {
+            let d = &e.diagnostic;
+            d.category != Category::Runtime || d.file.is_none() || untouched(d, saved)
+        });
+    }
+
     /// TB-82: the adapter starts the app: from now on a crash is the new build's.
     pub fn app_starts(&mut self) {
         self.launched = true;
@@ -711,6 +720,8 @@ struct Poll {
     anr_looked: Option<std::time::Instant>,
     /// The app's processes at the last look (OPT-113).
     pids: HashSet<u32>,
+    /// MATE-115: React Native has given up its live changes since the last look.
+    lost_changes: bool,
     whose: Whose,
     /// Metro's answers per bundle position (`None`: not in the project / no answer), so an error
     /// that repeats on every render is mapped once.
@@ -952,6 +963,7 @@ impl Poll {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // one look: crashes, ANRs, the app's lines
     fn run(&mut self, store: &Mutex<DiagStore>) {
         // AUD-P1-9: about every 15 s, Android's own "isn't responding" dialog
         if self
@@ -1051,6 +1063,9 @@ impl Poll {
             fresh.push((ms, level, tag, msg));
         }
         drop(s);
+        self.lost_changes |= fresh
+            .iter()
+            .any(|(_, _, tag, msg)| gave_up_changes(tag, msg));
         self.js_errors(store, &fresh);
         embedded_errors(store, &fresh, self.whose, &self.project);
         // EXPO-003: an Expo native module missing from the build (once per module)
@@ -1062,6 +1077,13 @@ impl Poll {
             }
         }
     }
+}
+
+/// MATE-115: React Native's own words when it takes no saved change any more: Metro does not know the
+/// app's version of the code (two saves in quick succession), or was started again. The error screen
+/// of the first save then stays for good. Only a reload helps, as the words say.
+fn gave_up_changes(tag: &str, message: &str) -> bool {
+    tag == "ReactNativeJS" && message.contains("Reload to reconnect.")
 }
 
 /// TB-09: errors of a web page in a `WebView` (Android logs them as `chromium`), placed on the
@@ -1169,6 +1191,7 @@ pub fn collect_crash(
         mapped: HashMap::new(),
         anr_looked: None,
         pids: HashSet::new(),
+        lost_changes: false,
         whose: Whose::App,
     };
     poll.run(store);
@@ -1186,6 +1209,12 @@ const ASK_ANYWAY: Duration = Duration::from_secs(10);
 /// OPT-113: where the live log of the run's device is, if it is followed.
 pub type LiveLog = Box<dyn Fn() -> Option<Arc<Mutex<crate::device_logs::Buffer>>> + Send>;
 
+/// MATE-115: what to do when the app has given up its live changes.
+pub type LostChanges = Box<dyn Fn() + Send>;
+
+/// It is loaded again at most this often: a project may break the connection each time.
+const RELOAD_AGAIN: Duration = Duration::from_secs(15);
+
 /// Starts reading `package`'s crashes, ANRs and log lines on the device: every 1.5 s while the
 /// device's live log has news about the app, else every 10 s.
 #[must_use]
@@ -1200,6 +1229,7 @@ pub fn start_collector(
     bundler: Option<u16>,
     route: crate::run_api::Route,
     live: LiveLog,
+    lost: LostChanges,
 ) -> Collector {
     // TB-63: the first start counts like a reload
     lock(&store).reloaded = Some(std::time::Instant::now());
@@ -1220,6 +1250,7 @@ pub fn start_collector(
         mapped: HashMap::new(),
         anr_looked: None,
         pids: HashSet::new(),
+        lost_changes: false,
         whose: match route {
             crate::run_api::Route::Preview => Whose::InMate,
             _ if crate::mate_api::is_mate(package) => Whose::Mate,
@@ -1230,6 +1261,7 @@ pub fn start_collector(
         .name("tumr-diagnostics".into())
         .spawn(move || {
             let (mut seen, mut asked) = (0, None::<std::time::Instant>);
+            let mut reloaded = None::<std::time::Instant>;
             while !flag.load(Ordering::SeqCst) {
                 let begun = std::time::Instant::now();
                 // without a live log every look goes to the device, as before
@@ -1242,6 +1274,12 @@ pub fn start_collector(
                 if news || asked.is_none_or(|t| t.elapsed() >= ASK_ANYWAY) {
                     asked = Some(begun);
                     poll.run(&store);
+                }
+                if std::mem::take(&mut poll.lost_changes)
+                    && reloaded.is_none_or(|t| t.elapsed() >= RELOAD_AGAIN)
+                {
+                    reloaded = Some(begun);
+                    lost();
                 }
                 lock(&store).looked = Some(begun);
                 for _ in 0..15 {
@@ -1460,6 +1498,18 @@ pub fn logs(state: &ApiState, id: Id, p: &LogsParams) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_react_native_that_wants_a_reload_is_heard() {
+        for m in [
+            "Metro and the client are out of sync. Reload to reconnect.",
+            "Metro has restarted since the last edit. Reload to reconnect.",
+        ] {
+            assert!(super::gave_up_changes("ReactNativeJS", m));
+        }
+        assert!(!super::gave_up_changes("ReactNativeJS", "Reload the list"));
+        assert!(!super::gave_up_changes("Chat", "Reload to reconnect."));
+    }
 
     #[test]
     fn epoch_lines_are_split() {
@@ -1747,6 +1797,11 @@ mod tests {
         s.reload_started(Some(&saved(&["lib/Calculator.dart"])));
         s.reload_finished();
         assert_eq!(s.problems.len(), 0);
+        // TB-110: they came into the list after the repair; only the saved file's error goes
+        s.problem(tap.clone());
+        s.problem(error(Some("lib/main.dart"), "late"));
+        s.repaired(&saved(&["lib/main.dart"]));
+        assert!(s.problems.len() == 1 && s.problems.contains(&fp));
         // the user's own reload checks everything
         s.problem(tap);
         s.reload_started(Some(&saved(&["lib/main.dart"])));
@@ -1815,6 +1870,7 @@ mod tests {
             mapped: HashMap::new(),
             anr_looked: None,
             pids: HashSet::new(),
+            lost_changes: false,
             whose: Whose::App,
         }
     }

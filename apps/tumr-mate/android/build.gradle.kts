@@ -67,6 +67,10 @@ subprojects {
     pluginManager.withPlugin("com.android.library") {
       if (!pluginManager.hasPlugin("org.jetbrains.kotlin.android")) pluginManager.apply("org.jetbrains.kotlin.android")
     }
+    // some name an older Android than the libraries they get here need; the release build checks that
+    pluginManager.withPlugin("com.android.library") {
+      extensions.configure<LibraryAndroidComponentsExtension> { finalizeDsl { if ((it.compileSdk ?: 0) < 37) it.compileSdk = 37 } }
+    }
     val core = rootProject.libs.androidx.core.ktx
     // plugins use each other's classes, as named in their pubspec.yaml
     val needs = Regex("(?ms)^dependencies:\\s*\\n(.*?)(?=^\\S|\\z)").find(projectDir.resolve("../pubspec.yaml").readText().replace("\r\n", "\n"))

@@ -28,6 +28,8 @@ pub struct MateHost {
     name: String,
     folder: String,
     engine: Engine,
+    /// MATE-139: which of Mate's React Native engines.
+    sdk: String,
     state: Weak<ApiState>,
     flags: Arc<Flags>,
 }
@@ -74,6 +76,7 @@ impl MateHost {
         link: Link,
         project: &std::path::Path,
         engine: Engine,
+        sdk: String,
     ) -> Self {
         Self {
             link,
@@ -81,6 +84,7 @@ impl MateHost {
             name: shown_name(project),
             folder: project.display().to_string(),
             engine,
+            sdk,
             state: state.self_ref.get().cloned().unwrap_or_default(),
             flags: Arc::default(),
         }
@@ -197,7 +201,7 @@ impl MateHost {
                 }
                 EventKind::Error => self.log('E', &e.text),
                 // `mate_limits` waits for the choice, also when the run is over
-                EventKind::Choice | EventKind::Unknown => {}
+                EventKind::Choice | EventKind::Start | EventKind::Unknown => {}
             }
         }
     }
@@ -364,6 +368,7 @@ impl PreviewHost for MateHost {
             config: p.config.clone(),
             activity: self.first_screen(p),
             demo: false,
+            sdk: self.sdk.clone(),
         };
         self.flags.busy.store(true, Ordering::SeqCst);
         self.flags.shown.store(false, Ordering::SeqCst);
@@ -391,6 +396,9 @@ impl PreviewHost for MateHost {
                 })
         });
         self.flags.open.store(sent.is_ok(), Ordering::SeqCst);
+        if let Some(state) = self.state.upgrade().filter(|_| sent.is_ok()) {
+            crate::mate_space::used(&state, &self.link.package);
+        }
         self.flags.busy.store(false, Ordering::SeqCst);
         // also when it failed: the project may have crashed at its start, and its crash is wanted
         sink(tumr_adapter::Event::AppStarted {

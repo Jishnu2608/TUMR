@@ -430,7 +430,6 @@ pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var
 @media (max-width: 559px) {
   .pv-main { flex-direction: column; }
   .pv-main .dg { flex: 0 0 42%; max-width: none; border-left: 0; border-top: 1px solid var(--line); }
-  .mate-panel { flex: 0 0 55%; border-left: 0; border-top: 1px solid var(--line); order: 1; }
 }
 .dg-file { font: inherit; padding: 0; }
 .tool-role { margin-left: 8px; font-size: 12px; }
@@ -643,9 +642,6 @@ input.field.num::-webkit-inner-spin-button, input.field.num::-webkit-outer-spin-
 .mate-code h3, .mate-code p { margin: 0; }
 .mate-code + .mate-code { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
 .mate-digits { font-family: var(--mono, ui-monospace, monospace); font-size: 18px; letter-spacing: 2px; }
-.mate-panel { flex: 0 0 300px; max-width: 100%; overflow: auto; padding: 14px 16px; border-left: 1px solid var(--line); background: var(--panel); }
-.mate-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-.mate-panel-head h2 { margin: 0; font-size: 15px; }
 /* TMW-07: TUMR Mate on the home screen */
 .mate-project { margin-top: 8px; }
 .mate-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -653,3 +649,31 @@ input.field.num::-webkit-inner-spin-button, input.field.num::-webkit-outer-spin-
 .mate-project .note > p + p, .home-grow .note > p + p { margin-top: 8px; }
 .mate-reasons { margin: 6px 0; padding-left: 18px; }
 .mate-reasons li { overflow-wrap: anywhere; }
+
+/* MATE-135: TUMR Mate in the setup, the phone window and on the home screen */
+.mate-steps { margin: 14px 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 18px; }
+.mate-steps > li { counter-increment: step; position: relative; padding-left: 38px; display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.mate-steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--signal); color: var(--signal-ink); font-size: 13px; font-weight: 700; }
+.mate-steps h3 { margin: 2px 0 0; font-size: 15px; }
+.mate-steps p { margin: 0; }
+.mate-steps .mate-project { margin-top: 0; }
+.mate-steps .qr { width: 200px; }
+.mate-card { position: relative; border-left: 3px solid var(--signal-mark); }
+.mate-card h3 { margin: 0 36px 4px 0; }
+.mate-card > p { margin: 0 0 10px; max-width: 62ch; }
+button.mate-close { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+button.mate-close:hover:not(:disabled) { background: var(--sunken); color: var(--text); }
+.mate-close svg { width: 16px; height: 16px; }
+.pv-tabs { display: flex; flex: none; padding: 0 6px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.pv-tabs button { flex: 1; padding: 9px 8px 7px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-size: 13.5px; white-space: nowrap; }
+.pv-tabs button:hover:not(:disabled) { background: transparent; color: var(--text); }
+.pv-tabs button.on { color: var(--text); border-bottom-color: var(--signal-mark); }
+.pv-tabs button .muted { font-weight: 400; }
+.pv-bar[hidden] { display: none; }
+.pv-main { position: relative; }
+/* keeps its size and connection, takes no keys */
+.pv-stage.behind { visibility: hidden; }
+.pv-mate { position: absolute; inset: 0; z-index: 5; overflow: auto; background: var(--bg); user-select: text; }
+.mate-tab { max-width: 560px; margin: 0 auto; padding: 18px 20px 28px; }
+.mate-tab h2 { margin: 0 0 6px; font-size: 18px; }
+@media (max-width: 300px) { .pv-tabs button .muted { display: none; } }

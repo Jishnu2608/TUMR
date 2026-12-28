@@ -1,4 +1,5 @@
-# both Mates: android/ and sdk57/android/
+# the two engines of Mate: android/ and sdk57/android/, and the pack the second one makes
+pack/
 node_modules/
 flutter/plugins/
 android/.gradle/

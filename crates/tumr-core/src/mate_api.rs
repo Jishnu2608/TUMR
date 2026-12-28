@@ -18,7 +18,7 @@ use tumr_mate::link::{Link, LinkError, Project};
 
 use crate::api_server::{ok, ApiState};
 
-/// The newest standard Mate's package id; every other Mate's id continues it (`.sdk57`, `.custom`).
+/// The newest standard Mate's package id; a custom Mate's id continues it (`.custom`).
 pub(crate) const MATE: &str = "com.tumr.mate";
 /// Preview needs Android 11; older phones run projects as their own app.
 const MIN_PREVIEW_API: u32 = 30;
@@ -60,8 +60,11 @@ pub fn status(state: &ApiState, id: Id, p: &MateStatusParams) -> Response {
         .map(|package| {
             let info = tumr_device::app::package_info(port, &t.serial, package);
             let modules = sh(&module_list(package)).unwrap_or_default();
+            let older = engines(&sh(&older_list(package)).unwrap_or_default());
             json!({
                 "package": package, "kind": kind(package), "engines": engines(&modules),
+                // MATE-139: the second React Native and Expo inside the same Mate
+                "older": (!older.is_empty()).then_some(older),
                 "version": info.as_ref().and_then(|i| i.version_name.clone()),
                 "version_code": info.as_ref().and_then(|i| i.version_code),
                 "running": tumr_device::app::pid(port, &t.serial, package).is_some(),
@@ -121,17 +124,13 @@ pub(crate) fn check_inner(state: &ApiState, p: &MateCheckParams) -> Result<Value
     };
     let api = sh("getprop ro.build.version.sdk").and_then(|s| s.trim().parse().ok());
     let caches = dart(state, folder);
-    let installed: Vec<_> = candidates
-        .into_iter()
-        .filter_map(|m| Some((contents(&sh, &m)?, m)))
-        .map(|(c, m)| (m, c))
-        .collect();
+    let installed = with_contents(&sh, candidates);
     let (standard, mate, r) = choose(folder, Contents::standards(), api, &caches);
     let (package, mate, r, better) = if installed.is_empty() {
         (None, mate, r, Some(standard))
     } else {
         let (here, contents, report) = choose(folder, installed, api, &caches);
-        let other = report.other_engine() && !r.other_engine() && here != standard;
+        let other = report.other_engine() && !r.other_engine();
         (Some(here), contents, report, other.then_some(standard))
     };
     // AP-31: TUMR can build a Mate with the project's own React Native
@@ -152,7 +151,7 @@ pub(crate) fn check_inner(state: &ApiState, p: &MateCheckParams) -> Result<Value
             "react-native": mate.react_native, "flutter": mate.flutter,
             "expo": mate.modules.get("expo"),
         },
-        // AP-05: the standard Mate this project belongs in, when it is not on the device
+        // the standard Mate opens this project, the one on the device is too old for it
         "needs_mate": better,
     }))
 }
@@ -192,17 +191,11 @@ pub(crate) fn place(
         let m = format!("{shown} did not answer: {e}");
         RpcError::new(codes::UNAVAILABLE, m)
     })?;
-    let with_contents = |mates: Vec<String>| -> Vec<(String, Contents)> {
-        let all = mates.into_iter();
-        all.filter_map(|m| Some((contents(&sh, &m)?, m)))
-            .map(|(c, m)| (m, c))
-            .collect()
-    };
     let mut custom = mate_packages(&listed);
     custom.retain(|m| kind(m) == "custom");
-    let mut installed = with_contents(standards(mate_packages(&listed).into_iter()));
+    let mut installed = with_contents(&sh, standards(mate_packages(&listed).into_iter()));
     if installed.is_empty() {
-        installed = with_contents(std::mem::take(&mut custom));
+        installed = with_contents(&sh, std::mem::take(&mut custom));
     }
     if installed.is_empty() {
         // MATE-066: it was there: a wiped device, or a person removed it
@@ -220,20 +213,20 @@ pub(crate) fn place(
         return Ok(Place::Choice(c));
     }
     let caches = dart(state, folder);
-    let (mut package, _, mut report) = choose(folder, installed, api, &caches);
+    let (mut package, mut mate, mut report) = choose(folder, installed, api, &caches);
     // TMW-05: a custom Mate only for what the standard ones cannot open
     if !report.answer.opens() && !custom.is_empty() {
-        let own = with_contents(custom);
+        let own = with_contents(&sh, custom);
         if !own.is_empty() {
-            let (p, _, r) = choose(folder, own, api, &caches);
+            let (p, c, r) = choose(folder, own, api, &caches);
             if r.answer.opens() {
-                (package, report) = (p, r);
+                (package, mate, report) = (p, c, r);
             }
         }
     }
     if !report.answer.opens() {
         let m = if report.other_engine() {
-            let (standard, _, better) = choose(folder, Contents::standards(), api, &caches);
+            let (_, _, better) = choose(folder, Contents::standards(), api, &caches);
             if better.other_engine() {
                 let m = "TUMR Mate has another version of the project's framework".into();
                 // AP-31: TUMR can build one with the project's own
@@ -242,7 +235,7 @@ pub(crate) fn place(
                 }
                 m
             } else {
-                format!("this project belongs in {standard}, which is not on {shown}")
+                format!("the TUMR Mate on {shown} is too old for this project: update it with `tumr mate install`, or with \"Update TUMR Mate\" in the TUMR window")
             }
         } else if report.answer == Answer::CustomMate {
             let m = "TUMR Mate does not have all native parts of this project".into();
@@ -270,7 +263,7 @@ pub(crate) fn place(
         package,
     };
     let engine = crate::mate_host::engine_of(report.kind);
-    let host = crate::mate_host::MateHost::new(state, link, folder, engine);
+    let host = crate::mate_host::MateHost::new(state, link, folder, engine, mate.engine);
     Ok(Place::Here(host, report.reasons))
 }
 
@@ -296,24 +289,43 @@ fn install_command(folder: &Path) -> String {
 /// Asks the device's shell; `None` when it did not answer.
 type Shell<'a> = &'a dyn Fn(&str) -> Option<String>;
 
-/// The engines, modules and permissions of an installed Mate.
-fn contents(sh: Shell, package: &str) -> Option<Contents> {
-    let dump = sh(&format!("dumpsys package {package}"))?;
-    Contents::installed(
-        &sh(&module_list(package))?,
+/// The engines, modules and permissions of an installed Mate: one entry per engine it carries, the
+/// newest first (MATE-139).
+fn contents(sh: Shell, package: &str) -> Vec<Contents> {
+    let (Some(dump), Some(list)) = (
+        sh(&format!("dumpsys package {package}")),
+        sh(&module_list(package)),
+    ) else {
+        return Vec::new();
+    };
+    let allowed: std::collections::BTreeSet<String> =
         tumr_device::permissions::parse_package(&dump)
             .requested
             .into_iter()
-            .collect(),
-    )
+            .collect();
+    let Some(newest) = Contents::installed(&list, allowed.clone()) else {
+        return Vec::new();
+    };
+    let older = sh(&older_list(package))
+        .and_then(|l| Contents::installed(&l, allowed))
+        .and_then(|mut c| {
+            c.engine = c.modules.get("expo")?.split('.').next()?.to_string();
+            Some(c)
+        });
+    std::iter::once(newest).chain(older).collect()
 }
 
-/// The standard Mates among `installed`, the newest Expo SDK first.
+/// Every engine of these Mates, with the package it is in.
+fn with_contents(sh: Shell, mates: Vec<String>) -> Vec<(String, Contents)> {
+    mates
+        .into_iter()
+        .flat_map(|m| contents(sh, &m).into_iter().map(move |c| (m.clone(), c)))
+        .collect()
+}
+
+/// The standard Mate, if it is among `installed` (MATE-139: there is one).
 fn standards(installed: impl Iterator<Item = String>) -> Vec<String> {
-    let mut v: Vec<String> = installed.filter(|m| kind(m) == "standard").collect();
-    // `com.tumr.mate` is always the newest; then .sdk58 before .sdk57
-    v.sort_by(|a, b| (a != MATE).cmp(&(b != MATE)).then_with(|| b.cmp(a)));
-    v
+    installed.filter(|m| kind(m) == "standard").collect()
 }
 
 /// The Mate for a project, out of these (at least one).
@@ -331,8 +343,17 @@ pub(crate) fn choose(
 
 /// Prints the module list inside an installed Mate's APK.
 fn module_list(package: &str) -> String {
+    listed_in(package, "native-modules.json")
+}
+
+/// The same for the older engine that a standard Mate carries as a pack; empty without one.
+fn older_list(package: &str) -> String {
+    listed_in(package, "older/native-modules.json")
+}
+
+fn listed_in(package: &str, asset: &str) -> String {
     format!(
-        "unzip -p \"$(pm path {package} | grep base.apk | cut -d: -f2)\" assets/native-modules.json 2>/dev/null"
+        "unzip -p \"$(pm path {package} | grep base.apk | cut -d: -f2)\" assets/{asset} 2>/dev/null"
     )
 }
 
@@ -609,7 +630,7 @@ pub fn send(state: &ApiState, id: Id, p: &MateSendParams) -> Response {
 pub(crate) fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, RpcError> {
     let invalid = |e: String| RpcError::new(codes::INVALID_PARAMS, e);
     let unavailable = |e: String| RpcError::new(codes::UNAVAILABLE, e);
-    let project: Project =
+    let mut project: Project =
         serde_json::from_value(p.project.clone()).map_err(|e| invalid(format!("project: {e}")))?;
     let t = crate::app_api::target(state, p.target.as_deref())?;
     let list = format!("pm list packages {MATE}");
@@ -619,19 +640,7 @@ pub(crate) fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, 
     let standard = standards(mates.iter().cloned());
     let package = match &p.package {
         Some(w) => mates.iter().find(|m| *m == w),
-        // AP-05: with two standard Mates the project decides; a custom one only without them
-        None if standard.len() > 1 && p.path.is_some() => {
-            let sh = |cmd: &str| tumr_device::adb::shell(state.adb_port, &t.serial, cmd).ok();
-            let installed: Vec<_> = standard
-                .iter()
-                .filter_map(|m| Some((m.clone(), contents(&sh, m)?)))
-                .collect();
-            let path = crate::run_api::normalise(p.path.as_deref().unwrap_or_default());
-            let caches = dart(state, Path::new(&path));
-            let right = (!installed.is_empty())
-                .then(|| choose(Path::new(&path), installed, None, &caches).0);
-            mates.iter().find(|m| Some(*m) == right.as_ref())
-        }
+        // a custom one only without a standard one
         None => standard
             .first()
             .and_then(|s| mates.iter().find(|m| *m == s))
@@ -641,6 +650,18 @@ pub(crate) fn send_inner(state: &ApiState, p: &MateSendParams) -> Result<Value, 
         let name = p.package.as_deref().unwrap_or("TUMR Mate");
         unavailable(format!("{name} is not installed on {}", t.shown))
     })?;
+    // MATE-139: the project's own versions choose between the engines of this Mate
+    if let Some(path) = p.path.as_deref().filter(|_| {
+        project.engine == tumr_mate::link::Engine::ReactNative && project.sdk.is_empty()
+    }) {
+        let sh = |cmd: &str| tumr_device::adb::shell(state.adb_port, &t.serial, cmd).ok();
+        let path = crate::run_api::normalise(path);
+        let has = with_contents(&sh, vec![package.clone()]);
+        if has.len() > 1 {
+            let caches = dart(state, Path::new(&path));
+            project.sdk = choose(Path::new(&path), has, None, &caches).1.engine;
+        }
+    }
     let begun = std::time::Instant::now();
     // TB-78: a crash in Mate's project process from now on is this project's
     state
@@ -748,7 +769,6 @@ fn kind(package: &str) -> &'static str {
     match package.strip_prefix(MATE) {
         Some("") => "standard",
         Some(c) if is_custom(c) => "custom",
-        Some(sdk) if is_sdk(sdk) => "standard",
         _ => "other",
     }
 }
@@ -757,12 +777,6 @@ fn kind(package: &str) -> &'static str {
 fn is_custom(rest: &str) -> bool {
     rest.strip_prefix(".custom")
         .is_some_and(|n| n.bytes().all(|b| b.is_ascii_alphanumeric()))
-}
-
-/// `.sdk57`: the standard Mate for an older Expo SDK (AP-05).
-fn is_sdk(rest: &str) -> bool {
-    rest.strip_prefix(".sdk")
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The engine versions in Mate's module list; empty when the list is missing or unreadable.
@@ -793,18 +807,9 @@ mod tests {
         assert_eq!(kind("com.tumr.mate"), "standard");
         assert_eq!(kind("com.tumr.mate.custom"), "custom");
         assert_eq!(kind("com.tumr.mate.poc"), "other");
-        assert_eq!(kind("com.tumr.mate.sdk57"), "standard");
-        assert_eq!(kind("com.tumr.mate.sdkx"), "other");
-        let all = ["sdk57", "custom", "sdk58"].map(|m| format!("{MATE}.{m}"));
+        let all = ["custom", "sdk57"].map(|m| format!("{MATE}.{m}"));
         let v = standards(all.into_iter().chain([MATE.to_string()]));
-        assert_eq!(
-            v,
-            [
-                "com.tumr.mate",
-                "com.tumr.mate.sdk58",
-                "com.tumr.mate.sdk57"
-            ]
-        );
+        assert_eq!(v, ["com.tumr.mate"]);
     }
 
     #[test]

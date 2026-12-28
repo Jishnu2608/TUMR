@@ -61,7 +61,8 @@ pub fn list(state: &ApiState, id: Id, sizes: bool) -> Response {
                     // SNAP-004: quick-start states; `unused` ones go with the next clean-up
                     "saved_states": saved_states(state), "unused_after_days": STATE_UNUSED_DAYS,
                     // MATE-123: TUMR Mates built on this PC; `components.remove` takes their ids
-                    "custom_mates": crate::mate_space::list(state) }),
+                    "custom_mates": crate::mate_space::list(state),
+                    "custom_mates_unused_after_days": crate::mate_space::UNUSED_DAYS }),
             )
         }
         Err(e) => internal(id, &e),

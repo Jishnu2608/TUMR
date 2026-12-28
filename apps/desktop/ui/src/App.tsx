@@ -11,7 +11,8 @@ import { Approvals, CopyAll } from "./Problems";
 // the product mark, shared with the website and the app icon (brand/)
 import logo from "../../../../brand/logo.svg";
 import logoDark from "../../../../brand/logo-dark.svg";
-import { InstallMate, useMateRelease } from "./MatePhone";
+import { MateProject, useMateAtHand, type Choice } from "./MateProjects";
+import { MateSteps } from "./MateStart";
 
 const STEPS: { id: Step; label: string }[] = [
   { id: "scan", label: "Scan" },
@@ -139,7 +140,7 @@ export function App() {
             ? "A new, minimal project, made with the framework's official tool."
             : atHome
               ? "Your projects, the running app and your agent's work."
-              : "Set up everything your project needs to run on the Android emulator."}
+              : "Set up everything your project needs to run on an emulator or your phone."}
           {(home?.recent.length ?? 0) > 0 && (
             <button className="link home-toggle" onClick={() => setView(atHome ? "wizard" : "home")}>
               {atHome ? "Open setup" : "← Home"}
@@ -844,6 +845,7 @@ interface CustomMate {
   name: string;
   projects: string[];
   bytes: number;
+  unused_days?: number;
 }
 interface SavedState {
   avd: string;
@@ -922,7 +924,7 @@ function DiskBreakdown({ components, disk, states: listed = [], unusedAfter = 14
               <tr key={m.id}>
                 <td className="num">{size(m.bytes)}</td>
                 <td>
-                  {m.name} <span className="muted small">{m.projects.length ? `for ${m.projects.join(", ")}` : "a build that did not finish"}</span>{" "}
+                  {m.name} <span className="muted small">{m.projects.length ? `for ${m.projects.join(", ")}` : "a build that did not finish"}{m.unused_days !== undefined && `, last used ${m.unused_days === 0 ? "today" : m.unused_days === 1 ? "yesterday" : `${m.unused_days} days ago`}`}</span>{" "}
                   {asked === m.id ? (
                     <>
                       <span className="small">Delete it from this PC? The app on your device stays.</span>{" "}
@@ -1112,7 +1114,15 @@ export function TrustPrompt({ onTrust, onCancel }: { onTrust: () => void; onCanc
 
 // OPT-9: "Where will you run your app?" — phone, emulator or both, with the trade-offs in a
 // dialog; OK saves the choice (the plan then installs only what it needs)
-const TARGETS: { id: "phone" | "emulator" | "both"; title: string; line: string; pros: string[]; cons: string[] }[] = [
+const TARGETS: { id: "phone" | "emulator" | "both" | "mate"; title: string; line: string; pros: string[]; cons: string[] }[] = [
+  {
+    // MATE-135: only when TUMR Mate is at hand
+    id: "mate",
+    title: "TUMR Mate on my phone",
+    line: "Scan a code once, then open every project on your phone. Cable or Wi-Fi.",
+    pros: ["No install for each project: it opens in seconds", "Works over Wi-Fi, without a cable", "About 2.7 GB less to download (no emulator, no system image)"],
+    cons: ["Needs a phone with Android 11 or later", "Some parts, such as push messages, work only in the app itself. TUMR names them before it opens a project, and can run it as its own app", "You can switch to the emulator or your phone's own apps at any time"],
+  },
   {
     id: "phone",
     title: "My Android phone",
@@ -1141,14 +1151,16 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
   const [current, setCurrent] = useState<string | null>(null);
   const [asking, setAsking] = useState<(typeof TARGETS)[number] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const mate = useMateAtHand();
+  const targets = TARGETS.filter((t) => t.id !== "mate" || mate);
   useEffect(() => {
     call<any>("settings.run_on")
-      .then((v) => setCurrent(v?.chosen ? v.run_on : null))
+      .then((v) => setCurrent(v?.chosen ? (v.mate ? "mate" : v.run_on) : null))
       .catch(() => setCurrent(null));
   }, []);
   const confirm = (t: (typeof TARGETS)[number]) => {
     const before = current;
-    call("settings.set_run_on", { run_on: t.id })
+    call("settings.set_run_on", { run_on: t.id === "mate" ? "phone" : t.id, mate: t.id === "mate" })
       .then(() => {
         setAsking(null);
         setCurrent(t.id);
@@ -1159,10 +1171,10 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
   return (
     <>
       {error && <Problem text={error} />}
-      <div className="choices" role="radiogroup" aria-label="Run on">
-        {TARGETS.map((t) => (
+      <div className={targets.length === 4 ? "choices two" : "choices"} role="radiogroup" aria-label="Run on">
+        {targets.map((t) => (
           <button key={t.id} type="button" role="radio" aria-checked={current === t.id} className={current === t.id ? "choice picked" : "choice"} onClick={() => setAsking(t)}>
-            <span className="choice-title">{t.title}</span>
+            <span className="choice-title">{t.title}{t.id === "mate" && <span className="tag plain">New</span>}</span>
             <span className="small muted">{t.line}</span>
           </button>
         ))}
@@ -1190,11 +1202,11 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
 
 function TargetStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const [chosen, setChosen] = useState(false);
-  const mate = useMateRelease();
+  const mate = useMateAtHand();
   // MATE-082: a phone is part of it: offer TUMR Mate, waiting for nothing
-  const [offer, setOffer] = useState(false);
+  const [offer, setOffer] = useState<"mate" | "phone" | null>(null);
   useEffect(() => {
-    call<any>("settings.run_on").then((v) => setChosen(!!v?.chosen)).catch(() => undefined);
+    call<any>("settings.run_on").then((v) => { setChosen(!!v?.chosen); if (v?.chosen && v.mate) setOffer("mate"); }).catch(() => undefined);
   }, []);
   return (
     <section>
@@ -1203,19 +1215,22 @@ function TargetStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
       <TargetChooser
         onSaved={(runOn) => {
           setChosen(true);
-          if (mate && runOn !== "emulator") setOffer(true);
+          if (mate && runOn !== "emulator") setOffer(runOn === "mate" ? "mate" : "phone");
           else onNext();
         }}
       />
       {mate && offer && (
         <div className="card">
-          <h3>Put TUMR Mate on your phone</h3>
+          <h3>{offer === "mate" ? "Set up TUMR Mate" : "Put TUMR Mate on your phone too"}</h3>
           <p className="small">TUMR Mate opens your projects without installing each one.</p>
-          <InstallMate release={mate} />
-          <button type="button" className="secondary" onClick={onNext}>Skip</button>
+          <MateSteps />
+          {offer === "phone" && <button type="button" className="secondary" onClick={onNext}>Skip</button>}
         </div>
       )}
-      <p className="small muted">You can change this later in Settings. The plan then adds what is missing.</p>
+      <p className="small muted">
+        You can change this later in Settings. The plan then adds what is missing.
+        {mate && " The phone window also has a TUMR Mate tab: start with the emulator and move to your phone whenever you like."}
+      </p>
       <Nav onBack={onBack} onNext={onNext} nextDisabled={!chosen} nextLabel="Next" />
     </section>
   );
@@ -1224,7 +1239,7 @@ function TargetStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
 /** OPT-9: settings for this PC; changing where apps run can add tools to install. */
 export function SettingsView({ lastProject, onInstall, onClose }: { lastProject: string | null; onInstall: (path: string) => void; onClose: () => void }) {
   const [note, setNote] = useState<{ needs: boolean; runOn: string } | null>(null);
-  const label: Record<string, string> = { phone: "your phone", emulator: "the emulator", both: "your phone and the emulator" };
+  const label: Record<string, string> = { phone: "your phone", emulator: "the emulator", both: "your phone and the emulator", mate: "your phone, in TUMR Mate" };
   return (
     <section>
       <h2>Settings</h2>
@@ -1233,7 +1248,7 @@ export function SettingsView({ lastProject, onInstall, onClose }: { lastProject:
       <TargetChooser
         onSaved={(runOn, before) =>
           // the emulator and its image are new only when it was phone only before
-          setNote({ runOn, needs: runOn !== "phone" && before === "phone" })
+          setNote({ runOn, needs: ["emulator", "both"].includes(runOn) && ["phone", "mate"].includes(before ?? "") })
         }
       />
       {note && (
@@ -1242,7 +1257,7 @@ export function SettingsView({ lastProject, onInstall, onClose }: { lastProject:
             Saved: apps run on {label[note.runOn] ?? note.runOn}.{" "}
             {note.needs
               ? "The emulator and its system image are not installed yet."
-              : note.runOn === "phone"
+              : note.runOn === "phone" || note.runOn === "mate"
                 ? (
                   <>
                     Nothing new to install. An emulator you already have stays: <code>tumr components</code> lists it, and <code>tumr remove &lt;id&gt;</code> frees its space.
@@ -1271,8 +1286,17 @@ function RunStep({ path, onBack, onNext }: { path: string; onBack: () => void; o
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  // MATE-135: "TUMR Mate" was chosen: the project opens there
+  const [mate, setMate] = useState(false);
+  const [ask, setAsk] = useState<{ choice: Choice; device?: string } | null>(null);
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    call<any>("settings.run_on").then((v) => setMate(!!v?.chosen && !!v.mate)).catch(() => undefined);
+  }, []);
   // OPT-9: with "phone" chosen, run on the first phone that allowed USB debugging
   const run = async () => {
+    setAsk(null);
+    setSaid("");
     setBusy(true);
     setError(null);
     setResult(null);
@@ -1282,14 +1306,15 @@ function RunStep({ path, onBack, onNext }: { path: string; onBack: () => void; o
       const list = await call<any>("device.list").catch(() => null);
       const phone = (list?.registry ?? []).find((d: any) => d.kind !== "emulator" && /authori[sz]ed/.test(d.status ?? ""));
       if (!phone) {
-        setError("No phone is ready. Plug in your Android phone with a data cable, unlock it and accept \"Allow USB debugging?\", then run again. (Your setup is for a phone only; choose Emulator or Both in the Run on step to use the emulator.)");
+        setError(choice.mate ? "No phone is ready. Open TUMR Mate on your phone and connect it to this PC, or plug the phone in, then run again. (The Run on step shows both codes.)" : "No phone is ready. Plug in your Android phone with a data cable, unlock it and accept \"Allow USB debugging?\", then run again. (Your setup is for a phone only; choose Emulator or Both in the Run on step to use the emulator.)");
         setBusy(false);
         return;
       }
       device = phone.id;
     }
-    call("project.run", device ? { path, watch: true, device } : { path, watch: true })
+    call("project.run", { path, watch: true, ...(device ? { device } : {}), ...(choice?.mate ? { route: "preview" } : {}) })
       .then((v) => {
+        if (v?.status === "needs_choice" && v.choice) return setAsk({ choice: v.choice, device });
         setResult(v);
         if (v?.status === "running") openPreview().catch(() => undefined);
       })
@@ -1302,14 +1327,40 @@ function RunStep({ path, onBack, onNext }: { path: string; onBack: () => void; o
       <h2>Run your app</h2>
       <Why step="run" />
       <p>
-        The runtime starts the emulator, builds <code>{path || "your project"}</code>, installs it and opens the live preview beside
-        your other windows. Saved files reload by themselves.
+        {mate ? (
+          <>The runtime opens <code>{path || "your project"}</code> in TUMR Mate on your phone. Saved files reload by themselves.</>
+        ) : (
+          <>
+            The runtime starts the emulator, builds <code>{path || "your project"}</code>, installs it and opens the live preview beside
+            your other windows. Saved files reload by themselves.
+          </>
+        )}
       </p>
       <p className="muted small">The first build of a project can take several minutes; later runs take seconds.</p>
-      {!ok && !busy && (
+      {!ok && !busy && !ask && (
         <button onClick={run} disabled={!path}>
-          Run the app
+          {mate ? "Open in TUMR Mate" : "Run the app"}
         </button>
+      )}
+      {ask && (
+        <>
+          <MateProject
+            path={path}
+            device={ask.device}
+            exists
+            main
+            busy={busy}
+            given={ask.choice}
+            onBusy={(p) => setBusy(p !== null)}
+            onResult={setSaid}
+            onRunning={() => {
+              setAsk(null);
+              setResult({ status: "running", package: path.split(/[\\/]/).filter(Boolean).pop(), serial: "your phone", watching: true });
+              openPreview().catch(() => undefined);
+            }}
+          />
+          {said && <p className="small" role="status">{said}</p>}
+        </>
       )}
       {busy && <RunProgress onCancel={() => call("project.stop").catch(() => undefined)} />}
       {!ok && result?.status === "cancelled" && <p className="muted">Cancelled. Run it again whenever you like.</p>}
@@ -1344,7 +1395,7 @@ function RunStep({ path, onBack, onNext }: { path: string; onBack: () => void; o
           </p>
           <p className="small muted">
             {/* AUD-P2-27: the whole wait, split into the device and the app */}
-            {result.adapter} adapter · {result.seconds} s
+            {result.adapter && `${result.adapter} adapter · ${result.seconds} s`}
             {result.device_seconds != null && ` (emulator ${result.device_seconds} s, build and launch ${result.app_seconds} s)`}
             {result.watching ? " · reloads when you save" : ""}
           </p>

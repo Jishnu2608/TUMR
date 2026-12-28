@@ -121,6 +121,22 @@
             android:hardwareAccelerated="true"
             android:process=":project" />
 
+        <!-- The older Expo SDK: the whole process is made of the pack in Mate's assets (Older.kt) -->
+        <activity
+            android:name=".engine.ReactOlder"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"
+            android:process=":older"
+            android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" />
+        <service
+            android:name=".link.OlderAwake"
+            android:exported="false"
+            android:process=":older" />
+        <provider
+            android:name=".engine.OlderResources"
+            android:authorities="${applicationId}.older"
+            android:exported="false"
+            android:process=":older" />
+
         <!-- Kotlin and Java: the whole process belongs to the hosted app -->
         <activity
             android:name=".engine.ApkActivity"

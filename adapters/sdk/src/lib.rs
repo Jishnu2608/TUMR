@@ -92,12 +92,29 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-    Phase { phase: Phase, message: String },
-    Log { line: String },
+    Phase {
+        phase: Phase,
+        message: String,
+    },
+    Log {
+        line: String,
+    },
     Problem(Problem),
-    AppStarted { package: String, pid: Option<u32> },
-    Reloaded { kind: ReloadKind, ms: u64 },
-    AppStopped { reason: String },
+    AppStarted {
+        package: String,
+        pid: Option<u32>,
+    },
+    Reloaded {
+        kind: ReloadKind,
+        ms: u64,
+    },
+    AppStopped {
+        reason: String,
+    },
+    /// TB-110: the runtime errors in these saved files came from the code before the save.
+    Repaired {
+        files: Vec<String>,
+    },
 }
 
 /// Receives events (the Core forwards them to the session and to clients).

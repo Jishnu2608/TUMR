@@ -461,10 +461,12 @@ fn reasons_brief(v: &Value) -> Vec<Value> {
 fn choice(c: &Value) -> Value {
     let hint = match c["reason"].as_str().unwrap_or("") {
         "limits" => "tell the user what will not work and ask: in TUMR Mate all the same (run_project again with accept_limits), or as its own app (route `app`)",
-        "no-mate" => "TUMR Mate is not on the device: ask the user to run `tumr mate install`, or run it as its own app (route `app`)",
-        "custom-mate" => "TUMR Mate lacks native modules of this project: the user can build one that has them with `tumr mate build <folder>` (they confirm it), or run it as its own app (route `app`)",
+        "no-mate" => "TUMR Mate is not on the device. Ask the user: they install it with `tumr mate install`, or you run the project as its own app (route `app`)",
+        "custom-mate" => "TUMR Mate lacks native modules of this project. Ask the user: they build one that has them with `tumr mate build <folder>`, or you run the project as its own app (route `app`)",
+        "prebuild" => "making the android folder changes the user's project: tell them what the reasons say and ask. After their yes run `npx expo prebuild --platform android` in its folder, then run_project again",
         "packages" => "install the project's packages with the command in `error`, then run_project again",
-        _ => "run it as its own app: route `app`",
+        _ if c["own_app"] == false => "tell the user the reasons; a web project opens in the device's browser with route `app`",
+        _ => "tell the user the reasons and ask whether to install it as its own app; after their yes: route `app`",
     };
     json!({ "status": "needs_choice", "reason": c["reason"], "error": c["message"],
         "reasons": reasons_brief(&c["reasons"]), "hint": hint })
@@ -1234,5 +1236,32 @@ pub async fn run<C: Core>(
             ))])
         }
         other => Err(format!("unknown tool '{other}'")),
+    }
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::choice;
+    use serde_json::json;
+
+    /// MATE-126: an app of its own lands on the user's device, so the agent asks first.
+    #[test]
+    fn every_way_to_an_own_app_asks_the_user() {
+        for reason in [
+            "limits",
+            "no-mate",
+            "custom-mate",
+            "not-in-mate",
+            "prebuild",
+        ] {
+            let hint = choice(&json!({ "reason": reason }))["hint"].to_string();
+            assert!(
+                hint.contains("ask") || hint.contains("Ask"),
+                "{reason}: {hint}"
+            );
+        }
+        let web = choice(&json!({ "reason": "not-in-mate", "own_app": false }));
+        assert!(!web["hint"].to_string().contains("own app;"), "{web}");
+        assert!(!web["hint"].to_string().contains("install it as"), "{web}");
     }
 }

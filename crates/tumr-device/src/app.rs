@@ -394,19 +394,22 @@ const LAUNCH_ATTEMPTS: u32 = 4;
 /// A launch failure that comes from a busy or just-booted device, not from the app.
 #[must_use]
 pub fn transient_launch_failure(text: &str) -> bool {
-    const SIGNS: [&str; 6] = [
+    const SIGNS: [&str; 7] = [
         "Broken pipe",
         "Status: timeout",
         "LaunchState: UNKNOWN",
         "Failure calling service",
         "Can't find service",
         "device offline",
+        // no answer within the time limit; Windows words it in its own language
+        "os error 10060",
     ];
     SIGNS.iter().any(|s| text.contains(s))
 }
 
 /// Whether the package's window has the focus.
-fn in_front(port: u16, serial: &str, package: &str) -> bool {
+#[must_use]
+pub fn in_front(port: u16, serial: &str, package: &str) -> bool {
     adb::shell(port, serial, "dumpsys window | grep mCurrentFocus")
         .is_ok_and(|o| o.contains(&format!(" {package}/")))
 }
@@ -1043,6 +1046,7 @@ java.lang.SecurityException: does not have permission android.permission.CLEAR_A
     #[test]
     fn launch_failures_from_a_busy_device_are_tried_again() {
         for t in [
+            "adb connection: A connection attempt failed (os error 10060)",
             "cmd: Failure calling service activity: Broken pipe (32)",
             "Status: timeout\nLaunchState: UNKNOWN (-1)",
             "adb: device offline",

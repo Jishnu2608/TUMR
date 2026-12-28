@@ -1,7 +1,6 @@
 package com.tumr.mate.link
 
 import android.app.Activity
-import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -28,7 +27,7 @@ object Report {
   const val PID = "pid"
   const val LIFE = "life"
   const val TEXT = "text"
-  const val APK = "apk"
+  const val AWAKE = "awake"
   const val LIMIT = "limit"
   const val HERE = 1
   const val DRAWN = 2
@@ -90,10 +89,8 @@ object Report {
     // Android freezes Mate's own process about 10 s after a project's process takes the screen
     // (measured), and TUMR gets no answer any more. A bound service makes both count as in use.
     bind(screen)
-    ProjectAwake.create(screen.applicationContext, isApk())
+    ProjectAwake.create(screen.applicationContext)
   }
-
-  private fun isApk() = Application.getProcessName().endsWith(":apk")
 
   fun drawn() = synchronized(this) {
     if (drawn) return@synchronized
@@ -138,7 +135,7 @@ object Report {
       putBinder(LIFE, life)
       putString(TEXT, text.take(LONGEST))
       putString(LIMIT, limit)
-      putBoolean(APK, isApk())
+      putString(AWAKE, ProjectAwake.here())
     }
     try {
       mate?.send(message)

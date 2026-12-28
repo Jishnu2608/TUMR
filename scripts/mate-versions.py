@@ -1,6 +1,6 @@
 """MATE-048: is TUMR Mate behind Expo, React Native or Flutter?
 
-Compares the two standard Mates with what Expo and Flutter publish today, and with the versions that
+Compares the two engines of TUMR Mate with what Expo and Flutter publish today, and with the versions that
 `tumr create` gives a new project. Changes nothing; sends only public package names. What to do about
 each line: apps/tumr-mate/UPDATING.md. Exit code 1 when something is due.
 
@@ -14,6 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MATE = ROOT / "apps/tumr-mate"
+# one app with two engines (MATE-139): the newest, and the one before it in `sdk<number>`
+ENGINES = [MATE, *(p for p in sorted(MATE.glob("sdk*")) if (p / "package.json").is_file())]
 EXPO = "https://api.expo.dev/v2/"
 FLUTTER = "https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json"
 
@@ -46,7 +48,7 @@ def behind(have: str, wanted: str) -> bool:
 def look() -> tuple[list[str], list[str]]:
     """What is due, and what is only good to know."""
     due, notes = [], []
-    mates = [json.loads((f / "package.json").read_text("utf8"))["dependencies"] for f in (MATE, MATE / "sdk57")]
+    mates = [json.loads((f / "package.json").read_text("utf8"))["dependencies"] for f in ENGINES]
     all_ = get(EXPO + "versions/latest")["data"]["sdkVersions"]
     stable = sorted((k for k, v in all_.items() if v.get("releaseNoteUrl") and not v.get("beta")), key=major)
     for name, v in all_.items():
@@ -55,7 +57,7 @@ def look() -> tuple[list[str], list[str]]:
     want = [major(s) for s in stable[-2:]][::-1]
     have = [major(m["expo"]) for m in mates]
     if want != have:
-        due.append(f"new Expo SDK: the newest two are {want[0]} and {want[1]}, the standard Mates have {have[0]} and {have[1]}")
+        due.append(f"new Expo SDK: the newest two are {want[0]} and {want[1]}, TUMR Mate has {' and '.join(map(str, have))}")
     for m in mates:
         sdk = f"{major(m['expo'])}.0.0"
         if sdk not in stable[-2:]:
@@ -64,12 +66,12 @@ def look() -> tuple[list[str], list[str]]:
         native["react-native"] = all_[sdk]["facebookReactNativeVersion"]
         late = [f"{n} {has} (now {native[n]})" for n, has in m.items() if n in native and behind(has, native[n])]
         if late:
-            due.append(f"patches for the Mate with SDK {major(sdk)}: {', '.join(late)}")
+            due.append(f"patches for the engine of SDK {major(sdk)}: {', '.join(late)}")
     f = get(FLUTTER)
     now = next(r["version"] for r in f["releases"] if r["hash"] == f["current_release"]["stable"])
-    for folder in (MATE, MATE / "sdk57"):
-        if (has := setting(folder, "mateFlutter")) != now:
-            due.append(f"Flutter {now} is out, {folder.relative_to(ROOT).as_posix()} has {has}")
+    has = {setting(folder, "mateFlutter") for folder in ENGINES}
+    if has != {now}:
+        due.append(f"Flutter {now} is out, TUMR Mate has {' and '.join(sorted(has))}")
     # a new project must open in Mate at once (TMW-08)
     create = (ROOT / "crates/tumr-create/src/creators/mod.rs").read_text("utf8")
     for name, has in (("REACT_NATIVE", mates[0]["react-native"]), ("EXPO_SDK", str(have[0]))):

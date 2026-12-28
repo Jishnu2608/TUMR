@@ -28,7 +28,9 @@ import com.tumr.mate.data.Way
 import com.tumr.mate.data.mateDir
 import com.tumr.mate.engine.FlutterProjectActivity
 import com.tumr.mate.engine.HostedApk
+import com.tumr.mate.engine.Older
 import com.tumr.mate.engine.ReactActivity
+import com.tumr.mate.engine.ReactOlder
 import com.tumr.mate.engine.WebActivity
 import java.io.IOException
 
@@ -50,6 +52,7 @@ object OpenProject {
   @Synchronized
   fun open(screen: Activity, project: Project): String? {
     Running.failure = null
+    Running.asked = null
     Running.opening = project.name
     val problem = try {
       openNow(screen, project)
@@ -72,7 +75,7 @@ object OpenProject {
     Running.crash = null
     Running.limit = null
     Running.building = null
-    if (project.engine == Engine.APK) cool(app) // it gets a process of another kind
+    if (project.engine == Engine.APK || project.sdk.isNotEmpty()) cool(app) // it gets a process of another kind
     DataFolders(app.dataDir, app.getExternalFilesDir(null)?.parentFile, app.mateDir).change(project.id)
     val release = Warm.take(app)
     try {
@@ -86,7 +89,13 @@ object OpenProject {
     val warm = processes(app).isNotEmpty()
     when (project.engine) {
       Engine.WEB -> start(screen, WebActivity::class.java, project)
-      Engine.REACT_NATIVE -> start(screen, ReactActivity::class.java, project)
+      Engine.REACT_NATIVE -> if (project.sdk.isEmpty()) {
+        start(screen, ReactActivity::class.java, project)
+      } else {
+        if (Older.sdk(app) != project.sdk) return "this TUMR Mate has no engine for Expo SDK ${project.sdk}"
+        Older.unpack(app)
+        start(screen, ReactOlder::class.java, project)
+      }
       Engine.FLUTTER -> {
         if (!(app as MateApplication).flutterEngines.fits(project)) return app.flutterEngines.refusal()
         start(screen, FlutterProjectActivity::class.java, project)

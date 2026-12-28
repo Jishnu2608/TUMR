@@ -188,6 +188,9 @@ pub(crate) fn events_sink(state: &ApiState) -> Sink {
                         ),
                     );
                 }
+                Event::Repaired { files } => {
+                    d.repaired(&files.iter().cloned().collect());
+                }
                 Event::AppStopped { reason } => {
                     d.log("tumr", 'W', None, None, &format!("app stopped: {reason}"));
                 }
@@ -426,7 +429,7 @@ fn recover_render(state: &ApiState, serial: &str) -> bool {
         true,
         watching,
         gpu,
-        (run.route, true),
+        (run.route, Yes::Limits),
     );
     crate::preview_api::refresh_target(state);
     if let Err(e) = &result {
@@ -457,7 +460,7 @@ fn recover_render(state: &ApiState, serial: &str) -> bool {
     true
 }
 
-fn record_message(state: &ApiState, message: &str) {
+pub(crate) fn record_message(state: &ApiState, message: &str) {
     state
         .diag
         .lock()
@@ -1195,6 +1198,23 @@ pub fn run(state: &ApiState, id: Id, p: &RunParams) -> Response {
     }
 }
 
+/// What a person has said yes to for this run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Yes {
+    Nothing,
+    /// Open it in TUMR Mate although parts will not work there; every restart of a run has it.
+    Limits,
+    /// MATE-126: make the project's `android` folder. Never carried on to a later start.
+    Prebuild,
+}
+
+/// React Native and Expo over Wi-Fi.
+const NEEDS_CABLE: &str =
+    "as its own app this project gets its code over the cable: plug the phone in, or open it in TUMR Mate";
+
+/// Between the two halves of a run: the `android` folder is there now.
+const PREBUILT: &str = "prebuilt";
+
 fn run_with(state: &ApiState, p: &RunParams) -> Result<Value, RpcError> {
     let route = match p.route.as_deref() {
         None | Some("app") => Route::App,
@@ -1219,16 +1239,29 @@ fn run_with(state: &ApiState, p: &RunParams) -> Result<Value, RpcError> {
         known.icon = icon;
         crate::mate_full::save(state, &known);
     }
-    let ran = run_inner(
-        state,
-        &p.path,
-        p.profile.as_deref(),
-        p.device.as_deref(),
-        p.cold,
-        p.watch.unwrap_or(true),
-        p.gpu.as_deref(),
-        (route, p.accept_limits),
-    );
+    let run = |yes: Yes| {
+        run_inner(
+            state,
+            &p.path,
+            p.profile.as_deref(),
+            p.device.as_deref(),
+            p.cold,
+            p.watch.unwrap_or(true),
+            p.gpu.as_deref(),
+            (route, yes),
+        )
+    };
+    let mut ran = run(if route == Route::Full && p.prebuild {
+        Yes::Prebuild
+    } else if p.accept_limits {
+        Yes::Limits
+    } else {
+        Yes::Nothing
+    });
+    // MATE-126: with its `android` folder the project needs other tools: from the start again
+    if ran.as_ref().is_ok_and(|v| v["status"] == PREBUILT) {
+        ran = run(Yes::Nothing);
+    }
     // a person has read these limits: the next start does not ask about them again
     if p.accept_limits {
         if let Some(met) = ran.as_ref().ok().and_then(|v| v["limits"].as_array()) {
@@ -1305,7 +1338,7 @@ fn emulator_hangs(serial: &str, e: &AdapterError) -> bool {
 /// `project.run` (also used when a device switch takes the running project along).
 /// TB-83: one run at a time. A newer one ends the one that is still starting and waits until it
 /// has let go of the device and of its tools: two at once both started Metro, for example.
-/// `how`: the route, and whether its limits are accepted (always after the first start).
+/// `how`: the route, and what a person has said yes to ([`Yes::Limits`] after the first start).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_inner(
     state: &ApiState,
@@ -1315,7 +1348,7 @@ pub(crate) fn run_inner(
     cold: bool,
     watch: bool,
     gpu: Option<&str>,
-    how: (Route, bool),
+    how: (Route, Yes),
 ) -> Result<Value, RpcError> {
     let _turn = match state.run_turn.try_lock() {
         Ok(t) => t,
@@ -1342,23 +1375,27 @@ fn run_now(
     cold: bool,
     watch: bool,
     gpu: Option<&str>,
-    how: (Route, bool),
+    how: (Route, Yes),
 ) -> Result<Value, RpcError> {
-    let (route, limits) = how;
+    let (route, yes) = how;
+    let limits = yes == Yes::Limits;
     // AUD-P2-27: one clock for the whole run, from the request to the app on screen (the result
     // showed only the build-and-launch part: 74.4 s while the user waited 99 s)
     let begun = std::time::Instant::now();
     let path = normalise(raw_path);
     // USB-206: the run's operation record
+    let run = crate::operation::Operation::start("run");
+    let run_id = run.id.clone();
     state
         .operations
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .begin(crate::operation::Operation::start("run"));
+        .begin(run);
     // #52: marked before the old app stops, so its exit is not taken for a crash
     let _starting = mark_starting(state, &path);
     stop_run(state);
     // TB-40: the same project keeps its warm Gradle daemon; another project's is ended
+    tumr_adapter_react_native::parked::end_unless(Path::new(&path));
     let tools = tools_group_for(&path);
     end_tools(state, Some(&tools));
     *state
@@ -1381,7 +1418,7 @@ fn run_now(
                 } else {
                     "failed"
                 };
-                end_operation(state, |op| op.fail(code, &e.message, true));
+                end_operation(state, &run_id, |op| op.fail(code, &e.message, true));
                 return Err(e);
             }
         };
@@ -1423,13 +1460,39 @@ fn run_now(
     let mut met = Vec::new();
     let host = match route {
         Route::Full if !crate::mate_full::has_own_app(adapter.id(), Path::new(&path)) => {
+            if tumr_adapter_react_native::uses_expo(Path::new(&path)) {
+                // before anybody changes the project for it
+                if crate::wifi_api::over_wifi(state, &ctx.device.serial) {
+                    record_message(state, NEEDS_CABLE);
+                    end_operation(state, &run_id, |op| {
+                        op.fail("unavailable", NEEDS_CABLE, true);
+                    });
+                    return Err(fail(codes::UNAVAILABLE, NEEDS_CABLE));
+                }
+                if yes != Yes::Prebuild {
+                    let why = prebuild_choice();
+                    let m = why["message"].as_str().unwrap_or_default().to_string();
+                    end_operation(state, &run_id, |op| op.fail("needs_choice", &m, true));
+                    return Ok(json!({ "status": "needs_choice", "adapter": adapter.id(),
+                        "error": m, "choice": why, "session": s }));
+                }
+                if let Err(e) = tumr_adapter_react_native::prebuild(&ctx, &events_sink(state)) {
+                    let m = format!("making the android folder failed: {e}");
+                    record_message(state, &m);
+                    end_operation(state, &run_id, |op| op.fail("unavailable", &m, true));
+                    return Err(fail(codes::UNAVAILABLE, m));
+                }
+                tracing::info!(project = %path, "expo prebuild, after a person's yes");
+                end_operation(state, &run_id, crate::operation::Operation::succeed);
+                return Ok(json!({ "status": PREBUILT }));
+            }
             let m = if adapter.id() == "web" {
                 "a web project has no app of its own; `tumr run` opens it in the browser"
             } else {
-                "to run as its own app this project needs its android folder (fix: run `npx expo prebuild --platform android` in it once; TUMR never does that by itself)"
+                "to run as its own app this project needs its android folder, which every React Native project starts with (fix: restore it)"
             };
             record_message(state, m);
-            end_operation(state, |op| op.fail("unavailable", m, true));
+            end_operation(state, &run_id, |op| op.fail("unavailable", m, true));
             return Err(fail(codes::INVALID_PARAMS, m));
         }
         Route::App | Route::Full => None,
@@ -1443,22 +1506,33 @@ fn run_now(
                     met = reasons.into_iter().map(|r| r.feature).collect();
                     Some(h)
                 }
-                Ok(crate::mate_api::Place::Choice(why)) => {
+                Ok(crate::mate_api::Place::Choice(mut why)) => {
+                    // MATE-126: offer only what there is
+                    why["own_app"] = (adapter.id() != "web").into();
                     let m = why["message"].as_str().unwrap_or_default().to_string();
-                    end_operation(state, |op| op.fail("needs_choice", &m, true));
+                    end_operation(state, &run_id, |op| op.fail("needs_choice", &m, true));
                     return Ok(json!({ "status": "needs_choice", "adapter": adapter.id(),
                         "error": m, "choice": why, "session": s }));
                 }
                 Err(e) => {
                     record_message(state, &e.message);
-                    end_operation(state, |op| op.fail("unavailable", &e.message, true));
+                    end_operation(state, &run_id, |op| {
+                        op.fail("unavailable", &e.message, true);
+                    });
                     return Err(e);
                 }
             }
         }
     };
     if route != Route::Preview && crate::wifi_api::over_wifi(state, &ctx.device.serial) {
-        return Ok(over_wifi(state, adapter.as_ref(), &ctx, &path, begun));
+        return Ok(over_wifi(
+            state,
+            adapter.as_ref(),
+            &ctx,
+            &path,
+            &run_id,
+            begun,
+        ));
     }
     let since_ms =
         crate::diag_api::device_now_ms(ctx.device.adb.port, &ctx.device.serial).unwrap_or(0);
@@ -1557,6 +1631,7 @@ fn run_now(
                 bundler,
                 route,
                 live_log(state, &ctx.device.serial),
+                lost_changes(state),
             ));
             let watching = if watch {
                 match crate::watch::start(state, Path::new(&path), adapter.id()) {
@@ -1579,7 +1654,7 @@ fn run_now(
                 .run_info
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = Some(info.clone());
-            let operation = end_operation(state, crate::operation::Operation::succeed);
+            let operation = end_operation(state, &run_id, crate::operation::Operation::succeed);
             note_busy_android(state, &ctx.device.serial);
             let note = crate::mate_full::after(state, &info);
             Ok(json!({
@@ -1618,7 +1693,7 @@ fn run_now(
                 true,
                 watch,
                 gpu,
-                (route, true),
+                (route, Yes::Limits),
             )
         }
         Err(e) => {
@@ -1701,7 +1776,7 @@ fn run_now(
                     _ => "failed",
                 }
             };
-            let operation = end_operation(state, |op| op.fail(code, &error, online));
+            let operation = end_operation(state, &run_id, |op| op.fail(code, &error, online));
             if let Some(err) = operation.as_ref().and_then(|o| o.error.as_ref()) {
                 if err.code == "device_disconnected" {
                     error.clone_from(&err.message);
@@ -1721,6 +1796,20 @@ fn run_now(
     }
 }
 
+/// MATE-126: an Expo project without its `android` folder has no app of its own yet. What making
+/// one changes, for the person who decides.
+fn prebuild_choice() -> Value {
+    let reason = |text: &str| json!({ "text": text, "file": "", "route": "full", "silent": false });
+    json!({
+        "reason": "prebuild", "own_app": true, "lost": 0,
+        "message": "to run as its own app, this Expo project needs an android folder, which Expo's own tool can make",
+        "reasons": [
+            reason("Expo's tool adds the folder and may change app.json and package.json (npx expo prebuild --platform android)"),
+            reason("From then on TUMR always builds this project as its own app instead of opening it in Expo Go. To go back, delete the folder"),
+        ],
+    })
+}
+
 /// MATE-095: a project as its own app on a phone over Wi-Fi: built, installed through TUMR Mate,
 /// where Android asks the person, and opened. Another app's log and processes are out of Mate's
 /// reach, so the run ends there.
@@ -1729,6 +1818,7 @@ fn over_wifi(
     adapter: &dyn Adapter,
     ctx: &AdapterContext,
     path: &str,
+    run_id: &str,
     begun: std::time::Instant,
 ) -> Value {
     let sink = events_sink(state);
@@ -1762,7 +1852,7 @@ fn over_wifi(
     crate::mate_full::tell_later(state, serial, Some(news));
     match done {
         Ok((package, opened)) => {
-            end_operation(state, crate::operation::Operation::succeed);
+            end_operation(state, run_id, crate::operation::Operation::succeed);
             let how = if opened {
                 "and open"
             } else {
@@ -1779,18 +1869,39 @@ fn over_wifi(
             let (status, error) = match &e {
                 AdapterError::BuildFailed { .. } => ("build_failed", e.to_string()),
                 AdapterError::InstallFailed(_) => ("install_failed", e.to_string()),
-                AdapterError::Unsupported(_) => (
-                    "failed",
-                    "as its own app this project gets its code over the cable: plug the phone in, or open it in TUMR Mate".into(),
-                ),
+                AdapterError::Unsupported(_) => ("failed", NEEDS_CABLE.into()),
                 _ => ("failed", e.to_string()),
             };
             record_message(state, &error);
-            end_operation(state, |op| op.fail(status, &error, true));
+            end_operation(state, run_id, |op| op.fail(status, &error, true));
             json!({ "status": status, "adapter": adapter.id(), "error": error,
                 "problems": problems_of(&e) })
         }
     }
+}
+
+/// MATE-115: the app takes no saved change any more and says that only a reload helps.
+fn lost_changes(state: &ApiState) -> crate::diag_api::LostChanges {
+    let weak = state.self_ref.get().cloned().unwrap_or_default();
+    let run = state.runs.load(std::sync::atomic::Ordering::SeqCst);
+    Box::new(move || {
+        let weak = weak.clone();
+        // not on the reader's own thread: a reload waits for the app
+        std::thread::spawn(move || {
+            let Some(state) = weak.upgrade() else { return };
+            if state.runs.load(std::sync::atomic::Ordering::SeqCst) != run {
+                return; // another run has begun
+            }
+            tracing::info!("React Native lost its live changes: loading the code again");
+            say(
+                &state,
+                "live changes had stopped; the project's code is loaded again",
+            );
+            if let Err(e) = reload_kind(&state, ReloadKind::Restart, None) {
+                tracing::warn!(error = %e.message, "the reload after lost live changes");
+            }
+        });
+    })
 }
 
 /// Watches a run that did not build and tries it again on the next save. Returns whether the
@@ -1853,6 +1964,7 @@ pub(crate) fn reload_kind(
         ));
     };
     // USB-206: one operation per reload
+    let mut op_id = String::new();
     let device = state
         .run_info
         .lock()
@@ -1861,6 +1973,7 @@ pub(crate) fn reload_kind(
         .map(|i| (i.shown.clone(), i.serial.clone()));
     {
         let mut op = crate::operation::Operation::start("reload");
+        op_id.clone_from(&op.id);
         op.device = device.as_ref().map(|d| d.0.clone());
         op.enter(crate::operation::OpState::Reloading);
         state
@@ -1931,7 +2044,7 @@ pub(crate) fn reload_kind(
                     check_drawn_later(state, serial);
                 }
             }
-            let operation = end_operation(state, crate::operation::Operation::succeed);
+            let operation = end_operation(state, &op_id, crate::operation::Operation::succeed);
             Ok(json!({ "status": "reloaded", "kind": kind, "ms": ms, "operation": operation }))
         }
         Err(e) => {
@@ -1944,7 +2057,7 @@ pub(crate) fn reload_kind(
                 AdapterError::Stopped => "cancelled",
                 _ => "failed",
             };
-            end_operation(state, |op| op.fail(code, &e.to_string(), online));
+            end_operation(state, &op_id, |op| op.fail(code, &e.to_string(), online));
             if !matches!(e, AdapterError::Unsupported(_)) {
                 record_error(state, &e);
             }
@@ -1983,6 +2096,7 @@ pub(crate) fn reload_kind(
 pub fn stop(state: &ApiState, id: Id) -> Response {
     let cancelled = cancel_starting(state);
     let info = stop_run(state);
+    tumr_adapter_react_native::parked::end();
     // TB-40: `tumr run --stop` ends the warm build tools too
     end_tools(state, None);
     if let (Some(i), Some(mut s)) = (&info, session_api::current(state)) {
@@ -2063,16 +2177,17 @@ pub fn status(state: &ApiState, id: Id, p: &RunStatusParams) -> Response {
     )
 }
 
-/// USB-206: ends the current operation with `f`; returns it.
+/// USB-206: ends operation `id` with `f`; returns its record.
 fn end_operation(
     state: &ApiState,
+    id: &str,
     f: impl FnOnce(&mut crate::operation::Operation),
 ) -> Option<crate::operation::Operation> {
     let ended = state
         .operations
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .end(f);
+        .end(id, f);
     // OPT-112: one line per run or reload says where its time went
     if let Some(op) = &ended {
         let ms = op.ended_ms.map_or(0, |e| e.saturating_sub(op.started_ms));

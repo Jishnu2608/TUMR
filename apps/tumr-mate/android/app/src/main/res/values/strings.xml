@@ -29,6 +29,9 @@
     <string name="loading">Loading %1$s from your PC…</string>
     <string name="loading_long">This takes long. Is <b>tumr mate start</b> still running on your PC, and is this phone connected to it?</string>
     <string name="web_silent">%1$s does not answer.\n\nIts page comes from your PC. Run tumr mate start there and check that this phone is connected to it.</string>
+    <string name="pc_starts">TUMR starts %1$s on your PC and opens it here.</string>
+    <string name="needs_pc">%1$s gets its code from your PC. Connect this phone to it and run tumr mate start there.</string>
+    <string name="pc_refused">Your PC did not start %1$s: %2$s</string>
     <string name="try_again">Try again</string>
     <string name="storage_full">This phone\'s storage is full. Make some room, then open the project again.</string>
     <string name="open_project">Open project</string>

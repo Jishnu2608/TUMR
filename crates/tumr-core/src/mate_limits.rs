@@ -212,10 +212,26 @@ impl Watch {
             false,
             true,
             None,
-            (crate::run_api::Route::Full, true),
+            // only a person at the PC says yes to a change of the project
+            (crate::run_api::Route::Full, crate::run_api::Yes::Nothing),
         );
-        if let Err(e) = ran {
-            tracing::warn!(error = %e.message, "the own app after a limit");
+        // MATE-126: a question for the person at the PC is no start either: the card must not wait
+        let not = match &ran {
+            Err(e) => Some(e.message.clone()),
+            Ok(v) if v["status"] == "needs_choice" => {
+                let why = v["error"].as_str().unwrap_or_default().to_string();
+                // the card says that the PC shows the reason
+                let answer = format!(
+                    "{why}. To answer: `tumr mate start --full \"{}\"`",
+                    self.folder
+                );
+                crate::run_api::record_message(&state, &answer);
+                Some(why)
+            }
+            Ok(_) => None,
+        };
+        if let Some(why) = not {
+            tracing::warn!(error = %why, "the own app after a limit");
             crate::mate_full::tell_mates(
                 &state,
                 &self.link.serial,

@@ -467,6 +467,7 @@ mod tests {
     fn env(accel: bool) -> EnvReport {
         EnvReport {
             scanned_unix: 0,
+            tumr: String::new(),
             duration_ms: 0,
             probes: vec![],
             host: HostInfo {

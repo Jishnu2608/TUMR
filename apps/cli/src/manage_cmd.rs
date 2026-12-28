@@ -146,7 +146,10 @@ pub async fn components(target: &CoreTarget, json_out: bool) -> ExitCode {
     // MATE-123
     let mates = v["custom_mates"].as_array().cloned().unwrap_or_default();
     if !mates.is_empty() {
-        println!("TUMR Mates built on this PC (`tumr clean` drops their build output, `tumr remove <id>` all of it):");
+        println!(
+            "TUMR Mates built on this PC (`tumr clean` drops their build output, `tumr remove <id>` all of it; {} days without use do that too):",
+            v["custom_mates_unused_after_days"].as_u64().unwrap_or(30)
+        );
     }
     for m in &mates {
         let projects: Vec<&str> = m["projects"]
@@ -156,7 +159,7 @@ pub async fn components(target: &CoreTarget, json_out: bool) -> ExitCode {
             .filter_map(Value::as_str)
             .collect();
         println!(
-            "  {:<12} {:>9}  {} for {}",
+            "  {:<12} {:>9}  {} for {}, last used {}",
             m["id"].as_str().unwrap_or("?"),
             size(m["bytes"].as_u64().unwrap_or(0)),
             m["name"].as_str().unwrap_or("?"),
@@ -164,6 +167,11 @@ pub async fn components(target: &CoreTarget, json_out: bool) -> ExitCode {
                 "nothing (a build that did not finish)".into()
             } else {
                 projects.join(", ")
+            },
+            match m["unused_days"].as_u64().unwrap_or(0) {
+                0 => "today".into(),
+                1 => "yesterday".into(),
+                n => format!("{n} days ago"),
             }
         );
     }

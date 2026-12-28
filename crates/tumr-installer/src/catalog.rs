@@ -228,7 +228,7 @@ pub fn parse_mingit(json: &str) -> Result<Artifact, InstallError> {
 
 /// The Flutter that TUMR Mate carries (`mateFlutter`; a test in `tumr-core` compares them). A
 /// Flutter project opens in Mate only when it was built with exactly this one (MATE-127).
-pub const MATE_FLUTTER: &str = "3.50.0";
+pub const MATE_FLUTTER: &str = "3.50.4";
 
 /// Stable Flutter release: the exact `pinned` version; else Mate's, where it is at least `min`; else
 /// the current stable if it is at least `min`, else the newest stable at least `min`.

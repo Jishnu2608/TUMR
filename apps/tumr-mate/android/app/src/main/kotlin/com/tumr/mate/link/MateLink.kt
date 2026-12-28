@@ -115,7 +115,12 @@ object MateLink {
     val request = JSONObject(line(input))
     when (request.getString("cmd")) {
       "hello" -> return hello(app, request.optInt("protocol", PROTOCOL))
-      "events" -> return events(request, output).let { null }
+      "events" -> {
+        // MATE-140: this TUMR also starts a project that a person taps
+        if (request.optBoolean("starts")) AskPc.whileListening { events(request, output) } else events(request, output)
+        return null
+      }
+      "starting" -> AskPc.answer(app, request.getString("project"), request.optString("error"))
       "reload" -> OpenProject.reload(app)
       "close" -> OpenProject.close(app)
       "limit" -> {

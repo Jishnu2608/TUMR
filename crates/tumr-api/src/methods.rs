@@ -22,9 +22,10 @@ pub const ENV_SCAN: &str = "env.scan";
 /// Scope: observe. Reads the project (never changes it) and uses the latest stored environment
 /// scan, scanning first if there is none or `rescan` is set. Installs nothing.
 pub const PROJECT_PLAN: &str = "project.plan";
-/// OPT-9: the saved "run on" choice: `{ "run_on": "emulator" | "phone" | "both", "chosen": bool }`.
+/// OPT-9: the saved "run on" choice: `{ "run_on": "emulator" | "phone" | "both", "chosen": bool,
+/// "mate": bool }`; `mate`: the person opens projects in TUMR Mate (MATE-135).
 pub const SETTINGS_RUN_ON: &str = "settings.run_on";
-/// OPT-9: saves the "run on" choice (`{ "run_on": "phone" }`); admin only.
+/// OPT-9: saves the "run on" choice (`{ "run_on": "phone", "mate": true }`); admin only.
 pub const SETTINGS_SET_RUN_ON: &str = "settings.set_run_on";
 /// `project.detect` [`ProjectPathParams`] → `{ "detection": tumr_resolver::detect::Detection,
 /// "trusted": bool }`. Reads files only. Scope: observe.
@@ -1006,6 +1007,10 @@ pub struct RunParams {
     /// Remembered for the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_icon: Option<bool>,
+    /// MATE-126: with `full`, after a person's yes: make the `android` folder an Expo project needs
+    /// for its own app (`expo prebuild`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prebuild: bool,
     /// TB-74: answer `status: "busy"` with the current step after this time; the run goes on, and
     /// `agent.check` tells how it ends. Default: answer when the run ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]

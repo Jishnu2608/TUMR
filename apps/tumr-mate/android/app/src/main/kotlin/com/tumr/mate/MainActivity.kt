@@ -23,6 +23,7 @@ import com.tumr.mate.data.Project
 import com.tumr.mate.data.Projects
 import com.tumr.mate.data.Way
 import com.tumr.mate.data.mateDir
+import com.tumr.mate.link.AskPc
 import com.tumr.mate.link.Choice
 import com.tumr.mate.link.Limit
 import com.tumr.mate.link.Limits
@@ -214,7 +215,14 @@ class MainActivity : ComponentActivity() {
     androidAsked.launch(ask.putExtra(Intent.EXTRA_RETURN_RESULT, true))
   }
 
-  private fun open(project: Project) = work { OpenProject.open(this, project) }
+  private fun open(project: Project) = work {
+    when {
+      !AskPc.concerns(project) -> OpenProject.open(this, project)
+      AskPc.start(applicationContext, project) -> Unit
+      AskPc.serves(project) -> OpenProject.open(this, project)
+      else -> AskPc.missing(applicationContext, project)
+    }
+  }
 
   private fun forget(project: Project) = work { OpenProject.forget(applicationContext, project) }
 

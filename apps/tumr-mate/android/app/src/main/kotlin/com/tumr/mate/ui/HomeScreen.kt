@@ -47,7 +47,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -81,23 +80,15 @@ interface HomeActions {
   fun read()
 }
 
-/** MATE-133: the logo; the Mate of another Expo SDK has its number beside it. A custom Mate has a name of its own. */
-@OptIn(ExperimentalLayoutApi::class)
+/** MATE-133: the logo. A custom Mate has a name of its own. */
 @Composable
 private fun Heading(name: String) {
-  val number = Regex("TUMR Mate(?: (\\d+))?").matchEntire(name)?.groupValues?.get(1)
-  if (number == null) return Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
-  FlowRow(
-    Modifier.clearAndSetSemantics {
-      contentDescription = name
-      heading()
-    },
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    // as wide as it is drawn, wider with larger type, and never wider than the screen
-    Image(painterResource(R.drawable.logo_mate), null, Modifier.widthIn(max = 294.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).fillMaxWidth().aspectRatio(562f / 88f))
-    if (number.isNotEmpty()) Text(number, Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.headlineLarge)
-  }
+  if (name != "TUMR Mate") return Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+  // as wide as it is drawn, wider with larger type, and never wider than the screen
+  Image(
+    painterResource(R.drawable.logo_mate), name,
+    Modifier.semantics { heading() }.widthIn(max = 294.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).fillMaxWidth().aspectRatio(562f / 88f),
+  )
 }
 
 /** Mate's own screen: the projects TUMR has sent, or how to send the first one. */
@@ -130,6 +121,10 @@ fun HomeScreen(list: List<Entry>, broken: List<String>, working: Boolean, act: H
           LinearProgressIndicator(Modifier.fillMaxWidth())
         }
       } else {
+        Running.asked?.let {
+          Text(stringResource(R.string.pc_starts, it.name), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+          LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         Running.building?.let {
           Text(stringResource(R.string.own_builds, it), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
           LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -159,7 +154,7 @@ fun HomeScreen(list: List<Entry>, broken: List<String>, working: Boolean, act: H
 }
 
 /** What happened, where, and the way back into the project. */
-@OptIn(ExperimentalLayoutApi::class) // FlowRow, in the Compose of the Mate for Expo SDK 57
+@OptIn(ExperimentalLayoutApi::class) // FlowRow, in the Compose of the older engine
 @Composable
 private fun CrashCard(crash: Crash, busy: Boolean, onOpen: (() -> Unit)?, onRead: () -> Unit) {
   var details by rememberSaveable(crash) { mutableStateOf(false) }

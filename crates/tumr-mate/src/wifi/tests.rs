@@ -201,6 +201,24 @@ fn nothing_listens_without_a_phone_or_a_code() {
     assert!(!lock(&kept.0).0.contains("A phone"));
 }
 
+/// TB-108: a phone is known here before it has its answer.
+#[test]
+fn a_phone_forgotten_at_once_hears_it_and_a_quick_second_call_stays() {
+    let (w, _kept) = pc();
+    for _ in 0..15 {
+        let c = Code::of(&w.offer(&[HOST.into()], None).unwrap());
+        let me = c.pair(&c.key);
+        let who = json!({ "phone": me["phone"], "secret": me["secret"], "control": true });
+        assert_eq!(c.ask(&who)["ok"], true);
+        let mut stays = c.dial(&who).unwrap();
+        assert!(line(&mut stays).contains("\"ok\""));
+        assert!(w.phones()[0].connected);
+        assert!(w.forget(me["phone"].as_str().unwrap()).unwrap());
+        let said = std::iter::repeat_with(|| line(&mut stays)).find(|l| l != "\n");
+        assert_eq!(said.unwrap(), "{\"forgotten\":true}\n");
+    }
+}
+
 #[test]
 fn a_late_phone_hears_that_the_code_has_expired() {
     let (w, _kept) = pc();

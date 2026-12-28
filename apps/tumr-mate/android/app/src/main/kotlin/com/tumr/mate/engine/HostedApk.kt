@@ -332,9 +332,10 @@ class ProjectInstrumentation private constructor(private val android: Instrument
   }
 }
 
-/** Decides what the process `:apk` is made of; every other process is left as it is. */
+/** Decides what the processes `:apk` and `:older` are made of; every other one is left as it is. */
 class MateComponentFactory : AppComponentFactory() {
   override fun instantiateClassLoader(cl: ClassLoader, aInfo: ApplicationInfo): ClassLoader {
+    if (Older.here()) return super.instantiateClassLoader(Older.loader(aInfo), aInfo)
     if (Application.getProcessName().endsWith(":apk")) {
       CrashNote.install(File(aInfo.dataDir, "mate"))
       HostedApk.running = runCatching { HostedApk.read(aInfo.dataDir) }.onFailure { Log.e("MateApk", "no project to start", it) }.getOrNull()

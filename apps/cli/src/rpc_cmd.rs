@@ -45,6 +45,10 @@ pub const ALLOWED: &[&str] = &[
     methods::APPROVALS_LIST,
     methods::APPROVALS_DECIDE,
     methods::RUNTIME_DIGEST,
+    // MATE-136: whether there is a TUMR Mate, and which (read only). Installing it, a pairing code
+    // and opening a project run as `tumr` in VS Code's terminal, where the person answers
+    methods::MATE_RELEASE,
+    methods::MATE_STATUS,
 ];
 
 async fn call(target: &CoreTarget, method: &str, params: Value) -> Result<Value, String> {
@@ -101,6 +105,12 @@ mod tests {
         for m in [
             methods::INSTALL_START,
             methods::PROJECT_TRUST,
+            methods::MATE_INSTALL,
+            methods::MATE_PAIR,
+            methods::MATE_WIFI,
+            methods::MATE_BUILD,
+            methods::MATE_SEND,
+            methods::PROJECT_RUN,
             methods::AUTH_CLIENT_CREATE,
             methods::SHUTDOWN,
             methods::ADMIN_RUN,

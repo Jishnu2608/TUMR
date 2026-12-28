@@ -124,6 +124,10 @@ impl Report {
 /// What a Mate contains.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Contents {
+    /// MATE-139: which of the engines inside one Mate this is: empty for the newest, else the Expo
+    /// SDK of the older one (`57`), as Mate is told it.
+    #[serde(default)]
+    pub engine: String,
     #[serde(rename = "react-native")]
     pub react_native: String,
     pub flutter: String,
@@ -157,8 +161,8 @@ impl Contents {
         STANDARDS.mates[0].contents.clone()
     }
 
-    /// AP-05: the standard Mates this TUMR belongs to, by package: one per Expo SDK of the newest
-    /// two, the newest first.
+    /// MATE-139: the engines of the standard Mate this TUMR belongs to, with its package: one per
+    /// Expo SDK of the newest two, the newest first.
     #[must_use]
     pub fn standards() -> Vec<(String, Self)> {
         let all = STANDARDS.mates.iter();
@@ -172,6 +176,7 @@ impl Contents {
     pub fn installed(modules: &str, permissions: BTreeSet<String>) -> Option<Self> {
         let mut modules: BTreeMap<String, String> = serde_json::from_str(modules).ok()?;
         Some(Self {
+            engine: String::new(),
             react_native: modules.remove("react-native")?,
             flutter: modules
                 .remove("flutter")

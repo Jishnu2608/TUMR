@@ -62,6 +62,17 @@ fn status_text(v: &Value) -> String {
             for (name, version) in m["engines"].as_object().into_iter().flatten() {
                 lines.push(format!("  {name}: {}", version.as_str().unwrap_or("?")));
             }
+            // MATE-139
+            let also: Vec<String> = m["older"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(name, _)| *name != "flutter")
+                .map(|(name, version)| format!("{name} {}", version.as_str().unwrap_or("?")))
+                .collect();
+            if !also.is_empty() {
+                lines.push(format!("  also opens: {}", also.join(", ")));
+            }
         }
     } else {
         let why = v["device_note"].as_str().unwrap_or("none in use");
@@ -141,10 +152,11 @@ fn check_text(v: &Value) -> String {
         lines.push(format!(
             "Checked against the standard TUMR Mate for Expo SDK {sdk}; none is installed on a device."
         ));
-    } else if let Some(m) = v["needs_mate"].as_str() {
-        lines.push(format!(
-            "Another standard TUMR Mate has the project's version: {m}. It is not on the device."
-        ));
+    } else if v["needs_mate"].is_string() {
+        lines.push(
+            "The TUMR Mate on the device is too old for this project: update it with `tumr mate install`."
+                .into(),
+        );
     }
     lines.join("\n") + "\n"
 }
@@ -390,6 +402,8 @@ enum Way {
     Install,
     /// A custom Mate, then in it (TMW-05).
     Build,
+    /// The project's `android` folder, then its own app (MATE-126).
+    Prebuild,
 }
 
 /// `tumr mate start`: opens the project and stays: it says what happens to the project and closes
@@ -406,9 +420,10 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
     let mut route = a.route;
     let mut installed = false;
     let mut built = false;
+    let mut prebuild = false;
     let v = loop {
         let params = json!({ "path": folder, "route": route, "accept_limits": route == "preview",
-            "show_icon": a.show_icon, "device": a.device, "profile": a.profile });
+            "show_icon": a.show_icon, "device": a.device, "profile": a.profile, "prebuild": prebuild });
         if !a.json {
             println!("Opening {folder} ...");
         }
@@ -432,9 +447,19 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
                 println!("{code}");
             }
         }
-        match choose(choice["reason"].as_str().unwrap_or_default(), person, a.yes) {
+        let own_app = choice["own_app"] != false;
+        match choose(
+            choice["reason"].as_str().unwrap_or_default(),
+            person,
+            a.yes,
+            own_app,
+        ) {
             Some(Way::Preview) => route = "preview",
             Some(Way::Full) => route = "full",
+            Some(Way::Prebuild) if !prebuild => {
+                route = "full";
+                prebuild = true;
+            }
             Some(Way::Install) if !installed => {
                 let done = install(target, None, a.device.clone(), a.yes).await;
                 if done != ExitCode::SUCCESS {
@@ -504,31 +529,38 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
 }
 
 /// Asks the person what to do; without one only `--yes` installs Mate.
-fn choose(reason: &str, person: bool, install: bool) -> Option<Way> {
+fn choose(reason: &str, person: bool, install: bool, own_app: bool) -> Option<Way> {
+    let or_own = |first: &str, letter: &str| {
+        if own_app {
+            format!("{first}, or run it as its own app? [{letter}/f/N] ")
+        } else {
+            format!("{first}? [{letter}/N] ")
+        }
+    };
+    let full = |answer: &str| (own_app && matches!(answer, "f" | "full")).then_some(Way::Full);
     match reason {
         "no-mate" if install => Some(Way::Install),
         _ if !person => None,
-        "no-mate" => {
-            match ask("Install TUMR Mate now, or run it as its own app? [i/f/N] ").as_str() {
-                "i" | "install" => Some(Way::Install),
-                "f" | "full" => Some(Way::Full),
-                _ => None,
-            }
-        }
-        "custom-mate" => {
-            match ask("Build a TUMR Mate for it, or run it as its own app? [b/f/N] ").as_str() {
-                "b" | "build" => Some(Way::Build),
-                "f" | "full" => Some(Way::Full),
-                _ => None,
-            }
-        }
-        "limits" => {
-            match ask("Open it in TUMR Mate anyway, or run it as its own app? [p/f/N] ").as_str() {
-                "p" | "preview" => Some(Way::Preview),
-                "f" | "full" => Some(Way::Full),
-                _ => None,
-            }
-        }
+        "no-mate" => match ask(&or_own("Install TUMR Mate now", "i")).as_str() {
+            "i" | "install" => Some(Way::Install),
+            other => full(other),
+        },
+        "custom-mate" => match ask(&or_own("Build a TUMR Mate for it", "b")).as_str() {
+            "b" | "build" => Some(Way::Build),
+            other => full(other),
+        },
+        "limits" => match ask(&or_own("Open it in TUMR Mate anyway", "p")).as_str() {
+            "p" | "preview" => Some(Way::Preview),
+            other => full(other),
+        },
+        "prebuild" => matches!(
+            ask("Make the android folder and run it as its own app? [y/N] ").as_str(),
+            "y" | "yes"
+        )
+        .then_some(Way::Prebuild),
+        // its packages come first; nothing to choose
+        "packages" => None,
+        _ if !own_app => None,
         _ => matches!(ask("Run it as its own app? [y/N] ").as_str(), "y" | "yes")
             .then_some(Way::Full),
     }
@@ -836,7 +868,11 @@ fn ask(question: &str) -> String {
 
 /// Why the project did not open, and what to do.
 fn choice_text(c: &Value, folder: &str) -> String {
-    let own_app = format!("As its own app: `tumr mate start --full \"{folder}\"`");
+    let own_app = if c["own_app"] == false {
+        String::new()
+    } else {
+        format!("As its own app: `tumr mate start --full \"{folder}\"`")
+    };
     let mut lines = vec![format!(
         "{}.",
         c["message"].as_str().unwrap_or("It did not open")
@@ -850,11 +886,11 @@ fn choice_text(c: &Value, folder: &str) -> String {
         Some("custom-mate") => {
             format!("A TUMR Mate made for it: `tumr mate build \"{folder}\"`. {own_app}")
         }
-        Some("packages") => return lines.join("\n"),
+        Some("packages" | "prebuild") => return lines.join("\n"),
         Some("limits") => format!("To open it anyway: `tumr mate start --preview`. {own_app}"),
         _ => own_app,
     });
-    lines.join("\n")
+    lines.join("\n").trim_end().to_string()
 }
 
 /// The file a reason comes from; one about the device has none.
@@ -1003,6 +1039,14 @@ mod tests {
         ] {
             assert!(t.contains(part), "{part} in {t}");
         }
+        let web = json!({ "reason": "limits", "message": "m", "own_app": false });
+        assert!(!choice_text(&web, "x").contains("own app"));
+        let expo = json!({ "reason": "prebuild", "message": "needs an android folder", "own_app": true,
+            "reasons": [{ "text": "may change app.json" }] });
+        assert_eq!(
+            choice_text(&expo, "x"),
+            "needs an android folder.\n  - may change app.json"
+        );
         let t = choice_text(&json!({ "reason": "no-mate", "message": "none" }), "x");
         assert!(
             t.contains("tumr mate install") && !t.contains("--preview"),
@@ -1044,10 +1088,23 @@ mod tests {
 
     #[test]
     fn nobody_is_asked_without_a_terminal() {
-        assert!(choose("limits", false, true).is_none());
-        assert!(choose("not-in-mate", false, true).is_none());
-        assert!(choose("no-mate", false, false).is_none());
-        assert!(matches!(choose("no-mate", false, true), Some(Way::Install)));
+        // MATE-126: no way installs or changes anything without a person
+        for reason in [
+            "limits",
+            "not-in-mate",
+            "custom-mate",
+            "prebuild",
+            "packages",
+        ] {
+            assert!(choose(reason, false, true, true).is_none(), "{reason}");
+        }
+        assert!(choose("packages", true, false, true).is_none());
+        assert!(choose("not-in-mate", true, false, false).is_none(), "web");
+        assert!(choose("no-mate", false, false, true).is_none());
+        assert!(matches!(
+            choose("no-mate", false, true, true),
+            Some(Way::Install)
+        ));
     }
 
     #[test]
@@ -1086,8 +1143,10 @@ mod tests {
     fn status_names_version_engines_device_and_key() {
         let mut v = on_device(&["standard", "custom"]);
         v["debug_key_sha256"] = "ab12".into();
+        v["mates"][0]["older"] = json!({ "expo": "57.0.34", "flutter": "3.50.0" });
         let t = status_text(&v);
         for part in [
+            "also opens: expo 57.0.34\n",
             "emulator-5554 (API 36)",
             "1.0 (standard, p)",
             "1.0 (custom, p)",

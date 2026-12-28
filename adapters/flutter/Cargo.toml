@@ -13,6 +13,7 @@ serde_json = "1"
 sha2 = "0.10"
 tumr-adapter = { path = "../sdk" }
 tumr-device = { path = "../../crates/tumr-device" }
+tumr-env = { path = "../../crates/tumr-env" }
 tumr-supervisor = { path = "../../crates/tumr-supervisor" }
 zip = { version = "9", default-features = false }
 

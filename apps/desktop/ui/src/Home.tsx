@@ -4,7 +4,8 @@
 import { useEffect, useState } from "react";
 import { Bot, CircleAlert, FolderOpen, Play, Plus, Smartphone, Sparkles, Wrench } from "lucide-react";
 import { agentCli, call, openPreview, openProblems } from "./api";
-import { MateList, MateProject, useMateAtHand } from "./MateProjects";
+import { MateList, MateProject, useMateAtHand, type Choice } from "./MateProjects";
+import { MateCard } from "./MateStart";
 
 interface Recent {
   path: string;
@@ -145,15 +146,27 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
   const restart = useRestartNeeded();
   const mate = useMateAtHand();
   const { phones, device, choose } = useOpenOn();
+  // MATE-135: "TUMR Mate" was chosen: Run opens a project there
+  const [mateFirst, setMateFirst] = useState(false);
+  const [asked, setAsked] = useState<{ path: string; choice: Choice } | null>(null);
+  useEffect(() => {
+    call<{ chosen?: boolean; mate?: boolean }>("settings.run_on").then((v) => setMateFirst(!!v?.chosen && !!v.mate)).catch(() => undefined);
+  }, []);
   if (!summary) return <p className="busy">Loading…</p>;
   const { session, run, problems, feed, recent } = summary;
   const live = !!run && !!session && !["stopped", "idle"].includes(session.state);
 
   const runProject = async (path: string) => {
+    const inMate = mate && mateFirst;
+    setAsked(null);
+    if (inMate && !device && phones.length === 0) {
+      return setResult((r) => ({ ...r, [path]: "No phone is connected. Open TUMR Mate on your phone, or plug the phone in." }));
+    }
     setRunning(path);
     setResult((r) => ({ ...r, [path]: "" }));
     try {
-      const v = await call<{ status: string; error?: string; seconds?: number }>("project.run", { path, watch: true, device });
+      const v = await call<{ status: string; error?: string; seconds?: number; choice?: Choice }>("project.run", { path, watch: true, device, ...(inMate ? { route: "preview" } : {}) });
+      if (v.status === "needs_choice" && v.choice) return setAsked({ path, choice: v.choice });
       if (v.status === "running") {
         openPreview().catch(() => undefined);
         setResult((r) => ({ ...r, [path]: `Running (${v.seconds ?? "?"} s)` }));
@@ -197,6 +210,7 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
           <p>Right-click its icon in the Windows tray, choose Quit, then open it. Its chats reach your app again after that.</p>
         </div>
       ))}
+      {mate && <MateCard project={run?.project ?? firstRecent?.path} />}
       <div className="card home-now">
         <div className="home-row">
           <Smartphone aria-hidden />
@@ -265,13 +279,13 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
                   Set up this project
                 </button>
               )}
-              {mate && <MateProject path={r.path} device={device} exists={r.exists} busy={!!running} onBusy={setRunning} onResult={(t) => setResult((x) => ({ ...x, [r.path]: t }))} />}
+              {mate && <MateProject path={r.path} device={device} exists={r.exists} busy={!!running} instead={mateFirst} given={asked?.path === r.path ? asked.choice : null} onBusy={setRunning} onResult={(t) => setResult((x) => ({ ...x, [r.path]: t }))} />}
             </div>
             <button className="secondary" onClick={() => onSetup(r.path)} title="Check what this project needs (Plan)">
               <Wrench aria-hidden /> Check
             </button>
             <button className="primary" disabled={!r.exists || !!running} onClick={() => runProject(r.path)}>
-              <Play aria-hidden /> {running === r.path ? "Starting…" : "Run"}
+              <Play aria-hidden /> {running === r.path ? "Starting…" : mate && mateFirst ? "Run in Mate" : "Run"}
             </button>
           </li>
         ))}
