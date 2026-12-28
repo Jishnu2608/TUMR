@@ -16,7 +16,7 @@ export type DocPage = {
 };
 
 /** RD-4, AP-15: Mate's guide joins the site with its first release (`mate-v…` on GitHub): then `true`. */
-const mateIsOut: boolean = false;
+export const mateIsOut: boolean = process.env.NEXT_PUBLIC_MATE_PREVIEW === "1"; // a look at it before the release
 
 const all: DocPage[] = [
   {
@@ -110,7 +110,7 @@ const all: DocPage[] = [
     slug: ["guides", "tumr-mate"],
     title: "TUMR Mate",
     description: "Open your projects on your phone without installing each one, over a cable or Wi-Fi, with live changes.",
-    search: { title: "Open React Native, Flutter, web and Kotlin projects on your phone", description: "TUMR Mate opens your projects on an Android phone or emulator in seconds, over USB or Wi-Fi, with live changes, and makes demos that run without your PC." },
+    search: { title: "TUMR Mate: open your projects on your Android phone", description: "TUMR Mate opens your projects on an Android phone or emulator in seconds, over USB or Wi-Fi, with live changes, and makes demos that run without your PC." },
     group: "Guides",
     source: { kind: "generated", file: "tumr-mate.md", format: "md" },
   },

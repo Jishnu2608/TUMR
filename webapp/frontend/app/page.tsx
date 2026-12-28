@@ -5,6 +5,7 @@ import { VsCode } from "@/components/home/VsCode";
 import { Pillars } from "@/components/home/sections/Pillars";
 import { HowItWorks } from "@/components/home/sections/HowItWorks";
 import { FixLoop } from "@/components/home/FixLoop";
+import { Mate } from "@/components/home/sections/Mate";
 import { Frameworks } from "@/components/home/sections/Frameworks";
 import { Agents } from "@/components/home/sections/Agents";
 import { ArchitectureSection } from "@/components/home/sections/ArchitectureSection";
@@ -53,6 +54,7 @@ export default function Home() {
       <Hero hasRelease={hasRelease} showcase={<DeviceLab poster={<ShowcaseStage />} />} />
       <Pillars />
       <HowItWorks />
+      <Mate />
       <FixLoop />
       <Frameworks />
       <Agents tools={tools} />

@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(site.url),
   alternates: { canonical: "./" }, // each page names its own address
   // shared links: title and text are the page's own, the picture is app/opengraph-image.png
-  openGraph: { type: "website", siteName: site.name, locale: "en_GB", url: "./" },
+  openGraph: { type: "website", siteName: site.shortName, locale: "en_GB", url: "./" },
   twitter: { card: "summary_large_image" },
   verification: {
     google: site.verification.google ?? undefined,

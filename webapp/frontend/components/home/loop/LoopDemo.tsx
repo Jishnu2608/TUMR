@@ -5,7 +5,7 @@ import { Pause, Play, RotateCcw, StepForward } from "lucide-react";
 import { gsap, prefersReducedMotion, registerGsap, refreshPriority, useGSAP } from "@/design-system/motion";
 import { cn } from "@/lib/cn";
 import { LoopStage } from "./LoopStage";
-import { buildScene } from "./scene";
+import { buildScene, playIntro } from "./scene";
 import { runSeconds, sceneEnd, starts, steps } from "./loop-data";
 
 const last = steps.length - 1;
@@ -68,6 +68,7 @@ export function LoopDemo({ exits }: { exits: ReactNode }) {
         const still = Boolean(ctx.conditions?.calm);
         setCalm(still);
         const t = buildScene(el);
+        let intro: gsap.core.Timeline | null = null;
         t.eventCallback("onUpdate", () => paint(t.time()));
         t.eventCallback("onComplete", () => {
           wants.current = false;
@@ -89,6 +90,7 @@ export function LoopDemo({ exits }: { exits: ReactNode }) {
             onToggle: (self) => {
               if (self.isActive && !begun) {
                 begun = true;
+                intro = playIntro(el);
                 wants.current = true;
               }
               if (!wants.current) return;
@@ -99,6 +101,7 @@ export function LoopDemo({ exits }: { exits: ReactNode }) {
           });
         }
         return () => {
+          intro?.revert();
           t.kill();
           tl.current = null;
           wants.current = false;

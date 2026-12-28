@@ -13,9 +13,9 @@
  *   scroll) is shown too, and a safety timer shows anything still hidden.
  *
  * Pinning rules (owner constraints §4.1 and D5/D6 — read before adding any `pin`):
- * 1. At most ONE pinned section on a page, and never in the hero. The workflow tabs (D6) and the
- *    particle dissolve (D5) are not pinned. The only candidate today is the Device Lab (R8),
- *    and only if its static fallback works without the pin.
+ * 1. At most ONE pinned section on a page, and never in the hero: on the home page it is TUMR Mate
+ *    (owner, 2026-12-28), held by `position: sticky`, so it needs no pin spacing. Its static form
+ *    works without the pin.
  * 2. Create ScrollTriggers top to bottom. A trigger created out of page order (lazy section,
  *    late data) must set `refreshPriority` = its section's order from `SECTION_ORDER`, so pins
  *    and the triggers below them are measured in page order.
@@ -67,6 +67,7 @@ export const SECTION_ORDER = [
   "hero",
   "pillars",
   "how",
+  "mate",
   "loop",
   "frameworks",
   "lab",

@@ -117,7 +117,9 @@ export function LoopStage() {
                 </mask>
               ))}
             </defs>
-            <Ticks stroke="var(--band-line)" />
+            <g data-l="ring-base">
+              <Ticks stroke="var(--band-line)" />
+            </g>
             <g mask="url(#loop-mask-signal)">
               <Ticks stroke="var(--signal-light)" name="ring-signal" hidden />
             </g>
@@ -127,7 +129,7 @@ export function LoopStage() {
             </g>
           </svg>
           <div className="loop-ring-text">
-            <strong>TUMR</strong>
+            <RingLogo />
             <span className="loop-layers">
               <span data-l="st-watch" className="loop-gone">watching</span>
               <span data-l="st-build" className="loop-gone">building</span>
@@ -165,6 +167,35 @@ export function LoopStage() {
   );
 }
 
+/**
+ * The TUMR logo in the ring. Its pixels show the state too: they shimmer while TUMR builds, fall
+ * out when the app crashes and snap back when it runs (`scene.ts` moves the `logo-px`).
+ */
+function RingLogo() {
+  const pixels = [
+    [46, 4],
+    [57, 4],
+    [68, 13],
+    [68, 24],
+    [68, 35],
+  ];
+  return (
+    <svg viewBox="20 4 316.6 88" className="loop-logo" role="img" aria-label="TUMR" overflow="visible">
+      <path fill="currentColor" d="M43 92H34A14 14 0 0 1 20 78V18A14 14 0 0 1 34 4H43V12H34A6 6 0 0 0 28 18V78A6 6 0 0 0 34 84H43Z" />
+      {pixels.map(([x, y]) => (
+        <rect key={y * 100 + x} x={x} y={y} width="8" height="8" fill="currentColor" data-l="logo-px" />
+      ))}
+      <path fill="var(--signal-light)" d="M48 48L92 48L92 59L81 59L81 70L70 70L70 81L59 81L59 92L48 92Z" data-l="logo-pointer" />
+      <g fill="currentColor" transform="translate(110 20.5) scale(0.55)">
+        <path data-l="logo-letter" d="M0 0H88V26H73.67A16.67 16.67 0 0 0 57 42.67V100H31V42.67H22.67V34.33H14.33V26H0Z" />
+        <path data-l="logo-letter" d="M100 0H126V74H146A12 12 0 0 0 158 62V0H184V74A26 26 0 0 1 158 100H116.67V91.67H108.33V83.33H100Z" />
+        <path data-l="logo-letter" d="M198 100V16.67H206.33V8.33H214.67V0H286A26 26 0 0 1 312 26V100H286V24H268V66H242V24H224V100Z" />
+        <path data-l="logo-letter" fillRule="evenodd" d="M326 100V16.67H334.33V8.33H342.67V0H378A33 33 0 0 1 390 63.7L412 100H382L363 66H352V100ZM352 24V43H376A9.5 9.5 0 0 0 376 24Z" />
+      </g>
+    </svg>
+  );
+}
+
 function Head({ name, role }: { name: string; role: string }) {
   return (
     <p className="loop-head">
@@ -177,7 +208,7 @@ function Head({ name, role }: { name: string; role: string }) {
 function Wire({ lane, words }: { lane: Lane; words: [string, string] }) {
   return (
     <g data-lane={lane}>
-      <path className="loop-wire" markerEnd="url(#loop-arrow)" />
+      <path className="loop-wire" pathLength={1} markerEnd="url(#loop-arrow)" />
       <path className="loop-wire-lit" pathLength={1} data-l={`lit-${lane}`} />
       <path className="loop-comet" pathLength={1} data-l={`comet-${lane}`} />
       <g className="loop-word">

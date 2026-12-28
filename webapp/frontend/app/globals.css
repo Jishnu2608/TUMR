@@ -2310,10 +2310,11 @@ html[data-cursor="on"] body::after { opacity: 1; }
     text-align: center;
     line-height: 1.35;
   }
-  .loop-ring-text strong {
-    font-size: 1.875rem;
-    font-weight: 600;
-    letter-spacing: -0.035em;
+  .loop-ring .loop-logo {
+    width: 8.25rem;
+    height: auto;
+    margin-bottom: 0.5rem;
+    overflow: visible;
   }
   .loop-ring-text > span {
     font-family: var(--ff-mono);
@@ -2634,8 +2635,9 @@ html[data-cursor="on"] body::after { opacity: 1; }
     .loop-ring-text .loop-round {
       font-size: 0.75rem;
     }
-    .loop-ring-text strong {
-      font-size: 1.125rem;
+    .loop-ring .loop-logo {
+      width: 5rem;
+      margin-bottom: 0.25rem;
     }
     .loop-word text {
       font-size: 0.75rem;
@@ -2657,6 +2659,473 @@ html[data-cursor="on"] body::after { opacity: 1; }
     }
     .loop-detail {
       min-height: 21rem;
+    }
+  }
+}
+
+/* ------------------------------------------------------------ TUMR Mate (one film: scan, open, save) */
+/* The markup is the end state. `data-film` is set by the script: "scroll" holds the scene in place
+   while the reader scrolls through it, "play" lets it run by itself. */
+@layer components {
+  .mate-gone {
+    opacity: 0;
+    visibility: hidden;
+  }
+  .mate-band {
+    position: relative;
+    z-index: 1; /* its phone flies over the section below */
+    --logo-pointer: var(--signal-light);
+  }
+  .mate-pin {
+    display: grid;
+    align-items: center;
+    padding-block: clamp(4rem, 8vw, 7rem);
+  }
+  .mate-grid {
+    display: grid;
+    gap: 3rem;
+  }
+  .mate-logo {
+    height: 2.5rem;
+    margin-bottom: 1.75rem;
+  }
+  .mate-steps {
+    display: grid;
+    gap: 1.5rem;
+    margin-top: 2.25rem;
+    max-width: 30rem;
+  }
+  .mate-steps li {
+    --p: 1;
+    position: relative;
+    padding-left: 1.5rem;
+    transition: transform 0.5s var(--ease-out);
+  }
+  .mate-steps h3 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    line-height: 1.35;
+    transition: color 0.4s;
+  }
+  .mate-steps p {
+    margin-top: 0.3rem;
+    line-height: 1.55;
+    color: var(--ink-2);
+    text-wrap: pretty;
+    transition: color 0.4s;
+  }
+  .mate[data-film] li:not([data-on]) h3 {
+    color: var(--band-ink-2);
+  }
+  .mate[data-film] li[data-on] {
+    transform: translateX(0.6rem);
+  }
+  .mate[data-film] li[data-on] p {
+    color: var(--band-ink);
+  }
+  .mate-step-track {
+    position: absolute;
+    inset-block: 0.3rem;
+    left: 0;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--band-line);
+    overflow: hidden;
+  }
+  .mate-step-track::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--signal-light);
+    transform: scaleY(var(--p));
+    transform-origin: 50% 0;
+  }
+  .mate-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 2.25rem;
+  }
+
+  .mate-stage {
+    position: relative;
+    height: 39rem;
+    perspective: 1200px;
+  }
+  .mate-canvas {
+    position: absolute;
+    inset: -4rem -1rem;
+    width: calc(100% + 2rem);
+    height: calc(100% + 8rem);
+    pointer-events: none;
+  }
+  .mate-fly {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: min(16.75rem, 58%);
+    margin-left: calc(min(16.75rem, 58%) / -2);
+    aspect-ratio: 566 / 1226;
+    translate: 0 -50%;
+  }
+  .mate-tilt {
+    height: 100%;
+    transform-style: preserve-3d;
+  }
+  .mate-phone {
+    position: relative;
+    height: 100%;
+    padding: 0.5rem;
+    border: 1px solid var(--phone-edge);
+    border-radius: 2.1rem;
+    background: var(--phone-body);
+    box-shadow: 0 30px 80px rgb(0 0 0 / 0.45);
+  }
+  .mate-screen {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+    border-radius: 1.6rem;
+    background: #f2f0ea; /* Mate's own ground, so that rows may appear on it */
+  }
+  .mate-screen img,
+  .mate-app {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+  }
+  .mate-glow {
+    position: absolute;
+    inset: -2px;
+    border: 2px solid var(--sage);
+    border-radius: inherit;
+    box-shadow: 0 0 60px rgb(168 184 160 / 0.32);
+    pointer-events: none;
+  }
+  .mate-tap,
+  .mate-ripple {
+    position: absolute;
+    left: 50%;
+    width: 2.5rem;
+    height: 2.5rem;
+    margin: -1.25rem 0 0 -1.25rem;
+    border-radius: 50%;
+  }
+  .mate-tap {
+    border: 2px solid var(--signal);
+    background: rgb(66 99 235 / 0.28);
+  }
+  .mate-ripple {
+    background: rgb(66 99 235 / 0.4);
+  }
+
+  .mate-reticle {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: min(24rem, 84%);
+    aspect-ratio: 1;
+    translate: -50% -50%;
+  }
+  .mate-reticle i {
+    position: absolute;
+    width: 2.75rem;
+    height: 2.75rem;
+    border: 3px solid var(--signal-light);
+    border-right: 0;
+    border-bottom: 0;
+    border-top-left-radius: 1rem;
+  }
+  .mate-reticle i:nth-child(2) {
+    right: 0;
+    rotate: 90deg;
+  }
+  .mate-reticle i:nth-child(3) {
+    right: 0;
+    bottom: 0;
+    rotate: 180deg;
+  }
+  .mate-reticle i:nth-child(4) {
+    bottom: 0;
+    rotate: 270deg;
+  }
+  .mate-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 1rem;
+    border-radius: 99px;
+    background: var(--signal);
+    color: #fff;
+    font-size: 0.9375rem;
+    font-weight: 550;
+  }
+  .mate-paired {
+    position: absolute;
+    bottom: 5%;
+    left: 50%;
+    translate: -50% 0;
+  }
+
+  .mate-card {
+    position: absolute;
+    width: max-content;
+  }
+  .mate-card > div {
+    display: grid;
+    padding: 0.8rem 1.1rem;
+    border: 1px solid var(--band-line);
+    border-radius: var(--r-md);
+    background: var(--band-surface);
+    box-shadow: 0 14px 34px rgb(0 0 0 / 0.3);
+    line-height: 1.4;
+  }
+  .mate-card strong {
+    font-size: 1.0625rem;
+    font-weight: 600;
+  }
+  .mate-card span {
+    font-family: var(--ff-mono);
+    font-size: 0.8125rem;
+    color: var(--ink-2);
+  }
+  .mate[data-live] .mate-card > div {
+    animation: mate-float 5s ease-in-out infinite alternate;
+  }
+  .mate-card:nth-of-type(even) > div {
+    animation-duration: 6.4s !important;
+    animation-direction: alternate-reverse !important;
+  }
+  @keyframes mate-float {
+    from {
+      transform: translate(0, -7px) rotate(-1.2deg);
+    }
+    to {
+      transform: translate(3px, 8px) rotate(1.2deg);
+    }
+  }
+
+  .mate-wires {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .mate-wires path {
+    fill: none;
+    stroke-linecap: round;
+  }
+  .mate-wire {
+    stroke: var(--signal-light);
+    stroke-width: 3;
+    stroke-dasharray: 2 11;
+  }
+  .mate[data-live] .mate-wire {
+    animation: mate-run 0.9s linear infinite;
+  }
+  @keyframes mate-run {
+    to {
+      stroke-dashoffset: -26;
+    }
+  }
+  .mate-comet {
+    stroke: var(--signal-light);
+    stroke-width: 15;
+    stroke-dasharray: 0.001 2;
+  }
+
+  .mate-editor {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: min(23rem, 52%);
+    translate: 0 -50%;
+    padding: 1.1rem 0 1.1rem;
+    border: 1px solid var(--band-line);
+    border-radius: var(--r-md);
+    background: var(--band-sunken);
+    box-shadow: 0 24px 60px rgb(0 0 0 / 0.35);
+  }
+  .mate-file {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-inline: 1.1rem;
+    font-family: var(--ff-mono);
+    font-size: 0.8125rem;
+    color: var(--ink-2);
+  }
+  .mate-swatch {
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 50%;
+    background: #34c759; /* the sample's own colour */
+  }
+  .mate-editor pre {
+    margin-top: 0.8rem;
+    font-size: 0.8125rem;
+    line-height: 1.9;
+    white-space: pre-wrap;
+    color: var(--band-ink);
+  }
+  .mate-editor pre > span {
+    display: block;
+    padding-inline: 1.1rem;
+  }
+  .mate-editor b {
+    font-weight: 400;
+    color: var(--band-accent);
+  }
+  .mate-line-on {
+    background: rgb(106 134 242 / 0.18);
+  }
+  .mate-digits {
+    display: inline-flex;
+    vertical-align: top;
+  }
+  .mate-digits > span {
+    display: block;
+    height: 1.9em;
+    overflow: hidden;
+  }
+  .mate-digits > span > span {
+    display: grid;
+    transform: translateY(-50%);
+  }
+  .mate-digits i {
+    height: 1.9em;
+    font-style: normal;
+  }
+  .mate-caption {
+    display: none;
+    position: absolute;
+    inset: auto 0 0;
+    text-align: center;
+    font-size: 1.125rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .mate-keys {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-top: 1rem;
+    padding-inline: 1.1rem;
+  }
+  .mate-keys kbd {
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--band-line);
+    border-bottom-width: 3px;
+    border-radius: var(--r-sm);
+    background: var(--band-surface);
+    font-family: var(--ff-sans);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+  .mate-saved {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-left: auto;
+    font-size: 0.875rem;
+    font-weight: 550;
+    color: var(--band-sage);
+  }
+
+  @media (min-width: 1024px) {
+    .mate-grid {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: clamp(2rem, 4vw, 5rem);
+      align-items: center;
+    }
+    .mate:not([data-film="play"]) .mate-fly {
+      left: 77%;
+    }
+    .mate[data-film="scroll"] .mate-fly {
+      left: 50%;
+    }
+  }
+  /* the same condition as the script's: the page has its full height before the script runs */
+  @media (min-width: 1024px) and (min-height: 620px) and (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    .mate .mate-track {
+      height: 620vh;
+    }
+    .mate .mate-pin {
+      position: sticky;
+      top: var(--header-h);
+      height: calc(100vh - var(--header-h));
+      padding-block: 0;
+    }
+    .mate .mate-stage {
+      height: min(39rem, 100vh - var(--header-h) - 3rem);
+    }
+    .mate .mate-fly {
+      width: auto;
+      height: min(36.25rem, 100vh - var(--header-h) - 4.5rem);
+      margin-left: calc(min(36.25rem, 100vh - var(--header-h) - 4.5rem) * -0.2308);
+      margin-top: calc(min(36.25rem, 100vh - var(--header-h) - 4.5rem) / -2);
+      translate: none; /* the script moves it */
+    }
+  }
+  @media (max-width: 1023.98px) {
+    .mate-stage {
+      max-width: 34rem;
+      width: 100%;
+      margin-inline: auto;
+      height: 40rem;
+    }
+    .mate-fly {
+      top: 56%;
+      width: min(13rem, 58%);
+      margin-left: calc(min(13rem, 58%) / -2);
+    }
+    .mate-phone {
+      border-radius: 2rem;
+      padding: 0.4rem;
+    }
+    .mate-screen {
+      border-radius: 1.6rem;
+    }
+    .mate-editor {
+      top: 0;
+      left: 50%;
+      width: min(21rem, 100%);
+      margin-left: calc(min(21rem, 100%) / -2);
+      padding-block: 0.7rem;
+      translate: none;
+    }
+    .mate-editor pre {
+      margin-top: 0.3rem;
+      font-size: 0.75rem;
+      white-space: pre;
+    }
+    .mate-editor pre > span:not(.mate-line-on) {
+      display: none;
+    }
+    .mate-keys {
+      margin-top: 0.6rem;
+    }
+    .mate-caption {
+      display: block;
+    }
+    .mate-card > div {
+      padding: 0.5rem 0.7rem;
+    }
+    .mate-card strong {
+      font-size: 0.9375rem;
+    }
+    .mate-card span {
+      font-size: 0.6875rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mate-steps li {
+      transition: none;
     }
   }
 }

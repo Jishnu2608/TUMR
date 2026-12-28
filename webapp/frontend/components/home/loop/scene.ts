@@ -6,6 +6,18 @@ const colour: Record<Tone, string> = { signal: "var(--signal-light)", coral: "va
 /** The same tones for small text on the dark ground (WCAG AA). */
 const textColour: Record<Tone, string> = { signal: "var(--band-accent)", coral: "var(--band-coral)", sage: "var(--band-sage)" };
 
+/** Once, when the section comes up: the lines draw themselves, the ring turns in, the logo builds up. */
+export function playIntro(root: HTMLElement) {
+  const q = (n: string) => gsap.utils.toArray<HTMLElement>(`[data-l="${n}"]`, root);
+  const wires = gsap.utils.toArray<SVGPathElement>(".loop-wire", root);
+  return gsap
+    .timeline({ defaults: { ease: ease.enter } })
+    .fromTo(wires, { strokeDasharray: "1 1", strokeDashoffset: 1 }, { strokeDashoffset: 0, duration: 0.9, ease: ease.change, stagger: 0.14, clearProps: "strokeDasharray,strokeDashoffset" }, 0)
+    .fromTo(q("ring-base"), { rotation: -150, scale: 0.55, opacity: 0, transformOrigin: "50% 50%" }, { rotation: 0, scale: 1, opacity: 1, duration: 1.1 }, 0)
+    .fromTo(gsap.utils.toArray(".loop-logo > path, .loop-logo rect", root), { scale: 0, transformOrigin: "50% 50%" }, { scale: 1, duration: 0.5, ease: "back.out(2.2)", stagger: 0.06 }, 0.25)
+    .fromTo(q("logo-letter"), { yPercent: 60, opacity: 0 }, { yPercent: 0, opacity: 1, duration: 0.5, stagger: 0.07 }, 0.45);
+}
+
 /**
  * The run as one paused timeline. The page arrives in the end state, so the first block puts the
  * scene to its beginning; after that only `to` tweens, which makes every moment reachable by
@@ -24,7 +36,14 @@ export function buildScene(root: HTMLElement): gsap.core.Timeline {
   gsap.set([diff1, diff2], { clipPath: "inset(0 100% 0 0)" });
   for (const l of ["save", "install", "observe", "report"]) gsap.set(q(`lit-${l}`, `comet-${l}`), { autoAlpha: 0 });
 
+  const pixels = q("logo-px");
+  gsap.set(pixels, { x: 0, y: 0, rotation: 0, opacity: 1, fill: "var(--band-ink)", transformOrigin: "50% 50%" });
+
   const tl = gsap.timeline({ paused: true, defaults: { duration: 0.3, ease: ease.enter } });
+
+  /** The logo's pixels run while TUMR works. */
+  const shimmer = (at: number, times: number) =>
+    tl.to(pixels, { keyframes: { opacity: [1, 0.15, 1], fill: ["var(--band-ink)", "var(--signal-light)", "var(--band-ink)"] }, duration: 0.55, ease: "none", stagger: { each: 0.09, repeat: times } }, at);
 
   /** One text or picture takes the place of another. */
   const swap = (from: string, to: string, at: number) => tl.to(q(from), { autoAlpha: 0, duration: 0.2 }, at).to(q(to), { autoAlpha: 1 }, at + 0.12);
@@ -55,6 +74,8 @@ export function buildScene(root: HTMLElement): gsap.core.Timeline {
   swap("dev-before", "dev-install", build + 2.9);
   tl.to(q("shot-before"), { autoAlpha: 0.3 }, build + 2.9); // the new version takes its place
 
+  shimmer(build + 0.9, 3);
+
   // 3 crash: the app opens and is gone; the home screen is what remains
   tl.to(q("shot-before"), { scale: 0.86, autoAlpha: 0, duration: 0.28, ease: "power2.in" }, crash + 0.15)
     .to(q("shot-home"), { autoAlpha: 1, duration: 0.25 }, crash + 0.3)
@@ -66,6 +87,10 @@ export function buildScene(root: HTMLElement): gsap.core.Timeline {
   send("observe", 1, "coral", crash + 1.1);
   tl.to(q("ring-signal"), { autoAlpha: 0 }, crash + 1.95).to(q("ring-coral"), { autoAlpha: 1 }, crash + 1.95);
   swap("st-build", "st-crash", crash + 1.95);
+  // the logo loses its pixels
+  tl.set(pixels, { fill: "var(--coral)" }, crash + 1.95)
+    .to(pixels, { y: (i: number) => 70 + i * 9, x: (i: number) => 14 + i * 7, rotation: (i: number) => 90 + i * 55, duration: 0.6, ease: "power2.in", stagger: 0.05 }, crash + 1.97)
+    .to(pixels, { opacity: 0.55, duration: 0.3 }, crash + 2.5);
 
   // 4 report: the crash goes back to the agent, which wanted to stop
   send("report", 1, "coral", report + 0.1);
@@ -91,6 +116,9 @@ export function buildScene(root: HTMLElement): gsap.core.Timeline {
   tl.to(q("mask-signal"), { strokeDashoffset: 0, duration: 1.2, ease: "none" }, rebuild + 0.65)
     .to(q("glow-coral"), { autoAlpha: 0 }, rebuild + 1.9);
   send("install", 2, "signal", rebuild + 1.9, 0.8);
+  // they find their places again, one after the other
+  tl.to(pixels, { x: 0, y: 0, rotation: 0, opacity: 1, duration: 0.5, ease: "back.out(1.8)", stagger: 0.09 }, rebuild + 0.7).to(pixels, { fill: "var(--band-ink)", duration: 0.2, stagger: 0.09 }, rebuild + 1);
+  shimmer(rebuild + 1.75, 1);
   swap("dev-crash", "dev-install", rebuild + 2.3);
   tl.to(q("shot-home"), { autoAlpha: 0.3 }, rebuild + 2.3);
 
@@ -105,6 +133,7 @@ export function buildScene(root: HTMLElement): gsap.core.Timeline {
   send("observe", 2, "sage", ready + 0.8, 0.8);
   tl.to(q("mask-sage"), { strokeDashoffset: 0, duration: 0.7, ease: ease.change }, ready + 1.5).to(q("ring-signal"), { autoAlpha: 0, duration: 0.5 }, ready + 1.7);
   swap("st-build", "st-ready", ready + 1.6);
+  tl.to(pixels, { keyframes: { y: [0, -9, 0], fill: ["var(--band-ink)", "var(--sage)", "var(--band-ink)"] }, duration: 0.5, ease: "none", stagger: 0.07 }, ready + 1.6);
 
   // 8 stop: nothing is open, the agent may finish; the whole path rests in sage
   send("report", 2, "sage", stop + 0.1, 0.8);
