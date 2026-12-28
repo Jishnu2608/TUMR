@@ -1,8 +1,8 @@
 /**
- * One recorded run (2026-12-23, `docs/usb/evidence/web-015b`): Claude Code (Haiku 5.5) on a copy of
- * the Kotlin sample, on the emulator, with TUMR's stop hook. The crash was planted: a key without a
- * name for screen readers. `at` is the real second of the run; quoted words are from its record,
- * "…" marks what was left out. The scene plays it faster, it adds nothing.
+ * One recorded run (2026-12-29, `docs/usb/evidence/web-023`): Claude Code (Haiku 5.5) on the sample
+ * Maison Vale (React Native), on the emulator, with TUMR's stop hook. The error was planted: a table
+ * of colour names for screen readers without yellow. `at` is the real second of the run; quoted
+ * words are from its record, "…" marks what was left out. The scene plays it faster, it adds nothing.
  */
 export type Tone = "signal" | "coral" | "sage";
 
@@ -21,45 +21,45 @@ export type LoopStep = {
   diff?: { file: string; lines: string[] };
 };
 
-export const runSeconds = 60;
+export const runSeconds = 41;
 
 export const steps: LoopStep[] = [
   {
     id: "change",
     label: "Change",
     title: "Claude Code makes the change",
-    why: "You asked for a blue = key. It is done with the code, but nobody has run the app yet.",
+    why: "You asked for a saffron velvet. The new cloth is in the list and the shop starts with it, but nobody has looked at the app yet.",
     tone: "signal",
-    at: 7,
+    at: 18,
     who: "agent",
-    record: { from: "Claude Code", text: "The = key is now blue (#0A84FF) instead of green. … I haven't built or run the app, so I haven't seen it on a device." },
+    record: { from: "Claude Code", text: "I added Saffron velvet to `src/shop.ts`, and `App.tsx` now opens with it selected. … the changes are checked by reading only." },
   },
   {
-    id: "build",
-    label: "Build",
-    title: "TUMR builds and installs it",
-    why: "The saved file starts the build by itself. The code compiles, so a build alone would say that all is well.",
+    id: "run",
+    label: "Run",
+    title: "TUMR brings it into the app",
+    why: "The saved files reach the running app by themselves. Reading the code would say that all is well.",
     tone: "signal",
-    at: 8,
+    at: 19,
     who: "tumr",
   },
   {
-    id: "crash",
-    label: "Crash",
-    title: "The app closes as soon as it starts",
-    why: "The new x² key has no name in the map for screen readers. Claude Code had not opened this file.",
+    id: "error",
+    label: "Error",
+    title: "The shop does not open",
+    why: "Screen readers hear the colour of each cloth, and the table behind it has no yellow. Claude Code had not opened this file.",
     tone: "coral",
-    at: 31,
+    at: 26,
     who: "device",
-    record: { from: "Runtime", text: "crash at app/src/main/kotlin/…/SpokenNames.kt:17: java.util.NoSuchElementException: Key x² is missing in the map.", mono: true },
+    record: { from: "Runtime", text: "runtime error at src/tone.ts:10: TypeError: Cannot read property 'name' of undefined (in component <App>)", mono: true },
   },
   {
     id: "report",
     label: "Report",
-    title: "TUMR sends the crash back",
+    title: "TUMR sends the error back",
     why: "This is why the loop goes round again: Claude Code wanted to stop, but the app did not run.",
     tone: "coral",
-    at: 32,
+    at: 27,
     who: "tumr",
     record: { from: "Runtime", text: "the app on the emulator does not work yet. … fix these problems now, also when they are in files you did not change" },
   },
@@ -67,42 +67,42 @@ export const steps: LoopStep[] = [
     id: "fix",
     label: "Fix",
     title: "Claude Code fixes the source",
-    why: "The report names the file and the line, so the fix is one entry in one file.",
+    why: "The report names the file, so the fix goes to the right place: the missing colours.",
     tone: "signal",
-    at: 35,
+    at: 34,
     who: "agent",
-    record: { from: "Claude Code", text: "The map has no entry for x², which is a key on the keypad, so getValue throws. I'll add the missing entry." },
-    diff: { file: "SpokenNames.kt", lines: ['- "%" to "percent",', '+ "x²" to "square",'] },
+    record: { from: "Claude Code", text: "The colour-name table had gaps in the hue circle … I added `yellow`, `teal` and `purple` entries so the table covers the full 0–360° range." },
+    diff: { file: "tone.ts", lines: ["+ { name: 'yellow', from: 25, to: 70 },", "+ { name: 'teal', from: 170, to: 190 },", "+ { name: 'purple', from: 260, to: 330 },"] },
   },
   {
-    id: "rebuild",
-    label: "Rebuild",
-    title: "TUMR builds it again",
-    why: "Same path, second time round. The agent waits for the result instead of guessing.",
+    id: "rerun",
+    label: "Run again",
+    title: "TUMR brings in the fix",
+    why: "Same path, second time round. The agent asks for the result instead of guessing.",
     tone: "signal",
-    at: 36,
+    at: 35,
     who: "tumr",
-    record: { from: "Runtime", text: "building: :app:processDebugResources", mono: true },
+    record: { from: "Claude Code calls", text: "mcp__tumr__runtime_status", mono: true },
   },
   {
     id: "ready",
     label: "Ready",
-    title: "The app runs",
-    why: "The calculator is on the screen, with the x² key and the blue = key.",
+    title: "The shop opens in saffron",
+    why: "The new chair is on the screen, with its own name and price.",
     tone: "sage",
-    at: 46,
+    at: 37,
     who: "device",
-    record: { from: "Runtime", text: '{ "status": "ready", "app_alive": true, "problems": [] }', mono: true },
+    record: { from: "Runtime", text: '{ "state": "running", "alive": true, "problems": { "total": 0 } }', mono: true },
   },
   {
     id: "stop",
     label: "Stop",
     title: "Only now Claude Code stops",
-    why: "No problem is open, so TUMR lets it finish: 28 seconds after the report, with the build and a look at the phone's screen.",
+    why: "No problem is open, so TUMR lets it finish: 13 seconds after the report.",
     tone: "sage",
-    at: 60,
+    at: 40,
     who: "agent",
-    record: { from: "Claude Code", text: "The crash is fixed and the app is running cleanly on the emulator" },
+    record: { from: "Claude Code", text: "The crash is fixed and the runtime now reports no problems." },
   },
 ];
 

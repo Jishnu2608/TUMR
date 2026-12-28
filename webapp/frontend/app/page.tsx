@@ -29,7 +29,7 @@ export default function Home() {
         data={{
           "@context": "https://schema.org",
           "@graph": [
-            { "@type": "WebSite", name: site.shortName, alternateName: site.name, url: `${site.url}/`, inLanguage: "en" },
+            { "@type": "WebSite", name: site.shortName, alternateName: [site.name, site.domain], url: `${site.url}/`, inLanguage: "en" },
             {
               "@type": "SoftwareApplication",
               name: site.shortName,

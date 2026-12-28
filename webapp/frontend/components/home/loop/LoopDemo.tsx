@@ -199,7 +199,7 @@ export function LoopDemo({ exits }: { exits: ReactNode }) {
           )}
           <p className="loop-clock">
             <span ref={clockEl}>{clock(runSeconds)}</span>
-            <span className="loop-clock-of"> of 1:00 in the real run</span>
+            <span className="loop-clock-of"> of {clock(runSeconds)} in the real run</span>
           </p>
         </div>
 
@@ -252,8 +252,8 @@ export function LoopDemo({ exits }: { exits: ReactNode }) {
         {exits}
       </div>
       <p className="t-desc loop-source">
-        A recorded run of Claude Code on the sample calculator, on the Android emulator, played faster. We planted the crash. TUMR runs apps on
-        your phone over USB too.
+        A recorded run of Claude Code on Maison Vale, a sample shop in React Native, on the Android emulator, played faster. We planted the error.
+        TUMR runs apps on your phone over USB too.
       </p>
     </div>
   );

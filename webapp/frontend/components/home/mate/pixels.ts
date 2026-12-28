@@ -166,7 +166,7 @@ export function createPixels(canvas: HTMLCanvasElement) {
     flights.forEach((f, i) => {
       const at = s.flights[i];
       if (at <= 0 || at >= 1.5) return;
-      ctx.fillStyle = blue;
+      ctx.fillStyle = projects[i].tint;
       for (let k = 1; k < 26; k++) {
         const t = at - k * 0.02;
         if (t <= 0 || t >= 1) continue;

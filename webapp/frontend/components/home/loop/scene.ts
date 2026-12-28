@@ -28,13 +28,16 @@ export function buildScene(root: HTMLElement): gsap.core.Timeline {
   const [change, build, crash, report, fix, rebuild, ready, stop] = starts;
   const words = (["save", "install", "observe", "report"] as Lane[]).flatMap((l) => [`word1-${l}`, `word2-${l}`]);
 
-  gsap.set(q("work2", "report", "diff2", "say-done", "say-back", "say-wait", "say-stop", "st-build", "st-crash", "st-ready", "round2", "ring-coral", "shot-home", "shot-fixed", "glow-coral", "glow-sage", "dev-install", "dev-crash", "dev-ready", ...words), { autoAlpha: 0 });
+  gsap.set(q("work2", "report", "diff2", "say-done", "say-back", "say-wait", "say-stop", "st-build", "st-crash", "st-ready", "round2", "ring-coral", "shot-error", "shot-fixed", "glow-coral", "glow-sage", "dev-install", "dev-crash", "dev-ready", ...words), { autoAlpha: 0 });
   gsap.set(q("work1", "say-write", "st-watch", "round1", "ring-signal", "ring-sage", "shot-before", "dev-before"), { autoAlpha: 1 });
   gsap.set(q("mask-signal", "mask-sage"), { strokeDashoffset: 1 });
   const diff1 = root.querySelectorAll('[data-l="work1"] [data-diff]');
   const diff2 = root.querySelectorAll('[data-l="diff2"] [data-diff]');
   gsap.set([diff1, diff2], { clipPath: "inset(0 100% 0 0)" });
   for (const l of ["save", "install", "observe", "report"]) gsap.set(q(`lit-${l}`, `comet-${l}`), { autoAlpha: 0 });
+
+  gsap.set(q("shot-error"), { clipPath: "inset(0 0 100% 0)" });
+  gsap.set(q("shot-fixed"), { clipPath: "circle(0% at 50% 27%)" });
 
   const pixels = q("logo-px");
   gsap.set(pixels, { x: 0, y: 0, rotation: 0, opacity: 1, fill: "var(--band-ink)", transformOrigin: "50% 50%" });
@@ -76,9 +79,10 @@ export function buildScene(root: HTMLElement): gsap.core.Timeline {
 
   shimmer(build + 0.9, 3);
 
-  // 3 crash: the app opens and is gone; the home screen is what remains
-  tl.to(q("shot-before"), { scale: 0.86, autoAlpha: 0, duration: 0.28, ease: "power2.in" }, crash + 0.15)
-    .to(q("shot-home"), { autoAlpha: 1, duration: 0.25 }, crash + 0.3)
+  // 3 error: the app tears, the error screen is what remains
+  tl.set(q("shot-error"), { autoAlpha: 1 }, crash + 0.15)
+    .to(q("shot-error"), { clipPath: "inset(0 0 0% 0)", duration: 0.32, ease: "steps(6)" }, crash + 0.15)
+    .to(q("shot-before"), { autoAlpha: 0, duration: 0.05 }, crash + 0.5)
     .to(q("glow-coral"), { autoAlpha: 1, duration: 0.18 }, crash + 0.3)
     .to(q("phone"), { keyframes: { x: [0, -5, 4, -2, 0] }, duration: 0.4, ease: "none" }, crash + 0.3);
   swap("dev-install", "dev-crash", crash + 0.35);
@@ -102,7 +106,7 @@ export function buildScene(root: HTMLElement): gsap.core.Timeline {
   // 5 fix: one line out, one line in
   dim("observe", 1, fix);
   dim("report", 1, fix);
-  tl.to(q("diff2"), { autoAlpha: 1 }, fix + 0.3).to(diff2, { clipPath: "inset(0 0% 0 0)", duration: 0.55, stagger: 0.6, ease: ease.change }, fix + 0.5);
+  tl.to(q("diff2"), { autoAlpha: 1 }, fix + 0.3).to(diff2, { clipPath: "inset(0 0% 0 0)", duration: 0.5, stagger: 0.45, ease: ease.change }, fix + 0.5);
   swap("say-back", "say-write", fix + 0.3);
 
   // 6 rebuild: the same path, second round
@@ -120,12 +124,12 @@ export function buildScene(root: HTMLElement): gsap.core.Timeline {
   tl.to(pixels, { x: 0, y: 0, rotation: 0, opacity: 1, duration: 0.5, ease: "back.out(1.8)", stagger: 0.09 }, rebuild + 0.7).to(pixels, { fill: "var(--band-ink)", duration: 0.2, stagger: 0.09 }, rebuild + 1);
   shimmer(rebuild + 1.75, 1);
   swap("dev-crash", "dev-install", rebuild + 2.3);
-  tl.to(q("shot-home"), { autoAlpha: 0.3 }, rebuild + 2.3);
+  tl.to(q("shot-error"), { autoAlpha: 0.3 }, rebuild + 2.3);
 
-  // 7 ready: the app opens and stays
-  tl.set(q("shot-fixed"), { scale: 0.86, transformOrigin: "50% 60%" }, ready)
-    .to(q("shot-fixed"), { scale: 1, autoAlpha: 1, duration: 0.5 }, ready + 0.1)
-    .to(q("shot-home"), { autoAlpha: 0, duration: 0.3 }, ready + 0.4)
+  // 7 ready: the new cloth spreads from the chair, as in the scene above
+  tl.set(q("shot-fixed"), { autoAlpha: 1 }, ready + 0.1)
+    .to(q("shot-fixed"), { clipPath: "circle(105% at 50% 27%)", duration: 0.85, ease: "power2.inOut" }, ready + 0.1)
+    .to(q("shot-error"), { autoAlpha: 0, duration: 0.1 }, ready + 0.95)
     .to(q("glow-sage"), { autoAlpha: 1 }, ready + 0.4);
   swap("dev-install", "dev-ready", ready + 0.4);
   dim("save", 2, ready);

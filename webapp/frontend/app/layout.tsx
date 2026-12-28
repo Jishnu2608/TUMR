@@ -17,6 +17,14 @@ export const metadata: Metadata = {
   applicationName: site.name,
   metadataBase: new URL(site.url),
   alternates: { canonical: "./" }, // each page names its own address
+  // search results want an icon above 48 px at an address that never changes; app/favicon.ico adds itself
+  icons: {
+    icon: [
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon.svg", sizes: "any", type: "image/svg+xml" },
+    ],
+    apple: { url: "/apple-icon.png", sizes: "180x180", type: "image/png" },
+  },
   // shared links: title and text are the page's own, the picture is app/opengraph-image.png
   openGraph: { type: "website", siteName: site.shortName, locale: "en_GB", url: "./" },
   twitter: { card: "summary_large_image" },

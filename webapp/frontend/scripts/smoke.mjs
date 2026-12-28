@@ -80,7 +80,7 @@ for (const p of built.filter((p) => p.startsWith("/docs/") && p !== "/docs/index
 }
 const indexNow = readFileSync(join(process.cwd(), "scripts", "indexnow.mjs"), "utf8").match(/key = "(\w+)"/)?.[1];
 check(existsSync(join(out, `${indexNow}.txt`)), "the key file of IndexNow is missing");
-for (const f of ["favicon.ico", "llms.txt", "llms-full.txt", "images/share.png"]) check(existsSync(join(out, f)), `missing: ${f}`);
+for (const f of ["favicon.ico", "icon-192.png", "icon.svg", "apple-icon.png", "llms.txt", "llms-full.txt", "images/share.png"]) check(existsSync(join(out, f)), `missing: ${f}`);
 // Google Search Console: the owner's file must stay, at its exact address, or Google drops the site's owner
 const google = "googlebc32f6a84f33bab9";
 check(existsSync(join(out, `${google}.html`)) && read("_redirects").includes(`/${google}.html /${google} 200`), "Google's verification file is missing or redirected");

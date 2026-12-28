@@ -61,7 +61,7 @@ export function LoopStage() {
       ref={root}
       className="loop-stage"
       role="img"
-      aria-label="A loop of three parts. Claude Code saves a change, TUMR builds and installs it on the Android emulator, the app crashes, TUMR sends the crash back, Claude Code fixes it, TUMR builds again and the app runs."
+      aria-label="A loop of three parts. Claude Code adds a saffron velvet to a furniture shop, TUMR brings it into the app on the Android emulator, the app shows an error, TUMR sends it back, Claude Code fixes it, and the shop opens with the golden chair."
     >
       <svg className="loop-wires" aria-hidden>
         <defs>
@@ -71,29 +71,29 @@ export function LoopStage() {
         </defs>
         <Wire lane="save" words={["saved change", "saved fix"]} />
         <Wire lane="install" words={["app", "app"]} />
-        <Wire lane="observe" words={["crash", "running"]} />
+        <Wire lane="observe" words={["error", "running"]} />
         <Wire lane="report" words={["file and line", "no problems"]} />
       </svg>
 
       <div data-part="agent" className="loop-agent">
         <Head name="Claude Code" role="AI agent" />
         <p className="loop-ask">
-          <span>You</span>Make the = key blue.
+          <span>You</span>Add a saffron velvet to shop.ts. App.tsx should start with it.
         </p>
         <div className="loop-layers loop-code">
           <div data-l="work1" className="loop-gone">
             <Diff
-              file="MainActivity.kt"
-              lines={["+ private val Equals = Color(0xFF0A84FF)", '- key in Calculator.OPERATORS || key == "=" -> Accent', '+ key == "=" -> Equals', "+ key in Calculator.OPERATORS -> Accent"]}
+              file="shop.ts, App.tsx"
+              lines={["+ { id: 'saffron', name: 'Saffron velvet', … },", "- useState(fabrics[2]);", "+ useState(fabrics.find(f => f.id === 'saffron') …"]}
             />
           </div>
           <div data-l="work2">
             <div data-l="report" className="loop-report">
-              <span>SpokenNames.kt:17</span>
-              Key x² is missing in the map.
+              <span>src/tone.ts:10</span>
+              Cannot read property &apos;name&apos; of undefined
             </div>
             <div data-l="diff2">
-              <Diff file="SpokenNames.kt" lines={['- "%" to "percent",', '+ "x²" to "square",']} />
+              <Diff file="tone.ts" lines={["+ { name: 'yellow', from: 25, to: 70 },", "+ { name: 'teal', from: 170, to: 190 },", "+ { name: 'purple', from: 260, to: 330 },"]} />
             </div>
           </div>
         </div>
@@ -107,7 +107,7 @@ export function LoopStage() {
       </div>
 
       <div data-part="tumr" className="loop-tumr">
-        <p className="loop-row" data-part="row-out">Build and install</p>
+        <p className="loop-row" data-part="row-out">Build and run</p>
         <div className="loop-ring">
           <svg viewBox="0 0 200 200" aria-hidden>
             <defs>
@@ -132,8 +132,8 @@ export function LoopStage() {
             <RingLogo />
             <span className="loop-layers">
               <span data-l="st-watch" className="loop-gone">watching</span>
-              <span data-l="st-build" className="loop-gone">building</span>
-              <span data-l="st-crash" className="loop-gone" data-tone="coral">crashed</span>
+              <span data-l="st-build" className="loop-gone">running it</span>
+              <span data-l="st-crash" className="loop-gone" data-tone="coral">error</span>
               <span data-l="st-ready" data-tone="sage">ready</span>
             </span>
             <span className="loop-layers loop-round">
@@ -150,8 +150,8 @@ export function LoopStage() {
         <div className="loop-phone" data-part="phone" data-l="phone">
           <div className="loop-screen">
             <Shot name="before" file="fix-loop-before" hidden />
-            <Shot name="home" file="fix-loop-crashed" hidden />
-            <Shot name="fixed" file="fix-loop-calculator" />
+            <Shot name="error" file="fix-loop-error" hidden />
+            <Shot name="fixed" file="fix-loop-fixed" />
           </div>
           <span data-l="glow-coral" className="loop-glow loop-gone" data-tone="coral" />
           <span data-l="glow-sage" className="loop-glow" data-tone="sage" />
@@ -159,7 +159,7 @@ export function LoopStage() {
         <p className="loop-layers loop-says">
           <span data-l="dev-before" className="loop-gone">Before the change</span>
           <span data-l="dev-install" className="loop-gone">New version arrives</span>
-          <span data-l="dev-crash" className="loop-gone" data-tone="coral">The app closed</span>
+          <span data-l="dev-crash" className="loop-gone" data-tone="coral">The app shows an error</span>
           <span data-l="dev-ready" data-tone="sage">The app runs</span>
         </p>
       </div>

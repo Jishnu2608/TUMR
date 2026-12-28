@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { Check, RotateCcw } from "lucide-react";
 import { gsap, refreshPriority, registerGsap, useGSAP } from "@/design-system/motion";
 import { MateWordmark } from "@/components/site/Wordmark";
-import { filmEnd, keys, KOTLIN, marks, projects, row, steps } from "./mate-data";
+import { chair, filmEnd, marks, OPENS, projects, row, steps } from "./mate-data";
 import { createPixels, type Flight } from "./pixels";
 import { buildFilm } from "./scene";
 
@@ -85,8 +85,8 @@ export function MateFilm() {
               return { from: m(f.from), to: m(f.to), bend: m(f.bend) };
             };
             px.measure(c, { x: p.x - c.x, y: p.y - c.y, w: p.w, h: p.h, r: p.w * 0.13 }, ways.map(shift), {
-              x: p.x + aside + p.w * (0.04 + keys.x * 0.92) - c.x,
-              y: p.y + p.h * keys.y[2] - c.y,
+              x: p.x + aside + p.w * (0.04 + chair.x * 0.92) - c.x,
+              y: p.y + p.h * chair.y - c.y,
             });
             Object.assign(px.state, { scan: 0, logo: 0, phone: 0, gone: 0, burst: 0 });
             px.state.flights.fill(0);
@@ -287,7 +287,7 @@ function Stage() {
       className="mate-stage"
       data-part="mate-stage"
       role="img"
-      aria-label="A phone scans a code. Six projects, Expo, React Native, Flutter, web, Kotlin and Java, appear in TUMR Mate's list. The Kotlin calculator opens. In the editor a colour changes from orange to green, and the calculator's keys turn green."
+      aria-label="A phone scans a code. Seven running apps, among them a furniture shop, a music player, a weather station and a watch, fly into TUMR Mate's list. The furniture shop opens with a terracotta chair. In the editor one digit changes, and the chair, the room and the price change to moss velvet."
     >
       <canvas className="mate-canvas" data-part="mate-canvas" aria-hidden />
       <div className="mate-reticle mate-gone" data-m="reticle">
@@ -310,19 +310,17 @@ function Stage() {
         <div className="mate-tilt" data-part="mate-tilt">
           <div className="mate-phone" data-m="phone">
             <div className="mate-screen">
-              <Shot file="list" name="list" clip={`inset(0 0 ${(1 - row.top(0) + 0.006) * 100}% 0)`} />
+              <Shot file="list" name="list" clip={`inset(0 0 ${(1 - row.top(0) + 0.005) * 100}% 0)`} />
               {projects.map((p, i) => (
                 <Shot key={p.name} file="list" name="row" clip={`inset(${row.top(i) * 100}% ${row.right * 100}% ${(1 - row.top(i) - row.height) * 100}% ${row.left * 100}% round 4%)`} />
               ))}
-              <Shot file="list" name="foot" clip={`inset(${(row.top(5) + row.height + 0.006) * 100}% 0 0 0)`} />
+              <Shot file="list" name="foot" clip={`inset(${(row.top(projects.length - 1) + row.height + 0.006) * 100}% 0 0 0)`} />
               <div className="mate-app" data-m="app">
-                <Shot file="orange" />
-                {keys.y.map((y) => (
-                  <Shot key={y} file="green" name="key" clip={`circle(6.7% at ${keys.x * 100}% ${y * 100}%)`} />
-                ))}
+                <Shot file="clay" />
+                <Shot file="moss" name="next" />
               </div>
-              <span className="mate-ripple mate-gone" data-m="ripple" style={{ top: `${(row.top(KOTLIN) + row.height / 2) * 100}%` }} />
-              <span className="mate-tap mate-gone" data-m="tap" style={{ top: `${(row.top(KOTLIN) + row.height / 2) * 100}%` }} />
+              <span className="mate-ripple mate-gone" data-m="ripple" style={{ top: `${(row.top(OPENS) + row.height / 2) * 100}%` }} />
+              <span className="mate-tap mate-gone" data-m="tap" style={{ top: `${(row.top(OPENS) + row.height / 2) * 100}%` }} />
             </div>
             <span className="mate-glow" data-m="glow" />
           </div>
@@ -330,10 +328,18 @@ function Stage() {
       </div>
 
       {projects.map((p) => (
-        <div key={p.name} className="mate-card mate-gone" data-m="card" style={{ [p.side]: `${p.x}%`, top: `${p.y}%` }}>
+        <div
+          key={p.name}
+          className="mate-card mate-gone"
+          data-m="card"
+          data-side={p.side}
+          style={{ "--x": `${p.at[0]}%`, "--y": `${p.at[1]}%`, "--sx": `${p.small[0]}%`, "--sy": `${p.small[1]}%` } as CSSProperties}
+        >
           <div>
+            {/* eslint-disable-next-line @next/next/no-img-element -- static export, pre-sized WebP */}
+            <img src={`/images/apps/${p.shot}.webp`} alt="" width={270} height={600} loading="lazy" decoding="async" />
             <strong>{p.name}</strong>
-            <span>{p.file}</span>
+            <span>{p.kind}</span>
           </div>
         </div>
       ))}
@@ -344,35 +350,35 @@ function Stage() {
   );
 }
 
+/** The sample's own line; the digit chooses the cloth the shop opens with. */
 function Editor() {
-  const from = "FF9F0A";
-  const to = "34C759";
   return (
     <div className="mate-editor" data-m="editor">
       <p className="mate-file">
-        MainActivity.kt
+        App.tsx
         <span className="mate-swatch" data-m="swatch" />
       </p>
       <pre>
-        <span data-m="line">
-          <b>private val</b> Digit = Color(0xFF262B33)
-        </span>
-        <span data-m="line">
-          <b>private val</b> Function = Color(0xFF3A414C)
-        </span>
         <span data-m="line" className="mate-line-on">
-          <b>private val</b> Accent = Color(0xFF
-          <span className="mate-digits">
-            {[...from].map((d, i) => (
-              <span key={i}>
+          <b>const</b> [fabric, setFabric] ={" "}
+          <span className="mate-together">
+            useState(fabrics[
+            <span className="mate-digits">
+              <span>
                 <span data-m="digit">
-                  <i>{d}</i>
-                  <i>{to[i]}</i>
+                  <i>0</i>
+                  <i>2</i>
                 </span>
               </span>
-            ))}
+            </span>
+            ]);
           </span>
-          )
+        </span>
+        <span data-m="line">
+          <b>const</b> [leg, setLeg] = useState(legs[0]);
+        </span>
+        <span data-m="line">
+          <b>const</b> [count, setCount] = useState(1);
         </span>
       </pre>
       <p className="mate-keys">

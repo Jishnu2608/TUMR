@@ -1958,6 +1958,13 @@ html[data-cursor="on"] body::after { opacity: 1; }
     border-radius: var(--r-lg);
     background: var(--surface);
   }
+  /* code, phone and Problems panel tell one story: from 1024 px the whole picture fits the window */
+  @media (min-width: 1024px) {
+    .editor-shot {
+      max-width: max(56rem, calc((100svh - var(--header-h) - 4.5rem) * 1.6));
+      margin-inline: auto;
+    }
+  }
   .editor-shot-cap {
     padding: 0.7rem 1rem;
     border-top: 1px solid var(--line);
@@ -2870,27 +2877,44 @@ html[data-cursor="on"] body::after { opacity: 1; }
     translate: -50% 0;
   }
 
+  /* a running app in the hand: its screen, its name */
   .mate-card {
     position: absolute;
-    width: max-content;
+    top: var(--y);
+    width: clamp(4rem, 12.6%, 5.75rem);
+  }
+  .mate-card[data-side="left"] {
+    left: var(--x);
+  }
+  .mate-card[data-side="right"] {
+    right: var(--x);
   }
   .mate-card > div {
     display: grid;
-    padding: 0.8rem 1.1rem;
-    border: 1px solid var(--band-line);
-    border-radius: var(--r-md);
-    background: var(--band-surface);
-    box-shadow: 0 14px 34px rgb(0 0 0 / 0.3);
-    line-height: 1.4;
+    grid-template-columns: 100%; /* a long name must not widen the screen */
+    justify-items: center;
+    text-align: center;
+    line-height: 1.35;
+  }
+  .mate-card img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 9 / 20;
+    margin-bottom: 0.55rem;
+    border: 3px solid var(--phone-body);
+    border-radius: 0.95rem;
+    outline: 1px solid var(--phone-edge);
+    box-shadow: 0 18px 40px rgb(0 0 0 / 0.42);
   }
   .mate-card strong {
-    font-size: 1.0625rem;
+    font-size: 0.875rem;
     font-weight: 600;
+    white-space: nowrap;
   }
   .mate-card span {
-    font-family: var(--ff-mono);
-    font-size: 0.8125rem;
+    font-size: 0.75rem;
     color: var(--ink-2);
+    white-space: nowrap;
   }
   .mate[data-live] .mate-card > div {
     animation: mate-float 5s ease-in-out infinite alternate;
@@ -2943,7 +2967,7 @@ html[data-cursor="on"] body::after { opacity: 1; }
     position: absolute;
     top: 50%;
     left: 0;
-    width: min(23rem, 52%);
+    width: min(25.5rem, 56%);
     translate: 0 -50%;
     padding: 1.1rem 0 1.1rem;
     border: 1px solid var(--band-line);
@@ -2964,7 +2988,7 @@ html[data-cursor="on"] body::after { opacity: 1; }
     width: 1.75rem;
     height: 1.75rem;
     border-radius: 50%;
-    background: #34c759; /* the sample's own colour */
+    background: #7d9365; /* the cloth's own colour */
   }
   .mate-editor pre {
     margin-top: 0.8rem;
@@ -2983,6 +3007,10 @@ html[data-cursor="on"] body::after { opacity: 1; }
   }
   .mate-line-on {
     background: rgb(106 134 242 / 0.18);
+  }
+  .mate-together {
+    display: inline-block;
+    white-space: nowrap;
   }
   .mate-digits {
     display: inline-flex;
@@ -3050,6 +3078,27 @@ html[data-cursor="on"] body::after { opacity: 1; }
       left: 50%;
     }
   }
+  /* small laptops: the parts come close, so names get a ground and the editor only its one line */
+  @media (min-width: 1024px) and (max-width: 1279.98px) {
+    .mate-card strong {
+      padding: 0.1rem 0.5rem;
+      border-radius: 99px;
+      background: var(--band-sunken);
+      font-size: 0.8125rem;
+    }
+    .mate-card span {
+      display: none;
+    }
+    .mate-editor {
+      width: 47%;
+    }
+    .mate-editor pre {
+      font-size: 0.75rem;
+    }
+    .mate-editor pre > span:not(.mate-line-on) {
+      display: none;
+    }
+  }
   /* the same condition as the script's: the page has its full height before the script runs */
   @media (min-width: 1024px) and (min-height: 620px) and (prefers-reduced-motion: no-preference) and (scripting: enabled) {
     .mate .mate-track {
@@ -3092,7 +3141,7 @@ html[data-cursor="on"] body::after { opacity: 1; }
       border-radius: 1.6rem;
     }
     .mate-editor {
-      top: 0;
+      top: -1.75rem;
       left: 50%;
       width: min(21rem, 100%);
       margin-left: calc(min(21rem, 100%) / -2);
@@ -3102,7 +3151,6 @@ html[data-cursor="on"] body::after { opacity: 1; }
     .mate-editor pre {
       margin-top: 0.3rem;
       font-size: 0.75rem;
-      white-space: pre;
     }
     .mate-editor pre > span:not(.mate-line-on) {
       display: none;
@@ -3113,14 +3161,29 @@ html[data-cursor="on"] body::after { opacity: 1; }
     .mate-caption {
       display: block;
     }
-    .mate-card > div {
-      padding: 0.5rem 0.7rem;
+    .mate-card {
+      top: var(--sy);
+      width: 3.4rem;
+    }
+    .mate-card[data-side="left"] {
+      left: var(--sx);
+    }
+    .mate-card[data-side="right"] {
+      right: var(--sx);
+    }
+    .mate-card[data-side="right"] > div {
+      justify-items: end; /* a long name grows inwards */
+    }
+    .mate-card img {
+      margin-bottom: 0.3rem;
+      border-width: 2px;
+      border-radius: 0.6rem;
     }
     .mate-card strong {
-      font-size: 0.9375rem;
+      font-size: 0.6875rem;
     }
     .mate-card span {
-      font-size: 0.6875rem;
+      display: none;
     }
   }
   @media (prefers-reduced-motion: reduce) {

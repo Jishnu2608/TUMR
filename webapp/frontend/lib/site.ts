@@ -13,6 +13,8 @@ export const site = {
   command: "tumr",
   /** The public address (canonical links, sitemap, robots.txt). Change it here when the site gets its own domain. */
   url: "https://www.tumr.workers.dev",
+  /** The backup name for search results, which otherwise may name the owner of `workers.dev`. */
+  domain: "tumr.workers.dev",
   /**
    * The codes with which Google Search Console and Bing Webmaster Tools recognise the owner of the
    * site (their "HTML tag" method: only the text in `content`). `null`: not registered yet.

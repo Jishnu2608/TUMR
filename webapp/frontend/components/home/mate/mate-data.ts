@@ -33,23 +33,25 @@ export const QR = `
   .split("\n");
 
 /**
- * The six samples, in the order of Mate's own list (`images/mate/list.webp`, a real screen).
- * `file` is one the developer knows from such a project; `side`, `x` and `y` are the card's place
- * in the stage, in per cent.
+ * The seven samples, in the order of Mate's own list (`images/mate/list.webp`, a real screen).
+ * `shot` is the app's own screen (`images/apps`), `tint` its colour on the way into the list.
+ * `at` is the card's place in the stage, in per cent from its side: on a wide page, and on a phone.
  */
 export const projects = [
-  { name: "Expo", file: "app.json", side: "left", x: 3, y: 7 },
-  { name: "React Native", file: "package.json", side: "right", x: 3, y: 3 },
-  { name: "Flutter", file: "pubspec.yaml", side: "left", x: 0, y: 40 },
-  { name: "Web", file: "index.html", side: "right", x: 0, y: 36 },
-  { name: "Kotlin", file: "MainActivity.kt", side: "left", x: 6, y: 74 },
-  { name: "Java", file: "MainActivity.java", side: "right", x: 2, y: 70 },
-];
+  { name: "Maison Vale", kind: "React Native", shot: "maison-vale", tint: "#e08a6d", side: "left", at: [16, 29], small: [0, 20] },
+  { name: "Tern", kind: "Expo", shot: "tern", tint: "#cfd8e6", side: "right", at: [16, 0], small: [0, 13] },
+  { name: "Pois", kind: "Web", shot: "pois", tint: "#e5383b", side: "left", at: [0, 4], small: [0, 45] },
+  { name: "Orrin", kind: "Flutter", shot: "orrin", tint: "#f2c14e", side: "right", at: [0, 12], small: [0, 36] },
+  { name: "Alba", kind: "Java", shot: "alba", tint: "#d9b565", side: "left", at: [0, 55], small: [0, 70] },
+  { name: "Halden", kind: "Kotlin", shot: "halden", tint: "#9fc4e8", side: "right", at: [16, 47], small: [0, 59] },
+  { name: "Hardware Scan", kind: "Kotlin", shot: "hardware-scan", tint: "#8fd3a5", side: "right", at: [0, 60], small: [0, 82] },
+] as const;
 
-/** Measured in the screens (1080 × 2400), as shares of the screen. */
-export const row = { top: (i: number) => (501 + 232 * i) / 2400, height: 199 / 2400, left: 66 / 1080, right: 67 / 1080 };
-export const keys = { x: 924 / 1080, y: [1111, 1368, 1625, 1882, 2139].map((y) => y / 2400) };
-export const KOTLIN = 4;
+/** Measured in the list (1080 × 2400), as shares of the screen. */
+export const row = { top: (i: number) => (481 + 222 * i) / 2400, height: 190 / 2400, left: 63 / 1080, right: 63 / 1080 };
+/** The project that opens, and where its new cloth begins to spread: the middle of the chair. */
+export const OPENS = 0;
+export const chair = { x: 0.5, y: 0.27 };
 
 export const steps = [
   { title: "Scan once", body: "Scan the code on your PC and your phone is connected, over Wi-Fi or the cable." },
