@@ -1,9 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.1.12
 
+Needs the next version of Toolchain Universal Mobile Runtime (after 0.1.40).
+
+- **Open in TUMR Mate…** in the menu and the Command Palette: choose the emulator, a phone on the cable or one over Wi-Fi, and the project opens there without being installed.
+- **Run the Tests** runs your project's unit tests in the terminal, and **Build the Release Files** makes the release APK and the AAB for Google Play.
+- **The status bar follows along:** it names your project and says when it is building, installing, starting or applying your change.
 - **Memory and Processor Use** in the menu shows what the runtime, the emulator and the build tools take of your PC.
-- **TUMR Mate in the Mobile Preview:** a second tab opens your folder on your phone without installing it: get the app, connect the phone, open the project. Each button runs a `tumr` command in the terminal, where you see it and answer its questions (needs the next version of Toolchain Universal Mobile Runtime).
+- **TUMR Mate in the Mobile Preview:** a second tab opens your folder on your phone without installing it: get the app, connect the phone, open the project. Each button runs a `tumr` command in the terminal, where you see it and answer its questions.
+- **The Mobile Preview takes VS Code's theme:** light, dark or high contrast, whatever Windows is set to.
+- **From the runtime:** the emulator plays the sound of your app, a run is finished when your app is on the screen, and Flutter's hot reload reaches a phone over Wi-Fi in about half a second.
 
 ## 0.1.11
 

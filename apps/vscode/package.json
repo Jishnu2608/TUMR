@@ -2,7 +2,7 @@
   "name": "tumr-vscode",
   "displayName": "Toolchain Universal Mobile Runtime",
   "description": "Run your Android app on an emulator right inside VS Code: a live phone preview beside your code, build errors and crashes in the Problems panel, and Copilot agent tools. Kotlin, Java, Flutter, React Native, Expo and web apps.",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "publisher": "tumr",
   "preview": true,
   "pricing": "Free",
@@ -81,6 +81,21 @@
         "title": "Run on Phone…",
         "category": "Toolchain Universal Mobile Runtime",
         "icon": "$(device-mobile)"
+      },
+      {
+        "command": "tumr.mate",
+        "title": "Open in TUMR Mate…",
+        "category": "Toolchain Universal Mobile Runtime"
+      },
+      {
+        "command": "tumr.test",
+        "title": "Run the Tests",
+        "category": "Toolchain Universal Mobile Runtime"
+      },
+      {
+        "command": "tumr.buildRelease",
+        "title": "Build the Release Files",
+        "category": "Toolchain Universal Mobile Runtime"
       },
       {
         "command": "tumr.reload",

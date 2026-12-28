@@ -26,3 +26,25 @@ export function mateTask(m: { action?: unknown; device?: unknown }): MateTask | 
       return undefined;
   }
 }
+
+export interface MateDevice {
+  label: string;
+  description?: string;
+  message: { action: MateAction; device?: string };
+}
+
+/** Where a project can open: the emulator, each phone that is ready, or a phone still to connect. */
+export function mateDevices(list: any): MateDevice[] {
+  const phones: any[] = Array.isArray(list?.registry) ? list.registry : [];
+  return [
+    { label: "$(vm) Emulator", message: { action: "open" } },
+    ...phones
+      .filter((d) => d?.kind !== "emulator" && d?.status === "authorised" && /^d-[0-9a-f]{12}$/.test(String(d?.id)))
+      .map((d): MateDevice => ({
+        label: `$(device-mobile) ${d.model ? String(d.model) : "Android phone"}`,
+        description: d.id,
+        message: { action: "open", device: d.id },
+      })),
+    { label: "$(add) Connect a phone over Wi-Fi…", description: "shows a code to scan in TUMR Mate", message: { action: "pair" } },
+  ];
+}

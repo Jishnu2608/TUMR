@@ -4,17 +4,19 @@
 //   in VS Code's terminal), then the Mobile Preview panel beside the editor.
 // * Reload / Restart / Rebuild / Stop and the status bar: Core API calls through the bridge.
 // * Problems: the run's build errors, runtime errors and crashes in the Problems panel.
+// * Open in TUMR Mate, tests and release files: the same `tumr` commands, in the terminal.
 // * Connect Copilot: `tumr agent setup vscode` (MCP tools + instructions for agent mode).
 // Saved files reload by themselves: the Runtime Core watches the project.
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { CoreClient } from "./core";
 import { findTumr } from "./locate";
-import { mateTask } from "./mate";
+import { mateDevices, mateTask } from "./mate";
 import { PreviewPanel } from "./preview";
 import { place, RuntimeProblem } from "./problems";
 import { NO_PHONE, phoneItems } from "./phones";
 import { isAppFolder, refusalText } from "./apps";
+import { statusText } from "./status";
 
 let core: CoreClient | undefined;
 let coreExe = "";
@@ -232,6 +234,28 @@ export function activate(context: vscode.ExtensionContext): void {
     const folder = await pickFolder();
     if (folder) await tumrTask(task.title, task.folder ? [...task.args, folder] : task.args, folder);
   });
+  // the same from the menu and the Command Palette, with a choice of the device
+  cmd("tumr.mate", async () => {
+    if (!(await requireTumr())) return;
+    let list: unknown;
+    try {
+      list = await getCore()?.call("device.list", {}, 60_000);
+    } catch {
+      // without a list the emulator and a new phone are still there
+    }
+    const pick = await vscode.window.showQuickPick(mateDevices(list), {
+      placeHolder: "TUMR Mate opens the project without installing it. Where?",
+    });
+    if (pick) await vscode.commands.executeCommand("tumr.mateTask", pick.message);
+  });
+  cmd("tumr.test", async () => {
+    const folder = await pickFolder();
+    if (folder) await tumrTask("Run the Tests", ["test", folder], folder);
+  });
+  cmd("tumr.buildRelease", async () => {
+    const folder = await pickFolder();
+    if (folder) await tumrTask("Build the Release Files", ["build", "--release", folder], folder);
+  });
   cmd("tumr.reload", () => reload("hot", "Reload"));
   cmd("tumr.restart", () => reload("restart", "Restart"));
   cmd("tumr.rebuild", () => reload("full", "Rebuild"));
@@ -255,11 +279,14 @@ export function activate(context: vscode.ExtensionContext): void {
     const items: (vscode.QuickPickItem & { id: string })[] = [
       { id: "tumr.run", label: "$(play) Run on Emulator" },
       { id: "tumr.runOnPhone", label: "$(device-mobile) Run on Phone…" },
-      { id: "tumr.openPreview", label: "$(device-mobile) Open Mobile Preview" },
+      { id: "tumr.mate", label: "$(rocket) Open in TUMR Mate…", description: "without installing the app" },
+      { id: "tumr.openPreview", label: "$(split-horizontal) Open Mobile Preview" },
       { id: "tumr.reload", label: "$(refresh) Reload (hot)" },
       { id: "tumr.restart", label: "$(debug-restart) Restart the App" },
       { id: "tumr.rebuild", label: "$(tools) Rebuild and Reinstall" },
       { id: "tumr.stop", label: "$(debug-stop) Stop the App" },
+      { id: "tumr.test", label: "$(beaker) Run the Tests" },
+      { id: "tumr.buildRelease", label: "$(package) Build the Release Files" },
       { id: "tumr.connectCopilot", label: "$(copilot) Connect Copilot (agent mode)" },
       { id: "tumr.load", label: "$(pulse) Memory and Processor Use" },
     ];
@@ -285,14 +312,9 @@ export function activate(context: vscode.ExtensionContext): void {
       const run = s?.run;
       const mine = run && (vscode.workspace.workspaceFolders ?? []).some((f) => samePath(f.uri.fsPath, run.project));
       vscode.commands.executeCommand("setContext", "tumr.running", !!mine);
-      if (!run) {
-        status.text = "$(device-mobile) Mobile: not running";
-        status.tooltip = "Toolchain Universal Mobile Runtime — nothing runs. Click for actions.";
-      } else {
-        const alive = s.alive === false ? " (stopped)" : "";
-        status.text = `$(device-mobile) ${run.package}${alive}`;
-        status.tooltip = `Toolchain Universal Mobile Runtime — ${run.adapter} app on ${run.serial}. Click for actions.`;
-      }
+      const now = statusText(s ?? {});
+      status.text = now.text;
+      status.tooltip = now.tooltip;
       if (vscode.workspace.getConfiguration("tumr").get<boolean>("problems", true) && mine) {
         const d = await c.call("diagnostics.list", { limit: 200 }, 15_000);
         publish(diagnostics, (d?.entries ?? []) as RuntimeProblem[], run.project);

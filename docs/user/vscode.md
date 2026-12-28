@@ -16,13 +16,16 @@ The extension does not run in a workspace VS Code does not trust: running a proj
 |---|---|
 | **Run on Emulator** | `tumr run` for the open folder in VS Code's terminal: checks the toolchain, boots the emulator, builds, installs, launches. The first time it asks to trust the folder. Opens the Mobile Preview |
 | **Run on Phone…** (extension 0.1.10 or later, with TUMR 0.1.39 or later) | Lists the Android phones connected by USB (model and `d-` id) and runs the app on the one you pick, with the phone in the Mobile Preview. A phone waiting for "Allow USB debugging?" gets the steps; no phone → a connection check (`tumr device doctor`). See [Your phone over USB](phones.md) |
-| **Open Mobile Preview** | The live phone beside the editor: click and type like on a phone, rotate, screenshot, reload, problems and logs (☰ / ⚠), the device menu, and the in-display fingerprint sensor on the lock screen |
+| **Open in TUMR Mate…** (extension 0.1.12) | Choose the emulator, a phone on the cable or one over Wi-Fi: the project opens in [TUMR Mate](tumr-mate.md) there, without being installed (`tumr mate start`). **Connect a phone over Wi-Fi…** shows the code to scan |
+| **Open Mobile Preview** | The live phone beside the editor: click and type like on a phone, rotate, screenshot, reload, problems and logs (☰ / ⚠), the device menu, and the in-display fingerprint sensor on the lock screen. Its TUMR Mate tab has the same three steps as the desktop window: get the app, connect, open your project |
 | **Reload (hot)** · **Restart the App** · **Rebuild and Reinstall** · **Stop the App** | The same as `tumr reload hot / restart / full` and `tumr run --stop` |
+| **Run the Tests** · **Build the Release Files** (extension 0.1.12) | `tumr test` and `tumr build --release` for the open folder |
+| **Memory and Processor Use** (extension 0.1.12) | `tumr status`: what the runtime, the emulator and the build tools take of your PC |
 | **Connect Copilot (agent mode)** | `tumr agent setup vscode`: writes `.vscode/mcp.json` and the agent instructions (shows the changes first), so Copilot's agent mode can read the status and problems, take screenshots, tap, reload and use the fingerprint sensor |
 
 Saved files apply themselves while the app runs: Flutter hot reload, React Native Fast Refresh, an incremental Gradle rebuild and reinstall for Kotlin and Java (under 40 s).
 
-The **Problems** panel lists the running app's build errors, runtime errors and crashes with file and line, marked *Toolchain Universal Mobile Runtime*; problems of the toolchain or the device say *(environment)*. The status bar shows the running app; click it for all actions.
+The **Problems** panel lists the running app's build errors, runtime errors and crashes with file and line, marked *Toolchain Universal Mobile Runtime*; problems of the toolchain or the device say *(environment)*. The status bar names your project and says when it is building, installing or starting; click it for all actions.
 
 ## Settings
 | Setting | Default | What it does |
@@ -32,7 +35,7 @@ The **Problems** panel lists the running app's build errors, runtime errors and 
 | `tumr.problems` | `true` | Show the runtime's problems in the Problems panel |
 
 ## Samples
-`sample-app/` in the repository has the same small calculator six times — `sample-kotlin`, `sample-java`, `sample-dart` (Flutter), `sample-react-native`, `sample-expo` (an Expo dev build) and `sample-web` (a web app in the device's Chrome) — each with its own README. Open one folder in VS Code and run **Run on Emulator**. `sample-hardware` is different: a Kotlin app that tests a real phone's hardware (camera, sensors, Bluetooth …), for **Run on Phone…**.
+`sample-app/` in the repository has six small apps, each with its own README: `Halden-Kotlin` (a watch and world clock), `Orrin-Flutter` (a music player), `Maison-Vale-React_Native` (a furniture shop), `Tern-Expo` (personal finance, an Expo dev build), `Pois-Web` (a magazine, a web app in the device's Chrome) and `Alba-Java` (a weather station). Open one folder in VS Code and run **Run on Emulator**. `Hardware Scan` is different: a light desktop terminal in Kotlin that tests a real phone's hardware (camera, sensors, Bluetooth …), for **Run on Phone…**.
 
 ## How it talks to the runtime
 The extension starts `tumr rpc --stdio` and sends JSON requests through it to the local Runtime Core. Only preview, run, reload, stop and problem calls pass: no installs, no project trust, no agent administration. The preview frames come from the Core's socket on `127.0.0.1`, opened with a single-use token; the Core accepts it from VS Code's web view and the desktop app only.

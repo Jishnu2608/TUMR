@@ -10,6 +10,8 @@ Toolchain Universal Mobile Runtime builds your app, boots an Android emulator an
 
 **Run on Emulator.** One command from the Command Palette or the status bar checks the toolchain, boots the emulator, builds, installs and launches the app in the open folder. The first run asks you to trust the folder, because building runs the project's own scripts.
 
+**Open in TUMR Mate.** TUMR Mate is an Android app that opens your projects without installing each one: choose the emulator or your phone, over the cable or Wi-Fi, and saved changes show up there. The Mobile Preview has a tab for it with three steps: get the app, connect, open the project.
+
 **Run on Phone.** Plug in your Android phone by USB and run the app on it from the same menu; the phone's screen appears in the Mobile Preview (needs the runtime 0.1.39 or later).
 
 **Mobile Preview.** The live phone screen in a panel beside your editor: click and type like on a phone, rotate it, take screenshots, switch between phone, foldable and tablet sizes, and stop the app. On the lock screen, or when your app asks for a fingerprint, an in-display fingerprint sensor appears — hold it to touch the sensor.
@@ -17,6 +19,10 @@ Toolchain Universal Mobile Runtime builds your app, boots an Android emulator an
 **Saved files apply themselves.** Flutter hot reload and React Native Fast Refresh in under 2 s; an incremental Gradle rebuild for Kotlin and Java.
 
 **Problems where you look for them.** Build errors, runtime errors and crashes of the running app appear in the Problems panel with file and line, next to your compiler's own.
+
+**Tests and release files.** Run the project's unit tests, or build the release APK and the AAB for Google Play, from the same menu.
+
+**See what takes what.** *Memory and Processor Use* shows what the runtime, the emulator and the build tools take of your PC.
 
 **Copilot agent mode.** *Connect Copilot* gives VS Code's agent the runtime's tools: status, problems, screenshots, taps, reloads and the fingerprint sensor, so it can test what it builds.
 
@@ -37,8 +43,11 @@ The extension finds `tumr.exe` on `PATH` or in the default install folder. Elsew
 |---|---|
 | Toolchain Universal Mobile Runtime: Run on Emulator | Build, install and launch the app in the open folder |
 | Toolchain Universal Mobile Runtime: Run on Phone… | Build, install and launch the app on your USB phone |
+| Toolchain Universal Mobile Runtime: Open in TUMR Mate… | Open the project in TUMR Mate on the emulator or your phone |
 | Toolchain Universal Mobile Runtime: Open Mobile Preview | The live phone beside the editor |
 | Toolchain Universal Mobile Runtime: Reload (hot) · Restart the App · Rebuild and Reinstall · Stop the App | Apply changes or stop the app |
+| Toolchain Universal Mobile Runtime: Run the Tests · Build the Release Files | Unit tests; release APK and AAB |
+| Toolchain Universal Mobile Runtime: Memory and Processor Use | What takes how much of your PC |
 | Toolchain Universal Mobile Runtime: Connect Copilot (agent mode) | Give Copilot the runtime's tools |
 | Toolchain Universal Mobile Runtime: Locate tumr.exe | Point the extension at the runtime |
 
