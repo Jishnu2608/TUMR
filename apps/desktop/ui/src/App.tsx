@@ -1151,11 +1151,17 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
   const [current, setCurrent] = useState<string | null>(null);
   const [asking, setAsking] = useState<(typeof TARGETS)[number] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // OPT-142: how much memory this PC has, when that speaks for a phone
+  const [small, setSmall] = useState<number | null>(null);
   const mate = useMateAtHand();
+  const best = mate ? "mate" : "phone";
   const targets = TARGETS.filter((t) => t.id !== "mate" || mate);
   useEffect(() => {
     call<any>("settings.run_on")
-      .then((v) => setCurrent(v?.chosen ? (v.mate ? "mate" : v.run_on) : null))
+      .then((v) => {
+        setCurrent(v?.chosen ? (v.mate ? "mate" : v.run_on) : null);
+        setSmall(v?.phone_first ? v.memory_gb : null);
+      })
       .catch(() => setCurrent(null));
   }, []);
   const confirm = (t: (typeof TARGETS)[number]) => {
@@ -1171,10 +1177,15 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
   return (
     <>
       {error && <Problem text={error} />}
+      {small !== null && (
+        <p className="small">
+          This PC has {small} GB of memory, and the emulator takes about 7 GB of it. A phone leaves that free, so your PC stays quick.
+        </p>
+      )}
       <div className={targets.length === 4 ? "choices two" : "choices"} role="radiogroup" aria-label="Run on">
         {targets.map((t) => (
           <button key={t.id} type="button" role="radio" aria-checked={current === t.id} className={current === t.id ? "choice picked" : "choice"} onClick={() => setAsking(t)}>
-            <span className="choice-title">{t.title}{t.id === "mate" && <span className="tag plain">New</span>}</span>
+            <span className="choice-title">{t.title}{small !== null && t.id === best ? <span className="tag install">Best for this PC</span> : t.id === "mate" && <span className="tag plain">New</span>}</span>
             <span className="small muted">{t.line}</span>
           </button>
         ))}
@@ -1187,7 +1198,10 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
               <p className="small">Good:</p>
               <ul className="small">{asking.pros.map((x) => <li key={x}>{x}</li>)}</ul>
               <p className="small">Keep in mind:</p>
-              <ul className="small">{asking.cons.map((x) => <li key={x}>{x}</li>)}</ul>
+              <ul className="small">
+                {small !== null && (asking.id === "emulator" || asking.id === "both") && <li>Takes about 7 of this PC's {small} GB of memory: expect it to be slow, also in other programs</li>}
+                {asking.cons.map((x) => <li key={x}>{x}</li>)}
+              </ul>
               <div className="row">
                 <button className="secondary" onClick={() => setAsking(null)}>Back</button>
                 <button className="primary" autoFocus onClick={() => confirm(asking)}>OK</button>
@@ -1236,6 +1250,65 @@ function TargetStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
   );
 }
 
+type LoadPart = { id: string; title: string; memory_mb: number; cpu_percent: number; programs: number };
+
+/** OPT-139: Windows' Task Manager adds all of these up under TUMR's name. */
+function LoadNow() {
+  const [parts, setParts] = useState<LoadPart[]>([]);
+  const [battery, setBattery] = useState<{ on: boolean; mode: string } | null>(null);
+  useEffect(() => {
+    const look = () => void call<any>("core.info").then((v) => {
+      setParts(v?.load ?? []);
+      setBattery(v?.battery_mode ? { on: !!v.on_battery, mode: v.battery_mode } : null);
+    }).catch(() => undefined);
+    look();
+    const t = setInterval(look, 3000);
+    return () => clearInterval(t);
+  }, []);
+  if (parts.length === 0) return null;
+  const memory = (mb: number) => (mb < 1024 ? `${mb} MB` : `${(mb / 1024).toFixed(1)} GB`);
+  return (
+    <>
+      <h3>What TUMR takes of this PC now</h3>
+      <table className="load">
+        <thead>
+          <tr>
+            <th scope="col">Part</th>
+            <th scope="col">Memory</th>
+            <th scope="col">Processor</th>
+          </tr>
+        </thead>
+        <tbody>
+          {parts.map((p) => (
+            <tr key={p.id}>
+              <th scope="row">{p.title}</th>
+              <td>{memory(p.memory_mb)}</td>
+              <td>{p.cpu_percent} %</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="small muted">
+        Windows' Task Manager shows them as one line under TUMR. Gradle and Kotlin end by themselves ten minutes after the last build, sooner when memory is short.
+      </p>
+      {battery && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={battery.mode === "auto"}
+            onChange={(e) => {
+              const mode = e.target.checked ? "auto" : "off";
+              setBattery({ ...battery, mode });
+              void call("settings.set_battery", { battery_mode: mode }).catch(() => undefined);
+            }}
+          />
+          Save the battery when this PC is not plugged in: nothing starts that you did not ask for{battery.on ? (battery.mode === "auto" ? " (on now)" : " (on battery now)") : ""}
+        </label>
+      )}
+    </>
+  );
+}
+
 /** OPT-9: settings for this PC; changing where apps run can add tools to install. */
 export function SettingsView({ lastProject, onInstall, onClose }: { lastProject: string | null; onInstall: (path: string) => void; onClose: () => void }) {
   const [note, setNote] = useState<{ needs: boolean; runOn: string } | null>(null);
@@ -1273,6 +1346,7 @@ export function SettingsView({ lastProject, onInstall, onClose }: { lastProject:
           {note.needs && !lastProject && <p className="small muted">Run the setup for a project to install them.</p>}
         </div>
       )}
+      <LoadNow />
       <div className="row">
         <button className="secondary" onClick={onClose}>
           Done

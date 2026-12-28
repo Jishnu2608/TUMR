@@ -36,6 +36,34 @@ pub fn memory() -> io::Result<Memory> {
     })
 }
 
+/// Whether the PC runs on its battery now. False without a battery or when Windows does not know.
+#[must_use]
+pub fn on_battery() -> bool {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    // SAFETY: plain-data struct; zero is a valid initial value.
+    let mut p: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    // SAFETY: `p` is a valid out-pointer. 0: not plugged in; 1: plugged in; 255: not known.
+    unsafe { GetSystemPowerStatus(&raw mut p) != 0 && p.ACLineStatus == 0 }
+}
+
+/// How long nobody has touched keyboard, mouse or touch screen in this Windows session.
+#[must_use]
+pub fn idle_for() -> std::time::Duration {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO {
+        cbSize: u32::try_from(std::mem::size_of::<LASTINPUTINFO>()).unwrap_or(0),
+        dwTime: 0,
+    };
+    // SAFETY: `last` is a valid, correctly sized LASTINPUTINFO.
+    if unsafe { GetLastInputInfo(&raw mut last) } == 0 {
+        return std::time::Duration::ZERO; // not known: as if somebody were there
+    }
+    // SAFETY: no preconditions. Both values begin again after 49 days, the difference holds.
+    let now = unsafe { GetTickCount() };
+    std::time::Duration::from_millis(u64::from(now.wrapping_sub(last.dwTime)))
+}
+
 /// Disk space of the volume holding `path` (the path must exist).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiskSpace {

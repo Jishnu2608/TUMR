@@ -38,6 +38,7 @@ pub mod foreign;
 pub mod grpc;
 pub mod health;
 pub mod load;
+pub mod pc;
 pub mod perf;
 pub mod permissions;
 pub mod server;

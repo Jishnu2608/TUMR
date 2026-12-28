@@ -126,6 +126,11 @@
         "category": "Toolchain Universal Mobile Runtime"
       },
       {
+        "command": "tumr.load",
+        "title": "Memory and Processor Use",
+        "category": "Toolchain Universal Mobile Runtime"
+      },
+      {
         "command": "tumr.menu",
         "title": "Show Actions",
         "category": "Toolchain Universal Mobile Runtime"

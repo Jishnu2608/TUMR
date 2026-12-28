@@ -788,7 +788,7 @@ const FREE_TO_KEEP: u64 = 8 << 30;
 const FREE_TO_GO_ON: u64 = 4 << 30;
 
 fn free_memory() -> u64 {
-    tumr_platform::system::memory().map_or(0, |m| m.available_bytes)
+    tumr_device::pc::free_memory()
 }
 
 /// OPT-105: ends the kept tools when their time is over or memory gets short, but never while
@@ -1575,6 +1575,7 @@ fn run_now(
     // the device part: stopping the previous app, the emulator (boot or switch), the toolchain
     let device_s = begun.elapsed().as_secs_f64();
     warn_low_memory(state, BUILD_NEEDS, "a build");
+    wait_for_memory(state, MEMORY_WAIT);
     let start = std::time::Instant::now();
     tracing::info!(adapter = adapter.id(), project = %path, "run");
     let shown_in = host.as_ref().map(crate::mate_host::MateHost::view);
@@ -2254,7 +2255,7 @@ fn live_log(state: &ApiState, serial: &str) -> crate::diag_api::LiveLog {
 }
 
 /// OPT-132: what an emulator with its 4 GB of Android takes, and a build, measured.
-pub(crate) const EMULATOR_NEEDS: u64 = 6 << 30;
+pub(crate) const EMULATOR_NEEDS: u64 = 7 << 30;
 const BUILD_NEEDS: u64 = 3 << 29;
 
 /// OPT-132: a warning when less than `needs` is free; never a refusal.
@@ -2283,6 +2284,28 @@ pub(crate) fn warn_low_memory(state: &ApiState, needs: u64, what: &str) {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .log("tumr", 'W', None, None, &note);
+    }
+}
+
+/// OPT-143: so little is free that a new build would make Windows swap.
+const TOO_LITTLE: u64 = 1 << 30;
+/// OPT-143: the longest a new build waits for memory; then it begins all the same.
+const MEMORY_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// OPT-143: a new build waits while almost no memory is free: the watcher in `load.rs` ends idle
+/// Java meanwhile, and the user may close something.
+fn wait_for_memory(state: &ApiState, limit: std::time::Duration) {
+    let little = || matches!(free_memory(), 1..TOO_LITTLE);
+    if !little() {
+        return;
+    }
+    say(
+        state,
+        "less than 1 GB of memory is free; the build waits up to a minute for more. Closing programs helps, and so does the emulator: `tumr stop` ends it, and a phone over USB takes its place",
+    );
+    let begun = std::time::Instant::now();
+    while little() && begun.elapsed() < limit && !is_cancelled(state) {
+        std::thread::sleep(std::time::Duration::from_millis(500));
     }
 }
 
@@ -2333,7 +2356,7 @@ mod tests {
         use super::{memory_note, EMULATOR_NEEDS};
         let note = memory_note(5 << 29, EMULATOR_NEEDS, "the emulator").unwrap();
         assert!(note.starts_with("only 2.5 GB of memory are free"), "{note}");
-        assert!(note.contains("about 6.0 GB"), "{note}");
+        assert!(note.contains("about 7.0 GB"), "{note}");
         assert_eq!(memory_note(8 << 30, EMULATOR_NEEDS, "x"), None);
         assert_eq!(memory_note(0, EMULATOR_NEEDS, "x"), None, "not known");
     }

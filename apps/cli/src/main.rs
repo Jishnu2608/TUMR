@@ -1699,7 +1699,8 @@ async fn status(target: &CoreTarget, json: bool) -> ExitCode {
                     "{}",
                     serde_json::json!({
                         "running": true, "version": info.version, "api_version": info.api_version,
-                        "pid": info.pid, "uptime_s": info.uptime_s, "data_root": info.data_root, "toolchains_root": info.toolchains_root, "pipe": target.pipe
+                        "pid": info.pid, "uptime_s": info.uptime_s, "data_root": info.data_root, "toolchains_root": info.toolchains_root, "pipe": target.pipe,
+                        "load": info.load
                     })
                 );
             } else {
@@ -1710,6 +1711,18 @@ async fn status(target: &CoreTarget, json: bool) -> ExitCode {
                 println!("  data       {}", info.data_root);
                 if !info.toolchains_root.is_empty() && info.toolchains_root != info.data_root {
                     println!("  toolchains {}", info.toolchains_root);
+                }
+                print_load(&info.load);
+                // OPT-144
+                if info.on_battery {
+                    println!(
+                        "\n{}",
+                        if info.battery_mode == "off" {
+                            "On battery; battery mode is off (Settings in the TUMR window)."
+                        } else {
+                            "On battery: nothing starts that you did not ask for."
+                        }
+                    );
                 }
                 // TB-98
                 let session: Result<Value, _> =
@@ -1725,6 +1738,23 @@ async fn status(target: &CoreTarget, json: bool) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => fail(&e.to_string()),
+    }
+}
+
+/// OPT-139: Windows' Task Manager adds all of them up under TUMR's name.
+fn print_load(parts: &[tumr_api::methods::LoadPart]) {
+    if parts.is_empty() {
+        return;
+    }
+    println!("\nTaken of this PC now      memory  processor");
+    for p in parts {
+        println!(
+            "  {:<24} {:>5} MB {:>8} %",
+            p.title, p.memory_mb, p.cpu_percent
+        );
+    }
+    if parts.iter().any(|p| p.id == "java") {
+        println!("  Gradle and Kotlin end by themselves ten minutes after the last build.");
     }
 }
 

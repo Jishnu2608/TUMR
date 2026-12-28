@@ -12,8 +12,8 @@ use std::process::Child;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
-    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
-    TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+    SetInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 
@@ -94,6 +94,43 @@ impl KillOnCloseJob {
         (ok != 0).then_some(info.ActiveProcesses)
     }
 
+    /// OPT-138: the members of the job: what was put in and everything that was started from
+    /// there. Whoever is on this list is certainly ours. Empty if the query fails.
+    #[must_use]
+    pub fn pids(&self) -> Vec<u32> {
+        // two counts, then the ids; pointer-sized elements keep the alignment Windows wants
+        const HEAD: usize = 8 / std::mem::size_of::<usize>();
+        let mut room = 256usize;
+        loop {
+            let mut buf = vec![0usize; HEAD + room];
+            let size = u32::try_from(buf.len() * std::mem::size_of::<usize>()).unwrap_or(0);
+            // SAFETY: `buf` is `size` bytes, aligned for JOBOBJECT_BASIC_PROCESS_ID_LIST.
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    self.handle,
+                    JobObjectBasicProcessIdList,
+                    buf.as_mut_ptr().cast(),
+                    size,
+                    std::ptr::null_mut(),
+                )
+            };
+            // SAFETY: the buffer begins with the two u32 counts of the struct.
+            let [all, listed] = unsafe { *buf.as_ptr().cast::<[u32; 2]>() };
+            if ok != 0 {
+                return buf[HEAD..]
+                    .iter()
+                    .take(listed as usize)
+                    .filter_map(|p| u32::try_from(*p).ok())
+                    .collect();
+            }
+            // ERROR_MORE_DATA: the list is longer than the room for it
+            if io::Error::last_os_error().raw_os_error() != Some(234) || room > 60_000 {
+                return Vec::new();
+            }
+            room = (all as usize + 64).max(room * 2);
+        }
+    }
+
     /// Waits until no process is left in the job (termination is asynchronous: files and the
     /// working folder of a terminated process stay in use for a moment). False on timeout.
     #[must_use]
@@ -133,6 +170,42 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         false
+    }
+
+    /// OPT-138: what our program starts is on the list; what somebody else starts is not. The
+    /// functions of OPT-136, 137 and 139 work on such a program.
+    #[test]
+    fn the_list_has_ours_and_only_ours() {
+        use crate::process::{cpu_time, end, leave_free, private_bytes};
+        let ping = || {
+            let mut c = Command::new("cmd.exe");
+            c.args(["/C", "ping -n 60 127.0.0.1 >NUL"]);
+            c.spawn().unwrap()
+        };
+        let job = KillOnCloseJob::new().unwrap();
+        // into the job at once: what a program started before does not follow it
+        let mut ours = ping();
+        job.assign(&ours).unwrap();
+        let mut other = ping();
+        assert!(wait_until(|| job.pids().len() >= 2), "cmd and its ping");
+        let pids = job.pids();
+        assert!(pids.contains(&ours.id()) && !pids.contains(&other.id()));
+        assert!(pids.iter().all(|p| private_bytes(*p).unwrap() > 0));
+        assert!(pids.iter().all(|p| cpu_time(*p).is_ok()));
+        for free in [1, 0] {
+            for p in &pids {
+                leave_free(*p, free).unwrap();
+            }
+        }
+        for p in &pids {
+            end(*p).unwrap();
+        }
+        assert!(wait_until(|| job.pids().is_empty()));
+        assert!(is_running(other.id()).unwrap(), "not ours: untouched");
+        for p in descendants(other.id()).unwrap() {
+            let _ = end(p.pid);
+        }
+        let _ = (other.kill(), other.wait(), ours.wait());
     }
 
     /// cmd.exe starts a ping grandchild; dropping the job must end both.

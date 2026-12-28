@@ -27,6 +27,9 @@ pub const PROJECT_PLAN: &str = "project.plan";
 pub const SETTINGS_RUN_ON: &str = "settings.run_on";
 /// OPT-9: saves the "run on" choice (`{ "run_on": "phone", "mate": true }`); admin only.
 pub const SETTINGS_SET_RUN_ON: &str = "settings.set_run_on";
+/// OPT-144: `{ "battery_mode": "auto" | "off" }`: whether TUMR saves the battery when the PC is not
+/// plugged in; admin only. [`CoreInfo::battery_mode`] tells the choice.
+pub const SETTINGS_SET_BATTERY: &str = "settings.set_battery";
 /// `project.detect` [`ProjectPathParams`] → `{ "detection": tumr_resolver::detect::Detection,
 /// "trusted": bool }`. Reads files only. Scope: observe.
 pub const PROJECT_DETECT: &str = "project.detect";
@@ -443,6 +446,28 @@ pub struct CoreInfo {
     /// Toolchains folder (SDKs, images, caches); same as `data_root` unless configured.
     #[serde(default)]
     pub toolchains_root: String,
+    /// OPT-139: what TUMR and each kind of tool it started take of the PC right now.
+    #[serde(default)]
+    pub load: Vec<LoadPart>,
+    /// OPT-144: the PC runs on its battery now.
+    #[serde(default)]
+    pub on_battery: bool,
+    /// OPT-144: `auto` (TUMR saves the battery when the PC is not plugged in) or `off`.
+    #[serde(default)]
+    pub battery_mode: String,
+}
+
+/// One line of [`CoreInfo::load`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadPart {
+    /// `core`, `emulator`, `java`, `build`, `flutter`, `node`, `adb` or `other`.
+    pub id: String,
+    pub title: String,
+    /// Reserved memory, as Task Manager's column "Commit size" shows it.
+    pub memory_mb: u64,
+    /// Percent of the whole PC, not of one processor.
+    pub cpu_percent: u32,
+    pub programs: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

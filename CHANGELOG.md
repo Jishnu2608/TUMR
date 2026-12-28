@@ -18,6 +18,13 @@ release it drafts, so add that section before you run it. Changes not released y
 - **TUMR Mate in VS Code:** the Mobile Preview has a TUMR Mate tab with the same three steps: get the app, connect, open your project.
 - **Update Flutter whenever you like:** TUMR notices another Flutter, gets the packages again and builds the app anew, so the first start fits. With several Flutter versions of its own, TUMR takes the newest.
 - **Newest Flutter in TUMR Mate:** TUMR Mate opens projects built with Flutter 3.50.4.
+- **Your PC stays yours while TUMR builds:** while you are at the keyboard, builds leave a quarter of the processors to your other programs. When you are away, they use the whole PC.
+- **Build memory that fits your PC:** on PCs with less than 28 GB of memory, Gradle and Kotlin get a limit that suits the PC, and your project's files stay as they are. A project that needs more gets its own value back by itself.
+- **Battery mode:** without the charger, nothing starts that you did not ask for. One click in the settings turns it off.
+- **Memory back after ten minutes:** Gradle and Kotlin end ten minutes after the last build, sooner when memory is short. TUMR runs its own Gradle and leaves the one of Android Studio alone.
+- **See what takes what:** `tumr status`, the settings of the window and the VS Code menu show the memory and processor use of TUMR, the emulator and the build tools.
+- **PCs with 8 GB:** setup recommends your phone, which leaves about 7 GB of memory free.
+- **One after the other on smaller PCs:** a build waits until a freshly started emulator is calm, and up to a minute when hardly any memory is free.
 - **Space back by itself:** a TUMR Mate that was built for your own projects goes when it was not used for 30 days.
 - **TUMR Mate tells you why a connection ended:** when you forget the phone on the PC, or a pairing code is too old, Mate says so in plain words.
 - **TUMR Mate's licence, version 1.2:** what you may do stays the same. It now names the copyright holder, holds in every country, and has an address for commercial requests.

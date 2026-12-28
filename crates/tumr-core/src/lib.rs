@@ -27,6 +27,7 @@ pub mod install_api;
 pub mod instance;
 pub mod key_api;
 pub mod launcher;
+pub mod load;
 pub mod logging;
 pub mod manage_api;
 pub mod mate_api;

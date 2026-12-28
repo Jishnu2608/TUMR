@@ -79,6 +79,19 @@ pub async fn install_params(target: &CoreTarget, params: Value, yes: bool) -> Ex
     if started {
         println!("(started the Runtime Core)\n");
     }
+    // OPT-142: said before anything is downloaded, only while nobody has chosen yet
+    if params["target"].is_null() {
+        let v: Value = client
+            .call(methods::SETTINGS_RUN_ON, Value::Null)
+            .await
+            .unwrap_or_default();
+        if v["phone_first"] == true && v["chosen"] != true {
+            println!(
+                "This PC has {} GB of memory, and the emulator takes about 7 GB of it. Your own phone leaves that free: `tumr install --target phone`\n",
+                v["memory_gb"]
+            );
+        }
+    }
     println!("Reading release information from official sources…");
     let v: Value = match client.call(methods::INSTALL_PREPARE, params.clone()).await {
         Ok(v) => v,

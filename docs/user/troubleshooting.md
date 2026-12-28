@@ -104,6 +104,18 @@ Start with `tumr problems` (or ☰ in the preview window). Every problem has a *
 | Fix | `tumr admin enable-whpx`, then restart Windows (Windows Hypervisor Platform works alongside Hyper-V and WSL 2). If Task Manager shows virtualization disabled, turn it on in the firmware settings. |
 
 
+### The PC is slow while TUMR works
+
+*Category: Environment*
+
+| Field | Details |
+|---|---|
+| Symptoms | Other programs react late, or Task Manager shows several GB of memory for TUMR. |
+| Likely cause | The emulator and a build work at the same time. Task Manager adds both up under TUMR's name; TUMR itself takes under 60 MB. |
+| How to check | `tumr status` shows the memory and processor use of each part. |
+| Fix | Use your own phone instead of the emulator (about 7 GB): `tumr mate start` or `tumr run --device <id>`. `tumr run --stop` ends Gradle and Kotlin at once; else they end ten minutes after the last build, sooner when memory is short. While you are at the keyboard, a build leaves a quarter of the processors to your other programs. |
+
+
 ### Port already in use
 
 *Category: Environment*

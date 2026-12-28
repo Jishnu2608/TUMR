@@ -33,6 +33,13 @@ use crate::pathsearch::normalize;
 /// The JVM option that fixes the loopback-socket crash.
 pub const JVM_TMPDIR_PROPERTY: &str = "-Djdk.net.unixdomain.tmpdir=";
 
+/// OPT-138: Gradle finds its running programs in a list; TUMR's own list is in its folder. So a
+/// build of TUMR never joins a Gradle of Android Studio or of the user (it would not be TUMR's to
+/// end), and theirs never join one of TUMR's.
+pub const GRADLE_REGISTRY_PROPERTY: &str = "-Dorg.gradle.daemon.registry.base=";
+/// OPT-137: ten minutes instead of Gradle's three hours.
+const GRADLE_IDLE: &str = "-Dorg.gradle.daemon.idletimeout=600000";
+
 /// What a child process should run with.
 #[derive(Debug, Clone, Default)]
 pub struct Selection {
@@ -56,6 +63,8 @@ const OPENSSL_CONF: &str = "[req]\ndistinguished_name = dn\n[dn]\n";
 /// Managed folders used by the recipe.
 #[derive(Debug, Clone)]
 pub struct IsolationDirs {
+    /// OPT-138: the list of TUMR's own running Gradle programs, and their logs.
+    pub gradle_daemons: PathBuf,
     pub android_user_home: PathBuf,
     pub avd_home: PathBuf,
     pub tmp: PathBuf,
@@ -76,6 +85,7 @@ impl IsolationDirs {
         let tmp = managed_root.join("tmp");
         let cache = managed_root.join("cache");
         Self {
+            gradle_daemons: managed_root.join("gradle-daemons"),
             avd_home: android_user_home.join("avd"),
             jvm_tmp: tmp.join("jvm"),
             pub_cache: cache.join("pub"),
@@ -187,6 +197,18 @@ pub fn child_env(ctx: &ScanContext, sel: &Selection) -> HashMap<String, String> 
         format!("{jto} {jvm_proxy}")
     };
     env.insert("JAVA_TOOL_OPTIONS".into(), jto);
+
+    // every framework's Gradle reads these, also when Flutter starts it. The user's own options
+    // stay, and win where they set the same
+    let user = ctx.var("GRADLE_OPTS").unwrap_or_default();
+    let ours = format!(
+        "\"{GRADLE_REGISTRY_PROPERTY}{}\" {GRADLE_IDLE}",
+        s(&dirs.gradle_daemons)
+    );
+    env.insert(
+        "GRADLE_OPTS".into(),
+        format!("{ours} {user}").trim_end().into(),
+    );
 
     // No telemetry by default
     env.insert("FLUTTER_SUPPRESS_ANALYTICS".into(), "true".into());
@@ -426,6 +448,13 @@ mod tests {
             r"-Djdk.net.unixdomain.tmpdir=D:\TUMR\tmp\jvm"
         );
         assert_eq!(env["FLUTTER_SUPPRESS_ANALYTICS"], "true");
+        assert_eq!(
+            env["GRADLE_OPTS"],
+            "\"-Dorg.gradle.daemon.registry.base=D:\\TUMR\\gradle-daemons\" -Dorg.gradle.daemon.idletimeout=600000",
+            "OPT-137, 138"
+        );
+        let own = ScanContext::for_test(r"D:\TUMR".into(), &[("GRADLE_OPTS", "-Xmx64m")]);
+        assert!(child_env(&own, &Selection::default())["GRADLE_OPTS"].ends_with("600000 -Xmx64m"));
         assert_eq!(
             env["ORG_GRADLE_PROJECT_android.builder.sdkDownload"], "false",
             "TB-34: no SDK downloads by Gradle itself"

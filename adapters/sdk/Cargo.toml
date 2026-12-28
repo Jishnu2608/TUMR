@@ -17,3 +17,6 @@ tumr-supervisor = { path = "../../crates/tumr-supervisor" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tumr-platform = { path = "../../crates/tumr-platform" }

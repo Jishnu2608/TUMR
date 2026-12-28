@@ -161,6 +161,7 @@ where
     crate::wifi_api::start(&state);
     crate::mate_space::start_idle_watch(&state);
     crate::mate_tap::start(&state);
+    crate::load::start(&state);
     // Sessions whose emulators ended with the previous Core (step 2.6).
     crate::session_api::recover(&state);
     // DEC-022: the last run's problems and log lines, as the previous Core left them

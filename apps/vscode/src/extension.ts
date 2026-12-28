@@ -246,6 +246,11 @@ export function activate(context: vscode.ExtensionContext): void {
     if (folder) await tumrTask("Connect Copilot", ["agent", "setup", "vscode", "--project", folder], folder);
   });
   cmd("tumr.locate", locate);
+  // OPT-139: which part of the runtime takes how much of the PC
+  cmd("tumr.load", async () => {
+    const folder = await pickFolder();
+    if (folder) await tumrTask("Memory and Processor Use", ["status"], folder);
+  });
   cmd("tumr.menu", async () => {
     const items: (vscode.QuickPickItem & { id: string })[] = [
       { id: "tumr.run", label: "$(play) Run on Emulator" },
@@ -256,6 +261,7 @@ export function activate(context: vscode.ExtensionContext): void {
       { id: "tumr.rebuild", label: "$(tools) Rebuild and Reinstall" },
       { id: "tumr.stop", label: "$(debug-stop) Stop the App" },
       { id: "tumr.connectCopilot", label: "$(copilot) Connect Copilot (agent mode)" },
+      { id: "tumr.load", label: "$(pulse) Memory and Processor Use" },
     ];
     const pick = await vscode.window.showQuickPick(items, { placeHolder: "Toolchain Universal Mobile Runtime" });
     if (pick) vscode.commands.executeCommand(pick.id);

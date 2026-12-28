@@ -6263,6 +6263,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tumr-device",
+ "tumr-platform",
  "tumr-resolver",
  "tumr-supervisor",
 ]

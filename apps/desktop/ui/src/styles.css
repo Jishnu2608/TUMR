@@ -128,7 +128,7 @@ code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size:
 table.plan { width: 100%; border-collapse: collapse; }
 table.plan td { padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 td.num { text-align: right; white-space: nowrap; }
-.tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.tag { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; }
 .tag.install { background: var(--note-bg); color: var(--note-ink); }
 .tag.reuse { background: var(--ok-bg); color: var(--ok); }
 pre.licence { max-height: 260px; overflow: auto; white-space: pre-wrap; background: var(--code); padding: 12px; border-radius: 6px; font-size: 13px; }
@@ -677,3 +677,25 @@ button.mate-close:hover:not(:disabled) { background: var(--sunken); color: var(-
 .mate-tab { max-width: 560px; margin: 0 auto; padding: 18px 20px 28px; }
 .mate-tab h2 { margin: 0 0 6px; font-size: 18px; }
 @media (max-width: 300px) { .pv-tabs button .muted { display: none; } }
+
+/* OPT-139: what TUMR takes of the PC */
+.load {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.load th,
+.load td {
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+.load th:first-child {
+  text-align: left;
+  font-weight: 400;
+}
+.load thead th {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 400;
+}

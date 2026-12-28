@@ -604,6 +604,7 @@ fn gradle_spec(
         spec.env
             .insert("ANDROID_SDK_HOME".into(), home.display().to_string());
     }
+    tumr_adapter::heap::fit(&mut spec.env, &ctx.project, &ctx.log_dir); // OPT-141
     spec.cwd = Some(ctx.project.clone());
     // TB-40: in the project's tools group, so the Gradle daemon it starts stays warm when the
     // same project runs again; the process name keeps the run's group, so cancelling the run
@@ -712,6 +713,11 @@ fn warm_up_name(ctx: &AdapterContext) -> String {
 /// just opened needs the processors more), and not at all when the app is gone or is built then.
 /// `package`: the app that shows the project.
 pub fn warm_up(ctx: &AdapterContext, module: &str, package: &str) {
+    // OPT-140, OPT-144: nobody asked for it, and a small PC needs its memory for the app, a
+    // laptop its battery
+    if tumr_device::pc::Pc::here().small() || tumr_device::pc::saving() {
+        return;
+    }
     let (ctx, module, package) = (ctx.clone(), module.to_string(), package.to_string());
     std::thread::spawn(move || {
         let (port, serial) = (ctx.device.adb.port, ctx.device.serial.clone());
@@ -734,6 +740,27 @@ fn start_warm_up(ctx: &AdapterContext, module: &str) {
     let mut spec = gradle_spec(ctx, module, Goal::Debug, &[], &name, &log);
     spec.restart = tumr_supervisor::RestartPolicy::Never;
     let _ = ctx.supervisor.start(spec);
+}
+
+/// OPT-140: longest wait of a build for an emulator that has just started.
+const ANDROID_FIRST: Duration = Duration::from_secs(60);
+
+/// OPT-140: right after its start the emulator takes half of an 8-core PC, and so does a build.
+/// On a small PC they come one after the other.
+fn wait_for_android(ctx: &AdapterContext, sink: &Sink) {
+    let (port, serial) = (ctx.device.adb.port, ctx.device.serial.as_str());
+    if !tumr_device::pc::Pc::here().small()
+        || !serial.starts_with("emulator-")
+        || !tumr_device::load::now(port, serial).is_some_and(tumr_device::load::Load::busy)
+    {
+        return;
+    }
+    sink(Event::Phase {
+        phase: Phase::Building,
+        message: "Android is still starting up; on this PC the build begins when it is calm".into(),
+    });
+    // the wait ends early when the run is cancelled: its device is asked again by the caller
+    tumr_device::load::wait_calm(port, serial, ANDROID_FIRST, || true);
 }
 
 /// A real build waits for a running warm-up: started next to it, Gradle would find its only
@@ -932,6 +959,17 @@ fn build_with_repair(
             let _ = std::fs::remove_dir_all(&dir);
             build_once(ctx, module, goal, extra, sink)
         }
+        // OPT-141: TUMR's limit for Java was too small for this project
+        Err(AdapterError::BuildFailed { .. })
+            if tumr_adapter::heap::own_value_instead(
+                ctx,
+                &ctx.project,
+                &std::fs::read_to_string(gradle_log(ctx)).unwrap_or_default(),
+                sink,
+            ) =>
+        {
+            build_once(ctx, module, goal, extra, sink)
+        }
         r => r,
     }
 }
@@ -1089,6 +1127,7 @@ fn build_once(
     let first = first_build(root, module);
     let spec = gradle_spec(ctx, module, goal, extra, &name, &log);
     wait_for_warm_up(ctx, sink);
+    wait_for_android(ctx, sink);
     sink(Event::Phase {
         phase: Phase::Building,
         message: format!(

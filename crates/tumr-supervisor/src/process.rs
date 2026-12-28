@@ -425,6 +425,26 @@ impl Supervisor {
         stopped
     }
 
+    /// OPT-138: every running process that belongs to TUMR: what the Supervisor started and all
+    /// that came from there, by the groups' and the processes' own jobs. Programs of others are
+    /// never in it, also when a build used them.
+    #[must_use]
+    pub fn all_pids(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = Vec::new();
+        for e in self.inner.lock().values() {
+            v.extend(e.job.iter().flat_map(KillOnCloseJob::pids));
+        }
+        let groups = self
+            .inner
+            .groups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        v.extend(groups.values().flat_map(KillOnCloseJob::pids));
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
     #[must_use]
     pub fn status(&self, name: &str) -> Option<ProcessStatus> {
         self.inner.lock().get(name).map(Entry::status)

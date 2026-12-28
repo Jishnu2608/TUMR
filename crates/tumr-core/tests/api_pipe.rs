@@ -147,6 +147,24 @@ async fn several_clients_at_once() {
     }
 }
 
+/// OPT-144: battery mode is on until the user turns it off, and the choice stays.
+#[tokio::test]
+async fn battery_mode_can_be_turned_off() {
+    let f = Fixture::start("battery");
+    let mut c = f.client().await;
+    let set = methods::SETTINGS_SET_BATTERY;
+    let v = c.call_raw(methods::INFO, Value::Null).await.unwrap();
+    assert_eq!(v["battery_mode"], "auto", "nothing chosen yet");
+    for mode in ["off", "auto"] {
+        let choice = json!({ "battery_mode": mode });
+        c.call_raw(set, choice).await.unwrap();
+        let v = c.call_raw(methods::INFO, Value::Null).await.unwrap();
+        assert_eq!(v["battery_mode"], mode);
+    }
+    let bad = c.call_raw(set, json!({ "battery_mode": "maybe" })).await;
+    assert!(bad.is_err(), "not a mode");
+}
+
 /// MATE-135: "in TUMR Mate" is part of the choice where apps run, and any other choice ends it.
 #[tokio::test]
 async fn the_choice_of_tumr_mate_is_kept() {

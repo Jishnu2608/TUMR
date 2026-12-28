@@ -354,7 +354,19 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       return rest;
     }
     case "settings.run_on":
-      return { run_on: mockRunOn ?? "emulator", chosen: mockRunOn !== null, mate: mockMate };
+      return { run_on: mockRunOn ?? "emulator", chosen: mockRunOn !== null, mate: mockMate, phone_first: new URLSearchParams(location.search).has("small"), memory_gb: 8 };
+    case "core.info":
+      return {
+        on_battery: false,
+        battery_mode: "auto",
+        load: [
+          { id: "core", title: "TUMR itself", memory_mb: 24, cpu_percent: 0, programs: 1 },
+          { id: "emulator", title: "Android emulator", memory_mb: 5980, cpu_percent: 6, programs: 3 },
+          { id: "java", title: "Gradle and Kotlin (Java)", memory_mb: 1610, cpu_percent: 0, programs: 2 },
+        ],
+      };
+    case "settings.set_battery":
+      return _params;
     case "settings.set_run_on":
       mockRunOn = (_params as { run_on: string }).run_on;
       mockMate = (_params as { mate?: boolean }).mate === true;

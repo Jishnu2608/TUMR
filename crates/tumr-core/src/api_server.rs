@@ -117,6 +117,8 @@ pub struct ApiState {
     pub tools_group: Mutex<Option<String>>,
     /// OPT-105: the tools of the project before it, kept for some minutes while memory is free.
     pub kept_tools: Mutex<Option<(String, std::time::Instant)>>,
+    /// OPT-139: what TUMR and its tools take, by the watcher in `load.rs`.
+    pub load: crate::load::Load,
     /// TB-77: the unit tests that run, or whose result waits for its caller.
     pub tests: Mutex<Option<Arc<crate::test_api::Job>>>,
     /// TB-11: dev servers of other projects next to the run (`tumr serve`).
@@ -206,6 +208,7 @@ impl ApiState {
             app_modules: Mutex::default(),
             tools_group: Mutex::default(),
             kept_tools: Mutex::default(),
+            load: crate::load::Load::default(),
             tests: Mutex::default(),
             served: Mutex::default(),
             run_events: Arc::default(),
@@ -551,12 +554,16 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
         }),
         methods::SETTINGS_RUN_ON => {
             let saved = saved_run_on(state);
+            let pc = tumr_device::pc::Pc::here();
             Response::ok(
                 id,
                 serde_json::json!({
                     "run_on": saved.unwrap_or_default().as_str(),
                     "chosen": saved.is_some(),
                     "mate": saved.is_some() && meta(state, "run_in_mate").as_deref() == Some("yes"),
+                    // OPT-142
+                    "phone_first": pc.better_with_a_phone(),
+                    "memory_gb": pc.memory.div_ceil(1 << 30),
                 }),
             )
         }
@@ -596,6 +603,27 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
                         ),
                     }
                 }
+            }
+        }
+        methods::SETTINGS_SET_BATTERY => {
+            let mode = req.params.get("battery_mode").and_then(|v| v.as_str());
+            let Some(mode) = mode.filter(|m| matches!(*m, "auto" | "off")) else {
+                return Response::err(
+                    Some(id),
+                    RpcError::new(codes::INVALID_PARAMS, "battery_mode must be auto or off"),
+                );
+            };
+            let saved = state
+                .db
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .meta_set("battery_mode", mode);
+            match saved {
+                Ok(()) => Response::ok(id, serde_json::json!({ "battery_mode": mode })),
+                Err(e) => Response::err(
+                    Some(id),
+                    RpcError::new(codes::INTERNAL_ERROR, e.to_string()),
+                ),
             }
         }
         methods::PROJECT_DETECT => with_params(id, &req.params, |id, p: ProjectPathParams| {
@@ -976,6 +1004,9 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
                 uptime_s: state.started.elapsed().as_secs(),
                 data_root: state.data_root.display().to_string(),
                 toolchains_root: state.toolchains.display().to_string(),
+                load: state.load.parts(),
+                on_battery: tumr_device::pc::on_battery(),
+                battery_mode: if battery_mode(state) { "auto" } else { "off" }.into(),
             },
         ),
         methods::DOCTOR => {
@@ -1174,6 +1205,11 @@ fn meta(state: &ApiState, key: &str) -> Option<String> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     db.meta_get(key).ok().flatten()
+}
+
+/// OPT-144: on unless the user turned it off.
+pub(crate) fn battery_mode(state: &ApiState) -> bool {
+    meta(state, "battery_mode").as_deref() != Some("off")
 }
 
 /// OPT-9: the user's saved "run on" choice, if they made one.

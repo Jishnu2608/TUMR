@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Memory and Processor Use** in the menu shows what the runtime, the emulator and the build tools take of your PC.
 - **TUMR Mate in the Mobile Preview:** a second tab opens your folder on your phone without installing it: get the app, connect the phone, open the project. Each button runs a `tumr` command in the terminal, where you see it and answer its questions (needs the next version of Toolchain Universal Mobile Runtime).
 
 ## 0.1.11

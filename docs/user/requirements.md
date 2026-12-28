@@ -7,7 +7,7 @@
 | Processor | Intel or AMD, 64-bit, with hardware virtualization | Any maker or generation that Windows 11 and the Android Emulator support; TUMR has no processor-specific code |
 | CPU virtualization | VT-x / AMD-V **enabled in the firmware (BIOS/UEFI)** | Task Manager → Performance → CPU shows "Virtualization: Enabled". If disabled, turn it on in the firmware settings — software cannot |
 | Windows Hypervisor Platform | On | The app can turn it on for you (administrator prompt + restart): `tumr admin enable-whpx` |
-| RAM | 16 GB recommended, 8 GB minimum | The emulator uses about 6 GB while your app runs. With 8 GB, run your apps on your own phone over USB (see [phones](phones.md)): TUMR then needs no emulator |
+| RAM | 16 GB recommended, 8 GB minimum | The emulator uses about 7 GB while your app runs. With 8 GB, run your apps on your own phone (see [phones](phones.md)): TUMR then needs no emulator, and setup recommends it. `tumr status` shows what each part takes |
 | Disk | 20 GB free for the emulator setup; 6 GB more for Flutter projects (Flutter SDK and NDK); about 6 GB less for a phone-only setup | Covers the Android tools, one emulator image, the emulated phone with your apps and the libraries your first build downloads (Gradle keeps those in your user folder). TUMR itself takes 30 MB. You choose the folder for the tools (`[storage] toolchains_dir`); each extra emulator image takes about 4.6 GB |
 | Network | Internet for the first setup and for dependency downloads (Gradle, pub, npm) | Proxies set in Windows are used; corporate TLS inspection works when its root certificate is in the Windows store |
 | Long paths | Recommended | `tumr admin enable-long-paths` (administrator prompt) |

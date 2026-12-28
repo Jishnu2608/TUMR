@@ -48,9 +48,14 @@ pub fn list_processes() -> io::Result<Vec<ProcessInfo>> {
 
 /// Runs `f` with a handle that may only ask for basic facts about the process.
 fn with_process<T>(pid: u32, f: impl FnOnce(HANDLE) -> io::Result<T>) -> io::Result<T> {
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
+    with_rights(pid, PROCESS_QUERY_LIMITED_INFORMATION, f)
+}
+
+fn with_rights<T>(pid: u32, rights: u32, f: impl FnOnce(HANDLE) -> io::Result<T>) -> io::Result<T> {
+    use windows_sys::Win32::System::Threading::OpenProcess;
     // SAFETY: plain call; the result is checked below.
-    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    let h = unsafe { OpenProcess(rights, 0, pid) };
     if h.is_null() {
         return Err(io::Error::last_os_error());
     }
@@ -115,7 +120,85 @@ pub fn tree_cpu_time(pid: u32) -> Duration {
         .sum()
 }
 
-fn cpu_time(pid: u32) -> io::Result<Duration> {
+/// The processors a process may use: all that this program has but `free` of them (0: all). What it
+/// starts later takes that over. A PC with more than 64 processors has groups of them; there Windows may refuse.
+pub fn leave_free(pid: u32, free: u32) -> io::Result<()> {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessAffinityMask, SetProcessAffinityMask,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
+    };
+    let rights = PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION;
+    with_rights(pid, rights, |h| {
+        let of = |h| {
+            let (mut own, mut pc) = (0usize, 0usize);
+            // SAFETY: `h` is valid with the right to ask; two valid out-pointers.
+            if unsafe { GetProcessAffinityMask(h, &raw mut own, &raw mut pc) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(own)
+        };
+        // SAFETY: the pseudo handle of this process.
+        let (now, all) = (of(h)?, of(unsafe { GetCurrentProcess() })?);
+        let mask = without_last(all, free);
+        // SAFETY: `h` is valid and may change the process; `mask` is a part of the PC's own.
+        if mask != now && unsafe { SetProcessAffinityMask(h, mask) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    })
+}
+
+/// `all` without its `free` highest processors; one always stays.
+fn without_last(all: usize, free: u32) -> usize {
+    let mut mask = all;
+    for _ in 0..free {
+        if mask.count_ones() <= 1 {
+            break;
+        }
+        mask &= !(1 << mask.ilog2());
+    }
+    mask
+}
+
+/// Ends one process at once. Only for processes that are certainly ours.
+pub fn end(pid: u32) -> io::Result<()> {
+    use windows_sys::Win32::System::Threading::{TerminateProcess, PROCESS_TERMINATE};
+    with_rights(pid, PROCESS_TERMINATE, |h| {
+        // SAFETY: `h` is valid and may end the process.
+        if unsafe { TerminateProcess(h, 1) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    })
+}
+
+/// The memory a process has for itself alone in RAM, in bytes: Task Manager's "Memory" column.
+/// Windows 11 before 22H2 does not tell it; there it is what the process has reserved.
+pub fn private_bytes(pid: u32) -> io::Result<u64> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+    };
+    with_process(pid, |h| {
+        // SAFETY: plain data; zero is a valid initial value.
+        let mut new: PROCESS_MEMORY_COUNTERS_EX2 = unsafe { std::mem::zeroed() };
+        new.cb = u32::try_from(std::mem::size_of_val(&new)).unwrap_or(0);
+        // SAFETY: `h` is valid, `new` is as large as `cb` says and starts with the older fields.
+        if unsafe { K32GetProcessMemoryInfo(h, (&raw mut new).cast(), new.cb) } != 0 {
+            return Ok(new.PrivateWorkingSetSize as u64);
+        }
+        // SAFETY: plain data; zero is a valid initial value.
+        let mut m: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        m.cb = u32::try_from(std::mem::size_of_val(&m)).unwrap_or(0);
+        // SAFETY: `h` is valid and `m` is as large as `cb` says.
+        if unsafe { K32GetProcessMemoryInfo(h, &raw mut m, m.cb) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(m.PagefileUsage as u64)
+    })
+}
+
+/// The processor time a process has used since its start.
+pub fn cpu_time(pid: u32) -> io::Result<Duration> {
     use windows_sys::Win32::System::Threading::GetProcessTimes;
     with_process(pid, |h| {
         let zero = FILETIME {
@@ -198,6 +281,14 @@ pub fn is_running(pid: u32) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_processors_stay_free() {
+        assert_eq!(without_last(0xFF, 2), 0x3F);
+        assert_eq!(without_last(0xFF, 0), 0xFF);
+        assert_eq!(without_last(0b1011, 1), 0b0011, "numbers may be missing");
+        assert_eq!(without_last(1, 3), 1, "one always stays");
+    }
 
     #[test]
     fn current_process_is_listed() {

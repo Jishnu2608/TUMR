@@ -744,6 +744,8 @@ fn tool_spec(
         .insert("ANDROID_HOME".into(), ctx.sdk.display().to_string());
     spec.env
         .insert("ANDROID_SDK_ROOT".into(), ctx.sdk.display().to_string());
+    // OPT-141: the template asks for 8 GB
+    tumr_adapter::heap::fit(&mut spec.env, &ctx.project.join("android"), &ctx.log_dir);
     spec.cwd = Some(ctx.project.clone());
     spec.group = Some(ctx.group.clone());
     Ok(spec)
@@ -1005,6 +1007,9 @@ fn run_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Result<Session, 
         ctx.supervisor.stop(&s.name);
         // the Android build writes to stderr (the tool's log): its summary and compiler lines
         let _ = ctx.supervisor.wait_exit(&s.name, Duration::from_secs(5));
+        if more_memory(ctx, &s.log, sink) {
+            return run_app(ctx, sink, package);
+        }
         return Err(build_error(ctx, &s.log, problems, why));
     }
     if apk.is_none() {
@@ -1353,8 +1358,34 @@ fn run_build(ctx: &AdapterContext, sink: &Sink, what: Vec<String>) -> Result<(),
     follow_build(ctx, sink, spec, &log)
 }
 
-/// Runs a build to its end; a failure comes with the problems in its log.
+/// OPT-141: the failed build ran out of TUMR's limit; the next one has the project's own value.
+fn more_memory(ctx: &AdapterContext, log: &Path, sink: &Sink) -> bool {
+    let text = std::fs::read(log).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    tumr_adapter::heap::own_value_instead(ctx, &ctx.project.join("android"), &text, sink)
+}
+
+/// [`follow_once`]; OPT-141: once more with the project's own memory when TUMR's was not enough.
 fn follow_build(
+    ctx: &AdapterContext,
+    sink: &Sink,
+    mut spec: ProcessSpec,
+    log: &Path,
+) -> Result<(), AdapterError> {
+    match follow_once(ctx, sink, spec.clone(), log) {
+        Err(AdapterError::BuildFailed { .. }) if more_memory(ctx, log, sink) => {
+            match ctx.env.get("GRADLE_OPTS") {
+                Some(own) => spec.env.insert("GRADLE_OPTS".into(), own.clone()),
+                None => spec.env.remove("GRADLE_OPTS"),
+            };
+            follow_once(ctx, sink, spec, log)
+        }
+        r => r,
+    }
+}
+
+/// Runs a build to its end; a failure comes with the problems in its log.
+fn follow_once(
     ctx: &AdapterContext,
     sink: &Sink,
     spec: ProcessSpec,

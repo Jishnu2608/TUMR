@@ -74,6 +74,7 @@ const ALLOWED: &[&str] = &[
     // OPT-9: the "Run on" step and the Run step read and save the choice
     methods::SETTINGS_RUN_ON,
     methods::SETTINGS_SET_RUN_ON,
+    methods::SETTINGS_SET_BATTERY,
     methods::DEVICE_LIST,
     // MATE-082: the QR code that installs TUMR Mate
     methods::MATE_RELEASE,
