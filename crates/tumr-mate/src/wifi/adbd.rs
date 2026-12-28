@@ -130,9 +130,11 @@ fn talk(mut s: TcpStream, here: &Arc<Here>) -> io::Result<()> {
                 let (out, here, all) = (out.clone(), here.clone(), sockets.clone());
                 let peer = Peer { out, id, theirs };
                 std::thread::spawn(move || {
-                    let _ = run(&here, &service, &peer, &waits, rx);
+                    let done = run(&here, &service, &peer, &waits, rx);
                     lock(&all).remove(&id);
-                    let _ = send(&peer.out, CLSE, id, theirs, b"");
+                    // 0: refused, as adb itself says it; else who asked waits for ever (MATE-153)
+                    let refused = done.is_err_and(|e| e.kind() == io::ErrorKind::Unsupported);
+                    let _ = send(&peer.out, CLSE, if refused { 0 } else { id }, theirs, b"");
                 });
             }
             OKAY => {
@@ -193,7 +195,7 @@ fn run(
     data: Receiver<Vec<u8>>,
 ) -> io::Result<()> {
     match answer(here, service) {
-        Answer::No => Ok(()),
+        Answer::No => Err(io::ErrorKind::Unsupported.into()),
         Answer::Text(t) => {
             peer.okay()?;
             peer.write(t.as_bytes(), taken)
@@ -246,6 +248,8 @@ fn answer(here: &Arc<Here>, service: &str) -> Answer {
     match kind {
         "localabstract" if rest == format!("{me}.link") => Answer::Tunnel("link".into()),
         "reverse" => reverse(here, rest),
+        // MATE-153: `adb forward`: Flutter's hot reload reaches the project's Dart service so
+        "tcp" => port(service).map_or(Answer::No, |p| Answer::Tunnel(format!("connect:{p}"))),
         "exec" if rest.starts_with("cmd package") && rest.contains("install") => {
             let mut words = rest.split_whitespace().map(|w| w.trim_matches('\''));
             let size = words

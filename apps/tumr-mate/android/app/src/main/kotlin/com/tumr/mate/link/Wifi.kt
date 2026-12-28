@@ -326,6 +326,7 @@ object Wifi {
     when (service.substringBefore(':')) {
       "link" -> MateLink.serve(app, t.getInputStream(), out)
       "shell" -> shell(rest, t)
+      "connect" -> connect(rest.toInt(), t)
       "front" -> out.write(front(app).toByteArray())
       "reverse" -> out.write(reverse(p, rest.toInt()).toByteArray())
       "unreverse" -> {
@@ -383,6 +384,20 @@ object Wifi {
       process.destroy()
     }
     copy(process.inputStream, t)
+  }
+
+  /** MATE-153: a port of this phone itself, as `adb forward` reaches it: Flutter's hot reload talks to the project there. */
+  private fun connect(port: Int, t: Socket) {
+    Socket().use { near ->
+      near.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), DIAL_MS)
+      near.tcpNoDelay = true
+      t.soTimeout = 0
+      thread(isDaemon = true) {
+        runCatching { copy(t.getInputStream(), near) }
+        runCatching { near.close() }
+      }
+      runCatching { copy(near.getInputStream(), t) }
+    }
   }
 
   private fun copy(from: InputStream, to: Socket) {

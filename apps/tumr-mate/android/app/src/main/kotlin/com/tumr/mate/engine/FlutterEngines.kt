@@ -2,6 +2,7 @@ package com.tumr.mate.engine
 
 import android.app.Application
 import android.content.Context
+import android.content.res.loader.ResourcesLoader
 import android.system.Os
 import com.tumr.mate.data.Project
 import com.tumr.mate.data.Projects
@@ -55,7 +56,12 @@ class FlutterEngines(private val app: Application) {
     Os.symlink(kernel(project).path, next.path)
     Os.rename(next.path, fixed.path) // Flutter does not start when the file is missing
 
-    val context = ProjectContext(app, Projects(app).folder(project.id))
+    val folder = Projects(app).folder(project.id)
+    // MATE-151: a plugin may ask the application itself for the project's files (`video_player`
+    // does), so they are there too; Mate's own stay where the project has none of the same name
+    shown?.let { app.resources.removeLoaders(it) }
+    shown = assetsIn(folder).also { app.resources.addLoaders(it) }
+    val context = ProjectContext(app, folder)
     val engine = FlutterEngine(context, loader, FlutterJNI(), null, false)
     (flutterPlugins() + LinkedParts.flutterPlugins()).forEach { engine.plugins.add(it) }
     engine.dartExecutor.executeDartEntrypoint(DartEntrypoint(loader.findAppBundlePath(), "main"))
@@ -65,6 +71,9 @@ class FlutterEngines(private val app: Application) {
   private companion object {
     const val HASH_AT = 8
     const val HASH_LENGTH = 10
+
+    /** The files of the project that this process shows. */
+    var shown: ResourcesLoader? = null
   }
 }
 

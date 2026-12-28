@@ -247,11 +247,19 @@ fn packet(s: &mut TcpStream, what: u32, a: u32, b: u32, data: &[u8]) {
 }
 
 fn next(s: &mut TcpStream) -> (u32, u32, String) {
+    next_for(s, None)
+}
+
+/// The next packet for this stream; adb drops what still comes for one that is over.
+fn next_for(s: &mut TcpStream, mine: Option<u32>) -> (u32, u32, String) {
     let mut h = [0; 24];
     s.read_exact(&mut h).unwrap();
     let word = |i: usize| u32::from_le_bytes(h[i..i + 4].try_into().unwrap());
     let mut data = vec![0; word(12) as usize];
     s.read_exact(&mut data).unwrap();
+    if mine.is_some_and(|m| m != word(8)) {
+        return next_for(s, mine);
+    }
     (
         word(0),
         word(4),
@@ -297,7 +305,7 @@ fn adb_sees_a_device_and_the_phone_does_the_work() {
         t["tunnel"] = o["tunnel"].clone();
         let mut t = c2.dial(&t).unwrap();
         std::thread::spawn(move || {
-            let answer = if service == "link" {
+            let answer = if service == "link" || service == "connect:42101" {
                 line(&mut t).to_uppercase()
             } else if service == "packages" {
                 "com.tumr.mate 10123\ncom.x 10124\n".into()
@@ -333,21 +341,23 @@ fn adb_sees_a_device_and_the_phone_does_the_work() {
         (what, banner.as_str()),
         (CNXN, "device::ro.product.model=Pixel9;features=cmd")
     );
+    let mut mine = 8;
     let mut ask = |service: &str, send: &str| -> Option<String> {
-        packet(&mut adb, OPEN, 9, 0, format!("{service}\0").as_bytes());
-        let (what, id, _) = next(&mut adb);
+        mine += 1;
+        packet(&mut adb, OPEN, mine, 0, format!("{service}\0").as_bytes());
+        let (what, id, _) = next_for(&mut adb, Some(mine));
         if what != OKAY {
             return None;
         }
         if !send.is_empty() {
-            packet(&mut adb, WRTE, 9, id, send.as_bytes());
+            packet(&mut adb, WRTE, mine, id, send.as_bytes());
         }
         let mut out = String::new();
         loop {
-            match next(&mut adb) {
+            match next_for(&mut adb, Some(mine)) {
                 (WRTE, _, d) => {
                     out += &d;
-                    packet(&mut adb, OKAY, 9, id, b"");
+                    packet(&mut adb, OKAY, mine, id, b"");
                 }
                 (OKAY, ..) => {}
                 _ => return Some(out),
@@ -358,6 +368,12 @@ fn adb_sees_a_device_and_the_phone_does_the_work() {
         ask("localabstract:com.tumr.mate.link", "hello\n").unwrap(),
         "HELLO\n"
     );
+    assert_eq!(
+        ask("tcp:42101", "get\n").unwrap(),
+        "GET\n",
+        "MATE-153: a port of the phone"
+    );
+    assert_eq!(ask("tcp:0", ""), None);
     assert_eq!(ask("localabstract:other", ""), None);
     assert_eq!(ask("sync:", ""), None);
     assert_eq!(
