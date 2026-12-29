@@ -18,6 +18,9 @@
 //! `--target <component>` only prints the folder that component will be installed to (the proxy
 //! test blocks its programs before they exist).
 //!
+//! `--trust` trusts the project, only on a machine of GitHub Actions: `tumr trust` needs a person
+//! at a terminal, and there is none.
+//!
 //! Exit code 0 = all checks passed.
 
 use std::process::ExitCode;
@@ -176,6 +179,21 @@ async fn accept_licences(c: &mut Client, run: &mut Run, project: &str) -> Result
         .await?;
     }
     Ok(prep)
+}
+
+/// TB-106: this repository's own sample, on a machine that is thrown away afterwards.
+async fn trust(project: &str) -> Result<(), String> {
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
+        return Err("--trust is for GitHub's machines only; use `tumr trust`".into());
+    }
+    let mut c = connect(&CoreTarget::resolve()?).await?;
+    call(
+        &mut c,
+        methods::PROJECT_TRUST,
+        json!({ "path": project, "trusted": true }),
+    )
+    .await
+    .map(|_| ())
 }
 
 /// The folder `component` will be installed to; nothing is installed.
@@ -344,6 +362,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if args.iter().any(|a| a == "--trust") {
+        return match rt.block_on(trust(&project)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(component) = args
         .iter()
         .position(|a| a == "--target")

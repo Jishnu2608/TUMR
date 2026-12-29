@@ -346,6 +346,24 @@ impl DiagStore {
             d.context.clone_from(&self.context);
         }
         if d.source == "web" && d.file.is_some() {
+            // TB-126: one error of a server component, told by the browser (without its line) and
+            // by the dev server (with it): only the one with the line is listed
+            let same = |a: &Diagnostic, b: &Diagnostic| {
+                let bare = |m: &str| m.trim_start_matches("Uncaught ").to_string();
+                a.source == b.source && a.file == b.file && bare(&a.message) == bare(&b.message)
+            };
+            if d.line.is_none() {
+                let checking = &self.checking;
+                if self.problems.entries().iter().any(|e| {
+                    let k = &e.diagnostic;
+                    k.line.is_some() && same(k, &d) && !checking.contains_key(&k.fingerprint)
+                }) {
+                    return;
+                }
+            } else {
+                self.problems
+                    .retain(|e| e.diagnostic.line.is_some() || !same(&e.diagnostic, &d));
+            }
             self.server_errors.push_back(d.clone());
             if self.server_errors.len() > 20 {
                 self.server_errors.pop_front();
@@ -440,13 +458,24 @@ impl DiagStore {
         let now = now_ms();
         self.launched = false;
         self.old_app.clear();
+        let saved_at = saved.and_then(|s| self.saved_at(s));
         for e in self.problems.entries() {
             let d = &e.diagnostic;
+            // TB-126: a dev server is faster than TUMR's look at the folder: the error of the new
+            // code was there 44 ms before the save was noticed, and went with the old ones
+            if d.source == "web" && saved_at.is_some_and(|at| e.last_seen_ms >= at) {
+                continue;
+            }
             // TB-64: a crash is history, until the file it happened in was saved: then the new
             // code shows whether it is fixed, as for other errors
             let crash_edited = d.category == Category::Crash
                 && saved.is_some_and(|s| d.file.is_some() && !untouched(d, s) && in_project(d));
-            if !matches!(d.category, Category::Build | Category::Runtime) && !crash_edited {
+            // a web page asks again for what failed, such as itself (HTTP 500 of its dev server)
+            let asked_again = d.category == Category::Network && d.source == "web";
+            if !matches!(d.category, Category::Build | Category::Runtime)
+                && !crash_edited
+                && !asked_again
+            {
                 continue;
             }
             if d.category == Category::Runtime && saved.is_some_and(|s| untouched(d, s)) {
@@ -456,6 +485,17 @@ impl DiagStore {
                 self.checking.entry(d.fingerprint.clone()).or_insert(now);
             }
         }
+    }
+
+    /// When the newest of the project's `saved` files was written (Unix time in ms).
+    fn saved_at(&self, saved: &BTreeSet<String>) -> Option<u64> {
+        let project = PathBuf::from(self.context.as_ref()?.project.as_ref()?);
+        saved
+            .iter()
+            .filter_map(|f| std::fs::metadata(project.join(f)).ok()?.modified().ok())
+            .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .filter_map(|d| u64::try_from(d.as_millis()).ok())
+            .max()
     }
 
     /// TB-110: an error that appeared in the moment its repair was saved reached the list after the
@@ -1600,6 +1640,70 @@ mod tests {
         s.log("tool", 'I', None, None, "b");
         assert_eq!(s.log_cursor(), 2);
         assert_eq!(s.problems.len(), 0);
+    }
+
+    #[test]
+    fn an_error_told_twice_is_listed_once_with_its_line() {
+        let error = |message: &str, line: Option<u32>| {
+            let mut d = tumr_diagnostics::from_message("web", message, Category::Runtime);
+            (d.file, d.line) = (Some("app/page.js".into()), line);
+            d.fingerprint = format!("{message}{line:?}");
+            d
+        };
+        let (browser, server) = ("Uncaught ReferenceError: x", "ReferenceError: x");
+        for server_first in [true, false] {
+            let mut s = DiagStore::default();
+            if server_first {
+                s.problem(error(server, Some(18)));
+            }
+            s.problem(error(browser, None));
+            if !server_first {
+                s.problem(error(server, Some(18)));
+            }
+            let lines: Vec<_> = s
+                .problems
+                .entries()
+                .iter()
+                .map(|e| e.diagnostic.line)
+                .collect();
+            assert_eq!(lines, [Some(18)], "server first: {server_first}");
+        }
+    }
+
+    /// TB-126: the browser reported the new code's error before TUMR noticed the save.
+    #[test]
+    fn an_error_newer_than_the_save_stays() {
+        let tmp = crate::test_support::TempRoot::new("diag-newer");
+        let file = tmp.path().join("App.jsx");
+        let mut s = DiagStore {
+            context: Some(tumr_diagnostics::Context {
+                project: Some(tmp.path().display().to_string()),
+                ..tumr_diagnostics::Context::default()
+            }),
+            ..DiagStore::default()
+        };
+        let error = || {
+            let mut d =
+                tumr_diagnostics::from_message("web", "x is not defined", Category::Runtime);
+            d.file = Some("App.jsx".into());
+            d
+        };
+        let saved: BTreeSet<String> = ["App.jsx".to_string()].into();
+        std::fs::write(&file, "x").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        s.problem(error());
+        s.reload_started(Some(&saved));
+        s.reload_finished();
+        assert_eq!(
+            s.problems.entries().len(),
+            1,
+            "it belongs to the saved code"
+        );
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(&file, "y").unwrap();
+        s.reload_started(Some(&saved));
+        s.reload_finished();
+        assert!(s.problems.entries().is_empty(), "older than the repair");
     }
 
     #[test]

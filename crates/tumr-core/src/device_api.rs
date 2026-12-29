@@ -140,7 +140,7 @@ fn start_idle_watch(state: &ApiState) {
     let _ = std::thread::Builder::new()
         .name("tumr-adb-idle".into())
         .spawn(move || {
-            let mut ended = 0;
+            let (mut ended, mut renewed) = (0, None);
             loop {
             std::thread::sleep(Duration::from_secs(30));
             let Some(state) = weak.upgrade() else { return };
@@ -149,7 +149,15 @@ fn start_idle_watch(state: &ApiState) {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .as_ref()
-                .map_or(ended, |t| t.snapshot().stuck_ended);
+                .map_or((ended, renewed), |t| {
+                    let s = t.snapshot();
+                    (s.stuck_ended, s.renewed_unix)
+                });
+            let (now, last) = now;
+            if last > renewed && now == ended {
+                tracing::warn!(port = state.adb_port, "a phone was missing after TUMR's adb server came back; started it once more");
+            }
+            renewed = last;
             if now > ended {
                 ended = now;
                 tracing::warn!(port = state.adb_port, "TUMR's adb server no longer answered; ended and started again");
@@ -201,6 +209,19 @@ fn usb_notes(
     coexistence: &tumr_device::foreign::Coexistence,
 ) -> Vec<String> {
     let mut notes = Vec::new();
+    // TB-105: devices come and go at such a moment, which looks like a broken cable
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Some(ago) = snapshot
+        .renewed_unix
+        .map(|t| now.saturating_sub(t))
+        .filter(|ago| *ago < 600)
+    {
+        notes.push(format!(
+            "TUMR's adb server stopped answering and was started again {ago} s ago; phones and emulators connect again by themselves."
+        ));
+    }
     let held = held_usb_phones(snapshot);
     let detached = snapshot
         .devices

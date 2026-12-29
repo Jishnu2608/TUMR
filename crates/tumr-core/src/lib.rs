@@ -49,6 +49,7 @@ pub mod serve_api;
 pub mod session_api;
 pub mod source_path;
 pub mod test_api;
+pub mod unused;
 pub mod watch;
 
 #[cfg(test)]

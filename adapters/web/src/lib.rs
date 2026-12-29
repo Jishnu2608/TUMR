@@ -555,12 +555,18 @@ fn start_dev_server(
 /// An error in code that runs on the dev server (Next.js): `⨯ ReferenceError: x is not defined`,
 /// then its stack. `open`: the message until the first line of the stack in the project's own code.
 fn server_error_line(line: &str, root: &Path, open: &mut Option<String>) -> Option<Problem> {
-    if let Some(m) = line.trim_start().strip_prefix("⨯ ") {
+    // Next.js 16 also prints what the browser met, with the place in the project (TB-126)
+    let line = line.trim_start();
+    let line = line.strip_prefix("[browser] Uncaught ").map_or_else(
+        || std::borrow::Cow::Borrowed(line),
+        |m| std::borrow::Cow::Owned(format!("⨯ {m}")),
+    );
+    if let Some(m) = line.strip_prefix("⨯ ") {
         *open = m.contains("Error").then(|| m.trim().to_string());
         return None;
     }
     open.as_ref()?;
-    let Some(at) = line.trim_start().strip_prefix("at ") else {
+    let Some(at) = line.strip_prefix("at ") else {
         *open = None;
         return None;
     };
@@ -943,11 +949,15 @@ mod tests {
             "    at next (node_modules\\next\\x.js:1:1)",
             "    at Home (app\\page.tsx:5:3)",
             "    at Again (app\\page.tsx:9:9)",
+            "[browser] Uncaught ReferenceError: later is not defined",
+            "    at Home (app\\page.tsx:7:2)",
         ]
         .iter()
         .filter_map(|l| super::server_error_line(l, &root, &mut open))
         .collect();
-        assert_eq!(found.len(), 1);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[1].message, "ReferenceError: later is not defined");
+        assert_eq!(found[1].line, Some(7));
         assert_eq!(found[0].message, "ReferenceError: nothere is not defined");
         assert_eq!(found[0].file.as_deref(), Some("app/page.tsx"));
         assert_eq!((found[0].line, found[0].column), (Some(5), Some(3)));

@@ -450,6 +450,13 @@ impl Instance {
             forget_record(&keep.avd_dir);
             return Err("its disk did not answer; the next start is a full one".into());
         }
+        // TB-124: seen 2026-12-29: each of the steps below waited for its own limit, 184 s in all
+        let gone = || -> Result<(), String> {
+            if echoes(keep.adb_port, &serial) {
+                return Ok(());
+            }
+            Err(format!("{SILENT}; nothing is saved"))
+        };
         let apps = own_apps(keep.adb_port, &serial)?;
         // OPT-101: the first stop after a cold start saves in any case: else there is no state
         if apps.is_empty()
@@ -466,12 +473,15 @@ impl Instance {
         // OPT-115: the emulator refuses to save while Chrome (a web project) draws with Vulkan
         open.push(CHROME.into());
         let chrome = crate::app::pid(keep.adb_port, &serial, CHROME).is_some();
+        gone()?;
         let _ = adb::shell(keep.adb_port, &serial, &stop_apps(&open));
         if chrome {
             // it gives its graphics back a little later
             std::thread::sleep(CHROME_ENDS);
         }
+        gone()?;
         let _ = adb::shell(keep.adb_port, &serial, "am kill-all");
+        gone()?;
         let grpc = self
             .report
             .grpc_port
@@ -719,11 +729,29 @@ fn grab(adb_port: u16, serial: &str, grpc: Option<&crate::grpc::Emulator>) -> He
     }
 }
 
+/// What [`check_render`] says about an Android that no longer answers at all.
+const SILENT: &str = "Android no longer answers";
+
+/// Whether Android's shell answers; a busy one gets two tries.
+fn echoes(adb_port: u16, serial: &str) -> bool {
+    (0..2).any(|_| {
+        adb::shell_bytes(adb_port, serial, "echo here", Duration::from_secs(6))
+            .is_ok_and(|o| o.trim_ascii() == b"here")
+    })
+}
+
 /// Waits (up to 12 s) for a healthy launcher screen; returns the last assessment.
 fn check_render(adb_port: u16, serial: &str, grpc: Option<&crate::grpc::Emulator>) -> Health {
     // PRV-013: the emulator's virtual UWB chip fails soon after boot, and the system image's own
     // UWB diagnostics then file a full bug report ("Screenshot taken with bug report" on the
     // screen). Apps almost never need UWB on an emulator; the setting persists in the AVD.
+    let silent = || Health {
+        problem: Some(SILENT.into()),
+        ..Health::default()
+    };
+    if !echoes(adb_port, serial) {
+        return silent();
+    }
     let _ = adb::shell(adb_port, serial, "cmd uwb disable-uwb");
     let _ = adb::shell(adb_port, serial, "input keyevent KEYCODE_WAKEUP");
     let _ = adb::shell(adb_port, serial, "input keyevent KEYCODE_HOME");
@@ -731,6 +759,10 @@ fn check_render(adb_port: u16, serial: &str, grpc: Option<&crate::grpc::Emulator
     let mut last = Health::default();
     while start.elapsed() < Duration::from_secs(12) {
         std::thread::sleep(Duration::from_millis(400));
+        // TB-115: a picture is waited for up to 50 s, which is pointless without an answer
+        if !echoes(adb_port, serial) {
+            return silent();
+        }
         last = grab(adb_port, serial, grpc);
         if last.ok {
             break;
@@ -747,6 +779,12 @@ fn secs(d: Duration) -> f64 {
 /// long one waits (the emulator 37.2.13 saves some states with processor clocks that do not agree
 /// or with dead connections). Measured from the end of the loading, so a slow disk does not count.
 const ANSWER_AFTER_LOAD: Duration = Duration::from_secs(7);
+/// TB-115: the same once adb sees the device: it says that it has started, or the state is bad. Of
+/// 250 good starts one took longer than half a minute in all.
+const STARTED_AFTER_LOAD: Duration = Duration::from_secs(20);
+/// TB-115: a loading that hangs uses no processor time; a slow disk makes the emulator wait, but
+/// not for whole [`Idle::LOOK`]s without any work.
+const LOAD_HANGS_AFTER: Duration = Duration::from_secs(15);
 
 /// Whether the emulator has finished loading and runs: its console answers only then.
 fn runs(console: u16) -> bool {
@@ -759,8 +797,9 @@ fn runs(console: u16) -> bool {
 #[allow(clippy::too_many_lines)] // the start in order: ports, process, waiting, first look
 /// TB-99: a cold start with this text did nothing any more; a second one usually works.
 const HUNG: &str = "the emulator hung during its start";
-/// A cold start takes about 30 s, on a slow PC a few minutes.
-const HANG_AFTER: Duration = Duration::from_secs(90);
+/// A cold start takes about 30 s, on a slow PC a few minutes, but it always works at something.
+/// TB-115: 90 s before; a frozen start then took four minutes until Android was there.
+const HANG_AFTER: Duration = Duration::from_secs(30);
 
 /// Whether a process and its children do nothing for a while. A running Android always does
 /// something: an idle one uses 3 % of a processor or more.
@@ -771,10 +810,16 @@ pub struct Idle {
 
 impl Idle {
     const LOOK: Duration = Duration::from_secs(20);
+    /// TB-115: the emulator's network helper always uses about 1 % of a processor, also beside a
+    /// frozen emulator, which then looked busy.
+    const HELPERS: &[&str] = &["netsim"];
 
     /// True when it used less than 0.5 % of a processor in the last 20 s; ask again and again.
     pub fn hangs(&mut self, pid: u32) -> bool {
-        self.see(Instant::now(), tumr_platform::process::tree_cpu_time(pid))
+        self.see(
+            Instant::now(),
+            tumr_platform::process::tree_cpu_time(pid, Self::HELPERS),
+        )
     }
 
     fn see(&mut self, now: Instant, used: Duration) -> bool {
@@ -855,6 +900,8 @@ fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
     let mut idle = Idle::default();
     // TB-69: since when the emulator runs the loaded state while adb gets no answer
     let mut silent: Option<Instant> = None;
+    // TB-115: since when adb sees the device that does not say it has started
+    let mut seen: Option<Instant> = None;
     loop {
         if !inst.is_running() {
             let code = opts
@@ -885,20 +932,38 @@ fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
         }
         let online = adb::devices(opts.adb_port)
             .is_ok_and(|d| d.iter().any(|x| x.serial == serial && x.is_ready()));
-        if warm && !online {
-            if silent.is_none() && runs(console) {
-                silent = Some(Instant::now());
-            }
-            if silent.is_some_and(|t| t.elapsed() > ANSWER_AFTER_LOAD) {
-                inst.kill();
-                return Err("Android did not answer after its state was loaded".into());
-            }
-        }
         if online
-            && adb::shell(opts.adb_port, &serial, "getprop sys.boot_completed")
-                .is_ok_and(|v| v == "1")
+            && adb::shell_bytes(
+                opts.adb_port,
+                &serial,
+                "getprop sys.boot_completed",
+                Duration::from_secs(5),
+            )
+            .is_ok_and(|v| v.trim_ascii() == b"1")
         {
             break;
+        }
+        if warm {
+            if online {
+                seen.get_or_insert_with(Instant::now);
+            } else if silent.is_none() && runs(console) {
+                silent = Some(Instant::now());
+            }
+            let bad = seen.is_some_and(|t| t.elapsed() > STARTED_AFTER_LOAD)
+                || (!online && silent.is_some_and(|t| t.elapsed() > ANSWER_AFTER_LOAD));
+            let hangs = silent.is_none()
+                && seen.is_none()
+                && start.elapsed() > LOAD_HANGS_AFTER
+                && inst.pid().is_some_and(|p| idle.hangs(p));
+            if bad || hangs {
+                inst.kill();
+                keep_log(&log);
+                return Err(if hangs {
+                    "the emulator hung while it loaded its state".into()
+                } else {
+                    "Android did not answer after its state was loaded".into()
+                });
+            }
         }
         std::thread::sleep(Duration::from_millis(if online { 500 } else { 1000 }));
     }
@@ -916,6 +981,16 @@ fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
         .map(|p| crate::grpc::Emulator::new(p, inst.report.grpc_token.clone()));
     inst.report.health = check_render(opts.adb_port, &serial, grpc.as_ref());
     inst.report.seconds = secs(start.elapsed());
+    // TB-115: frozen just after its start: no use to ask it to quit, and a new start may work
+    if inst.report.health.problem.as_deref() == Some(SILENT) {
+        inst.kill();
+        keep_log(&log);
+        return Err(if warm {
+            "Android stopped answering after its state was loaded".into()
+        } else {
+            format!("{HUNG}; log: {}", kept_log(&log).display())
+        });
+    }
     Ok(inst)
 }
 
@@ -1084,22 +1159,34 @@ fn launch_saved(opts: &BootOptions, spare: bool) -> Result<Instance, String> {
         .into_iter()
         .flatten()
     {
-        match launch(opts, Some(state)) {
+        let begun = Instant::now();
+        let launched = launch(opts, Some(state));
+        let up = secs(begun.elapsed());
+        let note = |why: &str| {
+            tracing::warn!(avd = %opts.avd, state, up, seconds = secs(begun.elapsed()), why, "the saved state is bad");
+        };
+        match launched {
             Ok(inst) if inst.report.health.ok && !works(opts.adb_port, &inst.report.serial) => {
                 last = "the saved state did not work".into();
+                note(&last);
                 inst.kill();
             }
             // the spare is of the same moment: it would be as black
             Ok(inst) if inst.report.health.ok && !draws_apps(opts.adb_port, &inst.report) => {
+                let why = "Android did not open an app after its state was loaded";
+                note(why);
                 inst.kill();
-                return Err("Android did not open an app after its state was loaded".into());
+                return Err(why.into());
             }
             Ok(mut inst) => {
                 // the first state is bad: the next stop writes a new one in any case
                 inst.used = state == SPARE;
                 return Ok(inst);
             }
-            Err(e) => last = format!("loading the snapshot failed: {e}"),
+            Err(e) => {
+                note(&e);
+                last = format!("loading the snapshot failed: {e}");
+            }
         }
     }
     Err(last)
@@ -1121,7 +1208,7 @@ fn draws_apps(adb_port: u16, report: &BootReport) -> bool {
         .as_ref()
         .map_or(true, |o| o.contains("Status: timeout"))
     {
-        return answers(adb_port, &report.serial);
+        return app_came(adb_port, &report.serial) && answers(adb_port, &report.serial);
     }
     let grpc = report
         .grpc_port
@@ -1140,6 +1227,25 @@ fn draws_apps(adb_port: u16, report: &BootReport) -> bool {
     }
     let _ = shell("am force-stop com.android.settings; input keyevent KEYCODE_HOME");
     drawn && crate::anr::system_anr(adb_port, &report.serial).is_none()
+}
+
+/// TB-115: a state may come back in which Android answers every question, but starts no program: the
+/// page asked for never gets a process. A busy Android starts it, only late.
+fn app_came(adb_port: u16, serial: &str) -> bool {
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_secs(15) {
+        let pid = adb::shell_bytes(
+            adb_port,
+            serial,
+            "pidof com.android.settings",
+            Duration::from_secs(4),
+        );
+        if pid.is_ok_and(|p| is_user(&String::from_utf8_lossy(&p))) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    false
 }
 
 /// TB-96: whether Android itself answers: none of its own parts is reported as hanging, and one
@@ -1378,12 +1484,17 @@ mod tests {
             "3 % of a processor: idle, not hanging"
         );
         assert!(!Idle::default().hangs(std::process::id()));
+        assert!("netsimd.exe".starts_with(Idle::HELPERS[0]));
     }
 
     /// TB-96
     #[test]
     fn android_that_answers_names_its_user() {
         assert!(is_user("0\n"));
+        assert!(
+            !is_user("\n"),
+            "TB-115: `pidof` of a program that never started"
+        );
         assert!(!is_user(""));
         assert!(!is_user(
             "cmd: Failure calling service activity: Broken pipe (32)"

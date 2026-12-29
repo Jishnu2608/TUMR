@@ -36,11 +36,35 @@ pub struct Snapshot {
     /// TB-87: times TUMR ended its own adb server because it no longer answered.
     #[serde(default)]
     pub stuck_ended: u64,
+    /// TB-105: times TUMR started its server once more because a phone was missing afterwards.
+    #[serde(default)]
+    pub started_for_phone: u64,
+    /// When the server was last ended for one of these two reasons (Unix time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renewed_unix: Option<u64>,
+    /// The phones that were online when the connection to the server broke, and since when.
+    /// Core-internal: never serialised (USB-D10).
+    #[serde(skip)]
+    pub missed: Option<(u64, Vec<String>)>,
     pub updated_unix: u64,
 }
 
 /// TB-87: how often the adb server is asked whether it still answers.
 const WATCH_EVERY: Duration = Duration::from_secs(10);
+
+/// TB-105: a new server lists a phone within a second or two; after so long it will not.
+const PHONE_BACK_SECS: u64 = 10;
+
+/// The phones that a server which is up again should list by now and does not.
+fn still_missing(s: &Snapshot, now: u64) -> bool {
+    s.connected
+        && s.missed.as_ref().is_some_and(|(since, phones)| {
+            now.saturating_sub(*since) >= PHONE_BACK_SECS
+                && phones
+                    .iter()
+                    .any(|p| !s.devices.iter().any(|d| d.serial == *p))
+        })
+}
 
 /// USB-104: how long phone drop-outs are remembered (unstable cable detection).
 pub const DROP_WINDOW_SECS: u64 = 600;
@@ -104,9 +128,17 @@ impl Tracker {
             .spawn(move || {
                 while !sp.load(Ordering::SeqCst) {
                     std::thread::sleep(WATCH_EVERY);
-                    if !sp.load(Ordering::SeqCst) && sv.end_stuck() {
-                        update(&st, |s| s.stuck_ended += 1);
+                    if sp.load(Ordering::SeqCst) {
+                        break;
                     }
+                    if sv.end_stuck() {
+                        update(&st, |s| {
+                            s.stuck_ended += 1;
+                            s.renewed_unix = Some(now());
+                        });
+                        continue;
+                    }
+                    phone_missing(&sv, &st);
                 }
             })
             .ok();
@@ -147,6 +179,29 @@ impl Tracker {
     #[must_use]
     pub fn port(&self) -> u16 {
         self.server.port
+    }
+}
+
+/// TB-105: seen 2026-12-27: the new server never listed a phone that Windows still had; one more
+/// start did. Once only: the phone may just as well have been unplugged.
+fn phone_missing(server: &AdbServer, state: &Mutex<Snapshot>) {
+    let mut again = false;
+    update(state, |s| {
+        let over = s
+            .missed
+            .as_ref()
+            .is_some_and(|(since, _)| now().saturating_sub(*since) >= PHONE_BACK_SECS);
+        again = still_missing(s, now());
+        if s.connected && over {
+            s.missed = None;
+        }
+        if again {
+            s.started_for_phone += 1;
+            s.renewed_unix = Some(now());
+        }
+    });
+    if again {
+        let _ = server.stop();
     }
 }
 
@@ -252,6 +307,21 @@ fn run(server: &AdbServer, state: &Mutex<Snapshot>, stop: &AtomicBool, keep: &Ke
             break;
         }
         update(state, |s| {
+            if s.connected && s.missed.is_none() {
+                let phones: Vec<String> = s
+                    .devices
+                    .iter()
+                    .filter(|d| {
+                        crate::device_model::kind_of(&d.serial, d.usb.as_deref())
+                            == crate::device_model::DeviceKind::Usb
+                            && d.state != "offline"
+                    })
+                    .map(|d| d.serial.clone())
+                    .collect();
+                if !phones.is_empty() {
+                    s.missed = Some((now(), phones));
+                }
+            }
             s.connected = false;
             s.last_error = result.err();
         });
@@ -268,6 +338,23 @@ mod tests {
 
     use super::*;
     use crate::adb::fake::FakeAdb;
+
+    #[test]
+    fn a_phone_the_new_server_does_not_list_is_missed_after_a_while() {
+        let phone = "XYZ\tdevice usb:1-2 product:p model:m device:d transport_id:1\n";
+        let mut s = Snapshot {
+            connected: true,
+            missed: Some((100, vec!["XYZ".into()])),
+            ..Snapshot::default()
+        };
+        assert!(!still_missing(&s, 105), "it gets its time");
+        assert!(still_missing(&s, 100 + PHONE_BACK_SECS));
+        s.connected = false;
+        assert!(!still_missing(&s, 200), "the server itself is not up yet");
+        s.connected = true;
+        s.devices = parse_devices(phone);
+        assert!(!still_missing(&s, 200), "it is back");
+    }
 
     #[test]
     fn tracks_changes_and_notices_a_dead_server() {

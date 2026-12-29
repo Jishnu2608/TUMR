@@ -375,19 +375,12 @@ impl Drop for Stream {
 pub const GAP_MARKER: &str =
     "TUMR: the phone's log reader stopped (the phone dropped it, often under a log flood) and was restarted; lines in between may be missing";
 
-/// USB-701: whether `adb get-state` says the device is online (a few seconds at most).
+/// USB-701: whether TUMR's adb server lists the device as online. TB-105: asked directly:
+/// `adb get-state` starts a server of its own when none is there, without TUMR's environment and
+/// its adb key, and beside the one TUMR starts at that moment.
 fn device_ready(adb: (&Path, u16), serial: &str) -> bool {
-    let mut cmd = std::process::Command::new(adb.0);
-    cmd.args(["-P", &adb.1.to_string(), "-s", serial, "get-state"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    cmd.output()
-        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "device")
+    tumr_device::adb::devices(adb.1)
+        .is_ok_and(|l| l.iter().any(|d| d.serial == serial && d.is_ready()))
 }
 
 /// USB-701: Core's own helper processes (device log readers) live in one kill-on-close job, so

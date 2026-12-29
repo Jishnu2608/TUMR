@@ -121,6 +121,33 @@ pub const EMULATOR_HANGS: &str = "the emulator's Android hangs and installs noth
 /// TB-67: the longest install on an emulator, where nobody has to answer a prompt.
 const EMULATOR_INSTALL: Duration = Duration::from_secs(180);
 
+/// TB-93: after so long an install on a phone probably waits for a tap there.
+const ASKS_AFTER: Duration = Duration::from_secs(12);
+
+/// Tells the person that an install waits for them; set once by the Core.
+pub static ON_WAIT: std::sync::OnceLock<Tell> = std::sync::OnceLock::new();
+pub type Tell = Box<dyn Fn(&str) + Send + Sync>;
+
+/// Phones may ask their person. `TUMR_PRETEND_PHONE=1` treats an emulator as one, for tests.
+fn asks_person(serial: &str) -> bool {
+    !serial.starts_with("emulator-") || std::env::var_os("TUMR_PRETEND_PHONE").is_some()
+}
+
+/// Whether the window in front, by its name only, is an install question: Android's own, or a
+/// maker's check of a new app (`OnePlus`: `com.oplus.stdsp/….InstallGuideActivity`).
+fn is_install_question(window: &str) -> bool {
+    let w = window.to_ascii_lowercase();
+    w.contains("install") && !w.contains("uninstall")
+}
+
+fn waiting_text(window: Option<&str>) -> &'static str {
+    if window.is_some_and(is_install_question) {
+        "your phone shows its own install question: tap Install there, and the start goes on"
+    } else {
+        "the phone is still installing the app; if it shows a question, or is locked, answer it there"
+    }
+}
+
 /// TB-67: a refused app comes with Android's own code (`Failure [INSTALL_...]`); without one its
 /// package service went away in the middle of the install.
 fn no_reason(text: &str) -> bool {
@@ -133,8 +160,24 @@ fn no_reason(text: &str) -> bool {
 fn wait_install(mut child: Child, port: u16, serial: &str) -> Result<Output, String> {
     let start = Instant::now();
     let mut look = Duration::from_secs(10);
+    let since = crate::cancel::since_now();
+    let mut said = false;
     while child.try_wait().map_err(|e| e.to_string())?.is_none() {
         std::thread::sleep(Duration::from_millis(100));
+        if since.cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(
+                "the install was cancelled. If the phone still shows its question, close it there"
+                    .into(),
+            );
+        }
+        if !said && start.elapsed() > ASKS_AFTER && asks_person(serial) {
+            said = true;
+            if let Some(tell) = ON_WAIT.get() {
+                tell(waiting_text(crate::focus::window(port, serial).as_deref()));
+            }
+        }
         if !serial.starts_with("emulator-") || start.elapsed() < look {
             continue;
         }
@@ -812,6 +855,28 @@ mod tests {
 
     /// TB-12: the app's own processes count; other apps with a similar name do not.
     /// From a moto g86 power (Android 16), 2026-12-23: the owner changed a permission.
+    /// TB-93: the names seen on phones, and windows that are no install question.
+    #[test]
+    fn an_install_that_waits_for_a_tap_is_named() {
+        let w = |n: &str| format!("Window{{1a2b u0 {n}}}");
+        for asks in [
+            "com.oplus.stdsp/com.oplus.stdsp.install.InstallGuideActivity",
+            "com.google.android.packageinstaller/com.android.packageinstaller.InstallStart",
+        ] {
+            assert!(
+                waiting_text(Some(&w(asks))).contains("tap Install"),
+                "{asks}"
+            );
+        }
+        for other in [
+            "com.example/com.example.MainActivity",
+            "com.x/.UninstallConfirm",
+        ] {
+            assert!(!waiting_text(Some(&w(other))).contains("tap Install"));
+        }
+        assert!(!waiting_text(None).contains("tap Install"));
+    }
+
     #[test]
     fn androids_own_record_of_an_end() {
         let live = "  package: com.x.app\n      ApplicationExitInfo #0:\n          timestamp=2026-12-23 15:41:33.016 pid=1234 realUid=10001\n          process=com.x.app reason=8 (PERMISSION CHANGE) subreason=0 (UNKNOWN) status=0\n          importance=400 pss=0.00 rss=267MB description=permissions revoked state=empty trace=null\n      ApplicationExitInfo #1:\n          process=com.x.app reason=10 (USER REQUESTED) subreason=21 (FORCE STOP) status=0\n          importance=100 description=stop com.x.app due to from pid 1 state=empty\n";

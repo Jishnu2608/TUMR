@@ -39,3 +39,6 @@ yarn-error.*
 # generated native folders
 /ios
 # /android is committed: this sample shows the dev-build path (made with expo prebuild)
+
+# the public debug key of the React Native template; the build needs it
+!debug.keystore

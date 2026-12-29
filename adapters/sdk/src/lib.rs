@@ -387,6 +387,16 @@ pub trait Served: Send {
 
 /// Folders tools generate or own; changes there never trigger a reload.
 pub const IGNORED_DIRS: &[&str] = &[
+    // written by web frameworks all the time while they run; a save in between was noticed late
+    ".next",
+    ".vite",
+    ".svelte-kit",
+    ".astro",
+    ".nuxt",
+    ".output",
+    ".angular",
+    ".parcel-cache",
+    ".turbo",
     ".git",
     ".idea",
     ".vscode",

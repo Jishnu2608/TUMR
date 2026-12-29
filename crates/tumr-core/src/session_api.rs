@@ -793,21 +793,27 @@ pub fn status(state: &ApiState, id: Id) -> Response {
 }
 
 pub fn stop(state: &ApiState, id: Id) -> Response {
+    match end(state, "stopped by the user") {
+        Ok(s) => ok(id, &serde_json::json!({ "session": s })),
+        Err(e) => Response::err(Some(id), e),
+    }
+}
+
+/// Ends the session with its run and its emulator; `why` is what its last event says.
+pub(crate) fn end(state: &ApiState, why: &str) -> Result<Option<Session>, RpcError> {
     let Some(mut s) = current(state) else {
-        return ok(id, &serde_json::json!({ "session": null }));
+        return Ok(None);
     };
     if s.state.is_active() {
         crate::run_api::stop_run(state);
         if !s.is_phone() {
             device_api::stop_avd(state, &s.avd);
         }
-        if let Err(e) = apply(state, &mut s, Event::Stop, Some("stopped by the user")) {
-            return Response::err(Some(id), e);
-        }
+        apply(state, &mut s, Event::Stop, Some(why))?;
         // USB-401: the session's device log ends with it (the file stays as a retained run)
         device_api::follow_session_device_log(state);
     }
-    ok(id, &serde_json::json!({ "session": s }))
+    Ok(Some(s))
 }
 
 /// Core start: settles sessions the previous Core left active; keeps the newest as current.

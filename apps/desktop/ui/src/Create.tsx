@@ -477,7 +477,7 @@ function CheckStep({ c, onBack, onNext }: { c: Choice; onBack: () => void; onNex
       {tools.length > 0 && (
         <ul className="tool-list">
           {tools.map((i: any) => (
-            <li key={i.component}>
+            <li key={i.component + (i.package ?? "")}>
               {i.action.kind === "install" ? <CircleX aria-hidden className="bad-icon" /> : <CircleCheck aria-hidden className="ok-icon" />}
               <span>
                 {i.title} {i.version && <span className="muted">{i.version}</span>}

@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "checked": "2026-12-29",
+  "rule": "From the newest stable version of twelve months ago to the newest one. Proposal, not decided.",
+  "note": "`tested`: version line and the day it passed run, saved change, error with file and line, and `tumr test` on the emulator. Only tested versions may be shown as supported.",
+  "frameworks": [
+    {
+      "id": "flutter",
+      "name": "Flutter",
+      "from": "3.38",
+      "to": "3.50",
+      "parts": 2,
+      "list": "flutter",
+      "source": "https://docs.flutter.dev/release/archive",
+      "tested": {
+        "3.38": "2026-12-29"
+      }
+    },
+    {
+      "id": "expo",
+      "name": "Expo SDK",
+      "from": "54",
+      "to": "58",
+      "parts": 1,
+      "list": "npm",
+      "name_there": "expo",
+      "source": "https://docs.expo.dev/versions/latest/",
+      "tested": {}
+    },
+    {
+      "id": "react-native",
+      "name": "React Native",
+      "from": "0.83",
+      "to": "0.89",
+      "parts": 2,
+      "list": "npm",
+      "name_there": "react-native",
+      "source": "https://reactnative.dev/versions",
+      "tested": {
+        "0.83": "2026-12-29",
+        "0.89": "2026-12-29"
+      }
+    },
+    {
+      "id": "kotlin",
+      "name": "Kotlin",
+      "from": "2.3",
+      "to": "2.5",
+      "parts": 2,
+      "list": "maven",
+      "name_there": "https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin",
+      "source": "https://kotlinlang.org/docs/releases.html",
+      "tested": {
+        "2.3": "2026-12-29",
+        "2.5": "2026-12-29"
+      }
+    },
+    {
+      "id": "agp",
+      "name": "Android Gradle Plugin",
+      "from": "8.13",
+      "to": "9.5",
+      "parts": 2,
+      "list": "maven",
+      "name_there": "https://dl.google.com/android/maven2/com/android/tools/build/gradle",
+      "source": "https://developer.android.com/build/releases/about-agp",
+      "tested": {
+        "8.13": "2026-12-29",
+        "9.5": "2026-12-29"
+      }
+    },
+    {
+      "id": "gradle",
+      "name": "Gradle",
+      "from": "9.2",
+      "to": "9.9",
+      "parts": 2,
+      "list": "gradle",
+      "source": "https://gradle.org/releases/",
+      "tested": {
+        "9.2": "2026-12-29",
+        "9.9": "2026-12-29"
+      }
+    },
+    {
+      "id": "java",
+      "name": "Java (JDK, long-term versions)",
+      "from": "17",
+      "to": "25",
+      "parts": 1,
+      "list": "java",
+      "source": "https://adoptium.net/temurin/releases/",
+      "tested": {}
+    },
+    {
+      "id": "node",
+      "name": "Node.js (long-term versions)",
+      "from": "24",
+      "to": "26",
+      "parts": 1,
+      "list": "node",
+      "source": "https://nodejs.org/en/about/previous-releases",
+      "tested": {}
+    },
+    {
+      "id": "next",
+      "name": "Next.js",
+      "from": "16",
+      "to": "16",
+      "parts": 1,
+      "list": "npm",
+      "name_there": "next",
+      "source": "https://nextjs.org/docs",
+      "tested": {}
+    },
+    {
+      "id": "vite",
+      "name": "Vite",
+      "from": "7",
+      "to": "8",
+      "parts": 1,
+      "list": "npm",
+      "name_there": "vite",
+      "source": "https://vite.dev/releases",
+      "tested": {
+        "7": "2026-12-29",
+        "8": "2026-12-29"
+      }
+    }
+  ]
+}

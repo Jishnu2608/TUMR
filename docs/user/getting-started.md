@@ -92,6 +92,10 @@ Then ask your agent something like: *"The app is running in the Toolchain Univer
 ## Updates
 `tumr update --check` tells you whether a newer version exists; `tumr update` downloads it, checks its checksum and installs it. The app checks when it starts and every 8 hours while it is open. A toast in the app and in the phone window offers three ways to update: **Update now** (installs and reopens the app), **Update from the terminal** (copies `tumr update` for PowerShell) or **Download the installer** (opens the release page). **Later** hides it until the next version. When the app is minimised or behind other windows, a Windows notification says so once per version. The `tumr` command line checks at most once a day and, in a terminal, prints one line such as "Update available: 0.1.36 → 0.1.37. Run `tumr update` to install it." (never for scripts, agents or piped output). Nothing is installed without your click. Copies older than 0.1.34 cannot check: update them once with the installer. The check reads the release list of the project's GitHub Releases; set `manifest_url = "off"` under `[update]` in `%USERPROFILE%\.tumr\config.toml` to turn it off, or another URL for your own channel.
 
+## When you take a break
+
+Ten minutes after the last use TUMR saves the emulator and ends it, so your PC gets its memory back. An open phone window, a build, a saved file or a coding agent at work counts as use. Your apps and their data stay. When you go on, save a file or run the project: the emulator and your app start again by themselves. `tumr stop` ends everything at once.
+
 ## Fingerprint login on the emulator
 When the phone shows its lock screen, or your app asks for a fingerprint (`BiometricPrompt`), an in-display fingerprint sensor appears near the bottom of the screen. Hold it with the mouse to put a finger on the sensor; it lights up while touched and disappears again once the phone is unlocked. To test fingerprint login in your app:
 

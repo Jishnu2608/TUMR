@@ -452,6 +452,36 @@ pub fn agp_from_pack<'p>(
         .find(|r| Version::parse(&r.react_native).is_some_and(|x| eq(&x, &line)))
 }
 
+/// TB-107: the app and React Native name their build-tools, Expo's own Android libraries do not:
+/// they take the default of the Android Gradle Plugin, which Gradle would add in the first build.
+fn expo_library_build_tools(c: &mut Ctx<'_>, facts: &ProjectFacts) {
+    let Some(android) = &facts.android else {
+        return;
+    };
+    let agp = android
+        .agp
+        .clone()
+        .or_else(|| agp_from_pack(facts, c.pack).map(|r| r.agp.clone()));
+    let Some(agp) = agp else { return };
+    let Some((rule, tools)) = Version::parse(&agp)
+        .and_then(|v| agp_default(c.pack, &v, |r| r.default_build_tools.as_ref()))
+    else {
+        return;
+    };
+    let package = format!("build-tools/{tools}");
+    if c.reqs.iter().any(|r| r.package.as_ref() == Some(&package)) {
+        return;
+    }
+    let sources = c.url(&rule.source);
+    c.need(
+        "android-build-tools",
+        Some(package),
+        Some(tools),
+        format!("Expo's own Android libraries use the default build-tools of AGP {agp}"),
+        sources,
+    );
+}
+
 /// The Android facts with the AGP of [`agp_from_pack`], and the note that says so.
 fn react_native_agp(
     c: &mut Ctx<'_>,
@@ -680,11 +710,19 @@ fn resolve_android(
                 .push("project needs the NDK but its version could not be determined".into());
         }
     }
-    if a.uses_cmake {
+    // TB-107: React Native builds the app's own C++ part, though no file of the project says so
+    if a.uses_cmake || rn {
         let (v, why) = match &a.cmake_version {
             Some(v) => (
                 v.clone(),
                 format!("externalNativeBuild cmake version \"{v}\""),
+            ),
+            None if !a.uses_cmake => (
+                pack.defaults.default_cmake.clone(),
+                format!(
+                    "React Native's Android build compiles C++ with AGP's default CMake {}",
+                    pack.defaults.default_cmake
+                ),
             ),
             None => (
                 pack.defaults.default_cmake.clone(),
@@ -802,6 +840,7 @@ fn resolve_node(c: &mut Ctx<'_>, facts: &ProjectFacts) {
                 pack.pack_version
             )),
         }
+        expo_library_build_tools(c, facts);
     }
     if let Some(rn) = &facts.react_native {
         let line = line_of(rn);
@@ -1236,6 +1275,33 @@ mod tests {
                 "{rn}"
             );
         }
+    }
+
+    /// TB-107: both versions are in the plan, so Gradle adds none by itself.
+    #[test]
+    fn expo_libraries_bring_the_default_build_tools_of_their_agp() {
+        let mut f = facts(
+            Framework::Expo,
+            Some(AndroidFacts {
+                agp: Some("9.2.1".into()),
+                build_tools: Some("37.0.0".into()),
+                ..AndroidFacts::default()
+            }),
+        );
+        f.expo = Some("~58.0.24".into());
+        let tools = |f: &ProjectFacts| -> Vec<String> {
+            resolve(f, &pack())
+                .requirements
+                .into_iter()
+                .filter(|r| r.component == "android-build-tools")
+                .filter_map(|r| r.version)
+                .collect()
+        };
+        assert_eq!(tools(&f), ["37.0.0", "36.0.0"]);
+        f.android.as_mut().unwrap().build_tools = Some("36.0.0".into());
+        assert_eq!(tools(&f), ["36.0.0"], "named once");
+        f.android = None;
+        assert!(tools(&f).is_empty(), "Expo Go builds nothing");
     }
 
     #[test]

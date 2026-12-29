@@ -451,7 +451,12 @@ impl PreviewHost for MateHost {
         let from = tumr_device::adb::shell(self.link.adb_port, &self.link.serial, clock);
         let begun = std::time::Instant::now();
         let mut looked = begun;
-        while begun.elapsed() < limit && self.is_open() && !self.flags.done.load(Ordering::SeqCst) {
+        let since = tumr_device::cancel::since_now();
+        while begun.elapsed() < limit
+            && self.is_open()
+            && !self.flags.done.load(Ordering::SeqCst)
+            && !since.cancelled()
+        {
             if self.flags.shown.load(Ordering::SeqCst) {
                 return true;
             }

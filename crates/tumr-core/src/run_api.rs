@@ -719,7 +719,7 @@ fn mark_starting<'a>(state: &'a ApiState, project: &str) -> StartingGuard<'a> {
 }
 
 /// Whether Cancel was pressed during this run (the flag stays for `cancelled_or`).
-fn is_cancelled(state: &ApiState) -> bool {
+pub(crate) fn is_cancelled(state: &ApiState) -> bool {
     state
         .run_cancelled
         .load(std::sync::atomic::Ordering::SeqCst)
@@ -754,6 +754,7 @@ pub(crate) fn cancel_starting(state: &ApiState) -> bool {
     state
         .run_cancelled
         .store(true, std::sync::atomic::Ordering::SeqCst);
+    tumr_device::cancel::all();
     if !group.is_empty() {
         // TB-40: the build runs in the project's tools group but is named after the run's
         // group: `stop_members` ends it and keeps the warm daemon
@@ -900,6 +901,8 @@ pub(crate) fn stop_app(state: &ApiState) -> Option<RunInfo> {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .map(|i| i.group.clone());
+        // TB-112: it may wait for TUMR Mate or an install, which have no process of their own
+        tumr_device::cancel::all();
         if let Some(g) = group {
             let n = state.supervisor.stop_members(&g);
             tracing::info!(group = %g, processes = n, "stop: cancelled the reload in progress");
@@ -1295,7 +1298,10 @@ pub(crate) fn what_starts(state: &ApiState) -> String {
     // the events belong to the run before until this one builds
     let detail = last
         .first()
-        .filter(|e| e["event"] == "phase" && step == crate::operation::OpState::Building)
+        .filter(|e| {
+            use crate::operation::OpState::{Building, Installing};
+            e["event"] == "phase" && matches!(step, Building | Installing)
+        })
         .and_then(|e| e["message"].as_str())
         .map(|m| format!(" ({m})"))
         .unwrap_or_default();
@@ -1583,6 +1589,14 @@ fn run_now(
     let started = match host {
         None => adapter.start(&ctx, sink),
         Some(h) => adapter.preview(&ctx, Arc::new(h), sink),
+    };
+    // TB-112: cancelled in the last moment: the app must not stand as running afterwards
+    let started = match started {
+        Ok(app) if is_cancelled(state) => {
+            app.stop();
+            Err(AdapterError::Stopped)
+        }
+        other => other,
     };
     match started {
         Ok(app) => {
@@ -1907,9 +1921,25 @@ fn lost_changes(state: &ApiState) -> crate::diag_api::LostChanges {
     })
 }
 
+/// TB-124: the present run, to start it again on the emulator with the next save.
+pub(crate) fn to_run_again(state: &ApiState, profile: &str) -> Option<RetryRun> {
+    let info = state
+        .run_info
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()?;
+    Some(RetryRun {
+        project: info.project,
+        adapter: info.adapter,
+        profile: Some(profile.to_string()),
+        device: None,
+        route: info.route,
+    })
+}
+
 /// Watches a run that did not build and tries it again on the next save. Returns whether the
 /// folder is watched.
-fn start_retry(state: &ApiState, retry: RetryRun) -> bool {
+pub(crate) fn start_retry(state: &ApiState, retry: RetryRun) -> bool {
     match crate::watch::start_retry(state, retry.clone()) {
         Ok(w) => {
             *state

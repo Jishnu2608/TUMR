@@ -21,6 +21,8 @@ const ANSWER: Duration = Duration::from_secs(10);
 const REFUSAL: Duration = Duration::from_millis(300);
 /// Sending the file, and Mate closing one project and opening the next.
 const OPEN: Duration = Duration::from_secs(90);
+/// Closing one takes a moment. Whoever waits longer waits for a Mate that hangs.
+const CLOSE: Duration = Duration::from_secs(15);
 /// A start that is faster needs no word.
 const NOTICED: Duration = Duration::from_secs(1);
 /// Mate sends at least an empty line every 15 s while events are read; after this it is gone.
@@ -253,6 +255,7 @@ impl Link {
         timeout: Duration,
     ) -> Result<Value, LinkError> {
         let no = |e: String| LinkError::NoAnswer(e);
+        let since = tumr_device::cancel::since_now();
         let service = format!("localabstract:{}.link", self.package);
         let mut s = tumr_device::adb::service(self.adb_port, &self.serial, &service, timeout)
             .map_err(|e| no(e.to_string()))?;
@@ -275,9 +278,21 @@ impl Link {
         }
         let line = match early {
             Some(l) => l,
-            None => rx
-                .recv()
-                .map_err(|_| no("reading its answer failed".into()))?,
+            None => loop {
+                use std::sync::mpsc::RecvTimeoutError;
+                match rx.recv_timeout(Duration::from_millis(250)) {
+                    Ok(l) => break l,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err(no("reading its answer failed".into()))
+                    }
+                    // TB-112: opening a project may take long; Cancel ends the wait
+                    Err(RecvTimeoutError::Timeout) if timeout >= OPEN && since.cancelled() => {
+                        let _ = s.shutdown(std::net::Shutdown::Both);
+                        return Err(no("cancelled".into()));
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+            },
         }
         .map_err(|e| no(e.to_string()))?;
         if line.trim().is_empty() {
@@ -606,7 +621,8 @@ impl Link {
     /// # Errors
     /// Mate does not answer.
     pub fn close(&self) -> Result<(), LinkError> {
-        self.ask(&json!({ "cmd": "close" }), None, OPEN).map(|_| ())
+        self.ask(&json!({ "cmd": "close" }), None, CLOSE)
+            .map(|_| ())
     }
 }
 

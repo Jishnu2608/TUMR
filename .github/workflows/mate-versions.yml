@@ -28,3 +28,9 @@ jobs:
         run: |
           set -o pipefail
           python3 scripts/mate-library-names.py | tee -a "$GITHUB_STEP_SUMMARY"
+      # TB-111: the versions TUMR itself states for every framework
+      - name: Stated versions of TUMR
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          python3 scripts/versions.py | tee -a "$GITHUB_STEP_SUMMARY"

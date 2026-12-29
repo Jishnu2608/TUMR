@@ -439,7 +439,11 @@ pub async fn stop(target: &CoreTarget) -> ExitCode {
     };
     match c.call::<Value>(methods::PROJECT_STOP, Value::Null).await {
         Ok(v) if v["stopped"].is_null() => {
-            println!("Nothing was running.");
+            if v["cancelled_build"] == true {
+                println!("Stopped the start that was in progress.");
+            } else {
+                println!("Nothing was running.");
+            }
             ExitCode::SUCCESS
         }
         Ok(v) => {

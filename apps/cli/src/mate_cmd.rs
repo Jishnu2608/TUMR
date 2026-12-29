@@ -1000,6 +1000,17 @@ pub async fn stop(target: &CoreTarget) -> ExitCode {
         Err(e) => return fail(&e),
     };
     if !matches!(run["route"].as_str(), Some("preview" | "full")) {
+        // TB-112: nothing is open yet while a start is in progress; an open app stays
+        if run.is_null() {
+            match call(target, methods::PROJECT_STOP, Value::Null).await {
+                Ok(v) if v["cancelled_build"] == true => {
+                    println!("Stopped the start that was in progress.");
+                    return ExitCode::SUCCESS;
+                }
+                Ok(_) => {}
+                Err(e) => return fail(&e),
+            }
+        }
         println!("No project is open.");
         return ExitCode::SUCCESS;
     }

@@ -40,6 +40,16 @@ fn parse(out: &str) -> Focus {
     }
 }
 
+/// The name of the window in front, never what it shows.
+#[must_use]
+pub fn window(port: u16, serial: &str) -> Option<String> {
+    let out = adb::shell(port, serial, "dumpsys window | grep mCurrentFocus").ok()?;
+    out.lines()
+        .filter_map(|l| l.trim().strip_prefix("mCurrentFocus="))
+        .find(|w| *w != "null")
+        .map(str::to_string)
+}
+
 const ASK: &str = "dumpsys window | grep mCurrentFocus; dumpsys power | grep mWakefulness=";
 
 #[must_use]

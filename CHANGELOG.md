@@ -22,6 +22,13 @@ release it drafts, so add that section before you run it. Changes not released y
 - **Build memory that fits your PC:** on PCs with less than 28 GB of memory, Gradle and Kotlin get a limit that suits the PC, and your project's files stay as they are. A project that needs more gets its own value back by itself.
 - **Battery mode:** without the charger, nothing starts that you did not ask for. One click in the settings turns it off.
 - **Memory back after ten minutes:** Gradle and Kotlin end ten minutes after the last build, sooner when memory is short. TUMR runs its own Gradle and leaves the one of Android Studio alone.
+- **Back on your feet sooner:** when the emulator hangs at its start, TUMR notices it in about half a minute and starts it again by itself.
+- **Your phone tells you when it is its turn:** when an install waits for a tap on the phone, TUMR says so.
+- **Stop means stop:** a start in progress ends at once with `tumr run --stop` or `tumr mate stop`, whatever it was waiting for.
+- **Phones stay connected on a busy PC:** TUMR gives its adb server more time under full load and brings a missing phone back by itself.
+- **Expo plans are complete:** the Build-Tools version of Expo's own libraries is part of the plan.
+- **Web errors arrive every time:** with Vite and Next.js an error shows up however quickly you save, and Vite's name the right line.
+- **The emulator rests when you do:** ten minutes after the last use TUMR saves the emulator and ends it, which gives back its memory. Save a file or run your project, and both are there again.
 - **See what takes what:** `tumr status`, the settings of the window and the VS Code menu show the memory and processor use of TUMR, the emulator and the build tools.
 - **PCs with 8 GB:** setup recommends your phone, which leaves about 7 GB of memory free.
 - **One after the other on smaller PCs:** a build waits until a freshly started emulator is calm, and up to a minute when hardly any memory is free.

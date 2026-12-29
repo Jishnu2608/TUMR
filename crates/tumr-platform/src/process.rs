@@ -110,14 +110,42 @@ pub fn started_at(pid: u32) -> io::Result<SystemTime> {
 }
 
 /// The processor time of a process and everything it started, since their start. What ended or
-/// cannot be asked counts as nothing.
+/// cannot be asked counts as nothing, and so do programs whose name begins with one of `without`.
 #[must_use]
-pub fn tree_cpu_time(pid: u32) -> Duration {
+pub fn tree_cpu_time(pid: u32, without: &[&str]) -> Duration {
     let children = descendants(pid).unwrap_or_default();
+    let counts = |p: &&ProcessInfo| {
+        let name = p.exe_name.to_ascii_lowercase();
+        !without.iter().any(|w| name.starts_with(w))
+    };
     std::iter::once(pid)
-        .chain(children.iter().map(|p| p.pid))
+        .chain(children.iter().filter(counts).map(|p| p.pid))
         .filter_map(|p| cpu_time(p).ok())
         .sum()
+}
+
+/// How much of the PC's processors was used during `over`, 0 to 1.
+#[must_use]
+pub fn pc_load(over: Duration) -> f64 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetSystemTimes;
+    let ticks = |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    let read = || {
+        // SAFETY: FILETIME is plain data; three valid out-pointers.
+        let (mut idle, mut kernel, mut user): (FILETIME, FILETIME, FILETIME) =
+            unsafe { std::mem::zeroed() };
+        // SAFETY: as above. Kernel time includes the idle time.
+        let ok = unsafe { GetSystemTimes(&raw mut idle, &raw mut kernel, &raw mut user) } != 0;
+        ok.then(|| (ticks(&idle), ticks(&kernel) + ticks(&user)))
+    };
+    let before = read();
+    std::thread::sleep(over);
+    let (Some((idle, all)), Some((idle2, all2))) = (before, read()) else {
+        return 0.0;
+    };
+    #[allow(clippy::cast_precision_loss)] // a share
+    let share = idle2.saturating_sub(idle) as f64 / all2.saturating_sub(all).max(1) as f64;
+    (1.0 - share).clamp(0.0, 1.0)
 }
 
 /// The processors a process may use: all that this program has but `free` of them (0: all). What it

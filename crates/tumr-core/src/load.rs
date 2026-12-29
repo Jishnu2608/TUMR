@@ -127,11 +127,19 @@ const SHOWN: &[(&str, &str)] = &[
     ("other", "Other tools"),
 ];
 
-/// Starts the thread; it ends with the Core.
+/// Starts the thread, and the one for unused emulators (TB-124); they end with the Core.
 pub fn start(state: &ApiState) {
+    crate::unused::start(state);
     let Some(weak) = state.self_ref.get().cloned() else {
         return;
     };
+    // TB-93: an install that waits for a tap on the phone says so
+    let to = weak.clone();
+    let _ = tumr_device::app::ON_WAIT.set(Box::new(move |text| {
+        if let Some(state) = to.upgrade() {
+            crate::run_api::say(&state, text);
+        }
+    }));
     let pc = Pc::here();
     let _ = std::thread::Builder::new()
         .name("tumr-load".into())
@@ -277,7 +285,7 @@ fn stays(name: &str) -> bool {
 }
 
 /// A tool that ends by itself is at work now.
-fn tool_works(state: &ApiState) -> bool {
+pub(crate) fn tool_works(state: &ApiState) -> bool {
     state.supervisor.list().iter().any(|p| {
         !stays(&p.name)
             && matches!(

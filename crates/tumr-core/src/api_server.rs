@@ -60,6 +60,8 @@ pub struct ApiState {
     pub emulators: Mutex<std::collections::HashMap<String, tumr_device::emulator::Instance>>,
     /// USB-D12 (a): last time something needed TUMR's adb server; the idle stop uses it.
     pub adb_last_use: Mutex<std::time::Instant>,
+    /// TB-124: last time somebody used an emulator (`unused.rs`).
+    pub last_use: Mutex<std::time::Instant>,
     /// USB-103-Q1: what `device.list` says about the user's adb key, set when TUMR starts adb.
     pub adb_key_note: Mutex<Option<String>>,
     /// USB-105: the device ID the user selected (`device.select`).
@@ -181,6 +183,7 @@ impl ApiState {
             gpu_choice: Mutex::new(None),
             device_registry: Mutex::new(None),
             adb_last_use: Mutex::new(std::time::Instant::now()),
+            last_use: Mutex::new(std::time::Instant::now()),
             adb_key_note: Mutex::new(None),
             active_device: Mutex::new(None),
             device_pins: Mutex::new(std::collections::BTreeMap::new()),
@@ -453,7 +456,9 @@ pub fn dispatch(state: &ApiState, conn: &mut Connection, req: &Request) -> Respo
     if changes {
         mark_used(state);
     }
+    crate::unused::asked(state, &req.method);
     let mut resp = dispatch_checked(state, conn, req);
+    crate::unused::asked(state, &req.method); // it may have taken long
     if changes {
         mark_used(state); // the request may have started one
     }

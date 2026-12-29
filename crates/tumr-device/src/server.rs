@@ -20,6 +20,12 @@ pub const DEFAULT_PORT: u16 = 5137;
 /// adb protocol version of current platform-tools.
 pub const PROTOCOL: u32 = 41;
 
+/// TB-105: only one part of TUMR ends or starts the server at a time.
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A PC this busy lets a healthy server wait for its turn.
+const BUSY: f64 = 0.85;
+
 /// What listens on a port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
@@ -125,6 +131,9 @@ impl AdbServer {
         if self.port == PUBLIC_ADB_PORT {
             return Err("the product never runs its adb server on port 5037".into());
         }
+        let _one = ONE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match probe(self.port) {
             Probe::Adb(v) => return Ok(v),
             Probe::Other => return Err(format!("port {} is used by another program", self.port)),
@@ -164,6 +173,15 @@ impl AdbServer {
         if self.port == PUBLIC_ADB_PORT || !is_stuck(self.port, 4, Duration::from_secs(4)) {
             return false;
         }
+        // TB-105: under full load it may only be slow; ending it costs every device its connection
+        if tumr_platform::process::pc_load(Duration::from_secs(1)) > BUSY
+            && !is_stuck(self.port, 8, Duration::from_secs(5))
+        {
+            return false;
+        }
+        let _one = ONE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(pid) = quiet("netstat", &["-ano", "-p", "TCP"])
             .and_then(|t| listener(&t, self.port))
             .map(|p| p.to_string())

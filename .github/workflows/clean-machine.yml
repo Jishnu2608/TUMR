@@ -252,7 +252,9 @@ jobs:
           $env:TUMR_CORE_BIN = "$env:GITHUB_WORKSPACE\target\release\tumr-core.exe"
           # what the build before has loaded
           $env:GRADLE_USER_HOME = "$env:RUNNER_TEMP\gradle-home"
-          ./target/release/tumr.exe trust $env:TUMR_PROJECT --yes
+          # `tumr trust` needs a person at a terminal
+          ./target/release/examples/clean_machine.exe $env:TUMR_PROJECT --trust
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./target/release/tumr.exe test $env:TUMR_PROJECT
           $code = $LASTEXITCODE
           ./target/release/tumr.exe stop

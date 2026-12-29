@@ -91,7 +91,8 @@ pub(crate) fn turn(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .is_some();
-    if starting {
+    // TB-112: a cancelled start may still wait for the device; it builds nothing any more
+    if starting && !run_api::is_cancelled(state) {
         return Err(RpcError::new(
             codes::UNAVAILABLE,
             format!("an app is being started right now; {later}"),

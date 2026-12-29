@@ -155,6 +155,24 @@ pub fn frames(stack: &Value) -> Vec<Frame> {
         .collect()
 }
 
+/// `%5B` → `[`; what is no valid encoding stays.
+fn decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = (b[i] == b'%')
+            .then(|| {
+                s.get(i + 1..i + 3)
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+            })
+            .flatten();
+        out.push(hex.unwrap_or(b[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Maps frames to the project's files.
 #[derive(Debug)]
 pub struct Locator {
@@ -210,6 +228,32 @@ impl Locator {
             .as_ref()
     }
 
+    /// TB-126: an error of a component that ran on Next.js' server reaches the browser with the
+    /// server's own script: `about://React/Prerender/file:///D:/app/.next/…/x.js?id=…`. The script
+    /// lies in the project, with its map beside it. A name that is new after each change is read
+    /// again, so the map is never an old one.
+    fn server_script(&self, url: &str) -> Option<(String, Option<SourceMap>)> {
+        let (_, rest) = url.strip_prefix("about://React/")?.split_once("file:///")?;
+        // encoded once by the server and once more by React
+        let path = decoded(&decoded(rest.split('?').next()?));
+        let inside = path
+            .strip_prefix(&self.project.display().to_string().replace('\\', "/"))?
+            .starts_with('/');
+        if !inside || path.split('/').any(|s| s == "..") {
+            return None;
+        }
+        let map = format!("{path}.map");
+        let meta = std::fs::metadata(&map)
+            .ok()
+            .filter(|m| m.len() < 32 << 20)?;
+        let key = format!("{path}@{:?}", meta.modified().ok());
+        if self.maps.contains_key(&key) {
+            return Some((key, None));
+        }
+        let text = std::fs::read_to_string(&map).ok()?;
+        Some((key, SourceMap::parse(&serde_json::from_str(&text).ok()?)))
+    }
+
     /// The project file, line and column (1-based) of a frame, when it is the project's code.
     pub fn locate(&mut self, f: &Frame) -> Option<(String, u32, u32)> {
         if let Some(rest) = f.url.strip_prefix("webpack-internal:///") {
@@ -219,6 +263,18 @@ impl Locator {
             )?;
             return Some((file, f.line + 1, f.col + 1));
         }
+        if let Some((script, map)) = self.server_script(&f.url) {
+            let found = self
+                .maps
+                .entry(script)
+                .or_insert(map)
+                .as_ref()
+                .and_then(|m| m.lookup(f.line, f.col))
+                .and_then(|(s, l, c)| Some((source_path(s)?, l, c)))?;
+            let project = self.project.display().to_string().replace('\\', "/");
+            let rel = found.0.strip_prefix(&project).unwrap_or(&found.0);
+            return Some((self.project_file(rel)?, found.1 + 1, found.2 + 1));
+        }
         let pq = dev_path(&f.url, self.dev_port)?.to_string();
         if self.maps.len() < 200 || self.maps.contains_key(&pq) {
             let project = self.project.clone();
@@ -227,6 +283,12 @@ impl Locator {
                 .and_then(|m| m.lookup(f.line, f.col))
                 .and_then(|(s, l, c)| Some((source_path(s)?, l, c)))
             {
+                // TB-111: Vite names the source beside the script: `App.jsx` for `/src/App.jsx`
+                let folder = pq.split(['?', '#']).next().unwrap_or("");
+                let folder = folder.rsplit_once('/').map_or("", |(d, _)| d);
+                if let Some(file) = self.project_file(&format!("{folder}/{src}")) {
+                    return Some((file, line + 1, col + 1));
+                }
                 let rel = src
                     .strip_prefix(&project.display().to_string().replace('\\', "/"))
                     .map_or(src.clone(), |r| r.trim_start_matches('/').to_string());
@@ -244,6 +306,11 @@ impl Locator {
     pub fn place(&mut self, frames: &[Frame]) -> (Option<String>, Option<u32>, Option<u32>) {
         for f in frames.iter().take(12) {
             if let Some((file, l, c)) = self.locate(f) {
+                // React makes up a function for the server's code: its line is where the component
+                // begins. The dev server's own log has the real one.
+                if f.url.starts_with("about://React/") {
+                    return (Some(file), None, None);
+                }
                 return (Some(file), Some(l), Some(c));
             }
         }
@@ -782,6 +849,44 @@ mod tests {
             (Some("app.js"), Some(5), Some(11))
         );
         assert_eq!(p.source, "web");
+    }
+
+    /// TB-111: Vite 7 and 8 name the source beside the script, not from the project's root.
+    #[test]
+    fn a_source_beside_its_script_gets_the_original_line() {
+        let mut loc = Locator::new(&project(), 1);
+        let map = json!({ "sources": ["page.js"], "mappings": "AAAA;IAEE;AAGA" });
+        loc.maps
+            .insert("/src/page.js?t=1".into(), SourceMap::parse(&map));
+        let f = Frame {
+            url: "http://localhost:1/src/page.js?t=1".into(),
+            line: 1,
+            col: 10,
+        };
+        assert_eq!(loc.locate(&f), Some(("src/page.js".into(), 3, 3)));
+    }
+
+    #[test]
+    fn a_server_component_of_next_is_placed_in_its_file() {
+        let root = project();
+        let at = root.display().to_string().replace('\\', "/");
+        std::fs::create_dir_all(root.join(".next/ssr")).unwrap();
+        let map = json!({ "sections": [{ "offset": { "line": 17, "column": 0 }, "map": {
+            "sources": [format!("file:///{at}/src/page.js")], "mappings": "AAAA;IAEE" } }] });
+        std::fs::write(root.join(".next/ssr/[root]_._.js.map"), map.to_string()).unwrap();
+        let mut loc = Locator::new(&root, 1);
+        let mut f = Frame {
+            url: format!(
+                "about://React/Prerender/file:///{at}/.next/ssr/%255Broot%255D_._.js?id=x?14"
+            ),
+            line: 18,
+            col: 9,
+        };
+        for _ in 0..2 {
+            assert_eq!(loc.locate(&f), Some(("src/page.js".into(), 3, 3)));
+        }
+        f.url = "about://React/Prerender/file:///C:/other/x.js?id=x?1".into();
+        assert_eq!(loc.locate(&f), None, "nothing outside the project is read");
     }
 
     #[test]

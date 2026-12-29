@@ -63,6 +63,9 @@ impl SourceMap {
     /// Parses a source map's JSON.
     #[must_use]
     pub fn parse(v: &Value) -> Option<Self> {
+        if let Some(sections) = v["sections"].as_array() {
+            return Self::joined(sections);
+        }
         let mappings = v["mappings"].as_str()?;
         let root = v["sourceRoot"].as_str().unwrap_or("");
         let sources = v["sources"]
@@ -100,6 +103,35 @@ impl SourceMap {
             lines.push(segs);
         }
         Some(Self { sources, lines })
+    }
+
+    /// An index map: one map per part of the script, each from its own position on (Turbopack).
+    fn joined(sections: &[Value]) -> Option<Self> {
+        let mut all = Self {
+            sources: Vec::new(),
+            lines: Vec::new(),
+        };
+        for part in sections {
+            let at = |k: &str| u32::try_from(part["offset"][k].as_u64()?).ok();
+            let (line, col) = (usize::try_from(at("line")?).ok()?, at("column")?);
+            let Some(map) = Self::parse(&part["map"]) else {
+                continue;
+            };
+            let before = u32::try_from(all.sources.len()).ok()?;
+            all.sources.extend(map.sources);
+            if all.lines.len() < line + map.lines.len() {
+                all.lines.resize_with(line + map.lines.len(), Vec::new);
+            }
+            for (i, segs) in map.lines.into_iter().enumerate() {
+                let shift = if i == 0 { col } else { 0 };
+                all.lines[line + i].extend(segs.into_iter().map(|s| Segment {
+                    col: s.col + shift,
+                    source: s.source + before,
+                    ..s
+                }));
+            }
+        }
+        Some(all)
     }
 
     /// The original source, line and column (all 0-based) of a generated position (0-based).
@@ -189,6 +221,19 @@ mod tests {
         assert_eq!(m.lookup(1, 10), Some(("src/App.jsx", 2, 2)));
         assert_eq!(m.lookup(2, 0), Some(("src/App.jsx", 5, 2)));
         assert_eq!(m.lookup(9, 0), None);
+    }
+
+    #[test]
+    fn an_index_map_joins_its_parts() {
+        let one = |s: &str| json!({ "sources": [s], "mappings": "AAAA;IAEE" });
+        let m = SourceMap::parse(&json!({ "version": 3, "sections": [
+            { "offset": { "line": 0, "column": 0 }, "map": one("a.js") },
+            { "offset": { "line": 17, "column": 0 }, "map": one("b.js") }
+        ] }))
+        .unwrap();
+        assert_eq!(m.lookup(1, 9), Some(("a.js", 2, 2)));
+        assert_eq!(m.lookup(18, 9), Some(("b.js", 2, 2)));
+        assert_eq!(m.lookup(5, 0), None);
     }
 
     #[test]
