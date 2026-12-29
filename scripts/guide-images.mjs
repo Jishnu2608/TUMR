@@ -20,12 +20,12 @@ const HELP = `
   const find = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(t) && !b.disabled);
   const press = async (t) => { for (let i = 0; i < 200; i++) { const b = find(t); if (b) { b.click(); await wait(500); return; } await wait(100); } throw new Error("no button: " + t); };
 `;
-// `step`: the setup opens there, as after a restart of the app
+// `step`: the setup opens there, as after a restart of the app; without one it is the home screen
 const PICTURES = {
-  "wizard-scan": { step: "scan", act: `await wait(1500);` },
-  "wizard-runon": { step: "target", act: `await press("The emulator");` },
+  "home": { query: "?idle=1&ready=1", act: `await wait(2500);` },
+  "wizard-runon": { step: "target", act: `await wait(1000);` },
   "wizard-plan": { step: "plan", act: `await wait(1500);` },
-  "wizard-run": { step: "run", act: `await press("Run the app"); await wait(2500);` },
+  "wizard-run": { query: "?ready=1", step: "run", act: `await press("Run the app"); await wait(2500);` },
   "wizard-agent": { step: "agents", act: `await wait(1500);` },
 };
 
@@ -53,14 +53,15 @@ try {
       waiting.get(m.id)?.(m);
     };
     const send = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-    await send("Emulation.setDeviceMetricsOverride", { width: 940, height: 760, deviceScaleFactor: 2, mobile: false });
+    await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 760, deviceScaleFactor: 2, mobile: false });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }, { name: "prefers-reduced-motion", value: "reduce" }] });
     // each picture starts as on a new PC
     await send("Storage.clearDataForOrigin", { origin: PAGE.slice(0, -1), storageTypes: "all" });
-    await send("Page.navigate", { url: PAGE });
+    await send("Page.navigate", { url: PAGE + (p.query ?? "") });
     await wait(2500);
-    const saved = JSON.stringify(JSON.stringify({ step: p.step, projectPath: "D:\\Work\\my-app" }));
-    await send("Runtime.evaluate", { expression: `localStorage.setItem("tumr-wizard", ${saved})` });
+    // a job in the saved state is what opens the setup instead of the home screen
+    const saved = JSON.stringify(JSON.stringify({ step: p.step, projectPath: "D:\\Work\\my-app", jobId: "guide" }));
+    if (p.step) await send("Runtime.evaluate", { expression: `localStorage.setItem("tumr-wizard", ${saved})` });
     await send("Page.reload");
     // the first page after a change takes longer
     for (let i = 0; i < 100; i++) {
@@ -70,7 +71,7 @@ try {
     }
     await wait(800);
     const r = await send("Runtime.evaluate", {
-      expression: `(async () => { const s = document.createElement("style"); s.textContent = ".demo, .approvals, .ap { display: none !important }"; document.head.append(s); ${HELP}await press("Open setup"); if (!document.querySelector(".steps .current")) throw new Error("the setup did not open"); ${p.act} document.activeElement?.blur(); await wait(400); })()`,
+      expression: `(async () => { const s = document.createElement("style"); s.textContent = ".demo, .approvals, .ap { display: none !important }"; document.head.append(s); ${HELP}if (!document.querySelector("${p.step ? ".path [aria-current]" : ".hero-name"}")) throw new Error("the page did not open"); ${p.act} document.activeElement?.blur(); await wait(400); })()`,
       awaitPromise: true,
     });
     const error = r.result?.exceptionDetails?.exception?.description;

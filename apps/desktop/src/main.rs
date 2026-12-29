@@ -217,6 +217,13 @@ fn open_docs(page: String, anchor: Option<String>) -> Result<(), String> {
     links::open_docs(&page, anchor.as_deref())
 }
 
+/// Opens the user's PowerShell in a project folder.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes command arguments by value
+fn open_terminal(folder: Option<String>) -> Result<(), String> {
+    links::open_terminal(folder.as_deref())
+}
+
 /// Opens the docked live preview window.
 /// UPD-001: is a newer version published on the configured channel?
 #[tauri::command]
@@ -367,12 +374,22 @@ fn window_icon(dark: bool) -> &'static [u8] {
 
 /// BRAND-003: the window's icons follow the theme of Windows and the scaling of the screen. By
 /// itself Tauri sets one large picture, and Windows shrinks it for the heading.
-fn follow_theme(win: &tauri::WebviewWindow) {
+/// With `one_surface` the title bar takes the colour of the page (`--bg` and `--text` in
+/// `styles.css`).
+fn follow_theme(win: &tauri::WebviewWindow, one_surface: bool) {
     let Ok(h) = win.hwnd() else { return };
     let h = h.0 as isize;
     let set = move |dark: tumr_platform::theme::Dark| {
         let (heading, taskbar) = (window_icon(dark.apps), window_icon(dark.taskbar));
         let _ = tumr_platform::window::set_icons(h, heading, taskbar);
+        if one_surface {
+            let (back, text) = if dark.apps {
+                (0x20_252b, 0xf2_f0ea)
+            } else {
+                (0xf2_f0ea, 0x20_252b)
+            };
+            let _ = tumr_platform::window::set_title_bar(h, back, text);
+        }
     };
     set(tumr_platform::theme::dark());
     win.on_window_event(move |e| {
@@ -394,7 +411,7 @@ fn open_preview(app: &tauri::App, dock: Dock) -> tauri::Result<()> {
     .min_inner_size(240.0, 400.0)
     .visible(false)
     .build()?;
-    follow_theme(&win);
+    follow_theme(&win, false);
     if let Some(m) = win.primary_monitor()? {
         let wa = m.work_area();
         let (x, y, w, h) = dock_rect(
@@ -420,10 +437,10 @@ fn open_wizard(app: &tauri::App) -> tauri::Result<()> {
     let win =
         tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
             .title("Toolchain Universal Mobile Runtime")
-            .inner_size(960.0, 720.0)
-            .min_inner_size(720.0, 560.0)
+            .inner_size(1240.0, 800.0)
+            .min_inner_size(480.0, 520.0)
             .build()?;
-    follow_theme(&win);
+    follow_theme(&win, true);
     Ok(())
 }
 
@@ -542,6 +559,7 @@ fn main() {
             wizard_save,
             agent_cli,
             open_docs,
+            open_terminal,
             open_preview_window,
             pick_folder,
             update_check,

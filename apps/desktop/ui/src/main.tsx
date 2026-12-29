@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { Preview } from "./Preview";
 import "./styles.css";
+import "./frame.css";
 
 // `?view=preview` = the docked preview window (`tumr-desktop --preview`); the VS Code extension's
 // panel sets `window.__TUMR_VIEW__`; otherwise the wizard

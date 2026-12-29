@@ -1,13 +1,14 @@
-// AUD-P3-24: the home screen for returning users. The setup wizard was a one-time installer;
-// this is what the app opens on once a project has run: what runs now, recent projects with
-// one-click Run, the current problems, and what the coding agent was told and fixed.
-import { useEffect, useState } from "react";
-import { Bot, CircleAlert, FolderOpen, Play, Plus, Smartphone, Sparkles, Wrench } from "lucide-react";
+// The home screen (AUD-P3-24; new on 2026-12-30): a launcher. The chosen project fills the window with
+// its name and a phone made of pixels, the others wait in the dock below, then the agent's work.
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { ChevronLeft, ChevronRight, CircleAlert, FolderOpen, Package, Pin, PinOff, Play, Plus, Smartphone, Sparkles } from "lucide-react";
 import { agentCli, call, openPreview, openProblems } from "./api";
-import { MateList, MateProject, useMateAtHand, type Choice } from "./MateProjects";
-import { MateCard } from "./MateStart";
+import { TrustPrompt } from "./App";
+import { NextHint, type Journey, type Phase } from "./Journey";
+import { MateProject, useMateAtHand, type Choice } from "./MateProjects";
+import { PixelPhone, type Mode, type Tone } from "./PixelPhone";
 
-interface Recent {
+export interface Recent {
   path: string;
   adapter: string;
   last_run_unix: number;
@@ -29,7 +30,7 @@ export interface HomeSummary {
   fixed_today: number;
 }
 
-const FRAMEWORK: Record<string, string> = { "gradle-android": "Kotlin / Java", flutter: "Flutter", "react-native": "React Native" };
+const FRAMEWORK: Record<string, string> = { "gradle-android": "Kotlin / Java", flutter: "Flutter", "react-native": "React Native", web: "Web" };
 const STATE: Record<string, string> = {
   running: "Running",
   reloading: "Reloading",
@@ -45,7 +46,7 @@ const STATE: Record<string, string> = {
   idle: "Idle",
 };
 
-function ago(unixSeconds: number): string {
+export function ago(unixSeconds: number): string {
   const s = Math.max(0, Date.now() / 1000 - unixSeconds);
   if (s < 90) return "just now";
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
@@ -59,6 +60,38 @@ function name(path: string): string {
 
 function time(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+const PINS = "tumr.pins";
+export const MOST_PINS = 3;
+
+/** Up to three projects that stay in front. Kept with what was last known of them, because the
+ * Core remembers only the latest projects. */
+function usePins(recent: Recent[]): { list: Recent[]; pinned: (path: string) => boolean; full: boolean; toggle: (r: Recent) => void } {
+  const [pins, setPins] = useState<Recent[]>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(PINS) ?? "[]");
+      return Array.isArray(v) ? v.filter((r) => typeof r?.path === "string").slice(0, MOST_PINS) : [];
+    } catch {
+      return [];
+    }
+  });
+  const save = (next: Recent[]) => {
+    setPins(next);
+    try {
+      localStorage.setItem(PINS, JSON.stringify(next));
+    } catch {
+      /* pinned for this time only */
+    }
+  };
+  const now = pins.map((p) => recent.find((r) => r.path === p.path) ?? p);
+  const pinned = (path: string) => pins.some((p) => p.path === path);
+  return {
+    list: [...now, ...recent.filter((r) => !pinned(r.path))],
+    pinned,
+    full: pins.length >= MOST_PINS,
+    toggle: (r) => (pinned(r.path) ? save(now.filter((p) => p.path !== r.path)) : pins.length < MOST_PINS && save([...now, r])),
+  };
 }
 
 export function useHome(): HomeSummary | null {
@@ -140,7 +173,61 @@ function useRestartNeeded(): string[] {
   return names;
 }
 
-export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { summary: HomeSummary | null; onSetup: (path: string) => void; onNewProject: () => void; onCreate: () => void; onAgents: () => void }) {
+/** What a start does now: the session's stage, the time so far and the latest lines of the tools. */
+const STAGES: { id: string; label: string; states: string[]; from: number; to: number }[] = [
+  { id: "device", label: "Waking the phone", states: ["preparing", "env_blocked", "booting"], from: 0.03, to: 0.34 },
+  { id: "build", label: "Building your app", states: ["building"], from: 0.34, to: 0.84 },
+  { id: "launch", label: "Opening it", states: ["launching"], from: 0.84, to: 1 },
+];
+
+function useStart(active: boolean): { label: string; progress: number; clock: string; lines: string[] } {
+  const [state, setState] = useState("");
+  const [lines, setLines] = useState<string[]>([]);
+  const [seconds, setSeconds] = useState(0);
+  const since = useRef({ stage: -1, at: 0 });
+  useEffect(() => {
+    if (!active) return;
+    const t0 = Date.now();
+    since.current = { stage: -1, at: t0 };
+    setState("");
+    setLines([]);
+    let stop = false;
+    const tick = async () => {
+      setSeconds(Math.round((Date.now() - t0) / 1000));
+      try {
+        const v = await call<{ session?: { state?: string } | null }>("session.status");
+        if (!stop) setState(v.session?.state ?? "");
+        const l = await call<{ lines: { source: string; text: string }[] }>("logs.tail", { limit: 40, level: "I" });
+        if (!stop) setLines(l.lines.filter((x) => x.source !== "logcat" && x.text.trim()).slice(-3).map((x) => x.text.slice(0, 160)));
+      } catch {
+        /* the Core is busy starting: next tick */
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
+  }, [active]);
+  // a stage never goes back: a second look at the device is still the build
+  const found = STAGES.findIndex((x) => x.states.includes(state));
+  if (active && found > since.current.stage) since.current = { stage: found, at: Date.now() };
+  const stage = STAGES[Math.max(0, since.current.stage)];
+  const inStage = (Date.now() - since.current.at) / 1000;
+  const progress = stage.from + (stage.to - stage.from) * (1 - Math.exp(-inStage / 24)) * 0.94;
+  return { label: stage.label, progress, clock: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`, lines };
+}
+
+const TONE: Record<string, Tone> = { flutter: "signal", "react-native": "coral", "gradle-android": "sage", web: "bone" };
+const tone = (adapter?: string): Tone => TONE[adapter ?? ""] ?? "signal";
+const letter = (n: string) => (n.match(/[\p{L}\p{N}]/u)?.[0] ?? "T").toUpperCase();
+/** The folder's name as a title: `Maison-Vale-React_Native` breaks between its words. */
+const title = (path: string) => name(path).replace(/[-_]+/g, " ");
+/** How wide a title sets: its longest word decides, a long whole one takes two lines. */
+const setting = (t: string) => Math.max(...t.split(" ").map((w) => w.length), Math.ceil(t.length / 2.4), 4);
+
+export function Home({ summary, journey, picked, onPick, onPhase, onAdd }: { summary: HomeSummary | null; journey: Journey; picked: string; onPick: (path: string) => void; onPhase: (p: Phase, path?: string) => void; onAdd: (way: "choose" | "open" | "new") => void }) {
   const [running, setRunning] = useState<string | null>(null);
   const [result, setResult] = useState<Record<string, string>>({});
   const restart = useRestartNeeded();
@@ -149,19 +236,75 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
   // MATE-135: "TUMR Mate" was chosen: Run opens a project there
   const [mateFirst, setMateFirst] = useState(false);
   const [asked, setAsked] = useState<{ path: string; choice: Choice } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [late, setLate] = useState(false);
+  // a start by the agent or a terminal is shown as well
+  const coming = !!summary?.run && ["booting", "building", "launching"].includes(summary.session?.state ?? "");
+  const start = useStart(running !== null || coming);
+  const dock = useRef<HTMLUListElement>(null);
   useEffect(() => {
     call<{ chosen?: boolean; mate?: boolean }>("settings.run_on").then((v) => setMateFirst(!!v?.chosen && !!v.mate)).catch(() => undefined);
+    const t = window.setTimeout(() => setLate(true), 5000);
+    return () => window.clearTimeout(t);
   }, []);
-  if (!summary) return <p className="busy">Loading…</p>;
-  const { session, run, problems, feed, recent } = summary;
+
+  // the picked project comes into the row's view. Only the row moves: `scrollIntoView` moved the
+  // whole page too, and a low window then opened without its top
+  useEffect(() => {
+    const d = dock.current;
+    const tile = d?.querySelector<HTMLElement>(".tile[aria-pressed=true]")?.parentElement;
+    if (d && tile) d.scrollTo({ left: tile.offsetLeft - (d.clientWidth - tile.clientWidth) / 2 });
+  }, [picked]);
+
+  const pins = usePins(summary?.recent ?? []);
+  const recent = pins.list;
+  // which way the row of projects goes on
+  const [ends, setEnds] = useState({ left: false, right: false });
+  const measure = () => {
+    const d = dock.current;
+    if (!d) return;
+    const next = { left: d.scrollLeft > 8, right: d.scrollLeft + d.clientWidth < d.scrollWidth - 8 };
+    setEnds((o) => (o.left === next.left && o.right === next.right ? o : next));
+  };
+  const slide = (by: number) => { dock.current?.scrollBy({ left: by * dock.current.clientWidth * 0.75, behavior: "smooth" }); };
+  useEffect(() => {
+    const d = dock.current;
+    if (!d) return;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(d);
+    return () => ro.disconnect();
+  }, [recent.length > 0, recent.map((r) => r.path).join("|")]);
+  const run = summary?.run ?? null;
+  const session = summary?.session ?? null;
   const live = !!run && !!session && !["stopped", "idle"].includes(session.state);
+  if (!summary && !late) return <div className="hero" aria-busy="true"><div className="hero-text"><p className="hero-status">Starting…</p></div></div>;
+  if (recent.length === 0)
+    return (
+      <section>
+        <h2>Your projects live here</h2>
+        <p className="why">Bring the first one. TUMR goes with you from the folder to the running app.</p>
+        <StartChoice onPick={onAdd} />
+      </section>
+    );
+
+  const now = recent.find((r) => r.path === (running ?? picked)) ?? recent.find((r) => live && r.path === run!.project) ?? recent.find((r) => r.exists) ?? recent[0];
+  const isLive = live && run!.project === now.path;
+  const problems = summary?.problems ?? { total: 0, by_category: {} };
+  const starting = running === now.path || (isLive && coming);
+  const said = result[now.path] ?? "";
+  const missing = /still missing for this project/.test(said);
+  const untrusted = /not trusted yet/.test(said);
+  const mode: Mode = starting ? "starting" : isLive ? (problems.total > 0 ? "problem" : "running") : "idle";
 
   const runProject = async (path: string) => {
     const inMate = mate && mateFirst;
     setAsked(null);
+    setCancelling(false);
     if (inMate && !device && phones.length === 0) {
       return setResult((r) => ({ ...r, [path]: "No phone is connected. Open TUMR Mate on your phone, or plug the phone in." }));
     }
+    onPick(path);
     setRunning(path);
     setResult((r) => ({ ...r, [path]: "" }));
     try {
@@ -169,187 +312,192 @@ export function Home({ summary, onSetup, onNewProject, onCreate, onAgents }: { s
       if (v.status === "needs_choice" && v.choice) return setAsked({ path, choice: v.choice });
       if (v.status === "running") {
         openPreview().catch(() => undefined);
-        setResult((r) => ({ ...r, [path]: `Running (${v.seconds ?? "?"} s)` }));
-      } else setResult((r) => ({ ...r, [path]: `Did not start: ${v.error ?? v.status}` }));
+        setResult((r) => ({ ...r, [path]: `Up in ${v.seconds ?? "?"} s. Save a file and it reloads by itself.` }));
+      } else setResult((r) => ({ ...r, [path]: v.status === "cancelled" ? "Stopped. Run it again whenever you like." : `Did not start: ${v.error ?? v.status}` }));
     } catch (e) {
       setResult((r) => ({ ...r, [path]: String(e) }));
     } finally {
       setRunning(null);
     }
   };
+  const walk = (e: KeyboardEvent, i: number) => {
+    const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    const to = recent[i + by];
+    if (!by || !to || running) return;
+    e.preventDefault();
+    onPick(to.path);
+    dock.current?.querySelectorAll<HTMLButtonElement>("button.tile")[i + by]?.focus({ preventScroll: true });
+  };
 
-  // OPT-8: one "Your next step" line, first match wins, with its one button
-  const firstRecent = recent.find((r) => r.exists);
-  const needsSetup = recent.find((r) => /still missing for this project/.test(result[r.path] ?? ""));
-  const next: { text: string; label?: string; act?: () => void } =
-    live && problems.total > 0
-      ? { text: `Fix ${problems.total === 1 ? "the problem" : `the ${problems.total} problems`} in ${name(run!.project)}.`, label: "Open the problems", act: () => openProblems().catch(() => undefined) }
-      : live
-        ? { text: `${name(run!.project)} is running. Save a file and it reloads by itself.` }
-        : needsSetup
-          ? { text: `Install what ${name(needsSetup.path)} needs, then run it.`, label: "Set up this project", act: () => onSetup(needsSetup.path) }
-          : firstRecent
-            ? { text: `Run ${name(firstRecent.path)} again.`, label: "Run", act: () => runProject(firstRecent.path) }
-            : { text: "Set up your first project: an app you have, or a new one.", label: "Set up an existing project", act: onNewProject };
+  const t = title(now.path);
+  const status = starting
+    ? start.label
+    : isLive
+      ? problems.total > 0
+        ? `${problems.total} problem${problems.total === 1 ? "" : "s"} right now`
+        : `${STATE[session!.state] ?? session!.state}${run!.route === "preview" ? " in TUMR Mate" : ""} on ${session!.serial ?? run!.serial}`
+      : now.exists
+        ? "Ready when you are"
+        : "This folder is not there any more";
 
   return (
-    <section className="home">
-      <div className="card home-next" role="status">
-        <p>
-          <strong>Your next step:</strong> {next.text}
-        </p>
-        {next.label && (
-          <button className="primary" onClick={next.act} disabled={!!running}>
-            {next.label}
-          </button>
-        )}
+    <>
+      <section className={`hero is-${mode}`} style={{ "--letters": setting(t) } as CSSProperties}>
+        <div className="hero-text">
+          <p className="hero-status" role="status">
+            <span className="lamp" /> {status}
+          </p>
+          <h1 className="hero-name" key={now.path}>{t}</h1>
+          <p className="hero-meta" title={now.path}>
+            <span>{FRAMEWORK[now.adapter] ?? now.adapter}</span>
+            {now.runs > 0 ? <><span>{now.runs} run{now.runs === 1 ? "" : "s"}</span><span>last {ago(now.last_run_unix)}</span></> : <span>not run yet</span>}
+          </p>
+          {starting ? (
+            <div className="hero-start">
+              <p className="clock">{start.clock}</p>
+              <pre className="tail" aria-hidden="true">{start.lines.join("\n") || " "}</pre>
+              <button className="secondary" disabled={cancelling} onClick={() => { setCancelling(true); call("project.stop").catch(() => undefined); }}>
+                {cancelling ? "Stopping…" : "Stop"}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="hero-do">
+                {isLive && problems.total > 0 ? (
+                  <button className="go" onClick={() => openProblems().catch(() => undefined)}><CircleAlert aria-hidden /> See the problem{problems.total === 1 ? "" : "s"}</button>
+                ) : isLive ? (
+                  <button className="go" onClick={() => openPreview().catch(() => undefined)}><Smartphone aria-hidden /> Show the phone</button>
+                ) : missing || (journey.path === now.path && !!journey.missing) ? (
+                  <button className="go" onClick={() => onPhase("tools", now.path)}><Package aria-hidden /> Get what is missing</button>
+                ) : (
+                  <button className="go" disabled={!now.exists || running !== null} onClick={() => runProject(now.path)}><Play aria-hidden /> {mate && mateFirst ? "Run in Mate" : "Run"}</button>
+                )}
+                {isLive && <button className="secondary" disabled={running !== null} onClick={() => runProject(now.path)}>Run again</button>}
+                <button className="secondary" aria-pressed={pins.pinned(now.path)} disabled={!pins.pinned(now.path) && pins.full} onClick={() => pins.toggle(now)} title={pins.pinned(now.path) ? "Take it out of the front row" : pins.full ? "Unpin one first" : `Keep it in front (up to ${MOST_PINS})`}>
+                  {pins.pinned(now.path) ? <><PinOff aria-hidden /> Unpin</> : <><Pin aria-hidden /> {pins.full ? `${MOST_PINS} pinned already` : "Pin"}</>}
+                </button>
+                {phones.length > 0 && (
+                  <label className="on">
+                    on{" "}
+                    <select value={device ?? ""} disabled={running !== null} onChange={(e) => choose(e.target.value)} aria-label="Where it runs">
+                      <option value="">the emulator</option>
+                      {phones.map((p) => (
+                        <option key={p.id} value={p.id}>{p.model ?? "your phone"}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+              {untrusted ? (
+                <TrustPrompt onTrust={() => call("project.trust", { path: now.path, trusted: true }).then(() => runProject(now.path), (e) => setResult((r) => ({ ...r, [now.path]: String(e) })))} onCancel={() => setResult((r) => ({ ...r, [now.path]: "" }))} />
+              ) : (
+                said && <p className="hero-said" role="status">{said}</p>
+              )}
+              {now.exists && journey.path === now.path && <NextHint journey={journey} live={isLive ? (problems.total > 0 ? "problem" : "running") : "no"} onPhase={(p) => onPhase(p, now.path)} />}
+              {mate && now.exists && <MateProject key={now.path} path={now.path} device={device} exists={now.exists} busy={running !== null} instead={mateFirst} given={asked?.path === now.path ? asked.choice : null} onBusy={(p) => { setRunning(p); if (p) onPick(p); }} onResult={(x) => setResult((r) => ({ ...r, [now.path]: x }))} />}
+            </>
+          )}
+        </div>
+        <div className="hero-phone">
+          <PixelPhone label={letter(name(now.path))} tone={tone(now.adapter)} mode={mode} progress={start.progress} />
+        </div>
+      </section>
+
+      <div className="dock-row">
+      {ends.left && <button className="dock-go" onClick={() => slide(-1)} aria-label="Projects before these"><ChevronLeft aria-hidden /></button>}
+      <ul className={`dock${ends.left ? " cut-left" : ""}${ends.right ? " cut-right" : ""}`} ref={dock} onScroll={measure} aria-label="Your projects" onWheel={(e) => { if (!e.deltaX) dock.current?.scrollBy({ left: e.deltaY, behavior: "auto" }); }}>
+        {recent.map((r, i) => (
+          <li key={r.path} className={pins.pinned(r.path) ? `pinned${recent[i + 1] && !pins.pinned(recent[i + 1].path) ? " last-pin" : ""}` : undefined}>
+            <button className={`tile ${tone(r.adapter)}`} aria-pressed={r.path === now.path} disabled={running !== null && r.path !== now.path} onClick={() => onPick(r.path)} onDoubleClick={() => r.exists && !running && runProject(r.path)} onKeyDown={(e) => walk(e, i)} title={r.path}>
+              <span className="glyph" aria-hidden="true">{letter(name(r.path))}</span>
+              <span className="tile-name">{name(r.path)}</span>
+              <span className="tile-kind">{live && r.path === run!.project ? "running" : r.exists ? (FRAMEWORK[r.adapter] ?? r.adapter) : "not found"}</span>
+            </button>
+            {/* the same at the tile itself, for those who look there */}
+            <button className="pin" aria-pressed={pins.pinned(r.path)} disabled={!pins.pinned(r.path) && pins.full} onClick={() => pins.toggle(r)} aria-label={`${pins.pinned(r.path) ? "Unpin" : "Pin"} ${name(r.path)}`} title={pins.pinned(r.path) ? "Unpin" : pins.full ? `${MOST_PINS} projects are pinned. Unpin one first.` : "Pin: keep it in front"}><Pin aria-hidden /></button>
+          </li>
+        ))}
+      </ul>
+      {ends.right && <button className="dock-go" onClick={() => slide(1)} aria-label="More projects"><ChevronRight aria-hidden /></button>}
+      {/* outside the row that slides, so it is always in sight */}
+      <button className="tile plain dock-new" onClick={() => onAdd("choose")}><span className="glyph" aria-hidden="true"><Plus /></span><span className="tile-name">Add a project</span><span className="tile-kind">yours or a new one</span></button>
       </div>
+
       {restart.map((app) => (
         <div key={app} className="note" role="status">
           <strong>Start {app} again to use the new TUMR.</strong>
           <p>Right-click its icon in the Windows tray, choose Quit, then open it. Its chats reach your app again after that.</p>
         </div>
       ))}
-      {mate && <MateCard project={run?.project ?? firstRecent?.path} />}
-      <div className="card home-now">
-        <div className="home-row">
-          <Smartphone aria-hidden />
-          <div className="home-grow">
-            <p className="big">
-              {live ? (
-                <>
-                  <span className={session!.state === "running" ? "ok" : "warn"}>{STATE[session!.state] ?? session!.state}</span> {name(run!.project)}
-                </>
-              ) : (
-                "Nothing is running"
-              )}
-            </p>
-            <p className="small muted">
-              {live ? `${FRAMEWORK[run!.adapter] ?? run!.adapter} · ${run!.route === "preview" ? "open in TUMR Mate" : run!.package} on ${session!.serial ?? run!.serial} (${session!.profile} size)` : "Run a recent project below, or set up a new one."}
-            </p>
-          </div>
-          {live && (
-            <button className="primary" onClick={() => openPreview().catch(() => undefined)}>
-              Open the live preview
-            </button>
-          )}
-        </div>
-        {live && problems.total > 0 && (
-          <p className="home-problems">
-            <CircleAlert aria-hidden /> {problems.total} problem{problems.total === 1 ? "" : "s"} now:{" "}
-            {Object.entries(problems.by_category)
-              .map(([c, n]) => `${n} ${c}`)
-              .join(", ")}{" "}
-            — open the live preview to see them.
-          </p>
+
+      <AgentWork summary={summary!} onAgents={() => onPhase("agent", now.path)} />
+    </>
+  );
+}
+
+function AgentWork({ summary, onAgents }: { summary: HomeSummary; onAgents: () => void }) {
+  const { feed, fixed_today: fixed } = summary;
+  return (
+    <section className="work">
+      <div className="work-sum">
+        {fixed > 0 ? (
+          <>
+            <p className="number">{fixed}</p>
+            <p>problem{fixed === 1 ? "" : "s"} fixed by your agent in the last 24 hours</p>
+          </>
+        ) : (
+          <>
+            <h2>Your agent's work</h2>
+            {feed.length === 0 && (
+              <>
+                <p className="muted">When your coding agent finishes a task and the app has a problem, TUMR hands it back. What it fixed shows up here.</p>
+                <button className="secondary" onClick={onAgents}>Connect your agent</button>
+              </>
+            )}
+          </>
         )}
       </div>
-
-      <h3>Recent projects</h3>
-      {phones.length > 0 && (
-        <p className="home-on">
-          <label>
-            Open on{" "}
-            <select value={device ?? ""} disabled={!!running} onChange={(e) => choose(e.target.value)}>
-              <option value="">the emulator</option>
-              {phones.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.model ? `USB phone ${p.model}` : "USB phone"}
-                </option>
-              ))}
-            </select>
-          </label>
-        </p>
-      )}
-      {recent.length === 0 && <p className="muted">No project has run yet.</p>}
-      <ul className="home-list">
-        {recent.map((r) => (
-          <li key={r.path} className="card home-row">
-            <FolderOpen aria-hidden />
-            <div className="home-grow">
-              <p className="big">{name(r.path)}</p>
-              <p className="small muted" title={r.path}>
-                {FRAMEWORK[r.adapter] ?? r.adapter} · last run {ago(r.last_run_unix)} · {r.runs} run{r.runs === 1 ? "" : "s"}
-                {!r.exists && " · folder not found"}
-              </p>
-              {result[r.path] && <p className="small">{result[r.path]}</p>}
-              {/* OPT-1: a run refused for missing tools opens the setup at the Plan step for this folder */}
-              {/still missing for this project/.test(result[r.path] ?? "") && (
-                <button className="primary" onClick={() => onSetup(r.path)}>
-                  Set up this project
-                </button>
-              )}
-              {mate && <MateProject path={r.path} device={device} exists={r.exists} busy={!!running} instead={mateFirst} given={asked?.path === r.path ? asked.choice : null} onBusy={setRunning} onResult={(t) => setResult((x) => ({ ...x, [r.path]: t }))} />}
-            </div>
-            <button className="secondary" onClick={() => onSetup(r.path)} title="Check what this project needs (Plan)">
-              <Wrench aria-hidden /> Check
-            </button>
-            <button className="primary" disabled={!r.exists || !!running} onClick={() => runProject(r.path)}>
-              <Play aria-hidden /> {running === r.path ? "Starting…" : mate && mateFirst ? "Run in Mate" : "Run"}
-            </button>
-          </li>
-        ))}
-      </ul>
-      <p className="home-actions">
-        <button onClick={onCreate}>
-          <Sparkles aria-hidden /> Create a new project
-        </button>
-        <button className="secondary" onClick={onNewProject}>
-          <Plus aria-hidden /> Set up an existing project
-        </button>
-      </p>
-
-      {mate && <MateList />}
-
-      <h3>Your agent's work</h3>
-      {summary.fixed_today > 0 && (
-        <p className="ok">
-          Your agent fixed {summary.fixed_today} problem{summary.fixed_today === 1 ? "" : "s"} in the last 24 hours.
-        </p>
-      )}
-      {feed.length === 0 ? (
-        <p className="muted">
-          Nothing yet. When a connected coding agent finishes a task and the app has a problem, it is told here and keeps fixing.{" "}
-          <button className="link" onClick={onAgents}>
-            Connect your agent
-          </button>
-        </p>
-      ) : (
-        <ul className="home-feed">
+      {feed.length > 0 && (
+        <ol className="home-feed">
           {feed.map((f, i) => (
             <li key={i} className={f.kind}>
-              <Bot aria-hidden />
-              <span className="muted small">{time(f.at_ms)}</span>
+              <time>{time(f.at_ms)}</time>
+              <span className="what">{f.kind === "told" ? "told" : f.kind === "fixed" ? `fixed${f.seconds !== undefined ? ` in ${f.seconds < 120 ? `${f.seconds} s` : `${Math.round(f.seconds / 60)} min`}` : ""}` : f.kind === "connected" ? "connected" : "gave up"}</span>
               <span>
-                {f.kind === "told"
-                  ? "Told your agent: "
-                  : f.kind === "fixed"
-                    ? `Fixed${f.seconds !== undefined ? ` after ${f.seconds < 120 ? `${f.seconds} s` : `${Math.round(f.seconds / 60)} min`}` : ""}: `
-                    : ""}
                 {f.message}
-                {f.kind === "connected" && (
-                  <>
-                    {" "}
-                    <button className="link" onClick={onAgents}>
-                      Manage
-                    </button>
-                  </>
-                )}
+                {f.kind === "connected" && <> <button className="link" onClick={onAgents}>Manage</button></>}
                 {f.kind === "gave_up" && " Look at it yourself, or send it again from the Problems list."}
               </span>
             </li>
           ))}
-        </ul>
+        </ol>
       )}
-      <PathOption />
     </section>
+  );
+}
+
+/** The two ways to begin. */
+export function StartChoice({ onPick }: { onPick: (way: "open" | "new") => void }) {
+  return (
+    <div className="start">
+      <button onClick={() => onPick("open")}>
+        <FolderOpen aria-hidden />
+        <b>I have a project</b>
+        <span>Pick its folder. TUMR finds out what it is and what it needs.</span>
+      </button>
+      <button onClick={() => onPick("new")}>
+        <Sparkles aria-hidden />
+        <b>Start a new one</b>
+        <span>Choose Flutter, Expo, React Native, Kotlin or Java. TUMR makes it with you.</span>
+      </button>
+    </div>
   );
 }
 
 type PathState = { on: boolean; changed: boolean; dir: string; chosen: boolean };
 
 /** W9 / DEC-042 (owner, 2026-11-19): `tumr` in any terminal, off unless the user ticks it. */
-function PathOption() {
+export function PathOption() {
   const [s, setS] = useState<PathState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

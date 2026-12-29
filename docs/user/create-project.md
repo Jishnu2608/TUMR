@@ -4,7 +4,7 @@ TUMR Create makes a new, empty mobile project with each framework's official too
 
 There are two ways in, and they do the same thing on the same engine (a test checks that both produce identical projects):
 
-- **Desktop app:** **Create a new project** on the home screen, or the link on the setup wizard's **Project** step.
+- **Desktop app:** **Project** at the side of the TUMR window, then **Start a new one**.
 - **Command line:** `tumr create` in PowerShell.
 
 ## The frameworks
@@ -45,7 +45,7 @@ A build runs the project's own code (Gradle scripts, npm scripts, Flutter plugin
 If the folder holds files the framework's tool does not normally make, TUMR does not trust it yet. It lists those files and asks you to confirm. Unexpected files are files the tool added or that you put there.
 
 ## Your coding agent
-Choose one of five agents, or none. Each is shown with its state on your PC:
+In the TUMR window the agent has its own step: **Agent**, at the side, connects it and opens it in the new project. In a terminal, `tumr create` asks for it. Choose one of five agents, or none. Each is shown with its state on your PC:
 
 | State | Meaning |
 |---|---|

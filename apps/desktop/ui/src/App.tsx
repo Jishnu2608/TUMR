@@ -1,30 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Stage } from "./Stage";
-import { Home, useHome } from "./Home";
+import { ArrowRight, CircleCheck, LoaderCircle } from "lucide-react";
+import { Break, type Work } from "./Break";
+import { ago, Home, PathOption, StartChoice, useHome, type Recent } from "./Home";
+import { Commands, Help } from "./Help";
+import { Intro } from "./Intro";
+import { baseName, Hints, PHASES, phaseOf, Rail, useJourney, type Phase } from "./Journey";
 import { call, DocsPage, inTauri, loadWizard, openDocs, openInEditor, openPreview, openProblems, pickFolder, saveWizard, size, Step, WizardState } from "./api";
 import { UpdateToast } from "./Update";
 import { AgentsStep } from "./Agents";
 import { CreateWizard } from "./Create";
-import { STEP_WHY, Why } from "./why";
+import { Why } from "./why";
 import { Approvals, CopyAll } from "./Problems";
-// the product mark, shared with the website and the app icon (brand/)
-import logo from "../../../../brand/logo.svg";
-import logoDark from "../../../../brand/logo-dark.svg";
-import { MateProject, useMateAtHand, type Choice } from "./MateProjects";
+import { MateList, MateProject, useMateAtHand, type Choice } from "./MateProjects";
 import { MateSteps } from "./MateStart";
-
-const STEPS: { id: Step; label: string }[] = [
-  { id: "scan", label: "Scan" },
-  { id: "project", label: "Project" },
-  { id: "target", label: "Run on" },
-  { id: "plan", label: "Plan" },
-  { id: "licences", label: "Licences" },
-  { id: "install", label: "Install" },
-  { id: "ready", label: "Ready" },
-  { id: "run", label: "Run" },
-  { id: "agents", label: "Agent" },
-];
 
 const FRAMEWORK: Record<string, string> = {
   "android-native": "Android (Kotlin/Java)",
@@ -70,16 +59,40 @@ export function Busy({ text }: { text: string }) {
   return <p className="busy">{text}</p>;
 }
 
+/** What the Core calls the kinds of project in its list of runs. */
+const ADAPTER: Record<string, string> = { "android-native": "gradle-android", flutter: "flutter", "react-native": "react-native", expo: "react-native", web: "web" };
+
+type View = "intro" | "home" | "step" | "help" | "settings";
+
+/** Below this Break has no room of its own: it comes as a drawer. */
+const NARROW = "(max-width: 979px)";
+
 export function App() {
   const [state, setState] = useState<WizardState | null>(null);
-  // AUD-P3-24: returning users open on the home screen; the wizard is one click away
   const home = useHome();
-  const [view, setView] = useState<"home" | "wizard" | "create" | "settings" | null>(null);
-  // AUD-P3-38: Pocket can be switched off, and the choice is remembered on this PC
+  const [view, setView] = useState<View>("home");
+  // the project whose path the side bar shows: the picked one, else the one in setup, else the last
+  const [picked, setPicked] = useState<string | null>(null);
+  // Project: which of its two ways is open; `blank` is a project that has no folder yet
+  const [way, setWay] = useState<"choose" | "open" | "new">("choose");
+  const [blank, setBlank] = useState(false);
+  const touched = useRef(false);
+  const mate = useMateAtHand();
+  const [changed, setChanged] = useState(0);
+  // the step Help was asked from
+  const [from, setFrom] = useState<Step | null>(null);
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
+  const [drawer, setDrawer] = useState(false);
+  const [room, setRoom] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  useEffect(() => {
+    const look = () => setRoom({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", look);
+    return () => window.removeEventListener("resize", look);
+  }, []);
+  // AUD-P3-38: the panel at the right can be switched off, and the choice is remembered on this PC
   const [pocket, setPocket] = useState(() => {
     try {
-      // UX-AUDIT-01 A-04: Pocket takes a third of a narrow window, so it starts hidden below
-      // 1600 px; a choice the user made (Show / Hide Pocket) always wins.
+      // UX-AUDIT-01 A-04: it starts hidden below 1600 px; a choice the user made always wins.
       const saved = localStorage.getItem("tumr.pocket");
       if (saved) return saved !== "off";
       return window.innerWidth >= 1600;
@@ -88,6 +101,7 @@ export function App() {
     }
   });
   const togglePocket = () => {
+    if (narrow) return setDrawer((on) => !on);
     setPocket((on) => {
       try {
         localStorage.setItem("tumr.pocket", on ? "off" : "on");
@@ -98,16 +112,31 @@ export function App() {
     });
   };
   useEffect(() => {
-    if (view !== null || !state) return;
-    // until the summary arrives (or with an older Core that has none) the wizard shows
-    if (home) setView(home.recent.length > 0 && !state.jobId ? "home" : "wizard");
-  }, [home, state, view]);
-
+    document.body.classList.add("tumr-main");
+    const m = window.matchMedia(NARROW);
+    const look = () => {
+      setNarrow(m.matches);
+      setDrawer(false);
+    };
+    m.addEventListener("change", look);
+    return () => m.removeEventListener("change", look);
+  }, []);
   useEffect(() => {
     loadWizard()
-      .then((s) => setState(s ?? { step: "scan", projectPath: "" }))
-      .catch(() => setState({ step: "scan", projectPath: "" }));
+      .then((s) => {
+        const saved = s ?? { step: "project" as Step, projectPath: "" };
+        setState(saved.step === "scan" ? { ...saved, step: "project" } : saved);
+        // an install that runs is what the person came back for
+        if (saved.jobId) {
+          touched.current = true;
+          setView("step");
+        }
+      })
+      .catch(() => setState({ step: "project", projectPath: "" }));
   }, []);
+  // a new page begins at its top
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => { page.current?.scrollTo(0, 0); }, [view, state?.step]);
 
   const go = (next: Partial<WizardState>) => {
     setState((s) => {
@@ -117,122 +146,219 @@ export function App() {
     });
   };
 
+  const lastProject = home?.recent.find((r) => r.exists)?.path ?? "";
+  const wanted = picked ?? (state?.projectPath || lastProject);
+  const known = !!home?.recent.some((r) => r.path === wanted);
+  // a project that never ran is not in the Core's list: it is looked at here, so Home shows it too
+  const [newcomer, setNewcomer] = useState<Recent | null>(null);
+  const [gone, setGone] = useState("");
+  useEffect(() => {
+    if (!home || !wanted || known) return;
+    let stop = false;
+    call<any>("project.detect", { path: wanted })
+      .then((v) => {
+        const adapter = ADAPTER[v?.detection?.framework ?? ""];
+        if (stop) return;
+        if (adapter) setNewcomer({ path: wanted, adapter, last_run_unix: 0, runs: 0, exists: true });
+        else setGone(wanted);
+      })
+      .catch(() => !stop && setGone(wanted));
+    return () => { stop = true; };
+  }, [wanted, known, !home]);
+  // a saved folder that is no project any more gives way to the last one that ran
+  const path = blank ? "" : gone === wanted && !known ? lastProject : wanted;
+  const entry = home?.recent.find((r) => r.path === path) ?? (newcomer?.path === path ? newcomer : undefined);
+  const shownHome = home && newcomer && newcomer.path === path && !known ? { ...home, recent: [newcomer, ...home.recent] } : home;
+  const live = !!home?.run && home.run.project === path && !!home.session && !["stopped", "idle"].includes(home.session.state);
+  const journey = useJourney(
+    path,
+    { runs: entry?.runs ?? 0, last: entry?.runs ? ago(entry.last_run_unix) : "", exists: entry?.exists ?? true, live, problems: live ? home!.problems.total : 0, installing: !!state?.jobId && state.projectPath === path },
+    `${view} ${state?.step} ${changed}`,
+  );
+  // an install goes on while its page is closed: notice its end from anywhere
+  const away = state?.jobId && !(view === "step" && state.step === "install") ? state.jobId : null;
+  useEffect(() => {
+    if (!away) return;
+    const t = window.setInterval(() => {
+      call<any>("install.status", { job_id: away })
+        .then((v) => v.state === "done" && go({ jobId: undefined }))
+        .catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(t);
+  }, [away]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fresh = !!home && home.recent.length === 0 && !path;
+  // a PC without a project begins with what TUMR is
+  useEffect(() => {
+    if (fresh && !touched.current) setView("intro");
+  }, [fresh]);
+
   if (!state) return <Busy text="Starting…" />;
-  const index = STEPS.findIndex((s) => s.id === state.step);
-  const wizard = (next: Partial<WizardState>) => {
-    go(next);
-    setView("wizard");
+  const show = (v: View) => {
+    touched.current = true;
+    setBlank(false);
+    setView(v);
   };
-  const atHome = view === "home";
+  const pick = (p: string) => {
+    setPicked(p);
+    // an install that runs keeps its own project
+    if (!state.jobId) go({ projectPath: p });
+  };
+  const openPhase = (p: Phase, on: string = path) => {
+    show("step");
+    if (p === "project") {
+      setWay(on ? "open" : "choose");
+      return go({ step: "project" });
+    }
+    const step: Step = p === "device" ? "target" : p === "tools" ? (state.jobId ? "install" : "plan") : p === "run" ? "run" : "agents";
+    go(state.jobId ? { step } : { step, projectPath: on });
+  };
+  const add = (w: "choose" | "open" | "new") => {
+    show("step");
+    setBlank(true);
+    setWay(w);
+    go({ step: "project" });
+  };
+  // the folder is known now: it is the project of every step that follows
+  const settle = (p: string) => {
+    setBlank(false);
+    setPicked(p);
+    go({ step: "target", projectPath: p, jobId: undefined });
+  };
+  const shown = narrow ? drawer : pocket;
+  // the side bar keeps its words as long as the page beside it has room
+  const small = room.w <= (shown && !narrow ? 1420 : 1120) || room.h <= 660;
+  const doing = home?.session?.state ?? "";
+  const work: Work = ["preparing", "booting", "building", "launching"].includes(doing) ? "building" : ["running", "reloading"].includes(doing) ? "up" : /failed|crashed|error/.test(doing) ? "failed" : "none";
+  const phase = PHASES[phaseOf(state.step)];
+  const needs = (phase.id === "tools" || phase.id === "run") && !path;
 
   return (
-    <div className={pocket ? "layout" : "layout no-stage"}>
-    <div className="shell">
-      <header>
-        <h1 className="brand">
-          <picture>
-            <source srcSet={logoDark} media="(prefers-color-scheme: dark)" />
-            <img src={logo} alt="TUMR, Toolchain Universal Mobile Runtime" width={115} height={32} />
-          </picture>
-        </h1>
-        <p className="sub">
-          {view === "create"
-            ? "A new, minimal project, made with the framework's official tool."
-            : atHome
-              ? "Your projects, the running app and your agent's work."
-              : "Set up everything your project needs to run on an emulator or your phone."}
-          {(home?.recent.length ?? 0) > 0 && (
-            <button className="link home-toggle" onClick={() => setView(atHome ? "wizard" : "home")}>
-              {atHome ? "Open setup" : "← Home"}
-            </button>
-          )}
-        </p>
-        <button className="link settings-toggle" onClick={() => setView(view === "settings" ? ((home?.recent.length ?? 0) > 0 ? "home" : "wizard") : "settings")}>
-          {view === "settings" ? "Close settings" : "Settings"}
-        </button>
-        <button className="link pocket-toggle" onClick={togglePocket} title={pocket ? "Hide the Pocket panel and its animation (remembered)" : "Show the Pocket panel again"}>
-          {pocket ? "Hide Pocket" : "Show Pocket"}
-        </button>
-        {!inTauri && <p className="demo">Browser preview with sample data — open the desktop app for real results.</p>}
-        <UpdateToast />
+    <div className={`frame${shown ? " with-pocket" : ""}${small ? " small" : ""}`}>
+      <Rail journey={journey} live={live} view={view} phase={view === "step" ? phase.id : null} pocket={shown} onLogo={() => show("intro")} onHome={() => show("home")} onPhase={openPhase} onHelp={() => { setFrom(view === "step" ? state.step : null); show("help"); }} onSettings={() => show("settings")} onPocket={togglePocket} />
+      <div className="middle">
         {/* #54: agents waiting for an answer (run a folder, switch the device), also here */}
         <Approvals className="ap-main" />
-      </header>
-      {view === "settings" ? (
-        <main>
-          <SettingsView
-            lastProject={home?.recent.find((r) => r.exists)?.path ?? (state.projectPath || null)}
-            onInstall={(path) => wizard({ step: "plan", projectPath: path, jobId: undefined })}
-            onClose={() => setView((home?.recent.length ?? 0) > 0 ? "home" : "wizard")}
-          />
-        </main>
-      ) : view === "create" ? (
-        <main>
-          <CreateWizard
-            onClose={() => setView((home?.recent.length ?? 0) > 0 ? "home" : "wizard")}
-            onRun={(path) => wizard({ step: "run", projectPath: path, jobId: undefined })}
-            onCheck={(path) => wizard({ step: "plan", projectPath: path, jobId: undefined })}
-          />
-        </main>
-      ) : atHome ? (
-        <main>
-          <Home
-            summary={home}
-            onSetup={(path) => wizard({ step: "plan", projectPath: path, jobId: undefined })}
-            onNewProject={() => wizard({ step: "project", projectPath: "", jobId: undefined })}
-            onCreate={() => setView("create")}
-            onAgents={() => wizard({ step: "agents" })}
-          />
-        </main>
-      ) : (
-      <>
-      <ol className="steps" aria-label="Setup steps">
-        {STEPS.map((s, i) => (
-          <li key={s.id} className={i < index ? "done" : i === index ? "current" : ""} aria-current={i === index ? "step" : undefined} title={STEP_WHY[s.id]}>
-            {i < index ? (
-              // UI-008: finished steps are links back; later steps cannot be skipped to
-              <button type="button" className="step-back" onClick={() => go({ step: s.id, jobId: undefined })} aria-label={`Back to ${s.label}`}>
-                <span className="dot">✓</span>
-                {s.label}
-              </button>
-            ) : (
-              <>
-                <span className="dot">{i + 1}</span>
-                {s.label}
-              </>
-            )}
-          </li>
-        ))}
-      </ol>
-      <main>
-        {state.step === "scan" && <ScanStep onNext={() => go({ step: "project" })} />}
-        {state.step === "project" && <ProjectStep path={state.projectPath} onBack={() => go({ step: "scan" })} onNext={(p) => go({ step: "target", projectPath: p })} onCreate={() => setView("create")} />}
-        {state.step === "target" && <TargetStep onBack={() => go({ step: "project" })} onNext={() => go({ step: "plan" })} />}
-        {state.step === "plan" && (
-          <PlanStep path={state.projectPath} onBack={() => go({ step: "target" })} onNext={(needsLicences, nothing) => go({ step: nothing ? "ready" : needsLicences ? "licences" : "install" })} />
-        )}
-        {state.step === "licences" && <LicenceStep path={state.projectPath} onBack={() => go({ step: "plan" })} onNext={() => go({ step: "install" })} />}
-        {state.step === "install" && <InstallStep path={state.projectPath} jobId={state.jobId} onJob={(jobId) => go({ jobId })} onBack={() => go({ step: "plan", jobId: undefined })} onDone={() => go({ step: "ready", jobId: undefined })} />}
-        {state.step === "ready" && <ReadyStep path={state.projectPath} onRestart={() => go({ step: "project", projectPath: "", jobId: undefined })} onNext={() => go({ step: "run" })} />}
-        {state.step === "run" && <RunStep path={state.projectPath} onBack={() => go({ step: "ready" })} onNext={() => go({ step: "agents" })} />}
-        {state.step === "agents" && <AgentsStep project={state.projectPath} onBack={() => go({ step: "ready" })} />}
-        <StepDocs step={state.step} />
-      </main>
-      </>
-      )}
-    </div>
-    {pocket && <Stage step={atHome ? "home" : view === "create" ? "project" : state.step} />}
+        <div className="page" ref={page}>
+          <div className={`page-in at-${view}`}>
+            <main key={view}>
+              {view === "intro" && <Intro journey={journey} fresh={fresh} onStart={() => add("open")} onCreate={() => add("new")} onHome={() => show("home")} onPhase={openPhase} />}
+              {view === "home" && <Home summary={shownHome} journey={journey} picked={path} onPick={pick} onPhase={openPhase} onAdd={add} />}
+              {view === "help" && <Help here={from ? STEP_DOCS[from] : null} journey={journey} />}
+              {view === "settings" && <SettingsView onDevice={() => openPhase("device")} />}
+              {view === "step" && (
+                <div className="step">
+                  <div className="step-body" key={state.step}>
+                    <p className="step-head">
+                      Step {phaseOf(state.step) + 1} of {PHASES.length}
+                      {path && <> for <b title={path}>{baseName(path)}</b></>}
+                    </p>
+                    {needs ? (
+                      <section>
+                        <h2>First, a project</h2>
+                        <p className="why">This step works on a project. Bring one you have, or start a new one.</p>
+                        <StartChoice onPick={add} />
+                      </section>
+                    ) : (
+                      <StepPage state={state} path={path} blank={blank} way={way} setWay={setWay} go={go} missing={journey.missing} settled={journey.done.device === true} onDevice={() => setChanged((n) => n + 1)} onSettle={settle} onHome={() => show("home")} onPc={() => show("settings")} />
+                    )}
+                    {!needs && <Commands phase={phase.id} fresh={phase.id === "project" && way === "new"} journey={journey} />}
+                    {!needs && way !== "new" && <StepDocs step={state.step} />}
+                  </div>
+                  <Hints phase={phase.id === "project" && way === "new" ? "new" : phase.id} mate={mate} />
+                </div>
+              )}
+            </main>
+            {!inTauri && <p className="demo">Browser preview with sample data — open the desktop app for real results.</p>}
+          </div>
+        </div>
+        <UpdateToast />
+      </div>
+      <PocketPlace shown={shown} drawer={narrow} onClose={() => setDrawer(false)}>
+        <Break work={work} project={baseName(home?.run?.project ?? path) || "Your app"} />
+      </PocketPlace>
     </div>
   );
 }
 
+/** The panel at the right slides in and out; it is there only while it can be seen. */
+function PocketPlace({ shown, drawer, onClose, children }: { shown: boolean; drawer: boolean; onClose: () => void; children: ReactNode }) {
+  const [there, setThere] = useState(shown);
+  useEffect(() => {
+    if (shown) return setThere(true);
+    const t = window.setTimeout(() => setThere(false), 420);
+    return () => window.clearTimeout(t);
+  }, [shown]);
+  return (
+    <>
+      {drawer && shown && <button className="pocket-shade" aria-label="Close Break" onClick={onClose} />}
+      <div className={`pocket${drawer ? " drawer" : ""}${shown ? " in" : ""}`}>
+        <div className="pocket-in">{there && children}</div>
+      </div>
+    </>
+  );
+}
+
+interface StepPageProps {
+  state: WizardState;
+  path: string;
+  blank: boolean;
+  way: "choose" | "open" | "new";
+  setWay: (w: "choose" | "open" | "new") => void;
+  go: (n: Partial<WizardState>) => void;
+  missing: number | null;
+  /** a device is chosen, or the project ran on the usual one */
+  settled: boolean;
+  onDevice: () => void;
+  onSettle: (path: string) => void;
+  onHome: () => void;
+  onPc: () => void;
+}
+
+/** The page of one step. Tools has more than one: the list, the licences, the install, the check. */
+function StepPage({ state, path, blank, way, setWay, go, missing, settled, onDevice, onSettle, onHome, onPc }: StepPageProps) {
+  switch (state.step) {
+    case "target":
+      return <TargetStep path={path} settled={settled} onChanged={onDevice} onBack={() => { setWay("open"); go({ step: "project" }); }} onNext={() => go({ step: state.jobId ? "install" : "plan" })} />;
+    case "plan":
+      return <PlanStep path={path} onPc={onPc} onBack={() => go({ step: "target" })} onNext={(needsLicences, nothing) => go({ step: nothing ? "run" : needsLicences ? "licences" : "install", projectPath: path })} />;
+    case "licences":
+      return <LicenceStep path={path} onBack={() => go({ step: "plan" })} onNext={() => go({ step: "install" })} />;
+    case "install":
+      return <InstallStep path={state.projectPath} jobId={state.jobId} onJob={(jobId) => go({ jobId })} onBack={() => go({ step: "plan", jobId: undefined })} onDone={() => go({ step: "ready", jobId: undefined })} />;
+    case "ready":
+      return <ReadyStep onBack={() => go({ step: "plan" })} onNext={() => go({ step: "run" })} />;
+    case "run":
+      return <RunStep path={path} missing={missing} onTools={() => go({ step: state.jobId ? "install" : "plan" })} onBack={() => go({ step: "plan" })} onNext={() => go({ step: "agents" })} />;
+    case "agents":
+      return <AgentsStep project={path} onBack={() => go({ step: "run" })} onDone={onHome} />;
+    default:
+      if (way === "choose")
+        return (
+          <section>
+            <h2>Start with your app</h2>
+            <p className="why">Do you have one already, or shall TUMR start a new one with you?</p>
+            <StartChoice onPick={setWay} />
+          </section>
+        );
+      return (
+        <>
+          <div className="segmented ways" role="radiogroup" aria-label="Your project">
+            <button type="button" role="radio" aria-checked={way === "open"} className={way === "open" ? "on" : ""} onClick={() => setWay("open")}>I have one</button>
+            <button type="button" role="radio" aria-checked={way === "new"} className={way === "new" ? "on" : ""} onClick={() => setWay("new")}>Start a new one</button>
+          </div>
+          {way === "open" ? <ProjectStep path={blank ? "" : path} onBack={onHome} onNext={onSettle} /> : <CreateWizard onClose={() => setWay("choose")} onNext={onSettle} />}
+        </>
+      );
+  }
+}
+
 /** Each wizard step links to the part of the guide that explains it (9.6). */
 const STEP_DOCS: Record<Step, [DocsPage, string, string]> = {
-  scan: ["getting-started", "2-first-setup-the-wizard", "What the scan checks"],
-  project: ["getting-started", "2-first-setup-the-wizard", "Choosing a project"],
-  target: ["getting-started", "2-first-setup-the-wizard", "Phone, emulator or both"],
-  plan: ["getting-started", "2-first-setup-the-wizard", "What gets installed"],
-  licences: ["getting-started", "2-first-setup-the-wizard", "About the licences"],
+  scan: ["getting-started", "2-first-setup", "What the scan checks"],
+  project: ["getting-started", "2-first-setup", "Choosing a project"],
+  target: ["getting-started", "2-first-setup", "Phone, emulator or both"],
+  plan: ["getting-started", "2-first-setup", "What gets installed"],
+  licences: ["getting-started", "2-first-setup", "About the licences"],
   install: ["troubleshooting", "environment", "If an install fails"],
   ready: ["getting-started", "3-your-first-app", "Running your app"],
   run: ["getting-started", "3-your-first-app", "Running your app"],
@@ -323,50 +449,58 @@ function ToolsFound({ r }: { r: any }) {
   );
 }
 
-function ScanStep({ onNext }: { onNext: () => void }) {
+/** This computer: what it can do, in large; every tool found, one click away. */
+function PcView() {
   const { data, error, loading, reload } = useAsync(() => call("env.scan"), []);
-  if (loading) return <Busy text="Scanning this computer (a few seconds)…" />;
+  if (loading) return <Busy text="Looking at this computer (a few seconds)…" />;
   if (error) return <Problem text={error} retry={reload} />;
   const r: any = data;
   const v = r.host.virtualization;
+  const ready = r.readiness.filter((p: any) => p.ready).length;
+  const memory = r.host.ram_total_bytes >= 8 * 1073741824;
+  const disk = r.host.disk_free_bytes >= 20 * 1073741824;
+  const good = r.host.windows_11 && memory && disk && v.acceleration_available;
+  const tools = r.jdks.length + r.android_sdks.length + (r.tools ?? []).length;
   return (
     <section>
-      <h2>This computer</h2>
+      <h2>{good ? "Your PC is ready" : "Your PC, looked at"}</h2>
       <Why step="scan" />
       <div className="facts">
-        <Fact label="Windows" value={`build ${r.host.windows_build}${r.host.windows_11 ? " (Windows 11)" : ""}`} ok={r.host.windows_11} />
-        <Fact label="Memory" value={size(r.host.ram_total_bytes)} ok={r.host.ram_total_bytes >= 8 * 1073741824} />
-        <Fact label="Free disk (toolchains)" value={size(r.host.disk_free_bytes)} ok={r.host.disk_free_bytes >= 20 * 1073741824} />
-        <Fact label="Emulator acceleration" value={v.acceleration_available ? "available" : `not available (${v.whpx})`} ok={v.acceleration_available} />
-        <Fact label="JDKs found" value={String(r.jdks.length)} ok />
-        <Fact label="Android SDKs found" value={String(r.android_sdks.length)} ok />
+        <Fact label="Memory" value={size(r.host.ram_total_bytes)} ok={memory} />
+        <Fact label="Free for tools" value={size(r.host.disk_free_bytes)} ok={disk} />
+        <Fact label="Windows build" value={String(r.host.windows_build)} ok={r.host.windows_11} />
+        <Fact label="Fast emulator" value={v.acceleration_available ? "Yes" : "No"} ok={v.acceleration_available} note={v.acceleration_available ? undefined : v.whpx} />
       </div>
-      <h3>Tools found</h3>
-      <ToolsFound r={r} />
-      <h3>Ready to build</h3>
+      <h3>What it can build now</h3>
       <ul className="readiness">
         {r.readiness.map((p: any) => (
-          <li key={p.profile}>
-            <span className={p.ready ? "ok" : "warn"}>{p.ready ? "Ready" : "Needs setup"}</span> {FRAMEWORK[p.profile.replace("-android", "")] ?? p.profile}
-            {!p.ready && <span className="muted"> — missing: {p.missing.join(", ")}</span>}
+          <li key={p.profile} className={p.ready ? "is" : ""}>
+            <span className="px" aria-hidden="true" />
+            <span>{FRAMEWORK[p.profile.replace("-android", "")] ?? p.profile}</span>
+            <span className={p.ready ? "ok" : "muted"}>{p.ready ? "Ready" : `TUMR brings ${p.missing.join(", ")}`}</span>
           </li>
         ))}
       </ul>
-      <Nav onNext={onNext} nextLabel="Choose project" />
+      <details className="found" open={ready === 0 || undefined}>
+        <summary>{tools} tools found</summary>
+        <ToolsFound r={r} />
+      </details>
+      <LoadNow />
     </section>
   );
 }
 
-function Fact({ label, value, ok }: { label: string; value: string; ok: boolean }) {
+function Fact({ label, value, ok, note }: { label: string; value: string; ok: boolean; note?: string }) {
+  const [, number, unit] = value.match(/^([\d.,]+)\s*(\D*)$/) ?? [null, value, ""];
   return (
     <div className="fact">
-      <span className="label">{label}</span>
-      <span className={ok ? "value" : "value warn"}>{value}</span>
+      <span className={ok ? "value" : "value warn"}>{number}{unit && <small> {unit}</small>}</span>
+      <span className="label">{label}{note ? `: ${note}` : ""}</span>
     </div>
   );
 }
 
-function ProjectStep({ path, onBack, onNext, onCreate }: { path: string; onBack: () => void; onNext: (p: string) => void; onCreate: () => void }) {
+function ProjectStep({ path, onBack, onNext }: { path: string; onBack: () => void; onNext: (p: string) => void }) {
   const [input, setInput] = useState(path);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -433,25 +567,21 @@ function ProjectStep({ path, onBack, onNext, onCreate }: { path: string; onBack:
   const unknown = d?.framework === "unknown";
   return (
     <section>
-      <h2>Your project</h2>
+      <h2>Bring your project</h2>
       <Why step="project" />
       <div className="picker">
-        <button className="primary" onClick={choose} disabled={busy}>
+        <button className={d && !unknown ? "secondary" : "go"} onClick={choose} disabled={busy}>
           {input.trim() ? "Choose another folder…" : "Choose your app's folder…"}
         </button>
         {input.trim() && !typing && (
           <span className="picked" title={input}>
-            📁 <code>{input}</code>
+            <code>{input}</code>
             {busy && <span className="muted"> · checking…</span>}
           </span>
         )}
       </div>
       <p className="small muted">
-        The folder with your app's <code>pubspec.yaml</code>, <code>package.json</code> or <code>settings.gradle</code>. No app yet?{" "}
-        <button className="link" onClick={onCreate}>
-          Create a new project
-        </button>
-      </p>
+        The folder with your app's <code>pubspec.yaml</code>, <code>package.json</code> or <code>settings.gradle</code>.</p>
       {typing ? (
         <div className="row">
           <input id="path" aria-label="Project folder (full path)" value={input} placeholder="D:\Work\my-app" onChange={(e) => edit(e.target.value)} onKeyDown={(e) => e.key === "Enter" && detect(input)} autoFocus />
@@ -520,12 +650,12 @@ function ProjectStep({ path, onBack, onNext, onCreate }: { path: string; onBack:
           {asking && <TrustPrompt onTrust={trust} onCancel={() => setAsking(false)} />}
         </div>
       )}
-      <Nav onBack={onBack} onNext={() => onNext(input.trim())} nextDisabled={busy || !d || d.framework === "unknown" || latest.current !== input.trim()} nextLabel="See what is needed" />
+      <Nav onBack={onBack} onNext={() => onNext(input.trim())} nextDisabled={busy || !d || d.framework === "unknown" || latest.current !== input.trim()} nextLabel="Next: where it runs" />
     </section>
   );
 }
 
-function PlanStep({ path, onBack, onNext }: { path: string; onBack: () => void; onNext: (needsLicences: boolean, nothing: boolean) => void }) {
+function PlanStep({ path, onPc, onBack, onNext }: { path: string; onPc: () => void; onBack: () => void; onNext: (needsLicences: boolean, nothing: boolean) => void }) {
   const { data, error, loading, reload } = useAsync(() => call("install.prepare", { path }), [path]);
   const [admin, setAdmin] = useState<Record<string, string>>({});
   if (loading) return <Busy text="Reading the project and official release information…" />;
@@ -540,8 +670,9 @@ function PlanStep({ path, onBack, onNext }: { path: string; onBack: () => void; 
   const blocking = plan.admin_actions.some((a: any) => a.required && !admin[a.id]?.startsWith("done") && !admin[a.id]?.startsWith("already"));
   return (
     <section>
-      <h2>What this project needs</h2>
+      <h2>{installs.length === 0 ? "Everything is here" : "What your app needs"}</h2>
       <Why step="plan" />
+      <PcLine onPc={onPc} />
       <table className="plan">
         <tbody>
           {plan.items.map((i: any) => (
@@ -608,11 +739,26 @@ function PlanStep({ path, onBack, onNext }: { path: string; onBack: () => void; 
         </div>
       )}
       {installs.length === 0 ? (
-        <Nav onBack={onBack} onNext={() => onNext(false, true)} nextLabel="Everything is ready" />
+        <Nav onBack={onBack} onNext={() => onNext(false, true)} nextLabel="Next: run it" />
       ) : (
-        <Nav onBack={onBack} onNext={() => onNext(prepared.licences.some((l: any) => !l.accepted), false)} nextDisabled={!plan.disk_ok || blocking} nextLabel={`Continue (${installs.length} to install)`} />
+        <Nav onBack={onBack} onNext={() => onNext(prepared.licences.some((l: any) => !l.accepted), false)} nextDisabled={!plan.disk_ok || blocking} nextLabel={installs.length === 1 ? "Install it" : `Install these ${installs.length}`} />
       )}
     </section>
+  );
+}
+
+/** What the look at this PC found, in one line; the rest is on the Settings page. */
+function PcLine({ onPc }: { onPc: () => void }) {
+  const [h, setH] = useState<any>(null);
+  useEffect(() => {
+    call<any>("env.scan").then((r) => setH(r.host)).catch(() => undefined);
+  }, []);
+  if (!h) return null;
+  return (
+    <p className="pc-line">
+      <CircleCheck aria-hidden /> Your PC: {size(h.ram_total_bytes)} of memory, {size(h.disk_free_bytes)} free{h.virtualization?.acceleration_available ? ", ready for the emulator" : ""}.{" "}
+      <button className="link" onClick={onPc}>See all of it</button>
+    </p>
   );
 }
 
@@ -750,7 +896,7 @@ export function InstallStep({ path, framework, jobId, onJob, onBack, onDone }: {
       )}
       {status.state === "failed" && <InstallFailed status={status} onBack={onBack} />}
       {status.state === "cancelled" && <p className="muted">Cancelled. You can continue later; downloads resume.</p>}
-      {status.state === "done" && <Nav onNext={onDone} nextLabel="Finish" />}
+      {status.state === "done" && <Nav onNext={onDone} nextLabel="Next: check the tools" />}
     </section>
   );
 }
@@ -991,7 +1137,7 @@ function DiskSkeleton() {
   );
 }
 
-function ReadyStep({ path, onRestart, onNext }: { path: string; onRestart: () => void; onNext: () => void }) {
+function ReadyStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   // TB-97: the components answer at once; counting their files can take many seconds
   const { data, error, loading, reload } = useAsync(() => call("components.list", { sizes: false }), []);
   const sizes = useAsync(() => call("components.list"), []);
@@ -1011,10 +1157,7 @@ function ReadyStep({ path, onRestart, onNext }: { path: string; onRestart: () =>
       {full && <DiskBreakdown components={full.components} disk={full.disk} states={full.saved_states} unusedAfter={full.unused_after_days} mates={full.custom_mates} />}
       {sizes.loading && <DiskSkeleton />}
       {sizes.error && <p className="small muted">The disk space could not be counted: {sizes.error}</p>}
-      <p>
-        Project: <code>{path}</code>
-      </p>
-      <Nav onBack={onRestart} backLabel="Set up another project" onNext={onNext} nextLabel="Run your app" />
+      <Nav onBack={onBack} onNext={onNext} nextLabel="Next: run it" />
     </section>
   );
 }
@@ -1114,33 +1257,41 @@ export function TrustPrompt({ onTrust, onCancel }: { onTrust: () => void; onCanc
 
 // OPT-9: "Where will you run your app?" — phone, emulator or both, with the trade-offs in a
 // dialog; OK saves the choice (the plan then installs only what it needs)
-const TARGETS: { id: "phone" | "emulator" | "both" | "mate"; title: string; line: string; pros: string[]; cons: string[] }[] = [
+const TARGETS: { id: "phone" | "emulator" | "both" | "mate"; title: string; line: string; pros: string[]; cons: string[]; group: string; facts: string[] }[] = [
   {
     // MATE-135: only when TUMR Mate is at hand
     id: "mate",
-    title: "TUMR Mate on my phone",
-    line: "Scan a code once, then open every project on your phone. Cable or Wi-Fi.",
+    title: "In TUMR Mate",
+    line: "One app on your phone that opens all your projects.",
+    group: "On my phone",
+    facts: ["Cable or Wi-Fi", "Nothing to install for each project", "A few features need its own app"],
     pros: ["No install for each project: it opens in seconds", "Works over Wi-Fi, without a cable", "About 2.7 GB less to download (no emulator, no system image)"],
     cons: ["Needs a phone with Android 11 or later", "Some parts, such as push messages, work only in the app itself. TUMR names them before it opens a project, and can run it as its own app", "You can switch to the emulator or your phone's own apps at any time"],
   },
   {
     id: "phone",
-    title: "My Android phone",
-    line: "Over USB. The smallest setup.",
+    title: "As its own app",
+    line: "Each project is installed on the phone, the way your users get it.",
+    group: "On my phone",
+    facts: ["Cable", "One app for each project", "Every feature works"],
     pros: ["About 2.7 GB less to download (no emulator, no system image)", "Your app runs on real hardware: camera, sensors, real speed", "Works on PCs without hardware virtualisation"],
     cons: ["Needs a phone with Android 10 or later, a data cable and USB debugging", "The phone stays plugged in and unlocked while you work", "No other screen sizes or foldables to try"],
   },
   {
     id: "emulator",
-    title: "The emulator",
-    line: "A virtual phone on this PC.",
+    title: "On the emulator",
+    line: "A virtual phone in a window on this PC.",
+    group: "On this PC",
+    facts: ["No phone needed", "Every screen size, foldables too", "About 2.7 GB more to download"],
     pros: ["No phone needed", "Every screen size, foldables and tablets", "Your coding agent can test without touching your phone"],
     cons: ["About 2.7 GB more to download and about 5 GB more disk space", "Needs hardware virtualisation; uses more memory and CPU", "No real camera or sensors"],
   },
   {
     id: "both",
-    title: "Both",
-    line: "Real hardware and every screen size.",
+    title: "Emulator and phone",
+    line: "As its own app on both. Choose at each run.",
+    group: "On this PC",
+    facts: ["Real hardware and every screen size", "Cable for the phone", "About 2.7 GB more to download"],
     pros: ["Try on your phone and on other screen sizes"],
     cons: ["The biggest download (as for the emulator)"],
   },
@@ -1182,19 +1333,28 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
           This PC has {small} GB of memory, and the emulator takes about 7 GB of it. A phone leaves that free, so your PC stays quick.
         </p>
       )}
-      <div className={targets.length === 4 ? "choices two" : "choices"} role="radiogroup" aria-label="Run on">
-        {targets.map((t) => (
-          <button key={t.id} type="button" role="radio" aria-checked={current === t.id} className={current === t.id ? "choice picked" : "choice"} onClick={() => setAsking(t)}>
-            <span className="choice-title">{t.title}{small !== null && t.id === best ? <span className="tag install">Best for this PC</span> : t.id === "mate" && <span className="tag plain">New</span>}</span>
-            <span className="small muted">{t.line}</span>
-          </button>
+      <div className="targets-room">
+      <div className={mate ? "targets" : "targets plain"} role="radiogroup" aria-label="Run on">
+        {/* without TUMR Mate there is one way for the phone: three cards in a row, no groups */}
+        {(mate ? ["On my phone", "On this PC"] : [""]).map((group) => (
+          <div key={group} className="target-group">
+            {group && <h3>{group}</h3>}
+            {targets.filter((t) => !group || t.group === group).map((t) => (
+              <button key={t.id} type="button" role="radio" aria-checked={current === t.id} className={current === t.id ? "choice picked" : "choice"} onClick={() => setAsking(t)}>
+                <span className="choice-title">{!mate && t.id === "phone" ? "On my phone" : t.title}{small !== null && t.id === best ? <span className="tag install">Best for this PC</span> : t.id === "mate" && <span className="tag plain">New</span>}</span>
+                <span className="choice-line">{t.line}</span>
+                <span className="choice-facts">{t.facts.map((f) => <span key={f}>{f}</span>)}</span>
+              </button>
+            ))}
+          </div>
         ))}
+      </div>
       </div>
       {asking &&
         createPortal(
           <div className="modal-backdrop" role="presentation" onClick={() => setAsking(null)}>
             <div className="modal card" role="dialog" aria-modal="true" aria-labelledby="target-title" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === "Escape" && setAsking(null)}>
-              <h3 id="target-title">{asking.title}</h3>
+              <h3 id="target-title">{asking.id === "mate" || asking.id === "phone" ? `${asking.title}, on my phone` : asking.title}</h3>
               <p className="small">Good:</p>
               <ul className="small">{asking.pros.map((x) => <li key={x}>{x}</li>)}</ul>
               <p className="small">Keep in mind:</p>
@@ -1214,38 +1374,82 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
   );
 }
 
-function TargetStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
-  const [chosen, setChosen] = useState(false);
-  const mate = useMateAtHand();
-  // MATE-082: a phone is part of it: offer TUMR Mate, waiting for nothing
-  const [offer, setOffer] = useState<"mate" | "phone" | null>(null);
+interface Seen { id: string; kind: string; status: string; model?: string | null }
+
+/** A phone over USB, step by step, with what TUMR sees of it now. Asked only while somebody looks. */
+function PhoneReady() {
+  const [phone, setPhone] = useState<Seen | null>(null);
   useEffect(() => {
-    call<any>("settings.run_on").then((v) => { setChosen(!!v?.chosen); if (v?.chosen && v.mate) setOffer("mate"); }).catch(() => undefined);
+    const ask = () => {
+      if (document.hidden || !document.hasFocus()) return;
+      call<{ registry?: Seen[] }>("device.list")
+        .then((v) => {
+          const all = (v.registry ?? []).filter((d) => d.kind !== "emulator" && !/offline|gone|disconnected/.test(d.status));
+          setPhone(all.find((d) => /authori[sz]ed/.test(d.status) && !/un/.test(d.status)) ?? all[0] ?? null);
+        })
+        .catch(() => undefined);
+    };
+    ask();
+    const t = window.setInterval(ask, 3000);
+    window.addEventListener("focus", ask);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener("focus", ask);
+    };
+  }, []);
+  const ready = !!phone && /^authori[sz]ed/.test(phone.status);
+  // open until the phone is there; after that as the person leaves it
+  const [open, setOpen] = useState<boolean | null>(null);
+  return (
+    <details className="fold" open={open ?? !ready} onToggle={(e) => { const now = e.currentTarget.open; if (now !== (open ?? !ready)) setOpen(now); }}>
+      <summary>
+        <b>Connect your phone</b>
+        <span className={`seen${ready ? " ok" : ""}`} role="status">
+          {ready ? <CircleCheck aria-hidden /> : <LoaderCircle className="spin" aria-hidden />}
+          {ready ? `${phone!.model ?? "Your phone"} is connected.` : phone ? `${phone.model ?? "Your phone"} is plugged in. Unlock it and allow USB debugging there.` : "Waiting for your phone"}
+        </span>
+      </summary>
+      <ol className="howto">
+        <li><b>Open the developer options.</b> On the phone: Settings, About phone, then tap Build number seven times.</li>
+        <li><b>Turn on USB debugging.</b> Settings, System, Developer options. Some phones have it under Additional settings.</li>
+        <li><b>Plug the phone in</b> with a data cable, unlock it, and tap Allow when it asks about this PC.</li>
+      </ol>
+      {!ready && <p className="muted small">You can also go on and plug it in later.</p>}
+    </details>
+  );
+}
+
+function TargetStep({ path, settled, onChanged, onBack, onNext }: { path: string; settled: boolean; onChanged: () => void; onBack: () => void; onNext: () => void }) {
+  const [runOn, setRunOn] = useState<string | null>(null);
+  const mate = useMateAtHand();
+  useEffect(() => {
+    call<any>("settings.run_on").then((v) => setRunOn(v?.chosen ? (v.mate ? "mate" : v.run_on) : null)).catch(() => undefined);
   }, []);
   return (
     <section>
       <h2>Where will you run your app?</h2>
       <Why step="target" />
-      <TargetChooser
-        onSaved={(runOn) => {
-          setChosen(true);
-          if (mate && runOn !== "emulator") setOffer(runOn === "mate" ? "mate" : "phone");
-          else onNext();
-        }}
-      />
-      {mate && offer && (
-        <div className="card">
-          <h3>{offer === "mate" ? "Set up TUMR Mate" : "Put TUMR Mate on your phone too"}</h3>
-          <p className="small">TUMR Mate opens your projects without installing each one.</p>
-          <MateSteps />
-          {offer === "phone" && <button type="button" className="secondary" onClick={onNext}>Skip</button>}
-        </div>
+      <TargetChooser onSaved={(r) => { setRunOn(r); onChanged(); }} />
+      {!runOn && settled && <p className="pc-line"><CircleCheck aria-hidden /> Your apps run on the emulator so far. Keep it, or choose here.</p>}
+      {runOn === "emulator" && <p className="pc-line"><CircleCheck aria-hidden /> Nothing to do here. TUMR sets the emulator up with the tools, in the next step.</p>}
+      {runOn && runOn !== "emulator" && <PhoneReady />}
+      {/* MATE-082: a phone is part of it: offer TUMR Mate, waiting for nothing */}
+      {mate && runOn === "mate" && (
+        <details className="fold" open>
+          <summary><b>Set up TUMR Mate</b><span className="seen">Once per phone</span></summary>
+          <MateSteps project={path || null} />
+          <MateList />
+        </details>
       )}
-      <p className="small muted">
-        You can change this later in Settings. The plan then adds what is missing.
-        {mate && " The phone window also has a TUMR Mate tab: start with the emulator and move to your phone whenever you like."}
-      </p>
-      <Nav onBack={onBack} onNext={onNext} nextDisabled={!chosen} nextLabel="Next" />
+      {mate && (runOn === "phone" || runOn === "both") && (
+        <details className="fold">
+          <summary><b>Add TUMR Mate</b><span className="seen">Opens projects without installing each one</span></summary>
+          <MateSteps project={path || null} />
+          <MateList />
+        </details>
+      )}
+      <Nav onBack={onBack} onNext={onNext} nextDisabled={!runOn && !settled} nextLabel="Next: the tools" />
+      {!runOn && !settled && <p className="small muted">Pick one to go on.</p>}
     </section>
   );
 }
@@ -1309,63 +1513,31 @@ function LoadNow() {
   );
 }
 
-/** OPT-9: settings for this PC; changing where apps run can add tools to install. */
-export function SettingsView({ lastProject, onInstall, onClose }: { lastProject: string | null; onInstall: (path: string) => void; onClose: () => void }) {
-  const [note, setNote] = useState<{ needs: boolean; runOn: string } | null>(null);
-  const label: Record<string, string> = { phone: "your phone", emulator: "the emulator", both: "your phone and the emulator", mate: "your phone, in TUMR Mate" };
+/** Settings for this PC, and what TUMR found on it. */
+function SettingsView({ onDevice }: { onDevice: () => void }) {
   return (
-    <section>
-      <h2>Settings</h2>
-      <h3>Where you run your apps</h3>
-      <p className="small muted">Decides what setup installs. A phone needs no emulator or system image.</p>
-      <TargetChooser
-        onSaved={(runOn, before) =>
-          // the emulator and its image are new only when it was phone only before
-          setNote({ runOn, needs: ["emulator", "both"].includes(runOn) && ["phone", "mate"].includes(before ?? "") })
-        }
-      />
-      {note && (
-        <div className="card" role="status">
-          <p>
-            Saved: apps run on {label[note.runOn] ?? note.runOn}.{" "}
-            {note.needs
-              ? "The emulator and its system image are not installed yet."
-              : note.runOn === "phone" || note.runOn === "mate"
-                ? (
-                  <>
-                    Nothing new to install. An emulator you already have stays: <code>tumr components</code> lists it, and <code>tumr remove &lt;id&gt;</code> frees its space.
-                  </>
-                )
-                : "Nothing new to install."}
-          </p>
-          {note.needs && lastProject && (
-            <button className="primary" onClick={() => onInstall(lastProject)}>
-              Install what's missing
-            </button>
-          )}
-          {note.needs && !lastProject && <p className="small muted">Run the setup for a project to install them.</p>}
-        </div>
-      )}
-      <LoadNow />
-      <div className="row">
-        <button className="secondary" onClick={onClose}>
-          Done
-        </button>
-      </div>
-    </section>
+    <>
+      <section>
+        <h2>Settings</h2>
+        <p className="why">Where your apps run is set in <button className="link" onClick={onDevice}>Device</button>, and your coding agents under Agent.</p>
+        <PathOption />
+      </section>
+      <PcView />
+    </>
   );
 }
 
-function RunStep({ path, onBack, onNext }: { path: string; onBack: () => void; onNext: () => void }) {
+function RunStep({ path, missing, onTools, onBack, onNext }: { path: string; missing: number | null; onTools: () => void; onBack: () => void; onNext: () => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   // MATE-135: "TUMR Mate" was chosen: the project opens there
   const [mate, setMate] = useState(false);
+  const [onPhone, setOnPhone] = useState(false);
   const [ask, setAsk] = useState<{ choice: Choice; device?: string } | null>(null);
   const [said, setSaid] = useState("");
   useEffect(() => {
-    call<any>("settings.run_on").then((v) => setMate(!!v?.chosen && !!v.mate)).catch(() => undefined);
+    call<any>("settings.run_on").then((v) => { setMate(!!v?.chosen && !!v.mate); setOnPhone(v?.run_on === "phone"); }).catch(() => undefined);
   }, []);
   // OPT-9: with "phone" chosen, run on the first phone that allowed USB debugging
   const run = async () => {
@@ -1400,19 +1572,21 @@ function RunStep({ path, onBack, onNext }: { path: string; onBack: () => void; o
     <section>
       <h2>Run your app</h2>
       <Why step="run" />
-      <p>
-        {mate ? (
-          <>The runtime opens <code>{path || "your project"}</code> in TUMR Mate on your phone. Saved files reload by themselves.</>
-        ) : (
-          <>
-            The runtime starts the emulator, builds <code>{path || "your project"}</code>, installs it and opens the live preview beside
-            your other windows. Saved files reload by themselves.
-          </>
-        )}
-      </p>
-      <p className="muted small">The first build of a project can take several minutes; later runs take seconds.</p>
-      {!ok && !busy && !ask && (
-        <button onClick={run} disabled={!path}>
+      {!missing && !ok && !busy && (
+        <p className="pc-line">
+          <CircleCheck aria-hidden />{" "}
+          {mate ? "It opens in TUMR Mate on your phone." : onPhone ? "It runs on your phone: plugged in and unlocked." : "It runs on the emulator, which TUMR starts for you."}
+        </p>
+      )}
+      {!!missing && !ok && !busy && (
+        <div className="note" role="status">
+          <strong>{missing === 1 ? "One tool is" : `${missing} tools are`} still missing.</strong>
+          <p>TUMR installs {missing === 1 ? "it" : "them"} for you, then your app can run.</p>
+          <button className="go" onClick={onTools}>Go to Tools <ArrowRight aria-hidden /></button>
+        </div>
+      )}
+      {!ok && !busy && !ask && !missing && (
+        <button className="go" onClick={run} disabled={!path}>
           {mate ? "Open in TUMR Mate" : "Run the app"}
         </button>
       )}
@@ -1481,12 +1655,12 @@ function RunStep({ path, onBack, onNext }: { path: string; onBack: () => void; o
       <p className="small muted">
         From a terminal the same is <code>tumr run</code> in the project folder.
       </p>
-      <Nav onBack={onBack} onNext={onNext} nextLabel={ok ? "Connect your agent" : "Skip to your agent"} />
+      <Nav onBack={onBack} onNext={onNext} nextLabel={ok ? "Next: your agent" : "Skip to your agent"} quiet={!ok} />
     </section>
   );
 }
 
-export function Nav({ onBack, onNext, nextLabel = "Next", backLabel = "Back", nextDisabled }: { onBack?: () => void; onNext?: () => void; nextLabel?: string; backLabel?: string; nextDisabled?: boolean }) {
+export function Nav({ onBack, onNext, nextLabel = "Next", backLabel = "Back", nextDisabled, quiet }: { onBack?: () => void; onNext?: () => void; nextLabel?: string; backLabel?: string; nextDisabled?: boolean; quiet?: boolean }) {
   return (
     <div className="nav">
       {onBack ? (
@@ -1497,7 +1671,7 @@ export function Nav({ onBack, onNext, nextLabel = "Next", backLabel = "Back", ne
         <span />
       )}
       {onNext && (
-        <button onClick={onNext} disabled={nextDisabled}>
+        <button className={quiet ? "secondary" : "go"} onClick={onNext} disabled={nextDisabled}>
           {nextLabel}
         </button>
       )}

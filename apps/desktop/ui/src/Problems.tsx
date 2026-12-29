@@ -277,7 +277,9 @@ export function RunBanner({ problems, onOpen }: { problems: Problem[]; onOpen: (
     <div className={`pv-banner ${kind}`} role="alert">
       <div className="pv-banner-text">
         <strong>{title}</strong>
-        <span title={p.message}>{p.message.split("\n")[0]}{where(p) ? ` · ${where(p)}` : ""}</span>
+        <span title={p.message}>{p.message.split("\n")[0]}</span>
+        {/* the file and the line have their own line: a narrow window never cuts them off */}
+        {where(p) && <span className="pv-banner-where">{where(p)}</span>}
         {sent && <span className="pv-banner-sent">Sent: {sent}.</span>}
       </div>
       <div className="pv-banner-actions">

@@ -7,6 +7,7 @@ release it drafts, so add that section before you run it. Changes not released y
 
 ## Unreleased
 
+- **A new TUMR window:** the way to your running app is at the side, step by step: Project, Device, Tools, Run, Agent. Each step shows what is set for your project and what comes next, for a project you have and for a new one. Home holds all your projects, with a phone made of pixels that fills up while your app builds. Click the logo to see how TUMR works. Help brings the right guide for the step you are on, and every step also shows its commands, with a button that opens PowerShell in your project. The window works at full size, beside your editor or as a narrow strip. Pin up to three projects to keep them in front, and take a break with Snake, Bricks or Sand while a build runs: the game stops when your app is up.
 - **A new logo:** a phone, half real and half pixels, with its own pointer and the TUMR lettering. The desktop window, the installer, the Windows icons, TUMR Mate, the agent plugins, the website and the README show it. In the window's heading, the taskbar, the browser tab and TUMR Mate the symbol follows your dark or light theme, and it is drawn for each size, so it stays sharp.
 - **TUMR notices an emulator that hangs:** at a start it tries again by itself, and while you work it says so and names the command for a fresh start.
 - **A React Native app that lost the screen while loading is opened again** after a few seconds, with a word about it.

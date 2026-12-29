@@ -78,10 +78,6 @@ body {
   color: var(--text);
   font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
 }
-.shell { max-width: 880px; margin: 0 auto; padding: 24px 24px 48px; }
-header h1 { margin: 0; font-size: 22px; }
-header h1.brand picture, header h1.brand img { display: block; }
-.sub { margin: 4px 0 0; color: var(--muted); }
 .demo { margin: 8px 0 0; padding: 6px 10px; border-radius: 6px; background: var(--code); color: var(--muted); font-size: 13px; }
 .steps { list-style: none; display: flex; gap: 6px; padding: 0; margin: 20px 0; flex-wrap: wrap; }
 .steps li { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; color: var(--muted); font-size: 14px; }
@@ -151,7 +147,6 @@ pre.licence { max-height: 260px; overflow: auto; white-space: pre-wrap; backgrou
 .confirm p { margin: 0 0 8px; }
 
 /* ---- preview window (Phase 4) ---------------------------------------------------------- */
-.home-on select { height: 30px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--sunken); color: var(--text); padding: 0 8px; }
 .pv { display: flex; flex-direction: column; height: 100vh; background: var(--bg); color: var(--text); user-select: none; }
 .pv-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 5px 6px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
 .pv-bar button { font-weight: 400; min-width: 26px; height: 26px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--sunken); color: var(--text); font-size: 14px; cursor: pointer; padding: 0 6px; }
@@ -286,16 +281,12 @@ pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var
 @media (prefers-reduced-motion: reduce) { .run-stages li.current .dot { animation: none; } }
 .run-lines { margin: 8px 0 10px; padding: 8px 10px; max-height: 6.5em; overflow: hidden; border-radius: 8px; background: var(--code); color: var(--text-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
 /* AUD-P3-24: home screen */
-.home-toggle { margin-left: 10px; }
-.home h3 { margin: 22px 0 8px; font-size: 15px; }
 .home-row { display: flex; align-items: center; gap: 12px; }
 .home-row > svg { flex: none; width: 22px; height: 22px; color: var(--muted); }
 .home-grow { flex: 1; min-width: 0; }
 .home-grow p { margin: 0; }
 .home-grow .small { overflow: hidden; text-overflow: ellipsis; }
 .home-row button { display: inline-flex; align-items: center; gap: 5px; }
-.home-next { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-left: 3px solid var(--signal-mark); }
-.home-next p { margin: 0; min-width: 0; }
 .home-row button svg, .home button svg { width: 15px; height: 15px; }
 .home-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .home-list .card { margin: 0; padding: 12px 14px; }
@@ -307,14 +298,14 @@ pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var
 .home-feed li.fixed svg { color: var(--ok); }
 .home-feed li.connected svg { color: var(--accent, var(--ok)); }
 .home-feed li.gave_up svg { color: var(--warn); }
-.home > p > button { display: inline-flex; align-items: center; gap: 6px; }
 /* AUD-P1-7: what the phone shows is not the current code */
 .pv-banner { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 6px 8px 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--bad); background: var(--bad-bg); color: var(--text); font-size: 12.5px; }
 .pv-banner.build { border-color: var(--warn); background: var(--warn-bg); }
 .pv-banner-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 180px; }
 .pv-banner-text strong { color: var(--bad); }
 .pv-banner.build .pv-banner-text strong { color: var(--warn); }
-.pv-banner-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.pv-banner-text span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; color: var(--text-2); }
+.pv-banner-text .pv-banner-where { display: block; color: var(--text); font-weight: 600; }
 .pv-banner-text .pv-banner-sent { white-space: normal; color: var(--ok); }
 .pv-banner-actions { display: flex; gap: 6px; align-items: center; }
 .pv-banner-actions button { font-size: 12px; padding: 5px 9px; }
@@ -362,60 +353,6 @@ pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var
 .pv-bar .pv-icon.pv-stop:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); color: var(--panel); }
 .pv-icon.pv-stop svg { fill: currentColor; width: 13px; height: 13px; }
 
-/* Stage (UI-007): the playful right-hand panel of the setup window. Remove with <Stage> in App.tsx. */
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 32vw, 620px); min-height: 100vh; }
-.layout > .shell { width: 100%; max-width: 920px; margin: 0 auto; }
-.stage {
-  --c-coral: #ff6b4a;
-  --c-coral-d: #e4502d;
-  --c-sky: #3fb8f2;
-  --c-sun: #ffc53d;
-  --c-pink: #ff86c2;
-  --c-screen: #1b1f24;
-  position: sticky; top: 0; height: 100vh; overflow: hidden;
-  border-left: 1px solid var(--line);
-  background:
-    radial-gradient(circle, color-mix(in srgb, var(--text) 10%, transparent) 1px, transparent 1.6px) 0 0 / 22px 22px,
-    linear-gradient(180deg, var(--bg-alt), var(--bg));
-  user-select: none; -webkit-user-select: none; touch-action: none; cursor: pointer;
-}
-.stage .blob { position: absolute; width: 380px; height: 380px; border-radius: 50%; pointer-events: none; }
-.stage .b1 { left: -110px; top: 34%; background: radial-gradient(circle, rgb(168 184 160 / 0.55), transparent 66%); }
-.stage .b2 { right: -140px; top: 2%; background: radial-gradient(circle, rgb(63 184 242 / 0.32), transparent 66%); }
-.stage .b3 { left: 18%; bottom: -170px; background: radial-gradient(circle, rgb(255 107 74 / 0.28), transparent 66%); }
-@media (prefers-color-scheme: dark) { .stage .blob { opacity: 0.55; } }
-.stage .chip-pos { position: absolute; translate: -50% -50%; }
-.stage .chip {
-  display: grid; place-items: center; border-radius: 30%; color: #20252b;
-  box-shadow: 0 8px 20px rgb(0 0 0 / 0.14), inset 0 -3px 0 rgb(0 0 0 / 0.14), inset 0 2px 0 rgb(255 255 255 / 0.35);
-  transition: filter 0.2s;
-}
-.stage .chip { cursor: grab; transition: filter 0.2s, translate 0.25s cubic-bezier(.2,.9,.3,1.4), scale 0.25s cubic-bezier(.2,.9,.3,1.4), box-shadow 0.25s; }
-.stage .chip:hover { filter: brightness(1.08) saturate(1.1); translate: 0 -4px; scale: 1.07; box-shadow: 0 14px 26px rgb(0 0 0 / 0.18), inset 0 -3px 0 rgb(0 0 0 / 0.14), inset 0 2px 0 rgb(255 255 255 / 0.35); }
-.stage.dragging .chip { cursor: grabbing; }
-.stage .chip-phys, .stage .chip-float, .stage .blob { will-change: transform; }
-.stage .chip-ring { position: absolute; inset: 0; border: 3px solid; border-radius: 30%; pointer-events: none; }
-.stage .chip-spark { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; pointer-events: none; }
-.stage .branch { fill: none; stroke: var(--c-pink); stroke-width: 3; stroke-linecap: round; opacity: 0; }
-.stage .chip svg { width: 52%; height: 52%; }
-.stage-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.stage-svg .fig { pointer-events: auto; cursor: grab; }
-.stage.dragging, .stage.dragging .fig { cursor: grabbing; }
-.stage .rail { stroke: var(--line-strong); stroke-width: 5; stroke-linecap: round; }
-.stage .rope { stroke: var(--muted-2); stroke-width: 2; fill: none; }
-.stage .f-coral { fill: var(--c-coral); } .stage .f-coral-d { fill: var(--c-coral-d); } .stage .f-sky { fill: var(--c-sky); }
-.stage .f-sun { fill: var(--c-sun); } .stage .f-pink { fill: var(--c-pink); } .stage .f-sage { fill: var(--sage); }
-.stage .f-screen { fill: var(--c-screen); } .stage .f-ink { fill: #20252b; }
-.stage .s-coral-d { stroke: var(--c-coral-d); } .stage .s-sky { stroke: var(--c-sky); } .stage .s-sun { stroke: var(--c-sun); }
-.stage .s-sage { stroke: var(--sage); } .stage .s-rope, .stage .s-steam { stroke: var(--muted-2); }
-.stage .bubble-pos { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; }
-.stage .bubble {
-  visibility: hidden; max-width: 210px; width: max-content; padding: 8px 12px; border-radius: 14px;
-  background: var(--panel); color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.35;
-  box-shadow: var(--sh-1), 0 0 0 2px var(--signal);
-}
-.stage-hint { position: absolute; left: 0; right: 0; bottom: 14px; margin: 0; text-align: center; font-size: 12px; color: var(--muted-2); pointer-events: none; }
-@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } .stage { display: none; } }
 .disk { margin: 8px 0 12px; }
 .disk summary { cursor: pointer; }
 .disk table { border-collapse: collapse; margin-top: 8px; }
@@ -440,11 +377,6 @@ pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var
 .steps .dot { width: 20px; height: 20px; font-size: 11px; }
 @media (max-width: 760px) { .steps { flex-wrap: wrap; } }
 /* AUD-P3-38: Pocket off switch */
-.layout.no-stage { grid-template-columns: minmax(0, 1fr); }
-header { position: relative; }
-.pocket-toggle { position: absolute; top: 4px; right: 0; font-size: 12px; }
-.settings-toggle { position: absolute; top: 4px; right: 92px; font-size: 12px; }
-@media (max-width: 900px) { .pocket-toggle { display: none; } }
 .run-fail-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 /* AUD-P3-37: project switcher in the phone window */
 .pv-projects { position: relative; display: inline-flex; }

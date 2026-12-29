@@ -1,0 +1,467 @@
+/* The main window (2026-12-30): one surface from edge to edge. Pixels belong to the logo, the
+   phone and the large titles; everything to press or read is smooth.
+   Everything here is under `.tumr-main`, so the phone window and VS Code's panel keep their look.
+   Colours come from styles.css. Three faces, SIL Open Font License (fonts/OFL.txt). */
+@font-face { font-family: "Geist"; src: url("./fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Geist Mono"; src: url("./fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Pixel"; src: url("./fonts/GeistPixel-Square.woff2") format("woff2"); font-weight: 400; font-display: block; }
+
+.tumr-main {
+  --ui: "Geist", "Segoe UI", system-ui, sans-serif;
+  --mono: "Geist Mono", Consolas, ui-monospace, monospace;
+  --pixel: "Geist Pixel", "Geist Mono", Consolas, monospace;
+  --side: 224px;
+  --pocket: clamp(270px, 27vw, 504px);
+  --edge: clamp(20px, 4.2vw, 72px);
+  overflow: hidden;
+  font: 400 15px/1.55 var(--ui);
+  -webkit-font-smoothing: antialiased;
+}
+.tumr-main code, .tumr-main pre { font-family: var(--mono); }
+.tumr-main ::selection { background: var(--signal); color: var(--signal-ink); }
+
+/* ---- the frame -------------------------------------------------------------------------- */
+.frame { display: grid; grid-template-columns: var(--side) minmax(0, 1fr) 0px; height: 100vh; transition: grid-template-columns 420ms cubic-bezier(0.22, 0.8, 0.24, 1); }
+.frame.with-pocket { grid-template-columns: var(--side) minmax(0, 1fr) var(--pocket); }
+.side { display: flex; flex-direction: column; gap: 2px; min-height: 0; padding: 18px 12px 14px 16px; overflow: hidden auto; scrollbar-width: none; }
+.tumr-main .side button { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 13px; align-items: center; width: 100%; min-height: 50px; padding: 6px 10px; border: 0; border-radius: 10px; background: none; color: var(--text-2); text-align: left; font: 400 14px/1.25 var(--ui); transition: color 140ms, background 140ms; }
+.tumr-main .side button:hover:not(:disabled) { background: color-mix(in srgb, var(--panel) 60%, transparent); color: var(--text); }
+.tumr-main .side button:focus-visible { outline: 1.5px solid var(--muted); outline-offset: -2px; }
+.tumr-main .side .mark { display: block; width: 52px; min-height: 0; margin-bottom: 14px; padding: 7px 8px; }
+.mark-name { display: none; }
+.side .mark svg { display: block; height: 38px; width: auto; }
+.side .mark .ink { fill: var(--text); fill-rule: evenodd; }
+.side .mark .blue { fill: var(--signal-mark); transition: transform 260ms ease-out; }
+.side .mark:hover .blue { transform: translate(-3px, -3px); }
+.side-item svg { width: 21px; height: 21px; stroke-width: 1.8; }
+.side-text { min-width: 0; }
+.side-text b, .side-text small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-text b { font-weight: 550; }
+.side-text small { margin-top: 1px; color: var(--muted); font-size: 12.5px; }
+/* a long project name takes a second line before it is cut */
+.path .side-text small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.tumr-main .side .side-item[aria-current] { background: var(--panel); color: var(--text); }
+.side-item[aria-current] svg:not(.tick) { color: var(--signal-mark); }
+.side-gap { flex: 1; min-height: 10px; }
+.pocket-switch[aria-pressed="true"] svg { color: var(--coral-mark); }
+/* the path: one track beside the steps, filled where the project is done; the icons stay free */
+.path { margin: 12px 0; padding: 12px 0; border: solid var(--line); border-width: 1px 0; list-style: none; }
+.path li { position: relative; padding-left: 9px; }
+.path li::before { position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--line-strong); content: ""; transition: background 300ms; }
+.path li:first-child::before { border-radius: 2px 2px 0 0; }
+.path li:last-child::before { border-radius: 0 0 2px 2px; }
+.path li.done::before { background: var(--ok); }
+.path li.next::before { background: var(--signal-mark); }
+.tumr-main .side .path button { grid-template-columns: 24px minmax(0, 1fr) auto; }
+.tumr-main .side .tick { width: 15px; height: 15px; color: var(--ok); stroke-width: 2.6; }
+.path .next small { color: var(--signal-mark); }
+
+.middle { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; }
+.page { container-type: size; flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.page-in { min-height: 100%; padding: 0 var(--edge) 48px; }
+.page-in:not(.at-home) { padding-top: clamp(28px, 6vh, 72px); }
+.tumr-main main { animation: page-in 260ms ease-out; }
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
+
+.pocket { position: relative; overflow: hidden; }
+.pocket-in { width: var(--pocket); height: 100vh; }
+.pocket.drawer { position: fixed; z-index: 30; top: 0; right: 0; bottom: 0; width: min(306px, 86vw); --pocket: min(306px, 86vw); background: var(--bg); transform: translateX(102%); transition: transform 380ms cubic-bezier(0.22, 0.8, 0.24, 1); box-shadow: 0 0 0 1px var(--line); }
+.pocket.drawer.in { transform: none; }
+.tumr-main .pocket-shade { position: fixed; z-index: 29; inset: 0; padding: 0; border: 0; border-radius: 0; background: rgb(0 0 0 / 0.42); cursor: default; }
+
+/* ---- controls --------------------------------------------------------------------------- */
+.tumr-main main button:not(.link, .choice, .tile, .step-back, .mate-close, .segmented button, .start button, .way button, .story button, .guides button, .here, .copy) { min-height: 40px; padding: 0 16px; border-radius: 10px; font: 550 14.5px/1.2 var(--ui); }
+.tumr-main main button.secondary { border-color: var(--line-strong); }
+.tumr-main main button.secondary:hover:not(:disabled) { background: var(--panel); border-color: var(--muted-2); }
+.tumr-main main button.link { font: inherit; font-weight: 550; }
+.tumr-main main button:not(.link, .choice, .tile, .step-back, .mate-close, .segmented button, .start button, .way button, .story button, .guides button, .here, .copy) { display: inline-flex; align-items: center; justify-content: center; gap: 9px; }
+.tumr-main main button > svg { flex: none; width: 18px; height: 18px; stroke-width: 2; }
+.tumr-main main button.go.go { min-height: 46px; padding: 0 22px; border: 0; border-radius: 10px; font: 600 15.5px/1 var(--ui); }
+.tumr-main main .nav button.secondary, .tumr-main main .hero-do button.secondary { min-height: 46px; padding: 0 18px; border-radius: 10px; font-size: 15px; }
+.tumr-main main button.link > svg { width: 15px; height: 15px; vertical-align: -2px; }
+.tumr-main input[type="text"], .tumr-main input:not([type]), .tumr-main select { border-radius: 8px; font-family: var(--ui); }
+.tumr-main input:not([type]) { min-height: 42px; padding: 0 14px; font-size: 15.5px; }
+
+/* ---- home: the launcher ------------------------------------------------------------------ */
+.tumr-main main .hero { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(220px, 0.8fr); gap: clamp(12px, 2vw, 40px); align-items: center; min-height: calc(100cqh - 112px); padding: clamp(16px, 3vh, 40px) 0; }
+.hero-text { container-type: inline-size; min-width: 0; }
+.hero-status { display: flex; align-items: center; gap: 10px; margin: 0 0 clamp(12px, 2.4vh, 26px); color: var(--text-2); font-size: 16px; }
+.lamp { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--muted-2); }
+.is-running .lamp { background: var(--ok); }
+.is-problem .lamp { background: var(--coral-mark); }
+.is-starting .lamp { background: var(--coral-mark); animation: lamp 1.3s ease-in-out infinite; }
+@keyframes lamp { 50% { opacity: 0.25; } }
+.hero-name { margin: 0; font: 400 clamp(42px, calc(100cqi / (var(--letters) * 0.625)), 156px)/0.94 var(--pixel); letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: anywhere; animation: type-in 380ms steps(14); }
+@keyframes type-in { from { clip-path: inset(-10% 100% -10% 0); } to { clip-path: inset(-10% 0 -10% 0); } }
+.hero-meta { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: clamp(14px, 2.6vh, 28px) 0 0; color: var(--muted); font: 400 14px/1.5 var(--mono); }
+.hero-do { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: clamp(20px, 4vh, 44px); }
+.hero-do .on { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 0 4px; color: var(--muted); font-weight: 400; white-space: nowrap; }
+.hero-do .on select { height: 40px; max-width: 180px; padding: 0 10px; border: 1px solid var(--line-strong); background: transparent; color: var(--text); font-size: 14.5px; }
+.hero-do .on option { background: var(--panel); color: var(--text); }
+.hero-said { max-width: 60ch; margin: 18px 0 0; color: var(--text-2); overflow-wrap: anywhere; }
+.hero .mate-project { margin-top: 20px; }
+.hero .mate-line { gap: 16px; margin: 0; }
+.next-hint { display: grid; gap: 9px; max-width: 520px; margin-top: 24px; }
+.next-hint p { margin: 0; color: var(--text-2); text-wrap: pretty; }
+.next-hint .link { white-space: nowrap; }
+.steps-done { display: flex; gap: 4px; }
+.steps-done i { width: 30px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+.steps-done i.on { background: var(--ok); }
+.steps-done i.next { background: var(--signal-mark); }
+.hero .confirm { max-width: 560px; margin-top: 18px; }
+.hero-phone { align-self: stretch; min-height: 260px; position: relative; }
+.pixel-phone { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero-start { margin-top: clamp(14px, 3vh, 32px); }
+.clock { margin: 0; font: 400 clamp(40px, 7cqi, 72px)/1 var(--pixel); color: var(--coral-mark); font-variant-numeric: tabular-nums; }
+.tail { height: 4.8em; margin: 16px 0 18px; overflow: hidden; color: var(--muted); font-size: 12.5px; line-height: 1.6; white-space: pre; text-overflow: ellipsis; mask-image: linear-gradient(90deg, #000 82%, transparent); }
+.lead { max-width: 54ch; margin: 0; color: var(--text-2); font-size: 18px; line-height: 1.5; }
+.intro .hero-name { font-size: clamp(38px, 9.6cqi, 96px); }
+.intro .lead { margin-top: clamp(16px, 3vh, 28px); }
+/* the loop, line by line, in step with the phone */
+.story { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.tumr-main main .story button { width: 100%; height: 100%; align-content: start; padding: 12px 0 0; vertical-align: top; border: 0; border-top: 2px solid var(--line-strong); border-radius: 0; background: none; color: var(--muted); text-align: left; font: 450 14px/1.35 var(--ui); transition: color 200ms, border-color 200ms; }
+.tumr-main main .story button:hover { color: var(--text-2); }
+.tumr-main main .story button.now { border-color: var(--signal-mark); color: var(--text); }
+.tumr-main main .way, .tumr-main main .runs { max-width: 940px; padding: 0; margin-top: 56px; }
+.way ol { margin: 26px 0 0; padding: 0; list-style: none; }
+.tumr-main main .way button { display: grid; grid-template-columns: 44px 92px minmax(0, 1fr) 20px; gap: 16px; align-items: center; width: 100%; padding: 15px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; color: var(--text-2); text-align: left; font: 400 16px/1.4 var(--ui); }
+.tumr-main main .way b { color: var(--text); font-size: 17px; font-weight: 600; }
+.way-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--panel); color: var(--text); }
+.way-icon svg { width: 19px; height: 19px; }
+.way .done .way-icon { background: color-mix(in srgb, var(--ok) 20%, var(--bg)); color: var(--ok); }
+.way .next .way-icon { background: var(--signal); color: var(--signal-ink); }
+.way-go { color: var(--muted-2); transition: transform 160ms, color 160ms; }
+.way button:hover .way-go { color: var(--text); transform: translateX(4px); }
+.runs dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 26px 40px; margin: 26px 0 0; }
+.runs dt { font-size: 17px; font-weight: 600; }
+.runs dd { margin: 5px 0 0; color: var(--text-2); }
+
+.dock-row { display: flex; align-items: center; gap: 4px; margin: 0 -14px; }
+.dock { display: flex; flex: 0 1 auto; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; overflow: auto hidden; scrollbar-width: none; scroll-behavior: smooth; }
+.dock.cut-right { mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
+.dock.cut-left { mask-image: linear-gradient(90deg, transparent, #000 36px); }
+.dock.cut-left.cut-right { mask-image: linear-gradient(90deg, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+.tumr-main main .dock-go.dock-go { flex: none; width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 50%; background: var(--panel); color: var(--text); }
+.tumr-main main .dock-go:hover { background: var(--sunken); }
+.dock li { flex: none; }
+.tumr-main main .dock-new { flex: none; margin-left: auto; }
+.tumr-main main .tile { display: grid; grid-template-columns: 46px auto; column-gap: 13px; align-items: center; align-content: center; min-height: 74px; max-width: 340px; padding: 12px 18px 12px 14px; border: 0; border-radius: 12px; background: transparent; color: var(--text); text-align: left; font: 400 14px/1.25 var(--ui); transition: background 140ms; }
+.tumr-main main .tile:hover:not(:disabled), .tumr-main main .tile[aria-pressed="true"] { background: var(--panel); }
+.glyph { grid-row: 1 / 3; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; background: color-mix(in srgb, var(--tone) 20%, var(--bg)); color: var(--tone); font: 600 20px/1 var(--ui); transition: background 160ms, color 160ms; }
+.tile[aria-pressed="true"] .glyph { background: var(--tone); color: var(--bg); }
+.tile.signal { --tone: var(--signal-mark); }
+.tile.coral { --tone: var(--coral-mark); }
+.tile.sage { --tone: var(--ok); }
+.tile.bone { --tone: var(--text); }
+.tile.plain { --tone: var(--muted); }
+.glyph svg { width: 20px; height: 20px; }
+.tile-name { align-self: end; overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.tile-kind { align-self: start; margin-top: 3px; overflow: hidden; color: var(--muted); font: 400 12.5px/1.2 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+
+.tumr-main main .work { display: grid; grid-template-columns: minmax(180px, 0.5fr) minmax(0, 1fr); gap: clamp(20px, 5vw, 80px); margin-top: 26px; padding: 34px 0 0; border-top: 1px solid var(--line); }
+.work .number { margin: 0 0 10px; font: 400 clamp(72px, 9vw, 132px)/0.8 var(--pixel); color: var(--ok); }
+.work-sum p:not(.number) { max-width: 30ch; margin: 0 0 18px; font-size: 17px; line-height: 1.4; }
+.work-sum .muted { font-size: 15px !important; }
+.tumr-main .home-feed { display: block; margin: 0; padding: 0; list-style: none; }
+.tumr-main .home-feed li { display: grid; grid-template-columns: 74px 106px minmax(0, 1fr); gap: 14px; align-items: baseline; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 15px; overflow-wrap: anywhere; }
+.home-feed li:first-child { padding-top: 0; }
+.home-feed time { white-space: nowrap; }
+.home-feed time, .home-feed .what { color: var(--muted); font: 400 13px/1.4 var(--mono); }
+.home-feed .fixed .what { color: var(--ok); }
+.home-feed .gave_up .what { color: var(--warn); }
+
+/* ---- pages: open, no boxes ----------------------------------------------------------------- */
+.tumr-main main section { border: 0; border-radius: 0; background: none; box-shadow: none; }
+.tumr-main main section:not(.hero, .work, .way, .runs) { max-width: 940px; padding: 0; }
+.tumr-main h2 { margin: 0 0 20px; font: 400 clamp(32px, 5vw, 54px)/1 var(--pixel); letter-spacing: -0.01em; text-wrap: balance; }
+.tumr-main .work h2 { font-size: clamp(26px, 3vw, 36px); }
+.tumr-main h3 { margin: 38px 0 12px; font: 600 20px/1.3 var(--ui); letter-spacing: -0.01em; }
+.tumr-main .why { max-width: 56ch; margin: 0 0 38px; padding: 0; border: 0; color: var(--text-2); font-size: 18px; line-height: 1.5; }
+.tumr-main main > section > .lead { margin-bottom: 30px; }
+.tumr-main .small { font-size: 13.5px; }
+.tumr-main .big { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.tumr-main main .card:not(.modal) { margin: 26px 0 0; padding: 22px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+.tumr-main main .card:not(.modal) > h3:first-child { margin-top: 0; }
+.tumr-main .nav { margin-top: 40px; justify-content: flex-start; gap: 12px; flex-direction: row-reverse; }
+.tumr-main .nav > span:empty { flex: 1; }
+.tumr-main .nav { justify-content: flex-end; }
+.tumr-main .step-docs { margin: 26px 0 0; text-align: left; }
+.tumr-main .step-docs .link { padding: 0; color: var(--muted); font-weight: 450; }
+.tumr-main table.plan td { padding: 14px 10px 14px 0; font-size: 15.5px; }
+.tumr-main table.plan td.num { padding-right: 0; font: 400 14px/1.6 var(--mono); }
+.tumr-main table.plan td:first-child { width: 88px; }
+.tumr-main table.plan tr:last-child td { border-bottom: 0; }
+.tumr-main .tag { padding: 2px 8px; border-radius: 4px; font-size: 12.5px; font-weight: 600; }
+.tumr-main .picker .picked { max-width: 100%; }
+.tumr-main .picker .picked code { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+.tumr-main code { padding: 1px 6px; font-size: 0.88em; overflow-wrap: anywhere; }
+.tumr-main .note, .tumr-main .problem, .tumr-main .confirm { padding: 16px 18px; border: 0; border-radius: 12px; }
+.tumr-main .problem { background: var(--bad-bg); }
+.tumr-main .busy { padding: 12vh 0; color: var(--text-2); font-size: 18px; }
+.tumr-main .bar { height: 6px; border-radius: 3px; background: var(--code); }
+.tumr-main .bar div { border-radius: 3px; background: var(--signal-mark); transition: width 300ms ease-out; }
+.tumr-main .bar.big { height: 12px; border-radius: 6px; margin-top: 12px; }
+.tumr-main .install-total { margin: 0 0 34px; }
+.tumr-main .install-total strong { font-size: 20px; }
+.tumr-main .ap.ap-main { margin: 14px var(--edge) 0; padding: 12px 16px; border: 0; border-radius: 12px; font-size: 14.5px; }
+.tumr-main .demo { margin: 0; padding: 40px 0 0; background: none; font-size: 12.5px; }
+
+/* choices */
+.tumr-main .choices { grid-auto-rows: 1fr; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 22px 0 6px; }
+.tumr-main .choice { gap: 8px; min-height: 116px; justify-content: flex-start; padding: 18px; border: 2px solid transparent; border-radius: 14px; background: var(--panel); font-family: var(--ui); }
+.tumr-main .choice:hover:not(:disabled) { background: var(--sunken); border-color: transparent; transform: none; }
+.tumr-main .choice.picked { border-color: var(--signal-mark); box-shadow: none; }
+.tumr-main .choice-title { flex-wrap: wrap; font-size: 18px; letter-spacing: -0.01em; }
+.tumr-main .picker { gap: 14px; margin: 0 0 14px; }
+.tumr-main .picker .picked code { font-size: 15px; padding: 6px 10px; }
+
+/* this PC */
+.tumr-main .facts { display: flex; flex-wrap: wrap; gap: 26px clamp(28px, 5vw, 64px); margin: 0 0 14px; }
+.tumr-main .fact { flex-direction: column; padding: 0; border: 0; }
+.tumr-main .fact .value { font: 400 clamp(38px, 5vw, 60px)/1 var(--pixel); }
+.fact small { font: 500 17px/1 var(--ui); color: var(--muted); }
+.tumr-main .fact .label { margin-top: 9px; font-size: 14.5px; }
+.tumr-main .readiness li { display: grid; grid-template-columns: 12px minmax(140px, 0.7fr) minmax(0, 1fr); gap: 14px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 16px; }
+.tumr-main .readiness .ok, .tumr-main .readiness .muted { min-width: 0; font-weight: 450; font-size: 15px; }
+.px { width: 9px; height: 9px; border-radius: 50%; background: var(--line-strong); }
+.readiness .is .px { background: var(--ok); }
+.tumr-main details > summary { padding: 14px 0; cursor: pointer; font-size: 16px; font-weight: 550; }
+.tumr-main details.found { margin-top: 18px; }
+.tumr-main .load th, .tumr-main .load td { padding: 11px 0; font-size: 15px; }
+.tumr-main .load td { font-family: var(--mono); font-size: 14px; }
+
+/* one step of the path: the work, and beside it what people ask there */
+.step { display: grid; grid-template-columns: minmax(0, 760px) minmax(200px, 270px); gap: clamp(32px, 6vw, 96px); }
+.step-body { min-width: 0; animation: page-in 240ms ease-out; }
+.step-head { margin: 0 0 12px; color: var(--muted); font-size: 14.5px; }
+.step-head b { color: var(--text-2); font-weight: 550; }
+.hints { padding-top: 38px; }
+.hints dl { position: sticky; top: 0; display: grid; gap: 22px; margin: 0; padding-left: 22px; border-left: 1px solid var(--line); }
+.hints dt { font-size: 14.5px; font-weight: 600; }
+.hints dd { margin: 4px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; text-wrap: pretty; }
+.tumr-main main .ways { margin: 4px 0 30px; }
+.tumr-main main .segmented.ways button { min-height: 38px; padding: 0 18px; border-radius: 8px; font-size: 14.5px; }
+.start { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+.tumr-main main .start button { display: grid; gap: 7px; justify-items: start; align-content: start; min-height: 190px; padding: 24px; border: 1px solid transparent; border-radius: 16px; background: var(--panel); color: var(--text); text-align: left; font: 400 15px/1.45 var(--ui); transition: border-color 140ms, background 140ms; }
+.tumr-main main .start button:hover { border-color: var(--signal-mark); }
+.tumr-main main .start svg { width: 28px; height: 28px; margin-bottom: 16px; color: var(--signal-mark); stroke-width: 1.6; }
+.start b { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.start span { color: var(--text-2); }
+.pc-line, .seen { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 18px; color: var(--text-2); }
+.pc-line > svg, .seen > svg { flex: none; width: 18px; height: 18px; color: var(--ok); }
+.choices + .pc-line { margin-top: 20px; }
+.seen > .spin { color: var(--signal-mark); }
+.howto { display: grid; gap: 12px; margin: 16px 0 0; padding-left: 22px; color: var(--text-2); }
+.howto b { color: var(--text); font-weight: 600; }
+.open-agent { margin: 14px 0 4px; }
+
+/* create */
+.tumr-main .steps { gap: 6px 20px; margin: 0 0 34px; }
+.tumr-main .steps li, .tumr-main .steps li .step-back { padding: 0; font-size: 14.5px; background: none; box-shadow: none; }
+.tumr-main .steps li.current { background: none; box-shadow: none; font-weight: 600; }
+.tumr-main .steps .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line-strong); font-size: 0; }
+.tumr-main .steps li.current .dot { background: var(--signal-mark); }
+.tumr-main .steps li.done .dot { background: var(--ok); }
+.tumr-main .step-back:hover { background: none; box-shadow: none; text-decoration: underline; text-underline-offset: 4px; }
+.tumr-main .run-stages .dot { width: 10px; height: 10px; border-radius: 50%; font-size: 0; }
+.tumr-main .run-stages li { font-size: 15.5px; }
+
+/* agents and phone */
+.tumr-main main .card.agent:not(.modal) { padding: 24px 0 0; }
+.tumr-main .agent-name { font-size: 21px; letter-spacing: -0.01em; }
+.tumr-main .agents-intro { max-width: 60ch; }
+.tumr-main .loop-controls { border-top: 0; padding-top: 4px; }
+.tumr-main .field { border-radius: 8px; }
+.tumr-main main .segmented button { min-height: 0; padding: 0 12px; border-radius: 6px; font: 550 13.5px/1 var(--ui); }
+.tumr-main .home-list { gap: 0; }
+.tumr-main main .home-list .card:not(.modal) { margin: 0; padding: 14px 0; }
+.tumr-main .mate-steps > li::before { width: 28px; height: 28px; border-radius: 50%; font: 600 14px/1 var(--ui); }
+.tumr-main .mate-steps > li { padding-left: 46px; }
+.tumr-main .mate-steps h3 { font-size: 18px; }
+.tumr-main .modal { border: 0; border-radius: 16px; padding: 26px; }
+.tumr-main .modal h3 { margin: 0 0 14px; font: 400 30px/1.05 var(--pixel); }
+.tumr-main .modal button { min-height: 42px; border-radius: 8px; font: 550 15px/1 var(--ui); }
+.tumr-main .upd-toast { border: 0; border-radius: 14px; }
+
+/* ---- a window among others -------------------------------------------------------------------- */
+/* less room (App.tsx decides): the side bar is icons and names; the tick stands beside the icon */
+:where(.frame.small) { --side: 88px; }
+:where(.frame.small) .side { align-items: center; padding: 16px 0 12px; }
+.tumr-main :where(.frame.small) .side button { position: relative; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 4px; width: 72px; min-height: 52px; padding: 7px 0 6px; text-align: center; }
+.tumr-main :where(.frame.small) .side .mark { width: 52px; margin-bottom: 8px; }
+:where(.frame.small) .side-text { max-width: 100%; }
+:where(.frame.small) .side-text b { font-size: 12px; font-weight: 500; }
+:where(.frame.small) .side .side-text small { display: none; }
+/* what waits for the person, and what goes on now, is said at every size */
+:where(.frame.small) .side .path :is(.next, .live) small { display: block; margin-top: 2px; font-size: 10.5px; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
+:where(.frame.small) .path { width: 72px; margin: 8px 0; padding: 8px 0; }
+:where(.frame.small) .path li { padding-left: 7px; }
+.tumr-main :where(.frame.small) .side .path button { grid-template-columns: minmax(0, 1fr); width: 65px; }
+.tumr-main :where(.frame.small) .side .tick { position: absolute; top: 12px; right: 4px; width: 12px; height: 12px; stroke-width: 3.2; }
+@media (max-height: 700px) {
+  :where(.frame.small) .side { gap: 0; padding: 10px 0 6px; }
+  .tumr-main :where(.frame.small) .side button { min-height: 44px; padding: 4px 0; gap: 2px; }
+  .tumr-main :where(.frame.small) .side .tick { top: 9px; }
+  :where(.frame.small) .path { margin: 4px 0; padding: 4px 0; }
+}
+/* 75 %: the phone steps back a little */
+@media (max-width: 1240px) {
+  .tumr-main { --pocket: 270px; }
+  .tumr-main main .hero { grid-template-columns: minmax(0, 1.7fr) minmax(180px, 0.7fr); }
+}
+.tumr-main .frame.with-pocket main .hero { grid-template-columns: minmax(0, 1.8fr) minmax(170px, 0.7fr); }
+/* half a screen */
+@media (max-width: 979px) {
+  .frame.with-pocket { grid-template-columns: var(--side) minmax(0, 1fr) 0px; }
+  .step { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .hints { padding: 0; }
+  .hints dl { position: static; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 22px 0 0; border: solid var(--line); border-width: 1px 0 0; }
+  .story { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* a narrow strip beside the editor: the bar goes to the bottom, the phone behind the name */
+@media (max-width: 699px) {
+  .frame, .frame.with-pocket { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .side { order: 2; flex-direction: row; align-items: flex-start; gap: 0; padding: 4px; border-top: 1px solid var(--line); overflow: visible; }
+  .tumr-main .side .mark { display: grid; flex: 1; width: 100%; min-width: 0; min-height: 0; margin: 0; }
+  .tumr-main .side .mark svg { height: 21px; }
+  .mark-name { display: block; font-size: 11.5px; }
+  .tumr-main .side button { width: 100%; min-width: 0; padding: 7px 0 5px; }
+  .side > .side-item { flex: 1; min-width: 0; }
+  .side-gap { display: none; }
+  .side-text b { font-size: 11.5px; }
+  .path { display: flex; flex: 5; width: auto; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .path li { flex: 1; min-width: 0; padding: 4px 0 0; }
+  .path li::before { inset: 0 0 auto 0; width: auto; height: 3px; }
+  .path li:first-child::before { border-radius: 2px 0 0 2px; }
+  .path li:last-child::before { border-radius: 0 2px 2px 0; }
+  .tumr-main .side .path button { width: 100%; }
+  .tumr-main .side .path .tick { top: 7px; right: max(0px, calc(50% - 25px)); width: 11px; height: 11px; }
+  .step-body { min-height: 0; }
+  .hints dl { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .story { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tumr-main main .way button { grid-template-columns: 44px minmax(0, 1fr) 20px; gap: 2px 14px; }
+  .way-icon { grid-row: 1 / 3; }
+  .way-go { grid-area: 1 / 3 / 3 / 4; }
+  .tumr-main main .hero, .tumr-main .frame.with-pocket main .hero { position: relative; grid-template-columns: minmax(0, 1fr); min-height: calc(100cqh - 106px); align-content: end; }
+  .hero-text { position: relative; z-index: 1; }
+  .hero-phone { position: absolute; z-index: 0; top: 14px; right: -4px; width: 46%; height: min(46vh, 330px); min-height: 0; opacity: 0.9; }
+  .is-starting .hero-phone { opacity: 1; }
+  .hero-status { padding-right: 48%; }
+  .hero-name { text-shadow: 0 0 1px var(--bg); }
+  .intro .hero-phone { position: relative; top: 0; right: 0; width: 100%; height: 30vh; }
+  .tumr-main main .work { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .tumr-main .home-feed li { grid-template-columns: 74px minmax(0, 1fr); }
+  .tumr-main .home-feed li > span:last-child { grid-column: 2; }
+  .tumr-main .home-feed .what { grid-column: 2; }
+  .dock-row { flex-wrap: wrap; }
+  .dock { flex: 1 1 calc(100% - 92px); }
+  .tumr-main main .dock-new { margin-left: 0; }
+}
+/* a low window: the dock stays in sight */
+@media (max-height: 620px) {
+  .tumr-main main .hero { min-height: 320px; }
+  .hero-name { font-size: clamp(38px, min(calc(100cqi / (var(--letters) * 0.625)), 17vh), 156px); }
+}
+/* narrow and low at once: no room above the name, so the phone is only a shade behind it */
+@media (max-width: 699px) and (max-height: 720px) {
+  .hero:not(.intro) .hero-phone { opacity: 0.2; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frame, .pocket.drawer, .tumr-main * { transition: none !important; animation: none !important; }
+}
+.tumr-main main .note > p { margin: 4px 0 0; }
+.tumr-main main .note > button { margin-top: 14px; }
+.tumr-main main section + section:not(.work, .way, .runs) { margin-top: 64px; }
+.tumr-main main p button.link { margin: 0; padding: 0; }
+
+/* commands and help */
+.by-command { margin-top: 34px; border-top: 1px solid var(--line); }
+.tumr-main .by-command > summary { color: var(--muted); font-size: 14.5px; font-weight: 450; }
+.tumr-main .by-command > summary:hover { color: var(--text); }
+.commands { display: grid; gap: 14px; margin: 4px 0 20px; padding: 0; list-style: none; }
+.commands li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; align-items: center; }
+.tumr-main .commands code { padding: 9px 12px; border-radius: 8px; background: var(--panel); font-size: 13.5px; }
+.commands p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 13.5px; }
+.tumr-main main .copy { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 92px; min-height: 38px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: 500 13.5px/1 var(--ui); }
+.tumr-main main .copy:hover { background: var(--panel); color: var(--text); }
+.tumr-main main .copy svg { width: 15px; height: 15px; }
+.guides { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 32px; margin: 0; padding: 0; list-style: none; }
+.tumr-main main .guides button { display: grid; gap: 3px; width: 100%; height: 100%; align-content: start; padding: 15px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; color: var(--text); text-align: left; font: 400 14px/1.4 var(--ui); }
+.guides b { font-size: 16.5px; font-weight: 600; }
+.guides span { color: var(--muted); }
+.guides button:hover b { text-decoration: underline; text-decoration-color: var(--signal-mark); text-underline-offset: 4px; }
+.tumr-main main .here { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; align-items: center; width: 100%; max-width: 520px; margin-bottom: 22px; padding: 16px 20px; border: 1px solid transparent; border-radius: 14px; background: var(--panel); color: var(--text); text-align: left; font: 400 14px/1.4 var(--ui); }
+.tumr-main main .here:hover { border-color: var(--signal-mark); }
+.here span { grid-column: 1; color: var(--muted); }
+.here b { grid-column: 1; font-size: 17px; font-weight: 600; }
+.here svg { grid-area: 1 / 2 / 3 / 3; }
+.report { margin: 0 0 16px; padding: 14px 16px; border-radius: 10px; background: var(--panel); font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.report-do { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; }
+
+/* where it runs: two places, and in each what makes the choices differ */
+/* every card has the same size: both groups share the rows of one grid, and those are equal */
+.targets-room { container-type: inline-size; margin: 6px 0 26px; }
+.targets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr 1fr; gap: 12px 24px; }
+.target-group { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
+.targets.plain { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+.targets.plain .target-group { grid-row: auto; grid-template-rows: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@container (max-width: 520px) {
+  .targets { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr 1fr auto 1fr 1fr; }
+  .targets.plain .target-group { grid-template-columns: minmax(0, 1fr); grid-auto-rows: 1fr; }
+}
+.tumr-main .target-group h3 { margin: 0; color: var(--text-2); font-size: 15px; font-weight: 550; }
+.tumr-main .targets .choice { min-height: 0; gap: 6px; }
+.choice-line { color: var(--text-2); font-size: 14.5px; line-height: 1.45; }
+.choice-facts { display: grid; gap: 5px; margin-top: auto; padding-top: 10px; color: var(--muted); font-size: 13.5px; line-height: 1.4; }
+.choice-facts span { position: relative; padding-left: 15px; }
+.choice-facts span::before { position: absolute; top: 0.55em; left: 1px; width: 5px; height: 5px; border-radius: 50%; background: var(--muted-2); content: ""; }
+
+/* parts that fold away */
+.fold { border-top: 1px solid var(--line); }
+.fold + .nav, .fold + .fold + .nav { margin-top: 0; padding-top: 34px; border-top: 1px solid var(--line); }
+.tumr-main .fold > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 17px 0; list-style: none; font-weight: 400; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after { width: 8px; height: 8px; margin: -4px 6px 0 auto; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform 180ms; content: ""; }
+.fold[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+.fold > summary:hover::after { border-color: var(--text); }
+.fold > summary b { font-size: 17px; font-weight: 600; }
+.fold .seen { margin: 0; color: var(--muted); font-size: 14.5px; }
+.fold .howto { margin: 0 0 18px; }
+.fold > .mate-steps { margin-top: 4px; }
+
+/* pins */
+.dock { position: relative; }
+.dock li { position: relative; }
+.dock .last-pin { margin-right: 20px; }
+.dock .last-pin::after { position: absolute; top: 18px; right: -12px; bottom: 18px; width: 1px; background: var(--line-strong); content: ""; }
+.tumr-main main .tile { padding-right: 30px; }
+.tumr-main main .pin { position: absolute; top: 5px; right: 5px; display: grid; place-items: center; width: 26px; min-height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); opacity: 0; transition: opacity 140ms, color 140ms; }
+.tumr-main main .dock li:hover .pin, .tumr-main main .pin:focus-visible, .tumr-main main .pin[aria-pressed="true"] { opacity: 1; }
+.tumr-main main .pin:hover:not(:disabled) { background: var(--sunken); color: var(--text); }
+.tumr-main main .pin > svg { width: 14px; height: 14px; }
+.pin[aria-pressed="true"] svg { fill: currentColor; }
+
+/* Break: small games on the pixel phone */
+.break { display: flex; flex-direction: column; justify-content: center; gap: 16px; height: 100%; padding: 22px clamp(20px, 2vw, 40px); }
+.break-kinds { display: flex; justify-content: center; gap: 4px; }
+.tumr-main .break-kinds button { min-height: 34px; padding: 0 13px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 550 14px/1 var(--ui); }
+.tumr-main .break-kinds button:hover { color: var(--text); }
+.tumr-main .break-kinds button[aria-checked="true"] { background: var(--panel); color: var(--text); }
+.break-screen { position: relative; align-self: center; width: min(100%, calc((100vh - 250px) * 0.6)); aspect-ratio: 21 / 35; }
+.break-screen canvas { display: block; width: 100%; height: 100%; outline: 0; touch-action: none; }
+.break-screen canvas:not(.on):focus-visible { outline: 1.5px solid var(--muted); outline-offset: 5px; border-radius: 6px; }
+.break-over { position: absolute; inset: 6%; display: grid; gap: 14px; place-content: center; justify-items: center; pointer-events: none; }
+.break-over p { margin: 0; padding: 6px 12px; border-radius: 8px; background: var(--bg); font-weight: 550; text-align: center; text-wrap: balance; }
+.tumr-main .break-over button { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 10px; background: var(--signal); color: var(--signal-ink); font: 600 15px/1 var(--ui); pointer-events: auto; }
+.break button svg { width: 17px; height: 17px; }
+.break-foot { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.break-score { display: flex; align-items: baseline; gap: 12px; margin: 0; color: var(--muted); font-size: 14px; }
+.break-score b { color: var(--text); font: 400 38px/1 var(--pixel); font-variant-numeric: tabular-nums; }
+.break-do { display: flex; gap: 4px; }
+.tumr-main .break-do button { display: grid; place-items: center; width: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--text-2); }
+.tumr-main .break-do button:hover { background: var(--panel); color: var(--text); }
+.pour { display: flex; gap: 10px; }
+.tumr-main .pour button { width: 26px; min-height: 26px; padding: 0; border: 2px solid var(--bg); border-radius: 50%; background: var(--tone); }
+.tumr-main .pour button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--text); }
+.pour .coral { --tone: var(--coral-mark); } .pour .signal { --tone: var(--signal-mark); } .pour .sage { --tone: var(--ok); } .pour .bone { --tone: var(--text); }
+.break-how { min-height: 3em; margin: 0; color: var(--muted); font-size: 13.5px; text-wrap: pretty; }

@@ -74,7 +74,7 @@ function CableInstall({ device }: { device: Device }) {
       {plan ? (
         <>
           <p className="small">
-            {plan.refused ?? `TUMR installs TUMR Mate ${plan.version} (${Math.round(plan.bytes / 1_000_000)} MB) on ${phone}. The phone may ask you to allow it.`}
+            {plan.refused ?? `TUMR installs TUMR Mate ${plan.version} (${Math.round(plan.bytes / 1_000_000)} MB) on ${phone}. The phone may ask you to allow it. Install starts it.`}
           </p>
           <p className="mate-line">
             {!plan.refused && (
@@ -113,7 +113,7 @@ export function MateSteps({ project, busy = false, onBusy, onOpened }: { project
       <li>
         <h3>Get the app</h3>
         {release && <InstallMate release={release} />}
-        {cable ? <CableInstall key={cable.id} device={cable} /> : !release && <p className="small">Plug your phone in with a data cable. TUMR installs TUMR Mate on it.</p>}
+        {cable ? <CableInstall key={cable.id} device={cable} /> : !release && <p className="small">Plug your phone in with a data cable and allow USB debugging. An Install button for it then appears here; nothing is installed before you press it.</p>}
       </li>
       <li>
         <h3>Connect</h3>
@@ -238,7 +238,7 @@ export function EditorMateTab() {
               <Smartphone aria-hidden /> Install on {cable.model ?? "your phone"} over the cable
             </button>
           )}
-          {!cable && !release && <p className="small">Plug your phone in with a data cable. TUMR installs TUMR Mate on it.</p>}
+          {!cable && !release && <p className="small">Plug your phone in with a data cable and allow USB debugging. An Install button for it then appears here; nothing is installed before you press it.</p>}
         </li>
         <li>
           <h3>Connect</h3>

@@ -57,10 +57,15 @@ export async function agentCli<T = any>(request: { action: string; client?: stri
 
 export type Step = "scan" | "project" | "target" | "plan" | "licences" | "install" | "ready" | "run" | "agents";
 
-export type DocsPage = "getting-started" | "create-project" | "agents" | "troubleshooting" | "uninstall-and-data" | "privacy-and-security" | "cli-reference" | "tumr-mate";
+export type DocsPage = "getting-started" | "create-project" | "agents" | "troubleshooting" | "uninstall-and-data" | "privacy-and-security" | "cli-reference" | "tumr-mate" | "phones" | "web-apps" | "vscode" | "requirements" | "versions" | "README" | "report";
 
 /** The user guides (GitHub until the website has a domain, W2); the app opens fixed pages only. */
 const DOCS_BASE = "https://github.com/Jishnu2608/TUMR/blob/main/docs/user/";
+
+/** The user's PowerShell in a project folder; `tumr` works there also without the PATH setting. */
+export async function openTerminal(folder?: string): Promise<void> {
+  if (inTauri) await invoke("open_terminal", { folder: folder || null });
+}
 
 /** Opens a guide page in the browser. */
 export async function openDocs(page: DocsPage, anchor?: string): Promise<void> {
@@ -70,7 +75,7 @@ export async function openDocs(page: DocsPage, anchor?: string): Promise<void> {
     return;
   }
   if (!inTauri) {
-    window.open(`${DOCS_BASE}${page}.md${anchor ? `#${anchor}` : ""}`, "_blank", "noopener");
+    window.open(page === "report" ? "https://github.com/Jishnu2608/TUMR/issues/new/choose" : `${DOCS_BASE}${page}.md${anchor ? `#${anchor}` : ""}`, "_blank", "noopener");
     return;
   }
   await invoke("open_docs", { page, anchor: anchor ?? null });

@@ -4,6 +4,8 @@ const licenceText =
 
 let accepted = false;
 let approvalAnswered = false;
+let slowSince = 0;
+let slowDone = false;
 let polls = 0;
 let mockAngle = 180;
 // `?runon=mate`: as if "TUMR Mate on my phone" was chosen in the setup
@@ -196,6 +198,13 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
     case "admin.run":
       return { action: "enable-whpx", status: "already-on", message: "Windows Hypervisor Platform is on and usable" };
     case "project.run":
+      // `?slow=1`: a start of 24 seconds, through its stages
+      if (query("slow")) {
+        slowSince = Date.now();
+        await new Promise((r) => setTimeout(r, 24_000));
+        slowSince = 0;
+        slowDone = true;
+      }
       if ((_params as any)?.route === "preview" && !(_params as any).accept_limits) {
         const custom = String((_params as any).path).includes("shop");
         return { status: "needs_choice", choice: custom
@@ -293,11 +302,21 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
         code: { first: 92, line: 94, lines: ["  val total = remember { mutableStateOf(0) }", "  Column {", '    Text(text = Calc.parse(input).toString())', "  }", "}"] },
       };
     case "session.status":
+      if (slowSince) {
+        const t = Date.now() - slowSince;
+        return { session: { avd: "tumr_standard_api36", profile: "standard", serial: "emulator-5554", state: t < 6000 ? "booting" : t < 19_000 ? "building" : "launching" } };
+      }
       return { session: { avd: `tumr_${mockFold() ?? "standard"}_api36`, profile: mockFold() ?? "standard", serial: "emulator-5554", state: "crashed" } };
     case "diagnostics.flag":
       return { flagged: (_params as any)?.fingerprint };
     case "home.summary": {
       const now = Date.now();
+      // `?empty=1`: nobody has run a project yet; `?idle=1`: nothing runs, several projects
+      if (query("empty")) return { recent: [], session: null, run: null, problems: { total: 0, by_category: {} }, feed: [], fixed_today: 0 };
+      if (query("idle")) {
+        const all = [["Orrin-Flutter", "flutter"], ["Halden-Kotlin", "gradle-android"], ["Maison-Vale-React_Native", "react-native"], ["Tern-Expo", "react-native"], ["Pois-Web", "web"], ["Alba-Java", "gradle-android"]];
+        return { recent: all.map(([n, adapter], i) => ({ path: `C:\\work\\${n}`, adapter, last_run_unix: now / 1000 - 3600 * (i * i * 7 + 1), runs: 12 - i, exists: true })), session: slowSince ? { state: Date.now() - slowSince < 6000 ? "booting" : "building", profile: "standard" } : slowDone ? { state: "running", profile: "standard" } : null, run: null, problems: { total: 0, by_category: {} }, feed: [{ at_ms: now - 60_000, kind: "fixed", message: "Expected ';' after this.", seconds: 41 }, { at_ms: now - 101_000, kind: "told", message: "Expected ';' after this." }], fixed_today: 1 };
+      }
       return {
         recent: [
           { path: "C:\\work\\demo", adapter: "flutter", last_run_unix: now / 1000 - 600, runs: 7, exists: true },
@@ -373,7 +392,7 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       return { run_on: mockRunOn };
     case "project.plan": {
       const p = _params as { framework?: string };
-      if (!p.framework) return { plan };
+      if (!p.framework) return { plan: query("ready") ? { ...plan, items: plan.items.filter((i: any) => i.action.kind !== "install") } : plan };
       const tools: Record<string, [string, string][]> = {
         expo: [["node", "Node.js"]],
         "react-native": [["node", "Node.js"]],

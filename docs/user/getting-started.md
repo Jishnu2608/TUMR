@@ -17,38 +17,39 @@ The installer contains the desktop app and the `tumr` command line tool, with th
 
 `tumr path remove` takes it out again. Only your user `PATH` changes, and only terminals opened afterwards see it. Until then, `tumr` prints commands with its full path, so you can copy them as they are.
 
-## 2. First setup (the wizard)
-Start **Toolchain Universal Mobile Runtime** from the Start menu. The wizard:
-1. **Scans** your PC (Windows build, virtualization, RAM, disk, existing JDKs, SDKs, Node, Flutter, Git). Nothing is changed.
+## 2. First setup
+Start **Toolchain Universal Mobile Runtime** from the Start menu. The path to your running app is at the side, from top to bottom: **Project**, **Device**, **Tools**, **Run**, **Agent**. Each step says what is set for your project and gets a tick when it is done, and a button at the end of each page takes you to the next one.
 
-   ![The wizard's first step: the scan of your PC](images/wizard-scan.png)
+1. **Project.** Pick **I have a project** and choose its folder: TUMR finds out what it is (Kotlin/Java, Flutter, React Native, Expo, or a web app shown in the device's Chrome: see [Web apps](web-apps.md)). Or pick **Start a new one**, and TUMR makes it with you: see [Create a new project](create-project.md).
+2. **Device.** On your phone, a project opens in **TUMR Mate** (one app for all projects, by cable or Wi-Fi) or is installed **as its own app**, the way your users get it (by cable). Or take the emulator, or both. Each choice shows its pros and cons first. With a phone, the page shows how to switch on USB debugging and tells you when the phone is ready. A phone-only setup leaves out the emulator and its system image, about 2.7 GB less to download (a Kotlin project then needs about 0.5 GB). Change it here at any time; **Tools** then brings what is missing. On the command line: `tumr plan --target phone|emulator|both` and `tumr install --target …`.
 
-2. Asks for a **project folder** and detects the framework (Kotlin/Java, Flutter, React Native, Expo, or a web app shown in the device's Chrome: see [Web apps](web-apps.md)).
-3. Asks **where you will run your app**: your Android phone over USB, the emulator, or both. Each choice shows its pros and cons first. A phone-only setup leaves out the emulator and its system image, about 2.7 GB less to download (a Kotlin project then needs about 0.5 GB). Change it any time in **Settings** (top right): when the emulator is needed again, Settings offers to install what is missing. On the command line: `tumr plan --target phone|emulator|both` and `tumr install --target …`.
+   ![Device: each choice shows what is good about it and what to keep in mind](images/wizard-runon.png)
 
-   ![Run on: each choice shows what is good about it and what to keep in mind](images/wizard-runon.png)
+3. **Tools.** TUMR looks at your PC (Windows build, virtualization, memory, disk, JDKs, SDKs, Node, Flutter, Git) and shows only what the project still needs, with sizes. Existing installs are reused, read-only.
 
-4. Shows the **plan**: only what that project still needs (JDK, Android SDK packages, emulator image, Flutter, Git for Flutter, Node …), with sizes and where it goes. Existing installs are reused, read-only.
+   ![Tools: what will be installed, what is reused, and how big it is](images/wizard-plan.png)
 
-   ![The plan: what will be installed, reused, and how big it is](images/wizard-plan.png)
+   You accept each third-party **licence** (Android SDK, JDK …), then TUMR **installs**, resumable, verifying every download (and the publisher's signature on the JDK, Node.js, Git and Android tools). If Windows Hypervisor Platform is off, it asks once for administrator approval and a restart, then continues where it stopped. At the end it checks every installed tool.
+4. **Run.** Starts the emulator (or uses your phone, if you chose it), builds and installs the project, and opens the live preview. The first build of a project can take several minutes.
 
-5. Shows each third-party **licence** (Android SDK, JDK …) for you to accept.
-6. **Installs**, resumable, verifying every download (and the publisher's signature on the JDK, Node.js, Git and Android tools). If Windows Hypervisor Platform is off, it asks once for administrator approval and a restart, then continues where it stopped.
-7. **Ready** checks every installed tool and tells you if one needs repair (run the setup again to fix it).
-8. **Runs your app**: the **Run** step starts the emulator (or uses your phone, if you chose it), builds and installs the project, and opens the live preview. The first build of a project can take several minutes.
+   ![Run after a successful first start](images/wizard-run.png)
 
-   ![The Run step after a successful first run](images/wizard-run.png)
+5. **Agent.** Lists the coding agents on your PC (Claude Code, Codex, Grok Build, Claude Desktop, VS Code, Antigravity) and connects the one you choose, showing every file it changes first (see step 4 below). It can also open the agent in your project.
 
-9. **Connects your coding agent**: the **Agent** step lists the coding agents on your PC (Claude Code, Codex, Grok Build, Claude Desktop, VS Code, Antigravity) and connects the one you choose, showing every file it changes first (see step 4 below).
+**Home** holds all your projects. Pin up to three to keep them in front. Pick one and press **Run**, and the phone on the right fills up while your app builds; one line below always says what to do next.
+
+![Home with a project picked, ready to run](images/home.png)
+
+The logo opens a page that shows how TUMR works. **Help** has the guide for the step you were on, all other guides, and a short description of your PC to copy when you report a problem. **Settings** also shows what TUMR found on your PC and how much of it TUMR takes now. The window fits beside your editor, at half a screen or as a narrow strip, and **Break** at the side opens three small games (Snake, Bricks, Sand) for the time a first build takes; the game stops by itself when your app is up.
 
 Every step has a link to the part of this guide that explains it.
 
-The same works from a terminal: `tumr doctor`, `tumr plan <folder>`, `tumr install <folder>`.
+The same works with commands: `tumr doctor`, `tumr plan <folder>`, `tumr install <folder>`. **Prefer commands?** at the end of each step shows them for your project, ready to copy, and **Open PowerShell** opens PowerShell in the project folder with `tumr` ready to use.
 
 ## 3. Your first app
 No app yet? **Create a new project** on the home screen (or `tumr create`) makes an empty Expo, React Native, Flutter, Kotlin or Java project and connects your agent to it: see [Create a new project](create-project.md).
 
-The wizard's **Run** step does this for you. In a terminal, inside your project folder:
+**Run** at the side of the TUMR window does this for you. In a terminal, inside your project folder:
 
 ```powershell
 tumr trust .        # once per folder: allows its build scripts to run
@@ -77,7 +78,7 @@ Other phone sizes: `tumr run --profile large` (or `compact`, `standard`, `fold`,
 ```powershell
 tumr agent setup claude-code     # or: codex, grok-build, claude-desktop, vscode, antigravity
 ```
-It shows exactly what it will write (the MCP server entry and short instructions for the agent) and asks first. The wizard's **Agent** step does the same with buttons:
+It shows exactly what it will write (the MCP server entry and short instructions for the agent) and asks first. **Agent** at the side of the TUMR window does the same with buttons:
 
 ![The Agent step: Connect shows the files it will change before anything is written](images/wizard-agent.png)
  Start your agent in the project folder; for Claude Code, approve the `tumr` MCP server when asked (`/mcp` lists it).

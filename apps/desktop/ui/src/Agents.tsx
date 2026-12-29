@@ -2,6 +2,7 @@
 // `tumr agent … --json` through the desktop app (agents.rs), so the page shows exactly what the
 // CLI would do: the files it changes, as a diff, before anything is written.
 import { type ReactNode, useEffect, useState } from "react";
+import { CircleCheck, CircleHelp, CircleX, Hand } from "lucide-react";
 import { Why } from "./why";
 import { ConnectCard } from "./MatePhone";
 import { agentCli, call } from "./api";
@@ -42,12 +43,15 @@ function loopLine(row: ClientRow, connected: boolean): { ok: boolean; text: stri
     : { ok: false, text: `Automatic error loop off: ${row.name} is not told about errors in the running app until you connect it.` };
 }
 
+/** Installed, or connected although TUMR cannot see it: worth a card of its own. */
+const here = (r: ClientRow): boolean => r.installed || r.local_connected || r.project_connected || r.user_connected;
+
 /** The last folder name of a path. */
 function folderName(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? "";
 }
 
-export function AgentsStep({ project, onBack }: { project: string; onBack: () => void }) {
+export function AgentsStep({ project, onBack, onDone }: { project: string; onBack?: () => void; onDone?: () => void }) {
   const [rows, setRows] = useState<ClientRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = () => {
@@ -60,15 +64,8 @@ export function AgentsStep({ project, onBack }: { project: string; onBack: () =>
 
   return (
     <section>
-      <h2>Connect your coding agent</h2>
+      <h2>Bring your coding agent</h2>
       <Why step="agents" />
-      <p className="agents-intro">
-        Your agent gets the app's screen, problems and controls. With the <strong>error loop</strong>, each build error or crash
-        goes back to it with file and line when it finishes a task, so it keeps fixing. You see every change before it is made.
-      </p>
-      <p className="muted small agents-project">
-        Project <code>{project || "(none chosen)"}</code>
-      </p>
       {rows && rows.some((r) => LOOP[r.id] && r.installed) && !rows.some((r) => LOOP[r.id] && (r.local_connected || r.project_connected || r.user_connected)) && (
         <div className="problem" role="status">
           <strong>The automatic error loop is off.</strong> None of your coding agents is connected, so errors in the running app reach them
@@ -77,16 +74,24 @@ export function AgentsStep({ project, onBack }: { project: string; onBack: () =>
       )}
       {error && <div className="problem" role="alert">{error} <button className="secondary" onClick={load}>Try again</button></div>}
       {!rows && !error && <p className="busy">Looking for coding agents on this PC…</p>}
-      {rows && rows.map((r) => <AgentCard key={r.id} row={r} project={project} onChanged={load} />)}
+      {rows && rows.filter(here).map((r) => <AgentCard key={r.id} row={r} project={project} onChanged={load} />)}
+      {rows && rows.some((r) => !here(r)) && (
+        <details className="found" open={!rows.some(here) || undefined}>
+          <summary>Not on this PC yet: {rows.filter((r) => !here(r)).map((r) => r.name).join(", ")}</summary>
+          {rows.filter((r) => !here(r)).map((r) => <AgentCard key={r.id} row={r} project={project} onChanged={load} />)}
+        </details>
+      )}
       <p className="muted small">
         Another MCP client: <code>tumr agent add &lt;name&gt;</code>, then start <code>tumr.exe mcp --client &lt;name&gt;</code>.
       </p>
       {/* MATE-101: once an agent can work with it */}
       {rows?.some((r) => r.local_connected || r.project_connected || r.user_connected) && <ConnectCard />}
-      <div className="nav">
-        <button className="secondary" onClick={onBack}>Back</button>
-        <span />
-      </div>
+      {onBack && (
+        <div className="nav">
+          <button className="secondary" onClick={onBack}>Back</button>
+          {onDone ? <button className="go" onClick={onDone}>Finish</button> : <span />}
+        </div>
+      )}
     </section>
   );
 }
@@ -177,6 +182,7 @@ function AgentCard({ row, project, onChanged }: { row: ClientRow; project: strin
         </div>
       </div>
       {settings && <LoopControls id={row.id} name={row.name} connect={connect} />}
+      {settings && project && row.installed && <OpenAgent id={row.id} name={row.name} project={project} />}
       {row.installed && !connected && (
         // AUD-P2-29: the status is for this folder; another project may well be connected
         <p className="muted small agent-note" title={row.project_config && project ? `Connections are per folder: ${row.name} may be connected in another project, but not in ${folderName(project)}.` : undefined}>
@@ -254,6 +260,59 @@ function AgentCard({ row, project, onChanged }: { row: ClientRow; project: strin
             <button onClick={() => doctor(true)} disabled={!!busy}>Repair</button>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+interface OpenStep {
+  step: string;
+  label: string;
+  status: "verified" | "not-verified" | "manual" | "failed";
+  detail: string;
+}
+
+function StepIcon({ s }: { s: OpenStep["status"] }) {
+  if (s === "verified") return <CircleCheck aria-label="TUMR saw it" className="ok-icon" />;
+  if (s === "failed") return <CircleX aria-label="failed" className="bad-icon" />;
+  if (s === "manual") return <Hand aria-label="a step for you" className="warn-icon" />;
+  return <CircleHelp aria-label="TUMR could not see it" className="muted-icon" />;
+}
+
+/** CRT-D: opens the connected agent in the project, and says what TUMR saw of it. */
+function OpenAgent({ id, name, project }: { id: string; name: string; project: string }) {
+  const [opening, setOpening] = useState(false);
+  const [steps, setSteps] = useState<OpenStep[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const open = () => {
+    setOpening(true);
+    setError(null);
+    agentCli<{ steps: OpenStep[] }>({ action: "open", client: id, project })
+      .then((v) => setSteps(v.steps))
+      .catch((e) => setError(String(e).replace(/^Error:\s*/, "")))
+      .finally(() => setOpening(false));
+  };
+  return (
+    <div className="open-agent">
+      {!steps && (
+        <button className="secondary" onClick={open} disabled={opening}>
+          {opening ? `Opening ${name}… (up to a minute)` : `Open ${name} in ${folderName(project)}`}
+        </button>
+      )}
+      {error && <div className="problem" role="alert">{error}</div>}
+      {steps && (
+        <>
+          <ul className="open-steps">
+            {steps.map((s) => (
+              <li key={s.step}>
+                <StepIcon s={s.status} />
+                <strong>{s.label}</strong>
+                <span className="small muted">{s.detail}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="small muted">Only what TUMR could see is marked done; a question mark means it may have happened, or not yet.</p>
+        </>
       )}
     </div>
   );

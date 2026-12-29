@@ -40,7 +40,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1);
   }
   rmSync(to, { recursive: true, force: true });
-  cpSync(from, to, { recursive: true });
+  // the main window's own faces are never used in the panel
+  cpSync(from, to, { recursive: true, filter: (f) => !f.endsWith(".woff2") });
   for (const f of readdirSync(to).filter((f) => f.endsWith(".css"))) {
     const css = readFileSync(join(to, f), "utf8");
     const own = followVsCode(css);

@@ -69,6 +69,17 @@ $lines.Add("| Package | Version | Licence |")
 $lines.Add("|---|---|---|")
 foreach ($p in $npm) { $lines.Add("| $($p.name) | $($p.version) | $($p.license) |") }
 $lines.Add("")
+$lines.Add("## Fonts in the desktop UI (3)")
+$lines.Add("")
+$lines.Add("| Font | Licence | Source |")
+$lines.Add("|---|---|---|")
+$lines.Add("| Geist, Geist Mono, Geist Pixel (Square) | OFL-1.1 | https://github.com/vercel/geist-font |")
+$lines.Add("")
+# the font licence asks for its text beside the fonts
+$lines.Add('```text')
+foreach ($l in (Get-Content "apps/desktop/ui/src/fonts/OFL.txt" -Encoding UTF8)) { $lines.Add($l.TrimEnd()) }
+$lines.Add('```')
+$lines.Add("")
 $lines.Add("## Files in the TUMR Create Java template (1)")
 $lines.Add("")
 $lines.Add("TUMR Create writes these into new Java projects unchanged (``crates/tumr-create/templates/java``).")

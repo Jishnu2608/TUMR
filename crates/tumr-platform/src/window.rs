@@ -2,6 +2,9 @@
 //! instead of opening a second one).
 
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateIconFromResourceEx, EnumWindows, GetForegroundWindow, GetWindowTextW,
@@ -50,6 +53,27 @@ pub fn focus_window_of(pid: u32) -> bool {
         SetForegroundWindow(s.found);
     }
     true
+}
+
+/// Gives the title bar of `hwnd` its own colours (`0xRRGGBB`), so it is one surface with the
+/// window below. Windows 11 only: Windows 10 keeps its title bar. Returns whether it was done.
+#[must_use]
+pub fn set_title_bar(hwnd: isize, back: u32, text: u32) -> bool {
+    let set = |what: i32, rgb: u32| {
+        // Windows keeps a colour as 0x00BBGGRR
+        let bgr = (rgb & 0xff) << 16 | rgb & 0xff00 | rgb >> 16 & 0xff;
+        // SAFETY: the pointer is to a u32 alive for the call, with its size; an unknown window
+        // or attribute is answered with an error code.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd as HWND,
+                what.cast_unsigned(),
+                (&raw const bgr).cast(),
+                4,
+            ) == 0
+        }
+    };
+    set(DWMWA_CAPTION_COLOR, back) && set(DWMWA_TEXT_COLOR, text)
 }
 
 /// The picture in an `.ico` file for `size` pixels: that size, else the next larger one, else the
@@ -181,6 +205,7 @@ mod tests {
     #[test]
     fn a_window_that_is_gone_gets_no_icon() {
         assert!(!set_icons(0, &[], &[]));
+        assert!(!set_title_bar(0, 0x20_252b, 0xf2_f0ea));
     }
 
     #[test]
