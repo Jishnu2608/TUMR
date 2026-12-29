@@ -64,6 +64,35 @@ Details: [docs/user/agents.md](docs/user/agents.md).
 - **Built for VS Code too.** Run on the emulator or your phone from the Command Palette, see the phone in a panel beside your code, and find runtime problems in the Problems panel.
 - **Private by design.** Everything runs on your computer. No account, no cloud service, no telemetry.
 
+## Next to Android Studio
+
+Android Studio is Google's complete IDE. TUMR is a small runtime that brings the running app to the editor and the coding agent you already use. They work side by side on one PC: TUMR keeps its tools in its own folder.
+
+| | TUMR | Android Studio |
+|---|---|---|
+| Windows installer | **7.7 MB** | 1.5 GB |
+| What it is | A runtime beside your own editor and agent | A complete IDE with editor, designer and profilers |
+| PC memory | 8 GB with your own phone, 16 GB with the emulator | 8 GB, or 16 GB with the emulator; 32 GB recommended |
+| Free disk space with the emulator | 20 GB | 16 GB; 32 GB or more recommended |
+| Android tools | Reads your project and installs what it needs | Setup wizard and SDK Manager |
+| Projects | Kotlin, Java, Flutter, React Native, Expo and web apps, one workflow | Native Android at its core, more through plugins |
+| Coding agents | Claude Code, Codex, Grok Build, Antigravity, Copilot and any MCP client | Gemini's agent mode built in, with support for MCP servers |
+| Runs on | Windows 11 | Windows, macOS, Linux and ChromeOS |
+
+<sub>As of 29 December 2026: TUMR 0.1.40 and Android Studio Rabbit 3 (2026.2.3 Patch 1), from Google's [download page](https://developer.android.com/studio) and [system requirements](https://developer.android.com/studio/install). Both download the Android SDK and an emulator image after the installation. TUMR's own figures below were measured on one Windows 11 PC with the current development version.</sub>
+
+### Built in Rust
+
+The runtime, the command line and the desktop app's core are written in Rust, about 110,000 lines including the tests. For you that means:
+
+- **Small.** The installer is about 200 times smaller than Android Studio's, and the installed app takes about 30 MB.
+- **Light in the background.** The service uses about 22 MB of memory while it waits for your next run.
+- **Quick to answer.** A command such as `tumr device list` typically returns in about 30 ms, so your agent spends its time on your code.
+- **Native.** The programs are compiled for Windows and start directly. The desktop window uses the WebView2 that is part of Windows 11.
+- **Memory-safe by design.** Rust's compiler rules out whole classes of memory errors in safe code, which suits a service that works beside you all day.
+
+Your app itself is built by its own official tools, such as Gradle, Flutter and Metro, so the result is the same one you ship.
+
 ## Get started
 
 1. **Install** — download the installer and run it. It installs for your Windows user, without administrator rights.
@@ -85,7 +114,7 @@ The full walk-through is in the **[getting-started guide](docs/user/getting-star
 | Operating system | Windows 11 x64 (build 22000 or later) |
 | Processor | Virtualization (VT-x / AMD-V) turned on in the firmware |
 | Memory | 16 GB recommended, 8 GB minimum |
-| Disk | About 60 MB for the app, plus 8–15 GB for toolchains and one emulator image |
+| Disk | About 30 MB for the app; 20 GB free for the Android tools and one emulator image |
 
 The app tells you if anything is missing and turns on Windows Hypervisor Platform for you when needed. Details: [requirements](docs/user/requirements.md).
 
