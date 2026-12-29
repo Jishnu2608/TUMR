@@ -10,6 +10,7 @@ Toolchain Universal Mobile Runtime shows your Android app running on an emulator
 | [Requirements](requirements.md) | What your PC needs, and what the runtime installs for you |
 | [Your phone over USB](phones.md) | Run, preview and debug your app on a real Android phone |
 | [TUMR Mate](tumr-mate.md) | Your projects on the phone without installing each one, over a cable or Wi-Fi, and demos without the PC |
+| [Supported versions](versions.md) | The versions of each framework tested with TUMR |
 | [Web apps](web-apps.md) | A web app (Vite, Next.js, plain HTML, ...) in Chrome on the emulator or your phone |
 | [Agents](agents.md) | Claude Code, Codex and other MCP clients: setup, tools, permissions |
 | [VS Code](vscode.md) | The extension: run on the emulator, phone preview panel, Problems panel, Copilot agent mode |

@@ -21,6 +21,7 @@ const files = [
   ["docs/user/phones.md", "phones.md"],
   ["docs/user/tumr-mate.md", "tumr-mate.md"],
   ["docs/user/web-apps.md", "web-apps.md"],
+  ["docs/user/versions.md", "versions.md"],
   ["docs/user/phone-testing.md", "phone-testing.md"],
   ["docs/user/vscode.md", "vscode.md"],
   ["docs/user/uninstall-and-data.md", "uninstall-and-data.md"],

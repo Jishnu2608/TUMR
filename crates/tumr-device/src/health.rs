@@ -105,6 +105,54 @@ pub fn check_app_drawn(adb_port: u16, serial: &str) -> Option<&'static str> {
     app_not_drawn(&look()?, &nodes).then_some(APP_NOT_DRAWN)
 }
 
+/// MATE-147: what TUMR says when the emulator's own display shows nothing of what Android draws.
+pub const DISPLAY_BROKEN: &str = "The emulator's display stopped showing the app: Android draws it, but the emulator shows one single colour (its GPU session broke). Stop the emulator and run again (`tumr device stop <profile>`, then `tumr run`); if it keeps happening, run with the software GPU: `tumr run --gpu swiftshader` (slower; later runs keep it, `tumr run --gpu host` returns to the graphics card).";
+
+/// So many new graphics errors mean that the session is broken; a healthy one writes none.
+const GL_ERRORS: usize = 5;
+
+/// How often the emulator could not read its own picture back (`glReadPixels error 0x506`: the
+/// framebuffer is incomplete). Seen 2026-12-28 while its display was white.
+#[must_use]
+pub fn gl_errors(log: &std::path::Path) -> usize {
+    std::fs::read(log).map_or(0, |b| {
+        String::from_utf8_lossy(&b)
+            .matches("glReadPixels error")
+            .count()
+    })
+}
+
+/// The display shows one single colour while Android's own picture has content. Android's picture
+/// alone does not tell: it was right while the display was white.
+fn display_broken(display: &Health, android: &Health) -> bool {
+    display.colours == 1 && android.colours >= MIN_COLOURS
+}
+
+/// MATE-147: whether the emulator's display still shows what Android draws. `errors`: the graphics
+/// errors since the app was started.
+#[must_use]
+pub fn check_display(
+    adb_port: u16,
+    serial: &str,
+    display: &crate::grpc::Emulator,
+    errors: usize,
+) -> Option<&'static str> {
+    if errors >= GL_ERRORS {
+        return Some(DISPLAY_BROKEN);
+    }
+    let shown = || {
+        let (pixels, w, h) = display.screenshot_rgba().ok()?;
+        Some(assess_pixels(w, h, &pixels))
+    };
+    if shown()?.colours != 1 {
+        return None;
+    }
+    let time = std::time::Duration::from_secs(20);
+    let raw = crate::adb::shell_bytes(adb_port, serial, "screencap", time).ok()?;
+    // the display again: the first look may have met a screen on its way in
+    display_broken(&shown()?, &assess(&raw)).then_some(DISPLAY_BROKEN)
+}
+
 /// Checks `w × h` RGBA pixels (gRPC `RGBA8888` screenshot or a screencap body).
 #[must_use]
 #[allow(clippy::many_single_char_names)] // w/h/i/r/g/b/p: image maths
@@ -205,6 +253,26 @@ pub(crate) mod tests {
             &black,
             &[node("3:37", 10, 5), node("100%", 90, 5)]
         ));
+    }
+
+    #[test]
+    fn a_white_display_over_a_drawn_app_is_broken() {
+        let white = assess(&frame(108, 240, |_, _| [255, 255, 255, 255]));
+        #[allow(clippy::cast_possible_truncation)]
+        let app = assess(&frame(108, 240, |x, y| [(x * 2) as u8, y as u8, 120, 255]));
+        assert!(super::display_broken(&white, &app));
+        assert!(!super::display_broken(&app, &app));
+        // an app that is all white itself is no finding
+        assert!(!super::display_broken(&white, &white));
+        let log = std::env::temp_dir().join(format!("tumr-gl-{}.log", std::process::id()));
+        std::fs::write(
+            &log,
+            "a\nERROR | glReadPixels error 0x506\nglReadPixels error 0x506\n",
+        )
+        .unwrap();
+        assert_eq!(super::gl_errors(&log), 2);
+        std::fs::remove_file(&log).unwrap();
+        assert_eq!(super::gl_errors(&log), 0);
     }
 
     #[test]

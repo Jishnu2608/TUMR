@@ -490,6 +490,9 @@ pub struct ProjectPlanParams {
     /// else `emulator`. `phone` leaves out the emulator and its system image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// MATE-144: plan with the Flutter that TUMR Mate carries, though an older one would do.
+    #[serde(default)]
+    pub mate_flutter: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

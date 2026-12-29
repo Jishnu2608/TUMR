@@ -1157,6 +1157,12 @@ pub(crate) fn build_plan(
             .filter(|(at, _)| *at >= newest_install)
             .and_then(|(_, json)| serde_json::from_str::<tumr_env::EnvReport>(&json).ok())
             .filter(|r| r.tumr == env!("CARGO_PKG_VERSION"))
+            // a tool that was removed since stayed in every plan: "not installed", and
+            // `tumr install` had nothing to do
+            .filter(|r| {
+                let there = |p: &str| std::path::Path::new(p).exists();
+                r.tools.iter().all(|t| there(&t.path)) && r.jdks.iter().all(|j| there(&j.home))
+            })
     };
     let env = match stored {
         Some(env) => env,
@@ -1167,6 +1173,10 @@ pub(crate) fn build_plan(
         Some(f) => tumr_resolver::project::new_project_facts(f.detected_as(), &p.path),
         None => tumr_resolver::project::read(root),
     };
+    // MATE-144: another version than the project pins would not open in Mate either
+    if p.mate_flutter && facts.flutter_pinned.is_none() {
+        facts.flutter_pinned = Some(tumr_installer::catalog::MATE_FLUTTER.into());
+    }
     // `flutter.*` values come from the installed Flutter SDK (NDK, SDK levels)
     if let Some(f) = env.tools.iter().find(|t| t.name == "flutter") {
         let bin = std::path::Path::new(&f.path);

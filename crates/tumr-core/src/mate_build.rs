@@ -1310,6 +1310,38 @@ mod tests {
         assert!(!OWN_ENGINES.contains(&minor("0.89.1").unwrap()));
     }
 
+    /// MATE-145: the versions the user guide states are the ones the code opens.
+    #[test]
+    fn the_stated_versions_are_the_ones_of_the_code() {
+        let file = include_str!("../../../knowledge-pack/versions.json");
+        let all: serde_json::Value = serde_json::from_str(file).unwrap();
+        let mate = |id: &str| {
+            let list = all["frameworks"].as_array().unwrap();
+            list.iter().find(|f| f["id"] == id).unwrap()["mate"].clone()
+        };
+        let line = |v: &str, parts: usize| v.split('.').take(parts).collect::<Vec<_>>().join(".");
+        let standards = tumr_mate::check::Contents::standards();
+        let (mut expo, mut native) = (Vec::new(), Vec::new());
+        for (_, c) in &standards {
+            native.push(line(&c.react_native, 2));
+            expo.push(line(&c.modules["expo"], 1));
+        }
+        assert_eq!(mate("expo")["direct"], serde_json::json!(expo));
+        assert_eq!(mate("react-native")["direct"], serde_json::json!(native));
+        assert_eq!(
+            mate("flutter")["direct"],
+            serde_json::json!([tumr_installer::catalog::MATE_FLUTTER])
+        );
+        let built = mate("react-native")["built"].clone();
+        let of = |i: usize| minor(&format!("{}.0", built[i].as_str().unwrap())).unwrap();
+        assert!(OWN_ENGINES.contains(&of(0)) && OWN_ENGINES.contains(&of(1)));
+        assert_eq!(of(0), *OWN_ENGINES.start());
+        for sdk in mate("expo")["built"].as_array().unwrap() {
+            let sdk: u32 = sdk.as_str().unwrap().parse().unwrap();
+            assert!(SDK_OF.iter().any(|(_, s)| *s == sdk), "SDK {sdk}");
+        }
+    }
+
     #[test]
     fn two_versions_that_exclude_each_other_are_named() {
         let all = vec![

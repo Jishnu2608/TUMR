@@ -28,6 +28,9 @@ release it drafts, so add that section before you run it. Changes not released y
 - **Phones stay connected on a busy PC:** TUMR gives its adb server more time under full load and brings a missing phone back by itself.
 - **Expo plans are complete:** the Build-Tools version of Expo's own libraries is part of the plan.
 - **Web errors arrive every time:** with Vite and Next.js an error shows up however quickly you save, and Vite's name the right line.
+- **A white or stuck emulator screen repairs itself:** TUMR compares the emulator's display with what Android draws, starts the emulator again when they differ, and opens your project where you were.
+- **The right Flutter for TUMR Mate with one yes:** TUMR offers to install the Flutter version that TUMR Mate carries beside an older one.
+- **Supported versions in the guide:** which versions of each framework are tested with TUMR and open in TUMR Mate.
 - **The emulator rests when you do:** ten minutes after the last use TUMR saves the emulator and ends it, which gives back its memory. Save a file or run your project, and both are there again.
 - **See what takes what:** `tumr status`, the settings of the window and the VS Code menu show the memory and processor use of TUMR, the emulator and the build tools.
 - **PCs with 8 GB:** setup recommends your phone, which leaves about 7 GB of memory free.

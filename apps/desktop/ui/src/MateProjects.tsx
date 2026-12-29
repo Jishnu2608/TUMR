@@ -12,8 +12,10 @@ export interface Reason {
   silent?: boolean;
 }
 export interface Choice {
-  reason: "limits" | "no-mate" | "custom-mate" | "packages" | "not-in-mate" | "android" | "prebuild";
+  reason: "limits" | "no-mate" | "custom-mate" | "flutter" | "packages" | "not-in-mate" | "android" | "prebuild";
   message: string;
+  /** `flutter`: the version TUMR Mate carries */
+  flutter?: string;
   /** false: a web project, which has no app of its own */
   own_app?: boolean;
   reasons?: Reason[] | null;
@@ -144,6 +146,19 @@ export function MateProject({ path, device, exists, busy, onBusy, onResult, emul
       await call("mate.install", { confirmed: true, target: device });
       await open("preview");
     });
+  const installFlutter = (version: string) =>
+    work(`Installing Flutter ${version}…`, async () => {
+      const { job_id } = await call<{ job_id: string }>("install.start", { path, mate_flutter: true });
+      for (;;) {
+        const job = await call<{ state: string; message?: string | null }>("install.status", { job_id });
+        if (job.state !== "running") {
+          if (job.state !== "done") throw new Error(job.message ?? `Flutter ${version} was not installed (${job.state})`);
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      await open("preview");
+    });
   const lookBuild = () => work("Looking what is needed…", async () => setPlan(await call("mate.build", { paths: [path], target: device })));
   const doBuild = () =>
     work("Building a TUMR Mate for this project…", async () => {
@@ -199,6 +214,11 @@ export function MateProject({ path, device, exists, busy, onBusy, onResult, emul
             {choice.reason === "custom-mate" && (
               <button className="primary" disabled={busy} onClick={lookBuild}>
                 <Hammer aria-hidden /> Build a TUMR Mate for it
+              </button>
+            )}
+            {choice.reason === "flutter" && choice.flutter && (
+              <button className="primary" disabled={busy} onClick={() => installFlutter(choice.flutter ?? "")}>
+                Install Flutter {choice.flutter} and open
               </button>
             )}
             {choice.reason === "prebuild" && (

@@ -463,6 +463,7 @@ fn choice(c: &Value) -> Value {
         "limits" => "tell the user what will not work and ask: in TUMR Mate all the same (run_project again with accept_limits), or as its own app (route `app`)",
         "no-mate" => "TUMR Mate is not on the device. Ask the user: they install it with `tumr mate install`, or you run the project as its own app (route `app`)",
         "custom-mate" => "TUMR Mate lacks native modules of this project. Ask the user: they build one that has them with `tumr mate build <folder>`, or you run the project as its own app (route `app`)",
+        "flutter" => "TUMR's Flutter is older than the one TUMR Mate carries. Ask the user: `tumr mate start` in the project's folder installs the right one after their yes (about 1.8 GB), or you run the project as its own app (route `app`)",
         "prebuild" => "making the android folder changes the user's project: tell them what the reasons say and ask. After their yes run `npx expo prebuild --platform android` in its folder, then run_project again",
         "packages" => "install the project's packages with the command in `error`, then run_project again",
         _ if c["own_app"] == false => "tell the user the reasons; a web project opens in the device's browser with route `app`",
@@ -1251,6 +1252,7 @@ mod choice_tests {
             "limits",
             "no-mate",
             "custom-mate",
+            "flutter",
             "not-in-mate",
             "prebuild",
         ] {

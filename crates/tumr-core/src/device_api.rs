@@ -253,6 +253,23 @@ fn usb_notes(
     notes
 }
 
+/// MATE-147: emulators that ended by themselves; one that TUMR stops is taken off the list first.
+static CRASHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn crashed() -> std::sync::MutexGuard<'static, Vec<String>> {
+    CRASHED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether the emulator with this serial ended by itself; told once.
+fn has_crashed(serial: &str) -> bool {
+    let mut all = crashed();
+    let before = all.len();
+    all.retain(|s| s != serial);
+    all.len() != before
+}
+
 /// Reports of the running emulators the product started (exited ones are dropped).
 pub(crate) fn running(state: &ApiState) -> Vec<tumr_device::emulator::BootReport> {
     let mut map = state
@@ -263,6 +280,7 @@ pub(crate) fn running(state: &ApiState) -> Vec<tumr_device::emulator::BootReport
         let alive = inst.is_running();
         if !alive {
             tracing::warn!(avd = %name, "emulator exited");
+            crashed().push(inst.report.serial.clone());
         }
         alive
     });
@@ -1786,7 +1804,13 @@ fn watch_screen(state: &ApiState, serial: String) {
             std::thread::sleep(pause);
             let Some(state) = weak.upgrade() else { break };
             if !running(&state).iter().any(|r| r.serial == serial) {
-                break;
+                // taken off first: the new emulator may get the same serial
+                watched().retain(|s| *s != serial);
+                frozen().retain(|s| *s != serial);
+                if has_crashed(&serial) {
+                    crate::run_api::recover_frozen(&state, &serial);
+                }
+                return;
             }
             let (focus, pid) = tumr_device::focus::state_and_bluetooth(port, &serial);
             if focus == tumr_device::focus::Focus::Unknown && !answers(port, &serial) {
@@ -1796,6 +1820,11 @@ fn watch_screen(state: &ApiState, serial: String) {
                     frozen().push(serial.clone());
                     tracing::warn!(serial = %serial, silent, idle, "the emulator does not answer any more");
                     say_warning(&state, &frozen_note(&serial).unwrap_or_default());
+                    // nothing is lost: it takes no processor time and never came back
+                    if idle && crate::run_api::recover_frozen(&state, &serial) {
+                        (silent, still) = (0, tumr_device::emulator::Idle::default());
+                        frozen().retain(|s| *s != serial);
+                    }
                 }
                 pause = CHECK;
                 continue;

@@ -5,6 +5,7 @@ public package names. Exit code 1 when a newer version is out or a base line can
 
   python scripts/versions.py            compare
   python scripts/versions.py --write    put the new versions into the file (what was tested stays)
+  python scripts/versions.py --pages    write the tables of the user guide from the file (offline)
 """
 import datetime as dt
 import email.utils
@@ -98,8 +99,43 @@ def look(entry: dict) -> tuple[str, str | None]:
     return top(rows), top(old) if old else None
 
 
+def tested(e: dict) -> str:
+    """Only what passed: `3.38 to 3.50` when both ends did."""
+    done = sorted(e["tested"], key=numbers)
+    if e["from"] in done and e["to"] in done and e["from"] != e["to"]:
+        return f"{e['from']} to {e['to']}"
+    return ", ".join(done)
+
+
+def in_mate(e: dict) -> tuple[str, str]:
+    """How a project opens in TUMR Mate: directly, and with a Mate built on the PC."""
+    m = e["mate"]
+    if m["direct"] == "any":
+        return "All tested versions", "Not needed"
+    built = f"{m['built'][0]} to {m['built'][1]}" if "built" in m else "–"
+    return " and ".join(m["direct"]), built
+
+
+def put(page: str, table: str) -> None:
+    file = FILE.parent.parent / "docs/user" / page
+    text = file.read_text("utf8")
+    start, end = "<!-- versions: scripts/versions.py --pages -->", "<!-- /versions -->"
+    before, rest = text.split(start)
+    file.write_text(f"{before}{start}\n{table}\n{end}{rest.split(end)[1]}", "utf8", newline="\n")
+
+
+def pages(data: dict) -> None:
+    rows = [f"| {e['name']} | {tested(e)} |" for e in data["frameworks"] if e["tested"]]
+    put("versions.md", "\n".join(["| Framework | Tested versions |", "|---|---|", *rows, "", f"Last checked: {data['checked']}"]))
+    rows = [f"| {e['name']} | {' | '.join(in_mate(e))} |" for e in data["frameworks"] if "mate" in e and e["id"] not in ("agp", "gradle")]
+    put("tumr-mate.md", "\n".join(["| Framework | Opens directly | With a TUMR Mate built on your PC |", "|---|---|---|", *rows]))
+
+
 def main() -> int:
     data = json.loads(FILE.read_text("utf8"))
+    if "--pages" in sys.argv:
+        pages(data)
+        return 0
     with ThreadPoolExecutor(6) as pool:
         found = list(pool.map(look, data["frameworks"]))
     due = []

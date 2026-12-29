@@ -105,6 +105,22 @@ A web project needs a `build` script that makes finished pages (`dist`, `build` 
 - **Something only an app of its own can do:** a card on the phone says so while the project runs,
   with **Run as its own app**.
 
+## Versions
+
+<!-- versions: scripts/versions.py --pages -->
+| Framework | Opens directly | With a TUMR Mate built on your PC |
+|---|---|---|
+| Flutter | 3.50.4 | – |
+| Expo SDK | 58 and 57 | 55 to 56 |
+| React Native | 0.88 and 0.86 | 0.83 to 0.87 |
+| Kotlin | All tested versions | Not needed |
+| Next.js | All tested versions | Not needed |
+| Vite | All tested versions | Not needed |
+<!-- /versions -->
+
+Every other version runs as its own app with `tumr mate start --full`, and TUMR Mate's list opens it
+from there. For Flutter, TUMR installs the version that TUMR Mate carries when you say yes.
+
 ## Good to know
 
 - Projects in TUMR Mate share one Android app: a permission you allow counts for all of them. Open

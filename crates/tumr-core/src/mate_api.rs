@@ -225,6 +225,9 @@ pub(crate) fn place(
         }
     }
     if !report.answer.opens() {
+        if let Some(c) = flutter_offer(state, folder, (&package, &mate), api, &caches, &report) {
+            return Ok(Place::Choice(c));
+        }
         let m = if report.other_engine() {
             let (_, _, better) = choose(folder, Contents::standards(), api, &caches);
             if better.other_engine() {
@@ -265,6 +268,60 @@ pub(crate) fn place(
     let engine = crate::mate_host::engine_of(report.kind);
     let host = crate::mate_host::MateHost::new(state, link, folder, engine, mate.engine);
     Ok(Place::Here(host, report.reasons))
+}
+
+/// MATE-144: when only TUMR's own, older Flutter keeps the project out of this Mate: what a
+/// person can say yes to.
+fn flutter_offer(
+    state: &ApiState,
+    folder: &Path,
+    (package, mate): (&str, &Contents),
+    api: Option<u32>,
+    caches: &Dart,
+    report: &Report,
+) -> Option<Value> {
+    let old = old_flutter(state, folder)?;
+    let with = Dart {
+        flutter: Some(mate.flutter.clone()),
+        caches: caches.caches.clone(),
+    };
+    let (_, _, then) = choose(folder, vec![(package.into(), mate.clone())], api, &with);
+    if !then.answer.opens() && !packages_missing(&then) {
+        return None;
+    }
+    let new = &mate.flutter;
+    Some(json!({
+        "reason": "flutter", "flutter": new, "lost": 0,
+        "message": format!("TUMR Mate opens Flutter projects built with Flutter {new}, and TUMR has {old} here. TUMR can install {new} beside it (a download of about 1.8 GB)"),
+        "answer": report.answer, "reasons": report.reasons,
+    }))
+}
+
+/// The version of TUMR's own Flutter that builds this project, when it is older than Mate's and
+/// the project pins none. A Flutter of the user's comes before TUMR's, so installing another one
+/// would change nothing there.
+fn old_flutter(state: &ApiState, folder: &Path) -> Option<String> {
+    use tumr_resolver::version::Version;
+    let params = tumr_api::methods::ProjectPlanParams {
+        path: folder.display().to_string(),
+        rescan: false,
+        framework: None,
+        target: None,
+        mate_flutter: false,
+    };
+    let (facts, plan) = crate::api_server::build_plan(state, &params).ok()?;
+    if facts.flutter_pinned.is_some() {
+        return None;
+    }
+    let item = plan.items.iter().find(|i| i.component == "flutter")?;
+    let tumr_resolver::plan::Action::Reuse { path, version } = &item.action else {
+        return None;
+    };
+    let own = Path::new(path).starts_with(state.toolchains.join("flutter"));
+    let mate = Version::parse(tumr_installer::catalog::MATE_FLUTTER)?;
+    version
+        .clone()
+        .filter(|v| own && Version::parse(v).is_some_and(|v| v < mate))
 }
 
 /// MATE-129: nothing but the packages stands in the way (a new project has none yet).

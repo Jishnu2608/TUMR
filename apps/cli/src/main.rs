@@ -198,7 +198,7 @@ enum MateAction {
         /// With `--full`: with its icon (`--show-icon=false`: without it again).
         #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true, requires = "full")]
         show_icon: Option<bool>,
-        /// Install a missing TUMR Mate without asking.
+        /// Install a missing TUMR Mate, or the Flutter it needs, without asking.
         #[arg(long)]
         yes: bool,
         /// Print the result as JSON and end.
@@ -1954,6 +1954,7 @@ async fn plan(
         rescan,
         framework: None,
         target: run_on,
+        mate_flutter: false,
     })
     .unwrap_or_default();
     let out: Value = match client.call(methods::PROJECT_PLAN, params).await {

@@ -13,7 +13,17 @@
       "list": "flutter",
       "source": "https://docs.flutter.dev/release/archive",
       "tested": {
-        "3.38": "2026-12-29"
+        "3.38": "2026-12-29",
+        "3.50": "2026-12-29"
+      },
+      "mate": {
+        "direct": [
+          "3.50.4"
+        ],
+        "exact": true
+      },
+      "mate_tested": {
+        "3.50.4": "2026-12-29"
       }
     },
     {
@@ -25,7 +35,22 @@
       "list": "npm",
       "name_there": "expo",
       "source": "https://docs.expo.dev/versions/latest/",
-      "tested": {}
+      "tested": {
+        "58": "2026-12-29"
+      },
+      "mate": {
+        "direct": [
+          "58",
+          "57"
+        ],
+        "built": [
+          "55",
+          "56"
+        ]
+      },
+      "mate_tested": {
+        "58": "2026-12-29"
+      }
     },
     {
       "id": "react-native",
@@ -39,6 +64,19 @@
       "tested": {
         "0.83": "2026-12-29",
         "0.89": "2026-12-29"
+      },
+      "mate": {
+        "direct": [
+          "0.88",
+          "0.86"
+        ],
+        "built": [
+          "0.83",
+          "0.87"
+        ]
+      },
+      "mate_tested": {
+        "0.83": "2026-12-29"
       }
     },
     {
@@ -51,6 +89,13 @@
       "name_there": "https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin",
       "source": "https://kotlinlang.org/docs/releases.html",
       "tested": {
+        "2.3": "2026-12-29",
+        "2.5": "2026-12-29"
+      },
+      "mate": {
+        "direct": "any"
+      },
+      "mate_tested": {
         "2.3": "2026-12-29",
         "2.5": "2026-12-29"
       }
@@ -67,6 +112,13 @@
       "tested": {
         "8.13": "2026-12-29",
         "9.5": "2026-12-29"
+      },
+      "mate": {
+        "direct": "any"
+      },
+      "mate_tested": {
+        "8.13": "2026-12-29",
+        "9.5": "2026-12-29"
       }
     },
     {
@@ -78,6 +130,13 @@
       "list": "gradle",
       "source": "https://gradle.org/releases/",
       "tested": {
+        "9.2": "2026-12-29",
+        "9.9": "2026-12-29"
+      },
+      "mate": {
+        "direct": "any"
+      },
+      "mate_tested": {
         "9.2": "2026-12-29",
         "9.9": "2026-12-29"
       }
@@ -111,7 +170,13 @@
       "list": "npm",
       "name_there": "next",
       "source": "https://nextjs.org/docs",
-      "tested": {}
+      "tested": {},
+      "mate": {
+        "direct": "any"
+      },
+      "mate_tested": {
+        "16": "2026-12-29"
+      }
     },
     {
       "id": "vite",
@@ -125,7 +190,15 @@
       "tested": {
         "7": "2026-12-29",
         "8": "2026-12-29"
+      },
+      "mate": {
+        "direct": "any"
+      },
+      "mate_tested": {
+        "7": "2026-12-29",
+        "8": "2026-12-29"
       }
     }
-  ]
+  ],
+  "mate_note": "`mate`: what opens in TUMR Mate directly, and what in a Mate built on the PC (`tumr mate build`); every other version runs as its own app. `mate_tested` like `tested`."
 }

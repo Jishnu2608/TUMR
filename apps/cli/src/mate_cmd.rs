@@ -402,6 +402,8 @@ enum Way {
     Install,
     /// A custom Mate, then in it (TMW-05).
     Build,
+    /// The Flutter that TUMR Mate carries, then in it (MATE-144).
+    Flutter,
     /// The project's `android` folder, then its own app (MATE-126).
     Prebuild,
 }
@@ -420,6 +422,7 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
     let mut route = a.route;
     let mut installed = false;
     let mut built = false;
+    let mut flutter = false;
     let mut prebuild = false;
     let v = loop {
         let params = json!({ "path": folder, "route": route, "accept_limits": route == "preview",
@@ -466,6 +469,14 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
                     return done;
                 }
                 installed = true;
+            }
+            Some(Way::Flutter) if !flutter => {
+                let what = json!({ "path": folder, "mate_flutter": true });
+                let done = crate::install_cmd::install_params(target, what, true).await;
+                if done != ExitCode::SUCCESS {
+                    return done;
+                }
+                flutter = true;
             }
             Some(Way::Build) if !built => {
                 let done = build(
@@ -540,6 +551,7 @@ fn choose(reason: &str, person: bool, install: bool, own_app: bool) -> Option<Wa
     let full = |answer: &str| (own_app && matches!(answer, "f" | "full")).then_some(Way::Full);
     match reason {
         "no-mate" if install => Some(Way::Install),
+        "flutter" if install => Some(Way::Flutter),
         _ if !person => None,
         "no-mate" => match ask(&or_own("Install TUMR Mate now", "i")).as_str() {
             "i" | "install" => Some(Way::Install),
@@ -547,6 +559,10 @@ fn choose(reason: &str, person: bool, install: bool, own_app: bool) -> Option<Wa
         },
         "custom-mate" => match ask(&or_own("Build a TUMR Mate for it", "b")).as_str() {
             "b" | "build" => Some(Way::Build),
+            other => full(other),
+        },
+        "flutter" => match ask(&or_own("Install that Flutter now", "i")).as_str() {
+            "i" | "install" => Some(Way::Flutter),
             other => full(other),
         },
         "limits" => match ask(&or_own("Open it in TUMR Mate anyway", "p")).as_str() {
@@ -885,6 +901,9 @@ fn choice_text(c: &Value, folder: &str) -> String {
         Some("no-mate") => format!("Install it with `tumr mate install`. {own_app}"),
         Some("custom-mate") => {
             format!("A TUMR Mate made for it: `tumr mate build \"{folder}\"`. {own_app}")
+        }
+        Some("flutter") => {
+            format!("Run `tumr mate start \"{folder}\"` in a terminal to install it. {own_app}")
         }
         Some("packages" | "prebuild") => return lines.join("\n"),
         Some("limits") => format!("To open it anyway: `tumr mate start --preview`. {own_app}"),

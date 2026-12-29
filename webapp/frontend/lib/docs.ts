@@ -123,6 +123,14 @@ const all: DocPage[] = [
     source: { kind: "generated", file: "web-apps.md", format: "md" },
   },
   {
+    slug: ["guides", "versions"],
+    title: "Supported versions",
+    description: "The versions of Flutter, Expo, React Native, Kotlin and web frameworks tested with TUMR.",
+    search: { title: "Supported framework versions", description: "Which versions of Flutter, Expo, React Native, Kotlin, the Android Gradle Plugin, Vite and Next.js are tested with TUMR on Android." },
+    group: "Guides",
+    source: { kind: "generated", file: "versions.md", format: "md" },
+  },
+  {
     slug: ["guides", "phone-testing"],
     title: "Help test on your phone",
     description: "Phones tested so far, and the checks volunteers can run on theirs.",
@@ -286,6 +294,7 @@ const linkMap: Record<string, string> = {
   "uninstall-and-data.md": "/docs/uninstall/",
   "phones.md": "/docs/guides/phones/",
   "web-apps.md": "/docs/guides/web-apps/",
+  "versions.md": "/docs/guides/versions/",
   // before its first release Mate's guide is read in the repository
   "tumr-mate.md": mateIsOut ? "/docs/guides/tumr-mate/" : `${site.repository}/blob/main/docs/user/tumr-mate.md`,
   "phone-testing.md": "/docs/guides/phone-testing/",

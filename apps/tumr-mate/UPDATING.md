@@ -29,6 +29,13 @@ How TUMR Mate follows Expo, React Native and Flutter, and who checks it (MATE-04
 
 A project on the third newest SDK opens in a custom Mate, or as its own app.
 
+**No project is left behind (MATE-145).** An update may drop a version from "opens directly" only when
+the project still has a way: a Mate built on the PC, or its own app with a word that says so. The
+ways are stated in `knowledge-pack/versions.json` (`mate`), which the user guide reads
+(`python scripts/versions.py --pages`); a test compares them with the code. At each update the oldest
+and the newest version of each way are opened on the emulator and a phone, then `mate_tested` gets
+the day.
+
 ## Building
 
 The pack first, then Mate; the build stops when the pack is missing or from other code of Mate:

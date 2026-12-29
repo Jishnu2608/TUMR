@@ -1195,7 +1195,9 @@ fn page_source(e: &tumr_diagnostics::embedded::PageError, project: &Path) -> Opt
         MapRef::Url(u) => tumr_adapter_web::cdp::http_get(port, &u)?,
     };
     let map = SourceMap::parse(&serde_json::from_str(&text).ok()?)?;
-    let (src, line, _) = map.lookup(e.line.checked_sub(1)?, 0)?;
+    let row = e.line.checked_sub(1)?;
+    let served = script.lines().nth(usize::try_from(row).ok()?).unwrap_or("");
+    let (src, line, _) = map.lookup(row, column_of(&e.message, served))?;
     let src = source_path(src)?.trim_start_matches('/').to_string();
     // some servers (Vite) name the source as seen from the script's own folder
     let beside = plain
@@ -1204,6 +1206,19 @@ fn page_source(e: &tumr_diagnostics::embedded::PageError, project: &Path) -> Opt
         .map(|(folder, _)| format!("{folder}/{src}"))
         .filter(|p| !project.join(&src).is_file() && project.join(p).is_file());
     Some((beside.unwrap_or(src), line + 1))
+}
+
+/// Android's log names only the line of a page error, and one served line often comes from several
+/// lines of the source (Vite: 18 instead of 19). The longest word of the message that stands in
+/// that line (`x is not defined`, `reading 'name'`) tells where; else where its code begins.
+fn column_of(message: &str, served: &str) -> u32 {
+    let words = message.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$');
+    let at = words
+        .filter(|w| w.len() > 1 && !w.ends_with("Error"))
+        .filter_map(|w| Some((w.len(), served.find(w)?)))
+        .max_by_key(|(len, at)| (*len, std::cmp::Reverse(*at)))
+        .map_or_else(|| served.len() - served.trim_start().len(), |(_, at)| at);
+    u32::try_from(at).unwrap_or(0)
 }
 
 /// TB-50: the crashes of an app that was started by a run which then failed (no [`Collector`]
@@ -1668,6 +1683,21 @@ mod tests {
                 .collect();
             assert_eq!(lines, [Some(18)], "server first: {server_first}");
         }
+    }
+
+    #[test]
+    fn a_page_error_is_looked_up_where_its_word_stands() {
+        let line = r#"    }, this), jsxDEV("h1", { children: missing.name })"#;
+        let at = |m: &str| column_of(m, line) as usize;
+        assert_eq!(
+            at("Uncaught ReferenceError: missing is not defined"),
+            line.find("missing").unwrap()
+        );
+        assert_eq!(
+            at("Uncaught TypeError: Cannot read properties of undefined (reading 'name')"),
+            line.find("name").unwrap()
+        );
+        assert_eq!(at("Uncaught Error: 42!"), 4);
     }
 
     /// TB-126: the browser reported the new code's error before TUMR noticed the save.

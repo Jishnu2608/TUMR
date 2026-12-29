@@ -316,6 +316,7 @@ fn check_tools(state: &ApiState, req: &CreateRequest) -> Result<Toolset, String>
                 rescan: false,
                 framework: Some(req.framework.id().into()),
                 target: None,
+                mate_flutter: false,
             },
         )
         .map_err(|e| format!("cannot check the tools: {}", e.message))?;

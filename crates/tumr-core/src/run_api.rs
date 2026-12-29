@@ -294,53 +294,93 @@ fn check_drawn_later(state: &ApiState, serial: String) {
     let port = state.adb_port;
     let count = |s: &ApiState| s.runs.load(std::sync::atomic::Ordering::SeqCst);
     let run = count(state);
+    let emulator = crate::device_api::running(state)
+        .into_iter()
+        .find(|r| r.serial == serial);
+    let errors = move || {
+        emulator
+            .as_ref()
+            .map_or(0, |r| tumr_device::health::gl_errors(Path::new(&r.log)))
+    };
+    let before = errors();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(8));
-        let same = || weak.upgrade().is_some_and(|s| count(&s) == run);
-        if !same() {
-            return; // another run has its own look
-        }
-        let problem = tumr_device::health::check_app_drawn(port, &serial);
-        let Some(state) = weak.upgrade().filter(|_| same()) else {
+        // MATE-147: the display went black 10 s after a save, so there is more than one look
+        for (nth, wait) in LOOKS.into_iter().enumerate() {
+            std::thread::sleep(wait);
+            let same = || weak.upgrade().is_some_and(|s| count(&s) == run);
+            if !same() {
+                return; // another run has its own look
+            }
+            let gpu_of = |s: &ApiState| {
+                crate::device_api::running(s)
+                    .into_iter()
+                    .find(|r| r.serial == serial)
+            };
+            let Some(report) = weak.upgrade().and_then(|s| gpu_of(&s)) else {
+                return;
+            };
+            let display = report
+                .grpc_port
+                .map(|p| tumr_device::grpc::Emulator::new(p, report.grpc_token.clone()));
+            let problem = display
+                .and_then(|d| {
+                    let new = errors().saturating_sub(before);
+                    tumr_device::health::check_display(port, &serial, &d, new)
+                })
+                .or_else(|| {
+                    (nth == 0)
+                        .then(|| tumr_device::health::check_app_drawn(port, &serial))
+                        .flatten()
+                });
+            let Some(state) = weak.upgrade().filter(|_| same()) else {
+                return;
+            };
+            if nth == 0 || problem.is_some() {
+                crate::render_log::record(
+                    &state,
+                    "app",
+                    Some(&report.gpu),
+                    problem.is_none(),
+                    match problem {
+                        Some(tumr_device::health::DISPLAY_BROKEN) => {
+                            "Android draws, the emulator's display does not"
+                        }
+                        Some(_) => "app content listed, screen black",
+                        None => "app drawn",
+                    },
+                );
+            }
+            let Some(problem) = problem else {
+                // drawn: a later break starts again with a plain restart
+                *state
+                    .render_recoveries
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = 0;
+                continue;
+            };
+            tracing::warn!(serial = %serial, new_errors = errors().saturating_sub(before), "the app is not drawn: {}", problem.split(':').next().unwrap_or_default());
+            if !recover_render(&state, &serial) {
+                state
+                    .diag
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .problem(tumr_diagnostics::from_message(
+                        "render",
+                        problem,
+                        tumr_diagnostics::Category::Device,
+                    ));
+            }
             return;
-        };
-        let gpu = crate::device_api::running(&state)
-            .into_iter()
-            .find(|r| r.serial == serial)
-            .map(|r| r.gpu);
-        crate::render_log::record(
-            &state,
-            "app",
-            gpu.as_deref(),
-            problem.is_none(),
-            if problem.is_some() {
-                "app content listed, screen black"
-            } else {
-                "app drawn"
-            },
-        );
-        let Some(problem) = problem else {
-            // drawn: a later break starts again with a plain restart
-            *state
-                .render_recoveries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = 0;
-            return;
-        };
-        tracing::warn!(serial = %serial, "the app is not drawn (black screen with content)");
-        if !recover_render(&state, &serial) {
-            state
-                .diag
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .problem(tumr_diagnostics::from_message(
-                    "render",
-                    problem,
-                    tumr_diagnostics::Category::Device,
-                ));
         }
     });
 }
+
+/// When TUMR looks whether a started app is on the emulator's screen, each after the one before.
+const LOOKS: [std::time::Duration; 3] = [
+    std::time::Duration::from_secs(8),
+    std::time::Duration::from_secs(8),
+    std::time::Duration::from_secs(14),
+];
 
 /// Problem text after TUMR restarted an emulator that stopped drawing the app.
 const RESTARTED_NOTE: &str = "The emulator stopped drawing the app (its graphics session broke), so TUMR restarted the emulator with a cold boot and started the app again. If it happens again right away, TUMR switches to software graphics.";
@@ -367,6 +407,28 @@ pub(crate) fn recovery(previous: u32, choice: Option<&crate::gpu_mode::Choice>) 
 /// HW-01: restarts the emulator (then, if that did not help, in software mode) and runs the
 /// project again; `false` when nothing was done (the problem is then only reported).
 fn recover_render(state: &ApiState, serial: &str) -> bool {
+    recover(state, serial, None)
+}
+
+/// MATE-147: the emulator froze while a project ran (seen 2026-12-29 with every processor busy: no
+/// answer, no processor time, for good), or it crashed. It is started fresh and the project opened again; twice in
+/// ten minutes at most, then it is only said. `false`: nothing was done.
+pub(crate) fn recover_frozen(state: &ApiState, serial: &str) -> bool {
+    static DONE: Mutex<Vec<std::time::Instant>> = Mutex::new(Vec::new());
+    let mut done = DONE.lock().unwrap_or_else(PoisonError::into_inner);
+    done.retain(|t| t.elapsed() < std::time::Duration::from_secs(600));
+    if done.len() >= 2 {
+        return false;
+    }
+    done.push(std::time::Instant::now());
+    drop(done);
+    recover(state, serial, Some(FROZEN_NOTE))
+}
+
+const FROZEN_NOTE: &str = "The emulator froze or crashed, so TUMR started it fresh and opened the project again. This can happen when the whole PC is busy for minutes.";
+
+/// `frozen`: what to say instead of the note about the picture; it is then always a plain restart.
+fn recover(state: &ApiState, serial: &str, frozen: Option<&str>) -> bool {
     let Some(run) = state
         .run_info
         .lock()
@@ -386,7 +448,9 @@ fn recover_render(state: &ApiState, serial: &str) -> bool {
         .clone()
         .filter(|(avd, _)| *avd == session.avd)
         .map(|(_, c)| c);
-    let previous = {
+    let previous = if frozen.is_some() {
+        0
+    } else {
         let mut n = state
             .render_recoveries
             .lock()
@@ -406,7 +470,7 @@ fn recover_render(state: &ApiState, serial: &str) -> bool {
         return true;
     };
     state.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    tracing::warn!(avd = %session.avd, ?step, "recovering an emulator that stopped drawing");
+    tracing::warn!(avd = %session.avd, ?step, "recovering an emulator that stopped {}", if frozen.is_some() { "answering" } else { "drawing" });
     crate::render_log::record(
         state,
         if gpu.is_some() { "software" } else { "restart" },
@@ -435,7 +499,9 @@ fn recover_render(state: &ApiState, serial: &str) -> bool {
     if let Err(e) = &result {
         tracing::warn!(error = %e.message, "running the app again after the restart failed");
     }
-    let note = if gpu.is_some() {
+    let note = if let Some(note) = frozen {
+        note
+    } else if gpu.is_some() {
         if let Some((_, c)) = state
             .gpu_choice
             .lock()
@@ -498,6 +564,7 @@ pub(crate) fn toolchain(state: &ApiState, path: &str) -> Result<Tools, RpcError>
             rescan: false,
             framework: None,
             target: None,
+            mate_flutter: false,
         },
     )?;
     let missing: Vec<String> = plan
@@ -564,6 +631,7 @@ pub(crate) fn flutter_of(state: &ApiState, path: &str) -> Option<String> {
             rescan: false,
             framework: None,
             target: None,
+            mate_flutter: false,
         },
     )
     .ok()?;
