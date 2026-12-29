@@ -254,10 +254,12 @@ pub fn install_archive(
             return Err(InstallError::Cancelled);
         }
 
-        // 3. commit: record, then move into place (recover() completes this after a crash)
+        // 3. commit: record, then move into place (recover() completes this after a crash).
+        // TB-129: the record comes first. An end between the two used to leave a tool that was
+        // moved into place at the next start, but not recorded.
         progress(Stage::Committing, 0, None);
-        set(db, &txn, TxnState::Committing, None)?;
         lock(db).upsert_component(&record(size))?;
+        set(db, &txn, TxnState::Committing, None)?;
         if let Some(parent) = job.target.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -334,7 +336,8 @@ pub fn recover(layout: &Layout, db: &Mutex<Db>) -> Result<Recovery, InstallError
             if let Some(s) = &staging {
                 let _ = std::fs::remove_dir_all(s);
             }
-            if e.state == TxnState::Committing {
+            // a record without its files (TB-129: written just before the commit began)
+            if e.state == TxnState::Committing || !target.exists() {
                 lock(db).remove_component(&e.component)?;
             }
             set(
@@ -818,6 +821,19 @@ mod tests {
         std::fs::create_dir_all(sa.join("bin")).unwrap();
         let ta = f.layout.node().join("24.15.0");
         begin(&f, "a", "node@24.15.0", &ta, &sa, TxnState::Extracted);
+        lock(&f.db)
+            .upsert_component(&Component {
+                id: "node@24.15.0".into(),
+                kind: "node".into(),
+                version: "24.15.0".into(),
+                path: ta.display().to_string(),
+                source: Source::Managed,
+                sha256: None,
+                size_bytes: None,
+                installed_unix: 0,
+                verified_unix: None,
+            })
+            .unwrap();
         // b) crashed after the record, before the move → completed
         let sb = st.join("b");
         std::fs::create_dir_all(sb.join("bin")).unwrap();
@@ -844,6 +860,8 @@ mod tests {
             r.completed,
             vec!["jdk/temurin@17".to_string(), "flutter@3.50.0".to_string()]
         );
+        // TB-129: the record written just before the commit began went with its files
+        assert_eq!(lock(&f.db).component("node@24.15.0").unwrap(), None);
         assert!(!ta.exists() && tb.join("bin").join("java.exe").is_file() && tc.is_dir());
         assert_eq!(std::fs::read_dir(&st).unwrap().count(), 0);
         assert_eq!(lock(&f.db).journal_unfinished().unwrap(), Vec::new());
