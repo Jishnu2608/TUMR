@@ -157,7 +157,7 @@ pre.licence { max-height: 260px; overflow: auto; white-space: pre-wrap; backgrou
 .pv-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
   background: radial-gradient(120% 80% at 50% 30%, var(--stage-1) 0%, var(--stage-2) 70%); }
 .pv-canvas { width: 100%; height: 100%; display: block; outline: none; touch-action: none; cursor: default; border-radius: var(--screen-r, 0); background: #000; }
-.pv-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--muted); font-size: 14px; pointer-events: none; }
+.pv-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; background: color-mix(in srgb, var(--stage-2) 86%, transparent); color: var(--text-2); font-size: 14px; pointer-events: none; }
 
 /* PRV-016: phone body. Thin, even bezel; a polished edge; side keys on the right */
 .pv-phone { position: relative; box-sizing: border-box; flex: none; background: #050607;
@@ -323,20 +323,27 @@ pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var
 .picker .picked { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .picker .picked code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; }
 
-/* UPD-004: update available, a toast in the main window and the phone window */
-.upd-toast { position: fixed; right: 16px; bottom: 16px; z-index: 50; width: min(400px, calc(100vw - 32px));
-  padding: 12px 14px; border: 1px solid var(--note-line); border-radius: 10px; background: var(--panel); color: var(--text);
-  box-shadow: var(--sh-1), 0 12px 32px rgba(0, 0, 0, 0.18); font-size: 13.5px; animation: upd-in 220ms ease-out; }
-.upd-toast.compact { right: 8px; left: 8px; bottom: 8px; width: auto; padding: 10px 12px; font-size: 12.5px; }
+/* UPD-004, MATE-171: something newer is there; the main window and the phone window */
+.upd-toast { position: fixed; right: 18px; bottom: 18px; z-index: 50; display: grid; gap: 18px; box-sizing: border-box; width: min(340px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px); overflow: auto; padding: 20px; border-radius: 16px; background: var(--panel); color: var(--text);
+  box-shadow: 0 0 0 1px var(--line), 0 18px 44px rgba(0, 0, 0, 0.28); font-size: 14px; line-height: 1.45; animation: upd-in 220ms ease-out; }
+.upd-toast.compact { right: 10px; left: 10px; bottom: 10px; width: auto; padding: 16px; }
+.upd-toast section { display: grid; justify-items: start; gap: 10px; }
+.upd-toast section + section { border-top: 1px solid var(--line); padding-top: 18px; }
+.upd-toast.upd-toast h3 { margin: 0; font-size: 17px; line-height: 1.3; }
 .upd-toast p { margin: 0; }
-.upd-title { padding-right: 4px; }
-.upd-muted { color: var(--muted); }
-.upd-toast .upd-notes { margin-top: 2px; padding: 0; font-size: inherit; }
-.upd-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
-.upd-toast.compact .upd-actions button { padding: 5px 9px; font-size: 12px; }
-.upd-terminal { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--note-bg); color: var(--note-ink); }
-.upd-terminal code { display: inline-block; margin-top: 4px; font-family: var(--code), ui-monospace, monospace; font-weight: 600; user-select: all; }
-.upd-error { margin-top: 8px !important; color: var(--warn); }
+.upd-toast .link { padding: 0; font-size: inherit; }
+.upd-toast.upd-toast details { margin: 0; padding: 0; border: 0; }
+.upd-toast.upd-toast summary { margin: 0; padding: 0; color: var(--muted); font: 500 13px/1.4 var(--ui); cursor: pointer; }
+.upd-toast details p { margin-top: 8px; font-size: 13px; }
+.upd-toast .upd-later { justify-self: start; color: var(--muted); }
+.upd-devices { display: grid; gap: 12px; width: 100%; margin: 4px 0 0; padding: 0; list-style: none; }
+.upd-devices li { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 10px; }
+.upd-devices li > svg { width: 20px; height: 20px; color: var(--muted); }
+.upd-devices small { display: block; color: var(--muted); font-size: 12.5px; }
+.upd-error { color: var(--warn); }
+/* above the bar at the bottom of a narrow window */
+@media (max-width: 640px) { .upd-toast:not(.compact) { right: 12px; bottom: 76px; max-height: calc(100vh - 100px); } }
 @keyframes upd-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .upd-toast { animation: none; } }
 
@@ -505,8 +512,10 @@ table.summary td:first-child { width: 120px; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .choice { transition: none; } .choice:hover:not(:disabled) { transform: none; } }
 
 /* OPT-9: a small dialog over the wizard (pros and cons of a choice) */
-.modal-backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 0.45); display: grid; place-items: center; z-index: 50; padding: 16px; }
-.modal { max-width: 460px; width: 100%; margin: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.35); }
+dialog.modal { margin: auto; padding: 0; overflow: auto; max-height: calc(100vh - 32px); }
+dialog.modal::backdrop { background: rgb(0 0 0 / 0.45); }
+.modal-in { padding: 18px 20px; }
+.modal { max-width: 460px; width: calc(100% - 32px); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.35); }
 .modal h3 { margin-top: 0; }
 .modal ul { margin: 4px 0 12px; padding-left: 20px; }
 .modal .row { justify-content: flex-end; gap: 8px; }
@@ -630,4 +639,29 @@ button.mate-close:hover:not(:disabled) { background: var(--sunken); color: var(-
   color: var(--muted);
   font-size: 0.85rem;
   font-weight: 400;
+}
+
+/* ---- accessibility ---------------------------------------------------------------------- */
+/* for screen readers only */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* a wide table scrolls by itself, so nothing of it is cut */
+.tools-found { display: block; overflow-x: auto; }
+/* the page takes the focus when it changes; it is no control, so it shows no ring */
+main:focus { outline: none; }
+button.link { min-height: 24px; }
+.pv-banner-close { min-width: 24px; min-height: 24px; }
+summary:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pv-canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+/* Windows' contrast themes take backgrounds away: what only a colour said gets a line */
+@media (forced-colors: active) {
+  button, .choice, .tile, .segmented, .note, .problem, .card, .modal, .field { border: 1px solid ButtonBorder !important; }
+  button.link { border: 0 !important; }
+  [aria-checked="true"], [aria-pressed="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  :focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; }
+  .bar { border: 1px solid CanvasText; }
+  .bar div, .steps-done i.on, .path li.done::before { background: Highlight !important; forced-color-adjust: none; }
+  .steps-done i, .path li::before { background: GrayText !important; forced-color-adjust: none; }
+  .steps-done i.on, .path li.done::before { background: Highlight !important; }
+  .pour button { forced-color-adjust: none; }
+  svg { color: CanvasText; }
 }

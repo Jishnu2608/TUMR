@@ -1,7 +1,7 @@
 // What TUMR is (the logo opens it, and a new PC starts here): the loop, played on the pixel
 // phone, then the five steps with their real state, then what TUMR runs and where.
 import { useEffect, useState, type CSSProperties } from "react";
-import { ArrowRight, Check } from "lucide-react";
+import { ArrowRight, Check, Pause, Play } from "lucide-react";
 import { useMateAtHand } from "./MateProjects";
 import { PHASES, type Journey, type Phase } from "./Journey";
 import { PixelPhone, type Mode, type Tone } from "./PixelPhone";
@@ -27,10 +27,12 @@ export function Intro({ journey, fresh, onStart, onCreate, onHome, onPhase }: { 
   const mate = useMateAtHand();
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const [at, setAt] = useState(still ? 2 : 0);
+  // it moves by itself, so it can be stopped
+  const [paused, setPaused] = useState(still);
   const [progress, setProgress] = useState(0);
   const beat = STORY[at];
   useEffect(() => {
-    if (still) return;
+    if (paused) return;
     const t0 = Date.now();
     setProgress(0);
     const fill = beat.mode === "starting" ? window.setInterval(() => setProgress(Math.min(1, (Date.now() - t0) / (beat.ms - 300))), 160) : 0;
@@ -39,7 +41,7 @@ export function Intro({ journey, fresh, onStart, onCreate, onHome, onPhase }: { 
       window.clearInterval(fill);
       window.clearTimeout(t);
     };
-  }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [at, paused]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <section className="hero intro" style={{ "--letters": 11 } as CSSProperties}>
@@ -54,13 +56,16 @@ export function Intro({ journey, fresh, onStart, onCreate, onHome, onPhase }: { 
         <div className="hero-phone">
           <PixelPhone label={beat.label} tone={beat.tone} mode={beat.mode} progress={progress} />
         </div>
+        <div className="story-box">
         <ol className="story" aria-label="How TUMR works">
           {STORY.map((s, i) => (
             <li key={i}>
-              <button className={i === at ? "now" : ""} aria-current={i === at ? "step" : undefined} onClick={() => setAt(i)}>{s.text}</button>
+              <button className={i === at ? "now" : ""} aria-current={i === at ? "step" : undefined} onClick={() => { setAt(i); setPaused(true); }}>{s.text}</button>
             </li>
           ))}
         </ol>
+        <button className="copy story-stop" onClick={() => setPaused((p) => !p)}>{paused ? <Play aria-hidden /> : <Pause aria-hidden />} {paused ? "Play" : "Pause"}</button>
+        </div>
       </section>
 
       <section className="way">
@@ -69,7 +74,7 @@ export function Intro({ journey, fresh, onStart, onCreate, onHome, onPhase }: { 
           {PHASES.map(({ id, label, Icon }) => (
             <li key={id} className={journey.done[id] ? "done" : journey.next === id ? "next" : ""}>
               <button onClick={() => onPhase(id)}>
-                <span className="way-icon">{journey.done[id] ? <Check aria-label="done" /> : <Icon aria-hidden />}</span>
+                <span className="way-icon">{journey.done[id] ? <><Check aria-hidden /><span className="sr-only">Done: </span></> : <Icon aria-hidden />}</span>
                 <b>{label}</b>
                 <span>{TELLS[id]}</span>
                 <ArrowRight className="way-go" aria-hidden />

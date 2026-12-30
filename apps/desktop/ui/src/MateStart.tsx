@@ -6,17 +6,23 @@ import { useCallback, useEffect, useState } from "react";
 import { Smartphone, X } from "lucide-react";
 import { call, editorMate, inEditor, openDocs } from "./api";
 import { ConnectPhone, InstallMate, useMateRelease } from "./MatePhone";
+import { listed, openOn, useMyDevices, WhereOpen } from "./Devices";
 import { MateProject, runTarget } from "./MateProjects";
+import { projectName } from "./names";
 
 export interface Device {
   id: string;
   kind: string;
   status: string;
   model?: string | null;
+  /** What its owner calls it. */
+  name?: string;
+  /** Its pairing with this PC. */
+  pair?: string;
 }
 
 const isEmulator = (d: Device) => d.kind === "emulator";
-export const deviceName = (d: Device) => (isEmulator(d) ? "the emulator" : `${d.model ?? "your phone"} (${d.kind === "usb" ? "cable" : "Wi-Fi"})`);
+export const deviceName = (d: Device) => (isEmulator(d) ? "the emulator" : `${d.name ?? d.model ?? "your phone"} (${d.kind === "usb" ? "cable" : "Wi-Fi"})`);
 
 /** The devices that can be used now, looked at while the window is in front. */
 export function useDevices(): Device[] {
@@ -26,7 +32,7 @@ export function useDevices(): Device[] {
       if (document.hidden) return;
       call<{ registry?: Device[] }>("device.list")
         .then((v) => {
-          const now = (v.registry ?? []).filter((d) => d.status === "authorised").map(({ id, kind, status, model }) => ({ id, kind, status, model }));
+          const now = (v.registry ?? []).filter((d) => d.status === "authorised").map(({ id, kind, status, model, name, pair }) => ({ id, kind, status, model, name, pair }));
           setList((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
         })
         .catch(() => undefined);
@@ -68,9 +74,9 @@ function CableInstall({ device }: { device: Device }) {
     setBusy(false);
   };
   const phone = device.model ?? "your phone";
-  if (has) return <p className="small ok">TUMR Mate is on {phone}.</p>;
   return (
     <div className="mate-code">
+      {has && !plan && <p className="small ok">TUMR Mate is on {phone}. <button className="link" disabled={busy} onClick={() => act(async () => setPlan(await call("mate.install", { confirmed: false, target: device.id })))}>Install the newest over it</button></p>}
       {plan ? (
         <>
           <p className="small">
@@ -89,7 +95,7 @@ function CableInstall({ device }: { device: Device }) {
             <button className="link" disabled={busy} onClick={() => setPlan(null)}>Not now</button>
           </p>
         </>
-      ) : (
+      ) : !has && (
         <button className="secondary" disabled={busy} onClick={() => act(async () => setPlan(await call("mate.install", { confirmed: false, target: device.id })))}>
           <Smartphone aria-hidden /> Install on {phone} over the cable
         </button>
@@ -100,25 +106,36 @@ function CableInstall({ device }: { device: Device }) {
 }
 
 /** The three steps. Without `project` (in the setup, before one is chosen) only the first two. */
-export function MateSteps({ project, busy = false, onBusy, onOpened }: { project?: string | null; busy?: boolean; onBusy?: (busy: boolean) => void; onOpened?: (on: Device) => void }) {
+export function MateSteps({ project, busy = false, shelf = false, onBusy, onOpened }: { /** the devices stand above, on their shelf */ shelf?: boolean; project?: string | null; busy?: boolean; onBusy?: (busy: boolean) => void; onOpened?: (on: Device) => void }) {
   const release = useMateRelease();
   const devices = useDevices();
   const phones = devices.filter((d) => !isEmulator(d));
   const cable = phones.find((d) => d.kind === "usb");
   const [chosen, setChosen] = useState("");
   const [result, setResult] = useState("");
-  const target = devices.find((d) => d.id === chosen) ?? phones[0] ?? devices[0];
+  const [paired, setPaired] = useState<string[]>([]);
+  const { devices: mine, together } = useMyDevices();
+  // in the owner's order; all together: the first one, and TUMR opens it on the others too
+  const order = (d: Device) => (mine.findIndex((m) => m.id === d.id) + 1 || 99);
+  phones.sort((a, b) => order(a) - order(b));
+  const all = together && phones.length > 1;
+  const target = (all ? devices.filter(isEmulator) : devices).find((d) => d.id === chosen) ?? phones[0] ?? devices[0];
   return (
     <ol className="mate-steps">
       <li>
         <h3>Get the app</h3>
+        {!cable && paired.length > 0 && <p className="small ok">TUMR Mate is on {listed(paired)}. This step is done.</p>}
         {release && <InstallMate release={release} />}
-        {cable ? <CableInstall key={cable.id} device={cable} /> : !release && <p className="small">Plug your phone in with a data cable and allow USB debugging. An Install button for it then appears here; nothing is installed before you press it.</p>}
+        {cable ? (
+          <CableInstall key={cable.id} device={cable} />
+        ) : (
+          !release && <p className="small">{paired.length > 0 ? "For another phone: plug it in" : "Plug your phone in"} with a data cable and allow USB debugging. An Install button for it then appears here; nothing is installed before you press it.</p>
+        )}
       </li>
       <li>
         <h3>Connect</h3>
         <p className="small">{cable ? `Connected over the cable: ${cable.model ?? "your phone"}. Work without it:` : "Plug the phone in, or work without a cable:"}</p>
-        <ConnectPhone />
+        <ConnectPhone onPhones={setPaired} list={!shelf} />
       </li>
       {project !== undefined && (
         <li>
@@ -128,7 +145,8 @@ export function MateSteps({ project, busy = false, onBusy, onOpened }: { project
               <label className="small mate-line">
                 On
                 <select className="field" value={target.id} disabled={busy} onChange={(e) => setChosen(e.target.value)}>
-                  {[...phones, ...devices.filter(isEmulator)].map((d) => <option key={d.id} value={d.id}>{deviceName(d)}</option>)}
+                  {all && <option value={phones[0].id}>All {phones.length} together</option>}
+                  {[...(all ? [] : phones), ...devices.filter(isEmulator)].map((d) => <option key={d.id} value={d.id}>{deviceName(d)}</option>)}
                 </select>
               </label>
               <MateProject
@@ -293,9 +311,11 @@ function WindowMateTab({ onOpened }: { onOpened: () => void }) {
     const t = window.setInterval(look, 4000);
     return () => window.clearInterval(t);
   }, [look]);
-  const name = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+  const name = projectName;
   const project = picked || run?.project || recent[0]?.path || null;
   const inMate = run?.route === "preview";
+  const { devices: mine } = useMyDevices();
+  const open = openOn(mine, run?.serial);
   const back = async () => {
     if (!run) return;
     setBusy(true);
@@ -316,7 +336,8 @@ function WindowMateTab({ onOpened }: { onOpened: () => void }) {
       <p>Your project opens on your phone without installing it. Changes show as you save.</p>
       {inMate && (
         <div className="note" role="status">
-          <strong>{name(run!.project)} is open in TUMR Mate.</strong>
+          <strong>{name(run!.project)} is open in TUMR Mate{open.length > 0 ? ` on ${listed(open.map((d) => d.name))}` : ""}.</strong>
+          {mine.length > 1 && <WhereOpen devices={mine} on={run!.serial} project={name(run!.project)} />}
           <p className="mate-line">
             <button className="secondary" disabled={busy} onClick={back}>Switch back to the emulator</button>
           </p>

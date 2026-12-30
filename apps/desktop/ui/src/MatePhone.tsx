@@ -78,6 +78,8 @@ interface Wifi {
   code_seconds: number | null;
   paired: number;
   last: string;
+  /** Windows Firewall keeps phones out of a network this PC is in now. */
+  blocked?: boolean;
 }
 interface Offer {
   rows: string[];
@@ -88,7 +90,7 @@ interface Offer {
  * MATE-101, code 2: "Connect to this PC". The code is a key, so it shows only after a click, and it
  * stops working when this card goes away.
  */
-export function ConnectPhone() {
+export function ConnectPhone({ onPhones, list = true }: { onPhones?: (names: string[]) => void; /** the paired phones stand elsewhere on the page */ list?: boolean }) {
   const [wifi, setWifi] = useState<Wifi | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [note, setNote] = useState("");
@@ -101,6 +103,9 @@ export function ConnectPhone() {
     setWifi(w);
     return w;
   }, []);
+  // a paired phone has TUMR Mate already: the step before this one says so
+  const names = wifi?.phones.map((p) => p.name).join("\n") ?? "";
+  useEffect(() => onPhones?.(names ? names.split("\n") : []), [names]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     look().catch(() => undefined);
     return () => {
@@ -144,7 +149,18 @@ export function ConnectPhone() {
     });
   return (
     <div className="mate-code">
-      <p className="small">Same Wi-Fi. Open the code in TUMR Mate. Works once, for 5 minutes.</p>
+      <p className="small">Both in one network: the same Wi-Fi, your phone's hotspot, or USB tethering. Open the code in TUMR Mate. It works once, for 5 minutes, and TUMR Mate finds this PC again in other networks.</p>
+      {wifi?.blocked && !wifi.phones.some((p) => p.connected) && (
+        <div className="note" role="status">
+          <strong>Windows Firewall may keep your phone out.</strong>
+          <p>TUMR needs a rule for the local network. Only a phone you have paired gets an answer, and nothing from the internet.</p>
+          <button type="button" className="secondary" disabled={busy} onClick={() => act(async () => {
+            const r = await call<{ status: string; message: string }>("admin.run", { action: "allow-phones" });
+            setNote(r.status === "done" || r.status === "already-on" ? "Your phone may connect now." : r.message);
+            await look();
+          })}>Allow it (Windows asks)</button>
+        </div>
+      )}
       {offer ? (
         <>
           <QrCode rows={offer.rows} label="QR code: connect TUMR Mate to this PC" />
@@ -157,7 +173,7 @@ export function ConnectPhone() {
         <button type="button" className="secondary" disabled={busy} onClick={show}>Show code</button>
       )}
       <p className="small" role="status">{note}</p>
-      {wifi?.phones.map((p) => (
+      {list && wifi?.phones.map((p) => (
         <div key={p.id} className="mate-line">
           <span className="small">
             <strong>{p.name}</strong> <span className="muted">{p.connected ? "connected" : "not here now"}</span>

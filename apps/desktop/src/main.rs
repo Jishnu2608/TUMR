@@ -61,6 +61,8 @@ const ALLOWED: &[&str] = &[
     methods::APP_PERF,
     methods::APP_PERMISSIONS,
     methods::HOME_SUMMARY,
+    methods::HOME_ICON,
+    methods::HOME_RENAME,
     methods::LOGS_TAIL,
     methods::APPROVALS_LIST,
     methods::APPROVALS_DECIDE,
@@ -78,6 +80,8 @@ const ALLOWED: &[&str] = &[
     methods::DEVICE_LIST,
     // MATE-082: the QR code that installs TUMR Mate
     methods::MATE_RELEASE,
+    methods::MATE_UPDATES,
+    methods::MATE_REMOVE,
     methods::MATE_STATUS,
     // TMW-07: projects in TUMR Mate; what installs, builds or removes asks in the window first
     methods::MATE_CHECK,
@@ -244,9 +248,11 @@ fn update_apply() -> Result<(), String> {
 /// update manifest, not from the page.
 #[allow(clippy::needless_pass_by_value)] // Tauri passes command arguments by value
 #[tauri::command]
-fn update_notify(app: tauri::AppHandle) -> Result<(), String> {
+fn update_notify(app: tauri::AppHandle, mate: Option<String>) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt as _;
-    let (title, body) = updates::notice().ok_or("no newer version to announce")?;
+    let (title, body) = updates::notice()
+        .or_else(|| updates::mate_notice(mate.as_deref()?))
+        .ok_or("no newer version to announce")?;
     app.notification()
         .builder()
         .title(title)
@@ -439,6 +445,8 @@ fn open_wizard(app: &tauri::App) -> tauri::Result<()> {
             .title("Toolchain Universal Mobile Runtime")
             .inner_size(1240.0, 800.0)
             .min_inner_size(480.0, 520.0)
+            // Ctrl + and Ctrl -: larger text for everything in the window
+            .zoom_hotkeys_enabled(true)
             .build()?;
     follow_theme(&win, true);
     Ok(())

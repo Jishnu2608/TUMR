@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { CircleCheck, CircleX, FolderOpen, FolderPlus, LoaderCircle } from "lucide-react";
 import { call, openDocs, pickFolder, size } from "./api";
 import { Busy, InstallStep, LicenceStep, Nav, Problem } from "./App";
+import { moveInside, stop } from "./a11y";
 
 type CStep = "framework" | "details" | "check" | "create" | "done";
 
@@ -162,13 +163,14 @@ function FrameworkStep({ value, onPick, onBack, onNext }: { value: Framework | n
       <p className="why">
         TUMR makes a minimal, empty project with the framework's official tool and no sample code. Your coding agent builds the app from there.
       </p>
-      <div className="choices" role="radiogroup" aria-label="Framework">
-        {list.map((f) => (
+      <div className="choices" role="radiogroup" aria-label="Framework" onKeyDown={moveInside}>
+        {list.map((f, i) => (
           <button
             key={f.id}
             type="button"
             role="radio"
             aria-checked={value?.id === f.id}
+            tabIndex={stop(value?.id === f.id, i === 0, !value)}
             aria-label={`${f.name}: ${f.description}`}
             className={value?.id === f.id ? "choice picked" : "choice"}
             onClick={() => onPick(f)}
@@ -301,14 +303,14 @@ function Place({ c, set }: { c: Choice; set: (p: Partial<Choice>) => void }) {
   return (
     <>
       <h3>Where it goes</h3>
-      <div className="choices two" role="radiogroup" aria-label="Destination">
-        <button type="button" role="radio" aria-label="A new folder inside a folder you choose" aria-checked={c.mode === "new"} className={c.mode === "new" ? "choice picked" : "choice"} onClick={() => set({ mode: "new" })}>
+      <div className="choices two" role="radiogroup" aria-label="Destination" onKeyDown={moveInside}>
+        <button type="button" role="radio" aria-label="A new folder inside a folder you choose" aria-checked={c.mode === "new"} tabIndex={stop(c.mode === "new", true, false)} className={c.mode === "new" ? "choice picked" : "choice"} onClick={() => set({ mode: "new" })}>
           <span className="choice-title">
             <FolderPlus aria-hidden /> A new folder
           </span>
           <span className="small muted">TUMR makes “{c.name.trim() || "the project name"}” inside a folder you choose.</span>
         </button>
-        <button type="button" role="radio" aria-label="An existing, empty folder" aria-checked={c.mode === "empty"} className={c.mode === "empty" ? "choice picked" : "choice"} onClick={() => set({ mode: "empty" })}>
+        <button type="button" role="radio" aria-label="An existing, empty folder" aria-checked={c.mode === "empty"} tabIndex={stop(c.mode === "empty", false, false)} className={c.mode === "empty" ? "choice picked" : "choice"} onClick={() => set({ mode: "empty" })}>
           <span className="choice-title">
             <FolderOpen aria-hidden /> An existing, empty folder
           </span>

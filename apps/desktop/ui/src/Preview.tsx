@@ -12,6 +12,8 @@ import { Approvals, DiagnosticsPanel, RunBanner, useProblems } from "./Problems"
 import { UpdateToast } from "./Update";
 import { useMateAtHand } from "./MatePhone";
 import { MateTab } from "./MateStart";
+import { projectName } from "./names";
+import { Modal, moveInside, stop, usePopup } from "./a11y";
 
 interface Hello {
   type: "hello";
@@ -86,6 +88,10 @@ interface Phone {
   kind: string;
   status: string;
   model?: string;
+  /** What its owner calls it. */
+  name?: string;
+  /** Its pairing: the same phone over its cable and over Wi-Fi has the same one. */
+  pair?: string;
 }
 
 /** What to do before a phone can be used; empty when it is ready. */
@@ -97,9 +103,11 @@ const PHONE_HINT: Record<string, string> = {
   detached: "plug it in again",
 };
 const phoneHint = (p: Phone) => PHONE_HINT[p.status] ?? "not ready";
-const phoneName = (p: Phone) => (p.model ? `USB phone ${p.model}` : "USB phone");
+const phoneName = (p: Phone) => p.name ?? (p.model ? `USB phone ${p.model}` : "USB phone");
 
 const FRAME_HEADER = 21;
+const fpWanted0 = (a: AuthState | null) => !!a && (a.locked || a.sensor_active);
+
 const SPECIAL_KEYS = new Set([
   "Enter", "Backspace", "Delete", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
   "Home", "End", "PageUp", "PageDown",
@@ -595,6 +603,21 @@ export function Preview() {
     return () => clearInterval(t);
   }, [device]);
 
+  /** Space or Enter hold the finger on the sensor as long as they are down. */
+  const fingerKeys = {
+    tabIndex: fpWanted0(auth) ? 0 : -1,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if ((e.key !== " " && e.key !== "Enter") || e.repeat) return;
+      e.preventDefault();
+      setFinger(true);
+      send({ t: "finger", down: true, id: 1 });
+    },
+    onKeyUp: (e: React.KeyboardEvent) => {
+      if (e.key !== " " && e.key !== "Enter") return;
+      setFinger(false);
+      send({ t: "finger", down: false, id: 1 });
+    },
+  };
   const onFinger = (down: boolean) => (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     e.preventDefault();
@@ -661,6 +684,13 @@ export function Preview() {
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    // Tab goes to the phone too, so another key has to lead out of the picture
+    if (e.key === "F6") {
+      e.preventDefault();
+      const all = [...document.querySelectorAll<HTMLElement>("button:not(:disabled), select, input, [tabindex='0']")].filter((x) => x.offsetParent && x !== e.currentTarget);
+      const at = all.findIndex((x) => !!(e.currentTarget.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING));
+      return (e.shiftKey ? all[(at < 0 ? all.length : at) - 1] : all[at < 0 ? 0 : at])?.focus();
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key.length === 1) send({ t: "text", text: e.key });
     else if (SPECIAL_KEYS.has(e.key)) send({ t: "key", key: e.key, e: "press" });
@@ -684,7 +714,7 @@ export function Preview() {
         .then((v) => {
           const now = (v.registry ?? []).filter((d) => d.kind !== "emulator" && d.status !== "disconnected");
           setPhones((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
-          const news = known && now.find((p) => known?.get(p.id) !== p.status && ["authorised", "unauthorized"].includes(p.status));
+          const news = known && now.find((p) => p.kind !== "network" && known?.get(p.id) !== p.status && ["authorised", "unauthorized"].includes(p.status));
           if (news) {
             setNote(
               news.status === "authorised"
@@ -706,7 +736,13 @@ export function Preview() {
     };
   }, []);
   /** The menu's entry for what is on screen: a phone goes by its id, an emulator by its size. */
-  const chosen = profile === "phone" && phones.some((p) => p.id === device?.serial) ? `phone:${device?.serial}` : profile;
+  // TB-133: one phone can be here twice, over its cable and over Wi-Fi. The menu has those on a cable, as
+  // only a cable brings the picture; a project that was opened over Wi-Fi belongs to the same entry
+  const cables = phones.filter((p) => p.kind !== "network");
+  const inUse = phones.find((p) => p.id === device?.serial);
+  const onCable = inUse && (cables.find((p) => p.id === inUse.id) ?? cables.find((p) => (p.pair && inUse.pair ? p.pair === inUse.pair : p.model === inUse.model)));
+  const chosen = profile === "phone" && onCable ? `phone:${onCable.id}` : profile;
+  const noCable = profile === "phone" && !device && cables.length === 0 ? phones.find((p) => p.kind === "network") : undefined;
 
   const act = async (label: string, f: () => Promise<unknown>) => {
     setBusy(true);
@@ -860,6 +896,7 @@ export function Preview() {
     <div
       className={["pv-sidekey", fpWanted && "ready", finger && "on"].filter(Boolean).join(" ")}
       role="button"
+      {...fingerKeys}
       aria-label="Side key with fingerprint sensor"
       title={fpWanted ? `Side key: ${fpTitle}` : "Side key with the fingerprint sensor (as on Galaxy Z Fold and Flip): hold it when Android asks for a fingerprint"}
       onPointerDown={onFinger(true)}
@@ -885,14 +922,15 @@ export function Preview() {
   }, [bent]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="pv">
+    <div className="pv" role="main">
+      <h1 className="sr-only">Your app on the phone</h1>
       {/* MATE-135: from Mate's first release on */}
       {mateThere && (
-        <div className="pv-tabs" role="tablist" aria-label="Where your app shows">
-          <button type="button" role="tab" id="pv-tab-screen" aria-selected={tab === "screen"} aria-controls="pv-screen" className={tab === "screen" ? "on" : ""} onClick={() => setTab("screen")}>
+        <div className="pv-tabs" role="tablist" aria-label="Where your app shows" onKeyDown={moveInside}>
+          <button type="button" role="tab" id="pv-tab-screen" aria-selected={tab === "screen"} aria-controls="pv-screen" tabIndex={tab === "screen" ? 0 : -1} className={tab === "screen" ? "on" : ""} onClick={() => setTab("screen")}>
             {profile === "phone" ? "Phone screen" : "Emulator"}
           </button>
-          <button type="button" role="tab" id="pv-tab-mate" aria-selected={tab === "mate"} aria-controls="pv-mate" className={tab === "mate" ? "on" : ""} onClick={() => setTab("mate")}>
+          <button type="button" role="tab" id="pv-tab-mate" aria-selected={tab === "mate"} aria-controls={tab === "mate" ? "pv-mate" : undefined} tabIndex={tab === "mate" ? 0 : -1} className={tab === "mate" ? "on" : ""} onClick={() => setTab("mate")}>
             TUMR Mate <span className="muted">on your phone</span>
           </button>
         </div>
@@ -932,9 +970,9 @@ export function Preview() {
         >
           {/* TB-55: a USB phone has no size here; without its own entry the menu showed the first
               size ("compact") as if it were the device on screen */}
-          {phones.length > 0 && (
+          {cables.length > 0 && (
             <optgroup label="Phone on the USB cable">
-              {phones.map((p) => (
+              {cables.map((p) => (
                 <option key={p.id} value={`phone:${p.id}`} disabled={!!phoneHint(p)}>
                   {phoneName(p) + (phoneHint(p) ? ` (${phoneHint(p)})` : "")}
                 </option>
@@ -942,7 +980,7 @@ export function Preview() {
             </optgroup>
           )}
           {chosen === profile && !profiles.some((p) => p.profile.id === profile) && (
-            <option value={profile}>{profile === "phone" ? "USB phone" : "device…"}</option>
+            <option value={profile}>{profile === "phone" ? (noCable ? `${phoneName(noCable)} (Wi-Fi)` : "Phone") : "device…"}</option>
           )}
           <optgroup label={profile === "phone" ? "Switch to an emulator" : "Emulator"}>
           {profiles.map((p) => (
@@ -1092,16 +1130,7 @@ export function Preview() {
       )}
       {sizeChoice &&
         createPortal(
-          <div className="modal-backdrop" role="presentation" onClick={() => setSizeChoice(false)}>
-            <div
-              className="modal card pv-sizepick"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="size-pick-title"
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => e.key === "Escape" && setSizeChoice(false)}
-            >
-              <h3 id="size-pick-title">Which device size?</h3>
+          <Modal title="Which device size?" className="pv-sizepick" onClose={() => setSizeChoice(false)}>
               {SIZE_WAYS.map((w) => (
                 <section key={w.key} className="pv-sizeway">
                   <h4>{w.title}</h4>
@@ -1111,7 +1140,7 @@ export function Preview() {
                   <ul className="small">{w.cons.map((x) => <li key={x}>{x}</li>)}</ul>
                   <button
                     className={w.key === "standard" ? "primary" : "secondary"}
-                    autoFocus={w.key === "standard"}
+                    data-first={w.key === "standard" ? "" : undefined}
                     onClick={() => {
                       setSizeChoice(false);
                       if (w.key !== "standard") setSizeForm({ name: "", size: "", density: "420", error: "", exact: w.key === "exact" });
@@ -1124,8 +1153,7 @@ export function Preview() {
               <div className="row">
                 <button className="secondary" onClick={() => setSizeChoice(false)}>Back</button>
               </div>
-            </div>
-          </div>,
+          </Modal>,
           document.body,
         )}
       <Approvals />
@@ -1158,6 +1186,8 @@ export function Preview() {
             ref={canvasRef}
             className="pv-canvas"
             tabIndex={0}
+            role="application"
+            aria-label="The phone's screen. What you type goes to the phone, Tab too. F6 leaves it."
             onKeyDown={onKey}
             onContextMenu={(e) => e.preventDefault()}
           />
@@ -1191,6 +1221,7 @@ export function Preview() {
             <div
               className={finger ? "pv-fp on" : "pv-fp"}
               role="button"
+              {...fingerKeys}
               aria-label="Fingerprint sensor"
               title={fpTitle}
               onPointerDown={onFinger(true)}
@@ -1202,7 +1233,7 @@ export function Preview() {
             </div>
           )}
           {sideKey && !bent && keyButton}
-          {(status || switchStage) && <div className="pv-overlay">{switchStage || status}</div>}
+          {(status || switchStage || noCable) && <div className="pv-overlay">{switchStage || (noCable ? `Plug ${phoneName(noCable)} in to see its screen here. Your project runs on it by Wi-Fi all the same.` : status)}</div>}
           {renderNote && !status && !switchStage && (
             <div className="pv-render-note" role="status">
               {renderNote}
@@ -1303,28 +1334,29 @@ const STEP_NAMES: Record<number, string> = { 0: "closed", 30: "closed", 60: "hal
 function HingeMenu({ fold, disabled, onAngle }: { fold: FoldInfo | null; disabled: boolean; onAngle: (a: number) => void }) {
   const [open, setOpen] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
+  const box = usePopup(open, () => setOpen(false));
   const angle = fold?.angle ?? 180;
   const steps = fold?.steps?.length ? fold.steps : [0, 30, 60, 90, 120, 180];
   return (
-    <span className="pv-projects pv-hinge-menu">
+    <span className="pv-projects pv-hinge-menu" ref={box}>
       <button
         className={open ? "pv-hinge-btn on" : "pv-hinge-btn"}
         disabled={disabled || !fold}
         title="Fold or unfold: set the hinge angle"
-        aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
         {fold ? fold.label : "Hinge…"}
       </button>
       {open && fold && (
-        <div className="pv-menu pv-hinge-pop" role="menu" onMouseLeave={() => setOpen(false)}>
-          <div className="pv-hinge-steps">
+        <div className="pv-menu pv-hinge-pop" role="group" aria-label="Hinge" onMouseLeave={() => setOpen(false)}>
+          <div className="pv-hinge-steps" role="radiogroup" aria-label="Angle" onKeyDown={(e) => moveInside(e, "walk")}>
             {steps.map((a) => (
               <button
                 key={a}
-                role="menuitemradio"
+                role="radio"
                 aria-checked={Math.round(angle) === a}
+                tabIndex={stop(Math.round(angle) === a, a === steps[0], !steps.includes(Math.round(angle)))}
                 className={Math.round(angle) === a ? "on" : ""}
                 onClick={() => {
                   setOpen(false);
@@ -1367,7 +1399,8 @@ function ProjectMenu({ disabled, onRun }: { disabled: boolean; onRun: (path: str
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<{ path: string; adapter: string; exists: boolean }[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
-  const name = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+  const box = usePopup(open, () => setOpen(false));
+  const name = projectName;
   const load = () =>
     call<{ recent: { path: string; adapter: string; exists: boolean }[]; run: { project: string } | null }>("home.summary")
       .then((h) => {
@@ -1376,12 +1409,12 @@ function ProjectMenu({ disabled, onRun }: { disabled: boolean; onRun: (path: str
       })
       .catch(() => setList([]));
   return (
-    <span className="pv-projects">
+    <span className="pv-projects" ref={box}>
       <IconButton label="Switch project: run another recent project on this phone" disabled={disabled} pressed={open} onClick={() => { if (!open) load(); setOpen(!open); }}>
         <FolderOpen />
       </IconButton>
       {open && (
-        <div className="pv-menu" role="menu" onMouseLeave={() => setOpen(false)}>
+        <div className="pv-menu" role="menu" aria-label="Recent projects" onMouseLeave={() => setOpen(false)} onKeyDown={(e) => moveInside(e, "walk")}>
           {list.length === 0 && <div className="pv-menu-empty">No recent projects yet.</div>}
           {list.map((r) => (
             <button

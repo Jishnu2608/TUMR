@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { mockCall } from "./mock";
 import { mockAgent } from "./mockAgents";
+import { learn } from "./names";
 
 // VSC-001: inside the VS Code extension's Mobile Preview panel the page talks to the extension,
 // which forwards to the Runtime Core (`tumr rpc --stdio`).
@@ -37,6 +38,12 @@ export function editorMate(action: "open" | "install" | "pair", device?: string)
 }
 
 export async function call<T = any>(method: string, params: unknown = null): Promise<T> {
+  const v = await ask<T>(method, params);
+  if (method === "home.summary") learn((v as { recent?: Parameters<typeof learn>[0] }).recent ?? []);
+  return v;
+}
+
+async function ask<T>(method: string, params: unknown): Promise<T> {
   if (vscode) {
     const id = nextId++;
     return new Promise<T>((resolve, reject) => {
@@ -135,9 +142,9 @@ export async function openUpdateLink(what: "notes" | "installer"): Promise<void>
 }
 
 /** UPD-004: a Windows notification about the newer version (the app writes the text). */
-export async function notifyUpdate(): Promise<void> {
+export async function notifyUpdate(mate: string | null): Promise<void> {
   if (!inTauri) return;
-  await invoke("update_notify");
+  await invoke("update_notify", { mate });
 }
 
 /** Downloads, verifies and installs the update; the app closes and opens again by itself. */

@@ -19,6 +19,30 @@ function mockFold(): string | null {
   return f === "book" ? "fold" : f === "flip" ? "flip" : null;
 }
 
+const mockNames = new Map<string, string>();
+/** Two rings, in a colour of its own for each project. */
+/** Pictures for the guides show the samples' real icons: the page is given them (`name: base64`). */
+const realIcons = (window as unknown as { __TUMR_ICONS__?: Record<string, string> }).__TUMR_ICONS__;
+const mockIcon = (path: string): string => {
+  const real = realIcons?.[path.split("\\").pop() ?? ""];
+  if (real) return real;
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d")!;
+  g.fillStyle = `hsl(${(path.length * 47) % 360} 45% 72%)`;
+  g.fillRect(0, 0, 128, 128);
+  g.lineWidth = 12;
+  g.strokeStyle = "#1d2126";
+  for (const r of [18, 40]) { g.beginPath(); g.arc(64, 64, r, 0, 7); g.stroke(); }
+  return c.toDataURL().split(",")[1];
+};
+let mockTogether = new URLSearchParams(window.location.search).get("together") === "1";
+let mockShelf: any[] = [
+  { id: "p1", name: "OnePlus 15", form: "phone", model: "CPH0001", connected: true, device: "d-11", seen_unix: Date.now() / 1000 },
+  { id: "p2", name: "Pixel Fold", form: "foldable", model: "PF1", connected: true, device: "d-12", seen_unix: Date.now() / 1000 },
+  { id: "p3", name: "Galaxy Tab", form: "tablet", model: "SM-X", connected: false, device: null, seen_unix: Date.now() / 1000 - 7200 },
+];
+
 const plan = {
   profile: "android-native",
   items: [
@@ -97,7 +121,7 @@ function mockCreateStatus(): any {
   };
 }
 
-export async function mockCall(method: string, _params: unknown): Promise<any> {
+export async function mockCall(method: string, _params: any): Promise<any> {
   await new Promise((r) => setTimeout(r, 250));
   switch (method) {
     case "env.scan":
@@ -258,7 +282,16 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
     case "mate.build":
       return { name: "TUMR Mate (custom)", projects: ["sample-expo"], parts: [{ name: "react-native-webview", version: "17.2.0", projects: ["sample-expo"] }], last_seconds: 0, done: false };
     case "mate.wifi":
-      return { on: true, phones: [{ id: "a", name: "Pixel 9", connected: true }], code_seconds: 300, paired: 0, last: "" };
+      // `?shelf=1`: a phone, a foldable and a tablet (MATE-166)
+      if (query("shelf")) {
+        const p = _params ?? {};
+        if (p.order) mockShelf = [...mockShelf].sort((a, b) => (p.order.indexOf(a.id) + 99) % 99 - (p.order.indexOf(b.id) + 99) % 99);
+        if (p.rename) mockShelf = mockShelf.map((x) => (x.id === p.rename[0] ? { ...x, name: p.rename[1] } : x));
+        if (p.forget) mockShelf = mockShelf.filter((x) => x.id !== p.forget);
+        if (p.together !== undefined) mockTogether = p.together;
+        return { on: true, together: mockTogether, phones: mockShelf.map((x) => ({ ...x, beside: mockTogether && x.connected && !query("idle") && x.id !== mockShelf.find((y) => y.connected)?.id })), code_seconds: null, paired: 0, last: "" };
+      }
+      return { on: true, phones: [{ id: "a", name: "Pixel 9", connected: !query("blocked"), device: "d-9" }], code_seconds: 300, paired: 0, last: "", blocked: query("blocked") };
     case "mate.pair":
       return { digits: "4812", rows: Array.from({ length: 53 }, (_, y) => Array.from({ length: 53 }, (_, x) => ((x * 7 + y * 13 + x * y) % 3 ? "0" : "1")).join("")) };
     case "mate.release":
@@ -272,6 +305,7 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       return {
         registry: [
           { id: "d-0", kind: "emulator", status: "authorised", model: "sdk_gphone64_x86_64" },
+          ...(query("shelf") ? mockShelf.filter((x) => x.connected).map((x) => ({ id: x.device, kind: "network", status: "authorised", model: x.model, name: x.name })) : []),
           ...(there ? [{ id: "d-1", kind: "usb", status: want === "ask" ? "unauthorized" : "authorised", model: "Pixel 11" }] : []),
         ],
       };
@@ -309,13 +343,27 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
       return { session: { avd: `tumr_${mockFold() ?? "standard"}_api36`, profile: mockFold() ?? "standard", serial: "emulator-5554", state: "crashed" } };
     case "diagnostics.flag":
       return { flagged: (_params as any)?.fingerprint };
+    case "mate.remove":
+      if (_params.target === "d-11") return { asked: true };
+      mockShelf = mockShelf.filter((x) => x.device !== _params.target);
+      return { asked: false };
+    case "mate.updates":
+      // `?mateupdate=1`: a newer TUMR Mate, one phone is here
+      return query("mateupdate")
+        ? { version: "0.2.0", devices: [{ id: "d-11", name: "OnePlus 15", installed: "0.1.0", here: true }, { id: "d-12", name: "Pixel Fold", installed: "0.1.0", here: false }] }
+        : { version: null, devices: [] };
+    case "home.icon":
+      return { png: mockIcon(_params?.path ?? "") };
+    case "home.rename":
+      mockNames.set(_params.path, _params.name);
+      return { name: _params.name };
     case "home.summary": {
       const now = Date.now();
       // `?empty=1`: nobody has run a project yet; `?idle=1`: nothing runs, several projects
       if (query("empty")) return { recent: [], session: null, run: null, problems: { total: 0, by_category: {} }, feed: [], fixed_today: 0 };
       if (query("idle")) {
         const all = [["Orrin-Flutter", "flutter"], ["Halden-Kotlin", "gradle-android"], ["Maison-Vale-React_Native", "react-native"], ["Tern-Expo", "react-native"], ["Pois-Web", "web"], ["Alba-Java", "gradle-android"]];
-        return { recent: all.map(([n, adapter], i) => ({ path: `C:\\work\\${n}`, adapter, last_run_unix: now / 1000 - 3600 * (i * i * 7 + 1), runs: 12 - i, exists: true })), session: slowSince ? { state: Date.now() - slowSince < 6000 ? "booting" : "building", profile: "standard" } : slowDone ? { state: "running", profile: "standard" } : null, run: null, problems: { total: 0, by_category: {} }, feed: [{ at_ms: now - 60_000, kind: "fixed", message: "Expected ';' after this.", seconds: 41 }, { at_ms: now - 101_000, kind: "told", message: "Expected ';' after this." }], fixed_today: 1 };
+        return { recent: all.map(([n, adapter], i) => ({ path: `C:\\work\\${n}`, adapter, last_run_unix: now / 1000 - 3600 * (i * i * 7 + 1), runs: 12 - i, exists: true, name: mockNames.get(`C:\\work\\${n}`), icon: i % 3 === 2 && !realIcons ? null : n })), session: slowSince ? { state: Date.now() - slowSince < 6000 ? "booting" : "building", profile: "standard" } : slowDone ? { state: "running", profile: "standard" } : null, run: null, problems: { total: 0, by_category: {} }, feed: [{ at_ms: now - 60_000, kind: "fixed", message: "Expected ';' after this.", seconds: 41 }, { at_ms: now - 101_000, kind: "told", message: "Expected ';' after this." }], fixed_today: 1 };
       }
       return {
         recent: [
@@ -323,8 +371,8 @@ export async function mockCall(method: string, _params: unknown): Promise<any> {
           { path: "C:\\work\\shop-app", adapter: "react-native", last_run_unix: now / 1000 - 86400 * 2, runs: 3, exists: true },
           { path: "C:\\work\\old-kotlin", adapter: "gradle-android", last_run_unix: now / 1000 - 86400 * 9, runs: 1, exists: false },
         ],
-        session: { state: "running", profile: "standard", app: "com.example.demo", serial: "emulator-5554", project: "C:\\work\\demo" },
-        run: { project: "C:\\work\\demo", adapter: "flutter", package: "com.example.demo", serial: "emulator-5554" },
+        session: { state: "running", profile: "standard", app: "com.example.demo", serial: query("shelf") ? "d-11" : "emulator-5554", project: "C:\\work\\demo" },
+        run: { project: "C:\\work\\demo", adapter: "flutter", package: "com.example.demo", serial: query("shelf") ? "d-11" : "emulator-5554", route: query("shelf") ? "preview" : "app" },
         problems: { total: 2, by_category: { build: 1, crash: 1 } },
         feed: [
           { at_ms: now - 60_000, kind: "fixed", message: "Expected ';' after this.", seconds: 41 },

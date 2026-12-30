@@ -16,7 +16,9 @@ export const PHASES: { id: Phase; label: string; Icon: LucideIcon; steps: Step[]
 ];
 export const phaseOf = (step: Step): number => Math.max(0, PHASES.findIndex((p) => p.steps.includes(step)));
 
-export const baseName = (path: string): string => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+export { projectName as baseName } from "./names";
+import { projectName as baseName } from "./names";
+import { UpdateEntry } from "./Update";
 
 const DEVICE: Record<string, string> = { phone: "Your phone", emulator: "Emulator", both: "Phone, emulator", mate: "TUMR Mate" };
 
@@ -120,13 +122,15 @@ export function Rail({ journey, live, view, phase, pocket, onLogo, onHome, onPha
               <button className="side-item" aria-current={phase === id ? "step" : undefined} onClick={() => onPhase(id)} title={`${label}: ${journey.says[id]}${next ? " (next step)" : ""}`}>
                 <Icon aria-hidden />
                 <span className="side-text"><b>{label}</b><small>{journey.says[id]}</small></span>
-                {done && <Check className="tick" aria-label="done" />}
+                {done && <Check className="tick" aria-hidden />}
+                {(done || next) && <span className="sr-only">{done ? ", done" : ", next step"}</span>}
               </button>
             </li>
           );
         })}
       </ol>
       <span className="side-gap" />
+      <UpdateEntry />
       <button className="side-item" aria-current={view === "help" ? "page" : undefined} onClick={onHelp}>
         <CircleHelp aria-hidden />
         <span className="side-text"><b>Help</b><small>Guides and commands</small></span>

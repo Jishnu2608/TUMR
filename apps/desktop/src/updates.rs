@@ -116,6 +116,21 @@ pub fn notice() -> Option<(String, String)> {
     ))
 }
 
+/// MATE-171: the same for a newer TUMR Mate; only something that looks like a version is shown.
+pub fn mate_notice(version: &str) -> Option<(String, String)> {
+    let fine = !version.is_empty()
+        && version.len() < 24
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
+    fine.then(|| {
+        (
+            format!("TUMR Mate {version} is available"),
+            "Open Toolchain Universal Mobile Runtime to put it on your phone.".into(),
+        )
+    })
+}
+
 /// Opens the release notes or the installer download of the last check in the default browser.
 pub fn open(what: &str) -> Result<(), String> {
     let last = LAST

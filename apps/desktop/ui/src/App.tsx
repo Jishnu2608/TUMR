@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, CircleCheck, LoaderCircle } from "lucide-react";
 import { Break, type Work } from "./Break";
@@ -7,6 +7,7 @@ import { Commands, Help } from "./Help";
 import { Intro } from "./Intro";
 import { baseName, Hints, PHASES, phaseOf, Rail, useJourney, type Phase } from "./Journey";
 import { call, DocsPage, inTauri, loadWizard, openDocs, openInEditor, openPreview, openProblems, pickFolder, saveWizard, size, Step, WizardState } from "./api";
+import { MateRemove } from "./MateRemove";
 import { UpdateToast } from "./Update";
 import { AgentsStep } from "./Agents";
 import { CreateWizard } from "./Create";
@@ -14,6 +15,8 @@ import { Why } from "./why";
 import { Approvals, CopyAll } from "./Problems";
 import { MateList, MateProject, useMateAtHand, type Choice } from "./MateProjects";
 import { MateSteps } from "./MateStart";
+import { here, listed, openOn, Shelf, useMyDevices, WhereOpen, type MyDevice } from "./Devices";
+import { Modal, moveInside, stop, usePageFocus } from "./a11y";
 
 const FRAMEWORK: Record<string, string> = {
   "android-native": "Android (Kotlin/Java)",
@@ -136,6 +139,7 @@ export function App() {
   }, []);
   // a new page begins at its top
   const page = useRef<HTMLDivElement>(null);
+  const main = useRef<HTMLElement>(null);
   useEffect(() => { page.current?.scrollTo(0, 0); }, [view, state?.step]);
 
   const go = (next: Partial<WizardState>) => {
@@ -230,17 +234,22 @@ export function App() {
   const doing = home?.session?.state ?? "";
   const work: Work = ["preparing", "booting", "building", "launching"].includes(doing) ? "building" : ["running", "reloading"].includes(doing) ? "up" : /failed|crashed|error/.test(doing) ? "failed" : "none";
   const phase = PHASES[phaseOf(state.step)];
+  const pageName = view === "step" ? phase.label : { intro: "What TUMR is", home: "Home", help: "Help", settings: "Settings" }[view];
   const needs = (phase.id === "tools" || phase.id === "run") && !path;
 
   return (
     <div className={`frame${shown ? " with-pocket" : ""}${small ? " small" : ""}`}>
+      <PageFocus page={main} name={pageName} at={`${view} ${view === "step" ? state.step : ""}`} />
+      <button className="skip" onClick={() => main.current?.focus()}>Skip to the page</button>
       <Rail journey={journey} live={live} view={view} phase={view === "step" ? phase.id : null} pocket={shown} onLogo={() => show("intro")} onHome={() => show("home")} onPhase={openPhase} onHelp={() => { setFrom(view === "step" ? state.step : null); show("help"); }} onSettings={() => show("settings")} onPocket={togglePocket} />
       <div className="middle">
         {/* #54: agents waiting for an answer (run a folder, switch the device), also here */}
         <Approvals className="ap-main" />
         <div className="page" ref={page}>
           <div className={`page-in at-${view}`}>
-            <main key={view}>
+            <main key={view} ref={main} tabIndex={-1} aria-label={pageName}>
+              {/* each page has one name above its headings; Home and the logo's page show theirs */}
+              {view !== "home" && view !== "intro" && <h1 className="sr-only">{pageName}</h1>}
               {view === "intro" && <Intro journey={journey} fresh={fresh} onStart={() => add("open")} onCreate={() => add("new")} onHome={() => show("home")} onPhase={openPhase} />}
               {view === "home" && <Home summary={shownHome} journey={journey} picked={path} onPick={pick} onPhase={openPhase} onAdd={add} />}
               {view === "help" && <Help here={from ? STEP_DOCS[from] : null} journey={journey} />}
@@ -259,7 +268,7 @@ export function App() {
                         <StartChoice onPick={add} />
                       </section>
                     ) : (
-                      <StepPage state={state} path={path} blank={blank} way={way} setWay={setWay} go={go} missing={journey.missing} settled={journey.done.device === true} onDevice={() => setChanged((n) => n + 1)} onSettle={settle} onHome={() => show("home")} onPc={() => show("settings")} />
+                      <StepPage run={live || home?.run ? { device: home?.session?.serial ?? home?.run?.serial ?? "", project: baseName(home?.run?.project ?? ""), path: home?.run?.project ?? "", route: home?.run?.route } : null} state={state} path={path} blank={blank} way={way} setWay={setWay} go={go} missing={journey.missing} settled={journey.done.device === true} onDevice={() => setChanged((n) => n + 1)} onSettle={settle} onHome={() => show("home")} onPc={() => show("settings")} />
                     )}
                     {!needs && <Commands phase={phase.id} fresh={phase.id === "project" && way === "new"} journey={journey} />}
                     {!needs && way !== "new" && <StepDocs step={state.step} />}
@@ -280,6 +289,12 @@ export function App() {
   );
 }
 
+/** A component of its own, as the frame shows nothing before the state is read. */
+function PageFocus({ page, name, at }: { page: RefObject<HTMLElement>; name: string; at: string }) {
+  usePageFocus(page, name, at);
+  return null;
+}
+
 /** The panel at the right slides in and out; it is there only while it can be seen. */
 function PocketPlace({ shown, drawer, onClose, children }: { shown: boolean; drawer: boolean; onClose: () => void; children: ReactNode }) {
   const [there, setThere] = useState(shown);
@@ -288,10 +303,21 @@ function PocketPlace({ shown, drawer, onClose, children }: { shown: boolean; dra
     const t = window.setTimeout(() => setThere(false), 420);
     return () => window.clearTimeout(t);
   }, [shown]);
+  // as a drawer it lies over the page: it takes the focus, Escape closes it and gives it back
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!drawer || !shown) return;
+    const from = document.activeElement as HTMLElement | null;
+    const t = window.setTimeout(() => box.current?.querySelector<HTMLElement>('[role="radio"][tabindex="0"]')?.focus(), 60);
+    return () => {
+      window.clearTimeout(t);
+      from?.focus();
+    };
+  }, [drawer, shown]);
   return (
     <>
-      {drawer && shown && <button className="pocket-shade" aria-label="Close Break" onClick={onClose} />}
-      <div className={`pocket${drawer ? " drawer" : ""}${shown ? " in" : ""}`}>
+      {drawer && shown && <button className="pocket-shade" tabIndex={-1} aria-label="Close Break" onClick={onClose} />}
+      <div ref={box} className={`pocket${drawer ? " drawer" : ""}${shown ? " in" : ""}`} onKeyDown={(e) => { if (drawer && e.key === "Escape") onClose(); }}>
         <div className="pocket-in">{there && children}</div>
       </div>
     </>
@@ -299,6 +325,8 @@ function PocketPlace({ shown, drawer, onClose, children }: { shown: boolean; dra
 }
 
 interface StepPageProps {
+  /** what runs now, and where */
+  run: NowRuns | null;
   state: WizardState;
   path: string;
   blank: boolean;
@@ -315,10 +343,10 @@ interface StepPageProps {
 }
 
 /** The page of one step. Tools has more than one: the list, the licences, the install, the check. */
-function StepPage({ state, path, blank, way, setWay, go, missing, settled, onDevice, onSettle, onHome, onPc }: StepPageProps) {
+function StepPage({ run, state, path, blank, way, setWay, go, missing, settled, onDevice, onSettle, onHome, onPc }: StepPageProps) {
   switch (state.step) {
     case "target":
-      return <TargetStep path={path} settled={settled} onChanged={onDevice} onBack={() => { setWay("open"); go({ step: "project" }); }} onNext={() => go({ step: state.jobId ? "install" : "plan" })} />;
+      return <TargetStep run={run} path={path} settled={settled} onChanged={onDevice} onBack={() => { setWay("open"); go({ step: "project" }); }} onNext={() => go({ step: state.jobId ? "install" : "plan" })} />;
     case "plan":
       return <PlanStep path={path} onPc={onPc} onBack={() => go({ step: "target" })} onNext={(needsLicences, nothing) => go({ step: nothing ? "run" : needsLicences ? "licences" : "install", projectPath: path })} />;
     case "licences":
@@ -328,7 +356,7 @@ function StepPage({ state, path, blank, way, setWay, go, missing, settled, onDev
     case "ready":
       return <ReadyStep onBack={() => go({ step: "plan" })} onNext={() => go({ step: "run" })} />;
     case "run":
-      return <RunStep path={path} missing={missing} onTools={() => go({ step: state.jobId ? "install" : "plan" })} onBack={() => go({ step: "plan" })} onNext={() => go({ step: "agents" })} />;
+      return <RunStep run={run} path={path} missing={missing} onTools={() => go({ step: state.jobId ? "install" : "plan" })} onBack={() => go({ step: "plan" })} onNext={() => go({ step: "agents" })} />;
     case "agents":
       return <AgentsStep project={path} onBack={() => go({ step: "run" })} onDone={onHome} />;
     default:
@@ -342,9 +370,9 @@ function StepPage({ state, path, blank, way, setWay, go, missing, settled, onDev
         );
       return (
         <>
-          <div className="segmented ways" role="radiogroup" aria-label="Your project">
-            <button type="button" role="radio" aria-checked={way === "open"} className={way === "open" ? "on" : ""} onClick={() => setWay("open")}>I have one</button>
-            <button type="button" role="radio" aria-checked={way === "new"} className={way === "new" ? "on" : ""} onClick={() => setWay("new")}>Start a new one</button>
+          <div className="segmented ways" role="radiogroup" aria-label="Your project" onKeyDown={moveInside}>
+            <button type="button" role="radio" aria-checked={way === "open"} tabIndex={stop(way === "open", true, false)} className={way === "open" ? "on" : ""} onClick={() => setWay("open")}>I have one</button>
+            <button type="button" role="radio" aria-checked={way === "new"} tabIndex={stop(way === "new", false, false)} className={way === "new" ? "on" : ""} onClick={() => setWay("new")}>Start a new one</button>
           </div>
           {way === "open" ? <ProjectStep path={blank ? "" : path} onBack={onHome} onNext={onSettle} /> : <CreateWizard onClose={() => setWay("choose")} onNext={onSettle} />}
         </>
@@ -881,7 +909,7 @@ export function InstallStep({ path, framework, jobId, onJob, onBack, onDone }: {
                   {i.state === "downloading" && i.bytes_total ? ` ${pct} %` : ""}
                 </span>
               </div>
-              <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+              <div className="bar" role="progressbar" aria-label={i.title} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
                 <div style={{ width: `${pct}%` }} className={i.state === "installing" ? "pulse" : ""} />
               </div>
               {i.message && <div className="muted small">{i.message}</div>}
@@ -1209,7 +1237,9 @@ function RunProgress({ onCancel }: { onCancel: () => void }) {
   const mm = Math.floor(seconds / 60);
   const ss = String(seconds % 60).padStart(2, "0");
   return (
-    <div className="card run-progress" role="status">
+    <div className="card run-progress">
+      {/* only the stage is said, not each second and line */}
+      <p className="sr-only" role="status">{RUN_STAGES[current]?.label ?? ""}</p>
       <ol className="run-stages">
         {RUN_STAGES.map((st, i) => (
           <li key={st.id} className={i < current ? "done" : i === current ? "current" : ""}>
@@ -1334,13 +1364,13 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
         </p>
       )}
       <div className="targets-room">
-      <div className={mate ? "targets" : "targets plain"} role="radiogroup" aria-label="Run on">
+      <div className={mate ? "targets" : "targets plain"} role="radiogroup" aria-label="Run on" onKeyDown={(e) => moveInside(e, "walk")}>
         {/* without TUMR Mate there is one way for the phone: three cards in a row, no groups */}
         {(mate ? ["On my phone", "On this PC"] : [""]).map((group) => (
           <div key={group} className="target-group">
             {group && <h3>{group}</h3>}
             {targets.filter((t) => !group || t.group === group).map((t) => (
-              <button key={t.id} type="button" role="radio" aria-checked={current === t.id} className={current === t.id ? "choice picked" : "choice"} onClick={() => setAsking(t)}>
+              <button key={t.id} type="button" role="radio" aria-checked={current === t.id} aria-haspopup="dialog" tabIndex={stop(current === t.id, t === targets[0], !targets.some((x) => x.id === current))} className={current === t.id ? "choice picked" : "choice"} onClick={() => setAsking(t)}>
                 <span className="choice-title">{!mate && t.id === "phone" ? "On my phone" : t.title}{small !== null && t.id === best ? <span className="tag install">Best for this PC</span> : t.id === "mate" && <span className="tag plain">New</span>}</span>
                 <span className="choice-line">{t.line}</span>
                 <span className="choice-facts">{t.facts.map((f) => <span key={f}>{f}</span>)}</span>
@@ -1352,9 +1382,7 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
       </div>
       {asking &&
         createPortal(
-          <div className="modal-backdrop" role="presentation" onClick={() => setAsking(null)}>
-            <div className="modal card" role="dialog" aria-modal="true" aria-labelledby="target-title" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === "Escape" && setAsking(null)}>
-              <h3 id="target-title">{asking.id === "mate" || asking.id === "phone" ? `${asking.title}, on my phone` : asking.title}</h3>
+          <Modal title={asking.id === "mate" || asking.id === "phone" ? `${asking.title}, on my phone` : asking.title} onClose={() => setAsking(null)}>
               <p className="small">Good:</p>
               <ul className="small">{asking.pros.map((x) => <li key={x}>{x}</li>)}</ul>
               <p className="small">Keep in mind:</p>
@@ -1364,20 +1392,21 @@ function TargetChooser({ onSaved }: { onSaved: (runOn: string, before: string | 
               </ul>
               <div className="row">
                 <button className="secondary" onClick={() => setAsking(null)}>Back</button>
-                <button className="primary" autoFocus onClick={() => confirm(asking)}>OK</button>
+                <button className="primary" data-first onClick={() => confirm(asking)}>OK</button>
               </div>
-            </div>
-          </div>,
+          </Modal>,
           document.body,
         )}
     </>
   );
 }
 
-interface Seen { id: string; kind: string; status: string; model?: string | null }
+interface Seen { id: string; kind: string; status: string; model?: string | null; name?: string }
+
+interface NowRuns { device: string; project: string; path: string; route?: string }
 
 /** A phone over USB, step by step, with what TUMR sees of it now. Asked only while somebody looks. */
-function PhoneReady() {
+function PhoneReady({ mine }: { mine: MyDevice[] }) {
   const [phone, setPhone] = useState<Seen | null>(null);
   useEffect(() => {
     const ask = () => {
@@ -1397,7 +1426,12 @@ function PhoneReady() {
       window.removeEventListener("focus", ask);
     };
   }, []);
-  const ready = !!phone && /^authori[sz]ed/.test(phone.status);
+  const cable = !!phone && /^authori[sz]ed/.test(phone.status);
+  // a phone that is paired needs none of these steps, whether it is here now or not
+  const now = mine.filter(here).map((d) => d.name);
+  const known = mine.filter((d) => d.pair).map((d) => d.name);
+  const waits = !!phone && !cable;
+  const ready = !waits && (cable || now.length > 0 || known.length > 0);
   // open until the phone is there; after that as the person leaves it
   const [open, setOpen] = useState<boolean | null>(null);
   return (
@@ -1406,7 +1440,7 @@ function PhoneReady() {
         <b>Connect your phone</b>
         <span className={`seen${ready ? " ok" : ""}`} role="status">
           {ready ? <CircleCheck aria-hidden /> : <LoaderCircle className="spin" aria-hidden />}
-          {ready ? `${phone!.model ?? "Your phone"} is connected.` : phone ? `${phone.model ?? "Your phone"} is plugged in. Unlock it and allow USB debugging there.` : "Waiting for your phone"}
+          {ready ? (now.length > 0 ? `${listed(now)} ${now.length > 1 ? "are" : "is"} connected.` : cable ? `${phone!.name ?? phone!.model ?? "Your phone"} is connected.` : `${listed(known)} ${known.length > 1 ? "are" : "is"} paired. No cable needed.`) : phone ? `${phone.model ?? "Your phone"} is plugged in. Unlock it and allow USB debugging there.` : "Waiting for your phone"}
         </span>
       </summary>
       <ol className="howto">
@@ -1419,9 +1453,33 @@ function PhoneReady() {
   );
 }
 
-function TargetStep({ path, settled, onChanged, onBack, onNext }: { path: string; settled: boolean; onChanged: () => void; onBack: () => void; onNext: () => void }) {
+function TargetStep({ run, path, settled, onChanged, onBack, onNext }: { run: NowRuns | null; path: string; settled: boolean; onChanged: () => void; onBack: () => void; onNext: () => void }) {
   const [runOn, setRunOn] = useState<string | null>(null);
   const mate = useMateAtHand();
+  const { devices, together, change } = useMyDevices();
+  const [adding, setAdding] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [said, setSaid] = useState("");
+  const setup = useRef<HTMLDetailsElement>(null);
+  const has = devices.some((d) => d.pair);
+  const open = async (d: MyDevice) => {
+    setOpening(true);
+    setSaid(`Opening ${baseName(path)} on ${d.name}…`);
+    try {
+      const v = await call<any>("project.run", { path, watch: true, route: "preview", accept_limits: true, device: d.id });
+      setSaid(v.status === "running" ? `${baseName(path)} is open on ${d.name}.` : v.choice?.message ?? v.error ?? v.status);
+    } catch (e) {
+      setSaid(String(e));
+    }
+    setOpening(false);
+  };
+  const add = () => {
+    setAdding(true);
+    window.setTimeout(() => {
+      setup.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+      setup.current?.querySelector("summary")?.focus({ preventScroll: true });
+    }, 60);
+  };
   useEffect(() => {
     call<any>("settings.run_on").then((v) => setRunOn(v?.chosen ? (v.mate ? "mate" : v.run_on) : null)).catch(() => undefined);
   }, []);
@@ -1432,17 +1490,23 @@ function TargetStep({ path, settled, onChanged, onBack, onNext }: { path: string
       <TargetChooser onSaved={(r) => { setRunOn(r); onChanged(); }} />
       {!runOn && settled && <p className="pc-line"><CircleCheck aria-hidden /> Your apps run on the emulator so far. Keep it, or choose here.</p>}
       {runOn === "emulator" && <p className="pc-line"><CircleCheck aria-hidden /> Nothing to do here. TUMR sets the emulator up with the tools, in the next step.</p>}
-      {runOn && runOn !== "emulator" && <PhoneReady />}
+      {runOn && runOn !== "emulator" && <PhoneReady mine={devices} />}
       {/* MATE-082: a phone is part of it: offer TUMR Mate, waiting for nothing */}
+      {mate && runOn && runOn !== "emulator" && devices.length > 0 && (
+        <>
+          <Shelf devices={devices} together={together} change={change} run={run} onAdd={add} busy={opening} onOpen={path ? open : undefined} />
+          {said && <p className="small" role="status">{said}</p>}
+        </>
+      )}
       {mate && runOn === "mate" && (
-        <details className="fold" open>
-          <summary><b>Set up TUMR Mate</b><span className="seen">Once per phone</span></summary>
-          <MateSteps project={path || null} />
+        <details className="fold" ref={setup} open={adding || !has} onToggle={(e) => setAdding(e.currentTarget.open)}>
+          <summary><b>{has ? "Add a device" : "Set up TUMR Mate"}</b><span className="seen">Once per device</span></summary>
+          <MateSteps shelf={has} project={has ? undefined : path || null} />
           <MateList />
         </details>
       )}
       {mate && (runOn === "phone" || runOn === "both") && (
-        <details className="fold">
+        <details className="fold" ref={setup} open={adding} onToggle={(e) => setAdding(e.currentTarget.open)}>
           <summary><b>Add TUMR Mate</b><span className="seen">Opens projects without installing each one</span></summary>
           <MateSteps project={path || null} />
           <MateList />
@@ -1522,12 +1586,13 @@ function SettingsView({ onDevice }: { onDevice: () => void }) {
         <p className="why">Where your apps run is set in <button className="link" onClick={onDevice}>Device</button>, and your coding agents under Agent.</p>
         <PathOption />
       </section>
+      <MateRemove />
       <PcView />
     </>
   );
 }
 
-function RunStep({ path, missing, onTools, onBack, onNext }: { path: string; missing: number | null; onTools: () => void; onBack: () => void; onNext: () => void }) {
+function RunStep({ run: now, path, missing, onTools, onBack, onNext }: { /** what runs now, wherever it was started */ run: NowRuns | null; path: string; missing: number | null; onTools: () => void; onBack: () => void; onNext: () => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1536,6 +1601,16 @@ function RunStep({ path, missing, onTools, onBack, onNext }: { path: string; mis
   const [onPhone, setOnPhone] = useState(false);
   const [ask, setAsk] = useState<{ choice: Choice; device?: string } | null>(null);
   const [said, setSaid] = useState("");
+  const { devices: mine } = useMyDevices();
+  // this project runs already: started here, on Home, in the phone window, by an agent or by a tap
+  const folder = (p: string) => p.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
+  const there = !!now?.path && !!path && folder(now.path) === folder(path);
+  const was = useRef(false);
+  useEffect(() => {
+    // it was closed somewhere else
+    if (was.current && !there) setResult((r: any) => (r?.status === "running" ? null : r));
+    was.current = there;
+  }, [there]);
   useEffect(() => {
     call<any>("settings.run_on").then((v) => { setMate(!!v?.chosen && !!v.mate); setOnPhone(v?.run_on === "phone"); }).catch(() => undefined);
   }, []);
@@ -1550,7 +1625,9 @@ function RunStep({ path, missing, onTools, onBack, onNext }: { path: string; mis
     const choice = await call<any>("settings.run_on").catch(() => null);
     if (choice?.run_on === "phone") {
       const list = await call<any>("device.list").catch(() => null);
-      const phone = (list?.registry ?? []).find((d: any) => d.kind !== "emulator" && /authori[sz]ed/.test(d.status ?? ""));
+      // with TUMR Mate the first one in the owner's order, as everywhere
+      const first = choice.mate ? (await call<{ first?: string | null }>("mate.wifi", {}).catch(() => null))?.first : null;
+      const phone = first ? { id: first } : (list?.registry ?? []).find((d: any) => d.kind !== "emulator" && /authori[sz]ed/.test(d.status ?? ""));
       if (!phone) {
         setError(choice.mate ? "No phone is ready. Open TUMR Mate on your phone and connect it to this PC, or plug the phone in, then run again. (The Run on step shows both codes.)" : "No phone is ready. Plug in your Android phone with a data cable, unlock it and accept \"Allow USB debugging?\", then run again. (Your setup is for a phone only; choose Emulator or Both in the Run on step to use the emulator.)");
         setBusy(false);
@@ -1567,7 +1644,11 @@ function RunStep({ path, missing, onTools, onBack, onNext }: { path: string; mis
       .catch((e) => setError(String(e)))
       .finally(() => setBusy(false));
   };
-  const ok = result?.status === "running";
+  const ok = there || result?.status === "running";
+  const inMate = there ? now!.route === "preview" : result?.route === "preview";
+  const on = there ? now!.device : result?.serial;
+  const open = openOn(mine, on);
+  const names = listed(open.map((d) => d.name)) || (/^emulator/.test(on ?? "") ? "the emulator" : on);
   return (
     <section>
       <h2>Run your app</h2>
@@ -1636,20 +1717,22 @@ function RunStep({ path, missing, onTools, onBack, onNext }: { path: string; mis
           </span>
         </div>
       )}
-      {ok && (
+      {ok && !busy && (
         <div className="card">
           <p className="big">
-            <span className="ok">Running</span> {result.package} on {result.serial}
+            <span className="ok">Running</span> {baseName(path)}{inMate ? " in TUMR Mate" : ""}{names ? ` on ${names}` : ""}
           </p>
+          {inMate && mine.length > 1 && <WhereOpen devices={mine} on={on} project={baseName(path)} />}
           <p className="small muted">
             {/* AUD-P2-27: the whole wait, split into the device and the app */}
-            {result.adapter && `${result.adapter} adapter · ${result.seconds} s`}
-            {result.device_seconds != null && ` (emulator ${result.device_seconds} s, build and launch ${result.app_seconds} s)`}
-            {result.watching ? " · reloads when you save" : ""}
+            {result?.adapter
+              ? `Ready in ${result.seconds} s${result.device_seconds != null ? ` (${open.length > 0 ? "phone" : "emulator"} ${result.device_seconds} s, build and launch ${result.app_seconds} s)` : ""}. Saved changes show by themselves.`
+              : "Saved changes show by themselves."}
           </p>
-          <button className="secondary" onClick={() => openPreview().catch(() => undefined)}>
-            Open the live preview
-          </button>
+          <p className="run-do">
+            <button className="secondary" onClick={() => openPreview().catch(() => undefined)}>Open the live preview</button>
+            <button className="secondary" onClick={run}>{inMate ? "Open it again" : "Run it again"}</button>
+          </p>
         </div>
       )}
       <p className="small muted">

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { BLUE, BONE, Bricks, CORAL, SAGE, Sand, Snake, type Game, type Input } from "./games";
+import { moveInside, stop } from "./a11y";
 
 type Kind = "snake" | "bricks" | "sand";
 const KINDS: { id: Kind; name: string; how: string; make: () => Game }[] = [
@@ -175,9 +176,9 @@ export function Break({ work, project }: { work: Work; project: string }) {
   return (
     <section className="break" aria-label="Break">
       <div className="break-top">
-        <div className="break-kinds" role="radiogroup" aria-label="Game">
+        <div className="break-kinds" role="radiogroup" aria-label="Game" onKeyDown={moveInside}>
           {KINDS.map((k) => (
-            <button key={k.id} type="button" role="radio" aria-checked={kind === k.id} onClick={() => { setPlaying(false); setNote(""); setKind(k.id); remember("tumr.break", k.id); }}>{k.name}</button>
+            <button key={k.id} type="button" role="radio" aria-checked={kind === k.id} tabIndex={stop(kind === k.id, false, false)} onClick={() => { setPlaying(false); setNote(""); setKind(k.id); remember("tumr.break", k.id); }}>{k.name}</button>
           ))}
         </div>
       </div>
@@ -213,9 +214,9 @@ export function Break({ work, project }: { work: Work; project: string }) {
       <div className="break-foot">
         <p className="break-score">
           {kind === "sand" ? (
-            <span className="pour" role="radiogroup" aria-label="Colour of the sand">
+            <span className="pour" role="radiogroup" aria-label="Colour of the sand" onKeyDown={moveInside}>
               {([[CORAL, "coral", "Coral"], [BLUE, "signal", "Blue"], [SAGE, "sage", "Green"], [BONE, "bone", "Light"]] as const).map(([c, tone, name]) => (
-                <button key={c} type="button" role="radio" aria-checked={colour === c} aria-label={name} className={tone} onClick={() => { setColour(c); if (game.current instanceof Sand) game.current.colour = c; }} />
+                <button key={c} type="button" role="radio" aria-checked={colour === c} tabIndex={stop(colour === c, false, false)} aria-label={name} className={tone} onClick={() => { setColour(c); if (game.current instanceof Sand) game.current.colour = c; }} />
               ))}
             </span>
           ) : (

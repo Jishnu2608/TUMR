@@ -765,7 +765,7 @@ export function Approvals({ className = "" }: { className?: string }) {
   const a = pending[0];
   const wait = busy || settled !== a.id;
   return (
-    <div className={`ap ${className}`.trim()} role="alertdialog" aria-label="Agent request">
+    <div className={`ap ${className}`.trim()} role="alert" aria-label="Agent request">
       <div className="ap-text">
         {a.from_runtime ? (
           <b>{a.action.charAt(0).toUpperCase() + a.action.slice(1)}?</b>

@@ -1,10 +1,13 @@
 // The home screen (AUD-P3-24; new on 2026-12-30): a launcher. The chosen project fills the window with
 // its name and a phone made of pixels, the others wait in the dock below, then the agent's work.
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { ChevronLeft, ChevronRight, CircleAlert, FolderOpen, Package, Pin, PinOff, Play, Plus, Smartphone, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleAlert, FolderOpen, Package, Pencil, Pin, PinOff, Play, Plus, Smartphone, Sparkles } from "lucide-react";
 import { agentCli, call, openPreview, openProblems } from "./api";
 import { TrustPrompt } from "./App";
 import { NextHint, type Journey, type Phase } from "./Journey";
+import { here, listed, openOn, useMyDevices, type MyDevice } from "./Devices";
+import { folderName, projectName } from "./names";
+import { firstLetter, ProjectGlyph } from "./ProjectGlyph";
 import { MateProject, useMateAtHand, type Choice } from "./MateProjects";
 import { PixelPhone, type Mode, type Tone } from "./PixelPhone";
 
@@ -54,9 +57,7 @@ export function ago(unixSeconds: number): string {
   return `${Math.round(s / 86400)} d ago`;
 }
 
-function name(path: string): string {
-  return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
-}
+const name = projectName;
 
 function time(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -112,45 +113,27 @@ export function useHome(): HomeSummary | null {
   return h;
 }
 
-interface Plugged {
-  id: string;
-  model?: string | null;
-}
-
-/** TB-94: the USB phones that can run an app now, and which device the buttons of this screen use
- * (`undefined`: the emulator). Asked only while somebody works in this window: each question keeps
- * TUMR's adb running, and a phone it holds is not free for Android Studio (USB-D12 a). */
-function useOpenOn(): { phones: Plugged[]; device?: string; choose: (id: string) => void } {
-  const [phones, setPhones] = useState<Plugged[]>([]);
+/** TB-94, MATE-166: the owner's devices that are here, in the owner's order, and the one the buttons
+ * of this screen use (`undefined`: the emulator). "phone" is the first one that is here. */
+function useOpenOn(mateFirst: boolean): { phones: MyDevice[]; all: MyDevice[]; together: boolean; device?: string; chosen: string; choose: (id: string) => void } {
+  const { devices, together } = useMyDevices();
   const [chosen, setChosen] = useState<string>(() => localStorage.getItem("tumr.openOn") ?? "");
   useEffect(() => {
     if (!localStorage.getItem("tumr.openOn"))
       call<{ run_on?: string }>("settings.run_on")
         .then((v) => v.run_on === "phone" && setChosen("phone"))
         .catch(() => undefined);
-    const ask = () => {
-      if (document.hidden || !document.hasFocus()) return;
-      call<{ registry?: (Plugged & { kind: string; status: string })[] }>("device.list")
-        .then((v) => {
-          const now = (v.registry ?? []).filter((d) => d.kind !== "emulator" && d.status === "authorised").map(({ id, model }) => ({ id, model }));
-          setPhones((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
-        })
-        .catch(() => undefined);
-    };
-    ask();
-    const t = window.setInterval(ask, 4000);
-    window.addEventListener("focus", ask);
-    return () => {
-      window.clearInterval(t);
-      window.removeEventListener("focus", ask);
-    };
   }, []);
   const choose = (id: string) => {
     localStorage.setItem("tumr.openOn", id || "emulator");
     setChosen(id);
   };
-  const device = phones.find((p) => p.id === chosen)?.id ?? (chosen === "phone" ? phones[0]?.id : undefined);
-  return { phones, device, choose };
+  const phones = devices.filter(here);
+  // all together: no single one is chosen
+  const own = together ? undefined : phones.find((p) => p.id === chosen);
+  // a device that was chosen and is not here gives way to the next one, not to an emulator
+  const first = chosen === "phone" || (together && !!chosen && chosen !== "emulator") || (mateFirst && !own && chosen !== "emulator" && chosen !== "");
+  return { phones, all: devices, together, device: (own ?? (first ? phones[0] : undefined))?.id ?? undefined, chosen: own ? own.id! : first ? "phone" : "", choose };
 }
 
 /** TB-72: apps that were open while TUMR was installed or updated and must be started again. */
@@ -221,7 +204,6 @@ function useStart(active: boolean): { label: string; progress: number; clock: st
 
 const TONE: Record<string, Tone> = { flutter: "signal", "react-native": "coral", "gradle-android": "sage", web: "bone" };
 const tone = (adapter?: string): Tone => TONE[adapter ?? ""] ?? "signal";
-const letter = (n: string) => (n.match(/[\p{L}\p{N}]/u)?.[0] ?? "T").toUpperCase();
 /** The folder's name as a title: `Maison-Vale-React_Native` breaks between its words. */
 const title = (path: string) => name(path).replace(/[-_]+/g, " ");
 /** How wide a title sets: its longest word decides, a long whole one takes two lines. */
@@ -230,11 +212,12 @@ const setting = (t: string) => Math.max(...t.split(" ").map((w) => w.length), Ma
 export function Home({ summary, journey, picked, onPick, onPhase, onAdd }: { summary: HomeSummary | null; journey: Journey; picked: string; onPick: (path: string) => void; onPhase: (p: Phase, path?: string) => void; onAdd: (way: "choose" | "open" | "new") => void }) {
   const [running, setRunning] = useState<string | null>(null);
   const [result, setResult] = useState<Record<string, string>>({});
+  const [naming, setNaming] = useState<string | null>(null);
   const restart = useRestartNeeded();
   const mate = useMateAtHand();
-  const { phones, device, choose } = useOpenOn();
   // MATE-135: "TUMR Mate" was chosen: Run opens a project there
   const [mateFirst, setMateFirst] = useState(false);
+  const { phones, all, together, device, chosen, choose } = useOpenOn(mateFirst);
   const [asked, setAsked] = useState<{ path: string; choice: Choice } | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [late, setLate] = useState(false);
@@ -329,13 +312,23 @@ export function Home({ summary, journey, picked, onPick, onPhase, onAdd }: { sum
     dock.current?.querySelectorAll<HTMLButtonElement>("button.tile")[i + by]?.focus({ preventScroll: true });
   };
 
+  // MATE-170: the owner's name for it; an empty one is the folder's again
+  const rename = async () => {
+    try {
+      await call("home.rename", { path: now.path, name: (naming ?? "").trim() === folderName(now.path) ? "" : naming });
+      await call("home.summary");
+    } catch (e) {
+      setResult((r) => ({ ...r, [now.path]: String(e) }));
+    }
+    setNaming(null);
+  };
   const t = title(now.path);
   const status = starting
     ? start.label
     : isLive
       ? problems.total > 0
         ? `${problems.total} problem${problems.total === 1 ? "" : "s"} right now`
-        : `${STATE[session!.state] ?? session!.state}${run!.route === "preview" ? " in TUMR Mate" : ""} on ${session!.serial ?? run!.serial}`
+        : `${STATE[session!.state] ?? session!.state}${run!.route === "preview" ? " in TUMR Mate" : ""} on ${listed(openOn(all, session!.serial ?? run!.serial).map((x) => x.name)) || (session!.serial ?? run!.serial)}`
       : now.exists
         ? "Ready when you are"
         : "This folder is not there any more";
@@ -347,10 +340,19 @@ export function Home({ summary, journey, picked, onPick, onPhase, onAdd }: { sum
           <p className="hero-status" role="status">
             <span className="lamp" /> {status}
           </p>
-          <h1 className="hero-name" key={now.path}>{t}</h1>
+          {naming === null ? (
+            <h1 className="hero-name" key={now.path}>{t}</h1>
+          ) : (
+            <form className="hero-rename" onSubmit={(e) => { e.preventDefault(); rename(); }}>
+              <input className="field" autoFocus value={naming} maxLength={60} placeholder={folderName(now.path)} aria-label="Name of this project" onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setNaming(null); } }} />
+              <button className="secondary" type="submit">Save</button>
+              <button className="link" type="button" onClick={() => setNaming(null)}>Cancel</button>
+            </form>
+          )}
           <p className="hero-meta" title={now.path}>
             <span>{FRAMEWORK[now.adapter] ?? now.adapter}</span>
             {now.runs > 0 ? <><span>{now.runs} run{now.runs === 1 ? "" : "s"}</span><span>last {ago(now.last_run_unix)}</span></> : <span>not run yet</span>}
+            {naming === null && now.runs > 0 && <button className="copy rename" onClick={() => setNaming(name(now.path))} title="A name for TUMR and TUMR Mate; the folder keeps its own"><Pencil aria-hidden /> Rename</button>}
           </p>
           {starting ? (
             <div className="hero-start">
@@ -376,14 +378,17 @@ export function Home({ summary, journey, picked, onPick, onPhase, onAdd }: { sum
                 <button className="secondary" aria-pressed={pins.pinned(now.path)} disabled={!pins.pinned(now.path) && pins.full} onClick={() => pins.toggle(now)} title={pins.pinned(now.path) ? "Take it out of the front row" : pins.full ? "Unpin one first" : `Keep it in front (up to ${MOST_PINS})`}>
                   {pins.pinned(now.path) ? <><PinOff aria-hidden /> Unpin</> : <><Pin aria-hidden /> {pins.full ? `${MOST_PINS} pinned already` : "Pin"}</>}
                 </button>
-                {phones.length > 0 && (
+                {(phones.length > 0 || all.some((x) => x.pair)) && (
                   <label className="on">
                     on{" "}
-                    <select value={device ?? ""} disabled={running !== null} onChange={(e) => choose(e.target.value)} aria-label="Where it runs">
+                    <select value={chosen} disabled={running !== null} onChange={(e) => (e.target.value === "manage" ? onPhase("device") : choose(e.target.value))} aria-label="Where it runs">
                       <option value="">the emulator</option>
-                      {phones.map((p) => (
-                        <option key={p.id} value={p.id}>{p.model ?? "your phone"}</option>
+                      {(phones.length > 1 || chosen === "phone") && <option value="phone">{together && phones.length > 1 ? `All ${phones.length} together` : phones[0] ? `First: ${phones[0].name}` : "First one here"}</option>}
+                      {!together && phones.map((p) => (
+                        <option key={p.id} value={p.id!}>{p.name}</option>
                       ))}
+                      {!together && all.filter((x) => !here(x)).map((x) => <option key={x.pair} disabled>{x.name}, not here</option>)}
+                      <option value="manage">Manage devices…</option>
                     </select>
                   </label>
                 )}
@@ -399,17 +404,17 @@ export function Home({ summary, journey, picked, onPick, onPhase, onAdd }: { sum
           )}
         </div>
         <div className="hero-phone">
-          <PixelPhone label={letter(name(now.path))} tone={tone(now.adapter)} mode={mode} progress={start.progress} />
+          <PixelPhone label={firstLetter(name(now.path))} tone={tone(now.adapter)} mode={mode} progress={start.progress} />
         </div>
       </section>
 
       <div className="dock-row">
       {ends.left && <button className="dock-go" onClick={() => slide(-1)} aria-label="Projects before these"><ChevronLeft aria-hidden /></button>}
-      <ul className={`dock${ends.left ? " cut-left" : ""}${ends.right ? " cut-right" : ""}`} ref={dock} onScroll={measure} aria-label="Your projects" onWheel={(e) => { if (!e.deltaX) dock.current?.scrollBy({ left: e.deltaY, behavior: "auto" }); }}>
+      <ul className={`dock${ends.left ? " cut-left" : ""}${ends.right ? " cut-right" : ""}`} ref={dock} onScroll={measure} onFocus={(e) => { if (e.target.matches(":focus-visible")) e.target.closest("li")?.scrollIntoView({ block: "nearest", inline: "center" }); }} aria-label="Your projects" onWheel={(e) => { if (!e.deltaX) dock.current?.scrollBy({ left: e.deltaY, behavior: "auto" }); }}>
         {recent.map((r, i) => (
           <li key={r.path} className={pins.pinned(r.path) ? `pinned${recent[i + 1] && !pins.pinned(recent[i + 1].path) ? " last-pin" : ""}` : undefined}>
             <button className={`tile ${tone(r.adapter)}`} aria-pressed={r.path === now.path} disabled={running !== null && r.path !== now.path} onClick={() => onPick(r.path)} onDoubleClick={() => r.exists && !running && runProject(r.path)} onKeyDown={(e) => walk(e, i)} title={r.path}>
-              <span className="glyph" aria-hidden="true">{letter(name(r.path))}</span>
+              <ProjectGlyph path={r.path} />
               <span className="tile-name">{name(r.path)}</span>
               <span className="tile-kind">{live && r.path === run!.project ? "running" : r.exists ? (FRAMEWORK[r.adapter] ?? r.adapter) : "not found"}</span>
             </button>

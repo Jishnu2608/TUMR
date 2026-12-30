@@ -6,6 +6,7 @@ import { CircleCheck, CircleHelp, CircleX, Hand } from "lucide-react";
 import { Why } from "./why";
 import { ConnectCard } from "./MatePhone";
 import { agentCli, call } from "./api";
+import { moveInside, stop } from "./a11y";
 
 /** Where an agent is connected: this project privately (Claude Code), a file in the project, or every project. */
 type Scope = "local" | "project" | "user";
@@ -362,9 +363,9 @@ function LoopControls({ id, name, connect }: { id: string; name: string; connect
           Error loop
           <span className={`lc-saved ${saved ? "show" : ""}`} aria-live="polite">{saved ? "Saved" : ""}</span>
         </span>
-        <div className="segmented" role="radiogroup" aria-label="Error loop mode">
+        <div className="segmented" role="radiogroup" aria-label="Error loop mode" onKeyDown={(e) => moveInside(e, "walk")}>
           {([["auto", "Auto", "Sends the agent back by itself"], ["ask", "Ask me", "Asks you in this window before each send-back"], ["off", "Off", "Never; problems are only listed"]] as const).map(([v, label, t]) => (
-            <button key={v} type="button" role="radio" aria-checked={s.mode === v} className={s.mode === v ? "on" : ""} title={t} onClick={() => s.mode !== v && save({ ...s, mode: v })}>
+            <button key={v} type="button" role="radio" aria-checked={s.mode === v} tabIndex={stop(s.mode === v, false, false)} className={s.mode === v ? "on" : ""} title={t} onClick={() => s.mode !== v && save({ ...s, mode: v })}>
               {label}
             </button>
           ))}
