@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
@@ -29,16 +30,20 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -87,12 +92,26 @@ data class Pc(
   }
 }
 
+/**
+ * MATE-158: what a PC says into its network while a phone it knows is missing: `TUMR1 <port> <once>
+ * <proof>`. Only a phone that knows its certificate can tell that it is this PC. The address is the
+ * sender's. (The other side: `crates/tumr-mate/src/wifi/call.rs`.)
+ */
+internal fun saysHere(message: String, pin: String): Int? {
+  val part = message.trim().split(' ')
+  if (part.size != 4 || part[0] != "TUMR1") return null
+  val port = part[1].toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+  val hash = MessageDigest.getInstance("SHA-256").digest("tumr-here $pin ${part[1]} ${part[2]}".toByteArray())
+  return port.takeIf { hash.take(16).joinToString("") { "%02x".format(it) } == part[3] }
+}
+
 enum class WifiState { OFF, CONNECTING, CONNECTED, UNREACHABLE, FORGOTTEN }
 
 /**
  * TMW-10, MATE-101: the link to TUMR without a cable (the other side: `crates/tumr-mate/src/wifi.rs`).
  *
- * This phone only ever calls; it opens nothing for others. One connection stays (`control`). When
+ * This phone only ever calls; it opens nothing for others, except that it hears where its PC is
+ * while that is missing ([saysHere]). One connection stays (`control`). When
  * TUMR needs something it says so there, and the phone answers with one more connection per task (a
  * tunnel). Every connection is TLS to the one certificate whose hash stood in the QR code.
  */
@@ -101,6 +120,9 @@ object Wifi {
   private const val DIAL_MS = 4_000
   private const val SILENT_MS = 30_000 // the PC says something every 10 s
   private const val AGAIN_MS = 3_000L
+  private const val HERE_PORT = 27_183
+  private const val HEAR_MS = 2_000
+  private const val MOST_HOSTS = 8
   private const val ALLOW_MS = 120_000L // a person looks for a switch
   const val PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
@@ -116,6 +138,10 @@ object Wifi {
   var problem by mutableStateOf<String?>(null)
 
   private var wanted = false
+
+  /** Where the PC says it is now. */
+  @Volatile private var heard: String? = null
+  private val news = Semaphore(0)
   @Volatile private var control: Socket? = null
   private val listeners = ConcurrentHashMap<Int, ServerSocket>()
 
@@ -127,7 +153,7 @@ object Wifi {
   /** Whenever Mate's screen appears: back to the PC it is paired with. */
   @Synchronized
   fun start(app: Context) {
-    if (wanted) return
+    if (wanted) return again()
     val known = pc ?: runCatching { Pc.from(JSONObject(file(app).readText())) }.getOrNull() ?: return
     pc = known
     if (known.gone) { // MATE-134: calling is of no use, and nobody may be there to say why
@@ -137,6 +163,20 @@ object Wifi {
     if (needsPermission(app)) return
     wanted = true
     thread(name = "mate-wifi") { keep(app, known) }
+    thread(name = "mate-hears", isDaemon = true) { hear(app, known) }
+  }
+
+  /**
+   * MATE-168: Mate's screen is back. Android may have cut its network behind other apps: it calls at
+   * once instead of after its pause, and a connection that only looks alive shows it now.
+   */
+  private fun again() {
+    if (state == WifiState.CONNECTED) {
+      thread(isDaemon = true) { runCatching { control?.getOutputStream()?.write('\n'.code) } }
+      return
+    }
+    if (state == WifiState.UNREACHABLE) state = WifiState.CONNECTING
+    news.release()
   }
 
   /** Until the next [start]. */
@@ -189,7 +229,7 @@ object Wifi {
   private fun pairNow(app: Context, o: Offer): Boolean {
     try {
       dial(Pc(o.name, o.hosts, o.port, o.pin, "", "")).use { s ->
-        val answer = ask(s, JSONObject().put("pair", o.key).put("name", phoneName(app)).put("package", app.packageName))
+        val answer = ask(s, JSONObject().put("pair", o.key).put("name", phoneName(app)).put("package", app.packageName).put("device", mark(app)))
         if (answer.has("error")) {
           problem = app.getString(if (answer.getString("error") == "expired") R.string.wifi_expired else R.string.wifi_refused)
           return false
@@ -215,8 +255,22 @@ object Wifi {
   private fun facts(app: Context): JSONObject {
     val info = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS)
     return JSONObject().put("activity", MainActivity::class.java.name).put("apk", app.applicationInfo.sourceDir)
-      .put("version", info.versionName).put("version_code", info.longVersionCode).put("model", Build.MODEL)
+      .put("version", info.versionName).put("version_code", info.longVersionCode).put("model", Build.MODEL).put("form", form(app)).put("device", mark(app))
       .put("permissions", JSONArray(info.requestedPermissions.orEmpty().toList()))
+  }
+
+  /** Tells this device from another one with the same name. Android gives every app another one, so it
+   *  says nothing about the device to anybody else. */
+  @SuppressLint("HardwareIds") // only for the PC it is paired with
+  internal fun mark(app: Context) = MessageDigest.getInstance("SHA-256")
+    .digest("tumr ${Settings.Secure.getString(app.contentResolver, Settings.Secure.ANDROID_ID)}".toByteArray())
+    .take(12).joinToString("") { "%02x".format(it) }
+
+  /** MATE-166: the shape TUMR draws it in. A foldable also has the wide screen of a tablet. */
+  private fun form(app: Context) = when {
+    Build.VERSION.SDK_INT >= 30 && app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE) -> "foldable"
+    app.resources.configuration.smallestScreenWidthDp >= 600 -> "tablet"
+    else -> "phone"
   }
 
   private fun hello(p: Pc) = JSONObject().put("phone", p.phone).put("secret", p.secret)
@@ -239,14 +293,15 @@ object Wifi {
     }
     val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), SecureRandom()) }
     val found = LinkedBlockingQueue<Result<Socket>>()
-    p.hosts.forEach { host ->
+    val hosts = (listOfNotNull(heard) + p.hosts).distinct()
+    hosts.forEach { host ->
       thread(isDaemon = true) {
         val s = Socket()
         found += runCatching { s.also { it.connect(InetSocketAddress(host, p.port), DIAL_MS) } }.onFailure { s.close() }
       }
     }
     var last: Throwable = IOException("no address")
-    for (i in p.hosts.indices) {
+    for (i in hosts.indices) {
       val raw = (found.poll(DIAL_MS + 1000L, TimeUnit.MILLISECONDS) ?: break).getOrElse { last = it; null } ?: continue
       try {
         raw.tcpNoDelay = true
@@ -254,7 +309,7 @@ object Wifi {
         val s = tls.socketFactory.createSocket(raw, raw.inetAddress.hostAddress, p.port, true) as SSLSocket
         s.startHandshake()
         // the others are not needed any more
-        thread(isDaemon = true) { for (j in i + 1 until p.hosts.size) found.poll(DIAL_MS + 1000L, TimeUnit.MILLISECONDS)?.getOrNull()?.close() }
+        thread(isDaemon = true) { for (j in i + 1 until hosts.size) found.poll(DIAL_MS + 1000L, TimeUnit.MILLISECONDS)?.getOrNull()?.close() }
         return s
       } catch (e: IOException) {
         raw.close()
@@ -264,10 +319,62 @@ object Wifi {
     throw IOException(last)
   }
 
-  /** Stays connected: calls again when the Wi-Fi was away for a moment. */
-  private fun keep(app: Context, p: Pc) {
+  /** The same pairing, whatever addresses it has learned meanwhile. */
+  private fun current(p: Pc) = synchronized(this) { wanted && pc?.let { it.phone == p.phone && it.pin == p.pin } == true }
+
+  /** While there is no connection: listens for the PC in whatever network it is now. */
+  private fun hear(app: Context, p: Pc) {
+    // Android's Wi-Fi drops messages to everybody unless an app says that it wants them
+    val lock = runCatching { app.getSystemService(WifiManager::class.java).createMulticastLock("mate") }.getOrNull()
+    while (current(p)) {
+      if (state == WifiState.CONNECTED) {
+        Thread.sleep(AGAIN_MS)
+        continue
+      }
+      try {
+        DatagramSocket(null).use { s ->
+          s.reuseAddress = true
+          s.bind(InetSocketAddress(HERE_PORT))
+          s.soTimeout = HEAR_MS
+          runCatching { lock?.acquire() }
+          val got = DatagramPacket(ByteArray(256), 256)
+          while (current(p) && state != WifiState.CONNECTED) {
+            got.length = 256
+            try {
+              s.receive(got)
+            } catch (_: SocketTimeoutException) {
+              continue
+            }
+            val from = got.address.hostAddress ?: continue
+            if (saysHere(String(got.data, 0, got.length), p.pin) != p.port || heard == from) continue
+            Log.i(TAG, "the PC is in another place now")
+            heard = from
+            news.release()
+          }
+        }
+      } catch (e: Exception) {
+        Log.i(TAG, "cannot listen for the PC: $e")
+        Thread.sleep(AGAIN_MS * 5)
+      } finally {
+        runCatching { if (lock?.isHeld == true) lock.release() }
+      }
+    }
+  }
+
+  /** The address that works comes first the next time, also after Mate's next start. */
+  @Synchronized
+  private fun learned(app: Context, p: Pc, host: String?) {
+    if (host == null || p.hosts.firstOrNull() == host || pc?.phone != p.phone) return
+    val new = p.copy(hosts = (listOf(host) + p.hosts).distinct().take(MOST_HOSTS))
+    pc = new
+    runCatching { Disk().write(file(app), new.toJson().toString()) }
+  }
+
+  /** Stays connected: calls again when the Wi-Fi was away for a moment, or when the PC says where it is. */
+  private fun keep(app: Context, known: Pc) {
     var failed = 0
-    fun mine() = synchronized(this) { wanted && pc == p }
+    var p = known
+    fun mine() = current(p)
     while (mine()) {
       if (failed == 0) state = WifiState.CONNECTING
       try {
@@ -278,6 +385,8 @@ object Wifi {
             return
           }
           if (!mine()) return
+          learned(app, p, s.inetAddress.hostAddress)
+          p = pc ?: return
           control = s
           failed = 0
           state = WifiState.CONNECTED
@@ -293,7 +402,7 @@ object Wifi {
       failed += 1
       if (state == WifiState.CONNECTED) state = WifiState.CONNECTING
       if (failed > 2) state = WifiState.UNREACHABLE
-      Thread.sleep(if (failed > 20) AGAIN_MS * 5 else AGAIN_MS)
+      if (news.tryAcquire(if (failed > 20) AGAIN_MS * 5 else AGAIN_MS, TimeUnit.MILLISECONDS)) news.drainPermits()
     }
   }
 
@@ -414,9 +523,14 @@ object Wifi {
   private fun front(app: Context): String {
     val intent = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     app.startActivity(intent)
-    val end = System.currentTimeMillis() + 5000
-    while (System.currentTimeMillis() < end) {
+    val begun = System.currentTimeMillis()
+    var called = false
+    while (System.currentTimeMillis() < begun + 5000) {
       if (MateLink.inFront()) return "OKAY"
+      if (!called && System.currentTimeMillis() > begun + 1000) {
+        MateService.call(app, pc?.name.orEmpty())
+        called = true
+      }
       Thread.sleep(50)
     }
     return "FAIL"
@@ -472,6 +586,7 @@ object Wifi {
   /** Mate's list is in front, or (`null`) not any more. */
   fun inFront(list: Activity?) {
     asker = list
+    if (list != null) MateService.answered(list)
     val ask = question ?: return
     // answered or given up meanwhile: Android would show an error for it
     val open = list?.packageManager?.packageInstaller?.getSessionInfo(ask.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)) ?: return

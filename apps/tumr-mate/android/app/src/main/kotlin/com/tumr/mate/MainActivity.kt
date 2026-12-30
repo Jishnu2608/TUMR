@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -28,10 +29,12 @@ import com.tumr.mate.link.Choice
 import com.tumr.mate.link.Limit
 import com.tumr.mate.link.Limits
 import com.tumr.mate.link.MateLink
+import com.tumr.mate.link.MateService
 import com.tumr.mate.link.Offer
 import com.tumr.mate.link.OpenProject
 import com.tumr.mate.link.Running
 import com.tumr.mate.link.Wifi
+import com.tumr.mate.link.WifiState
 import com.tumr.mate.ui.AboutScreen
 import com.tumr.mate.ui.HomeActions
 import com.tumr.mate.ui.HomeScreen
@@ -86,7 +89,9 @@ class MainActivity : ComponentActivity() {
   /** The link behind TUMR's second QR code. The person sees which PC it is, and decides. */
   private fun offered() {
     val uri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return
+    intentFromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
     intent = Intent() // once, not again when the screen is turned
+    if (seen(uri)) return // nor when Android opens Mate again from the recent apps, with the link of then
     val offer = Offer.from(uri)
     if (offer == null) Wifi.problem = getString(R.string.wifi_refused) else Wifi.offer = offer
   }
@@ -100,6 +105,18 @@ class MainActivity : ComponentActivity() {
       else -> Wifi.start(applicationContext)
     }
   }
+  private var intentFromHistory = false
+
+  /** A code works once, so its link counts once. */
+  private fun seen(uri: Uri): Boolean {
+    val kept = getSharedPreferences("links", MODE_PRIVATE)
+    val now = uri.toString().hashCode()
+    if (intentFromHistory && kept.getInt("last", 0) == now) return true
+    kept.edit().putInt("last", now).apply()
+    return false
+  }
+
+  private val mayNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
   private var pairing: Offer? = null
 
   private fun pair(offer: Offer) {
@@ -107,7 +124,10 @@ class MainActivity : ComponentActivity() {
       pairing = offer
       return localNetwork.launch(Wifi.PERMISSION)
     }
-    work { Wifi.pair(applicationContext, offer) }
+    work {
+      // asked once, when it makes sense: TUMR calls when Mate is behind another app
+      if (Wifi.pair(applicationContext, offer) && Build.VERSION.SDK_INT >= 33) runOnUiThread { mayNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+    }
   }
 
   override fun onStart() {
@@ -125,11 +145,14 @@ class MainActivity : ComponentActivity() {
   override fun onPause() {
     super.onPause()
     Wifi.inFront(null)
+    // still in front for Android, which allows this only then
+    Wifi.pc?.takeIf { Wifi.state == WifiState.CONNECTED || Wifi.state == WifiState.CONNECTING }?.let { MateService.link(applicationContext, it.name) }
   }
 
   override fun onResume() {
     super.onResume()
     Wifi.inFront(this)
+    MateService.link(applicationContext, null)
     refresh()
     // the last project's process may be ending, and the first picture of this screen comes first
     thread(name = "mate-warm") {

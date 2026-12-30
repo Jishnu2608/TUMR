@@ -1,0 +1,51 @@
+name: TUMR Mate news
+
+# MATE-171: tells every installed TUMR that there is a new TUMR Mate. When the owner publishes the draft
+# release `mate-v<version>`, its mate.json is copied to the release `mate-feed`, whose address never
+# changes (`MateRelease::FEED`). TUMR reads it a few times a day and offers the new Mate for the phones
+# that have an older one. What it installs must still have Mate's own signature.
+#
+# "Run workflow" announces a release again, or an older one after a mistake.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release to announce, such as mate-v0.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mate-feed
+  cancel-in-progress: false
+
+jobs:
+  announce:
+    name: Announce the new TUMR Mate
+    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'mate-v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Copy its description to the fixed address
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^mate-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is no release of TUMR Mate"; exit 1; }
+          [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false ] || { echo "::error::$TAG is a draft"; exit 1; }
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern mate.json --pattern SHA256SUMS --dir .
+          # it describes this release, with the files that are really there
+          [ "mate-v$(jq -r .version mate.json)" = "$TAG" ]
+          for f in $(jq -r '.url, .emulator.url, .source.url' mate.json); do
+            [[ "$f" == "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"* ]]
+            grep -q "$(jq -r --arg u "$f" '[., .emulator, .source][] | select(.url == $u) | .sha256' mate.json)  $(basename "$f")" SHA256SUMS
+          done
+          if ! gh release view mate-feed --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create mate-feed --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --title "TUMR Mate: news for TUMR" \
+              --notes "TUMR reads the file here to learn of a new TUMR Mate. To get TUMR Mate, use \`tumr mate install\`."
+          fi
+          gh release upload mate-feed mate.json --repo "$GITHUB_REPOSITORY" --clobber
+          echo "### $TAG is announced" >> "$GITHUB_STEP_SUMMARY"

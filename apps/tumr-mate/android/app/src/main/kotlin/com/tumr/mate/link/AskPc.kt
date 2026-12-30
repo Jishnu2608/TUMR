@@ -59,6 +59,8 @@ object AskPc {
    */
   fun start(app: Context, project: Project): Boolean {
     if (listening.get() == 0) return false
+    // MATE-159: it starts already; asking again would begin from the front
+    if (Running.asked?.id == project.id) return true
     Running.failure = null
     val asked = Asked(project.id, project.name)
     Running.asked = asked

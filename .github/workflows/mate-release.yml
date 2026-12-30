@@ -173,6 +173,8 @@ jobs:
           $mate = [ordered]@{ version = $env:VERSION } + (& $entry "$env:FILE-$env:VERSION.apk")
           $mate.emulator = & $entry "$env:FILE-$env:VERSION-x86_64.apk"
           $mate.source = & $entry "tumr-mate-source-$env:VERSION.zip"
+          # MATE-171: the same as a file; mate-feed.yml announces it once the release is public
+          [IO.File]::WriteAllText("$PWD/out/mate.json", ($mate | ConvertTo-Json))
           $fence = '`' * 3
           "### ``mate`` for the Knowledge Pack, once the release is public", "${fence}json", ($mate | ConvertTo-Json), $fence |
             Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY

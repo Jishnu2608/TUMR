@@ -30,7 +30,9 @@ import kotlin.concurrent.thread
  * Lives in Mate's own process. The open project is bound to it, which brings that process back when
  * Android has ended it; the project tells it what happens ([Report]). While a project is open it is
  * a foreground service: otherwise Android freezes Mate about 15 s after another app came to the
- * front (measured), and TUMR gets no answer.
+ * front (measured), and TUMR gets no answer. MATE-168: without a project too, for [WAITS_MS] while
+ * it is connected to a PC: Android 15 and newer cut the network of an app behind others, and TUMR
+ * took a phone that lay on the table for gone.
  */
 class MateService : Service() {
   private val messenger by lazy {
@@ -45,25 +47,71 @@ class MateService : Service() {
   /** Android starts only this service again, not Mate's screen: TUMR must still get an answer. */
   override fun onCreate() {
     super.onCreate()
+    now = this
     MateLink.listen(applicationContext)
+  }
+
+  /** Swiped away from the recent apps: the person closes Mate, and an open project goes on. */
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    if (Running.project != null || installing) return
+    linked = null
+    Wifi.problem = null
+    Wifi.stop()
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
+  }
+
+  override fun onDestroy() {
+    if (now === this) now = null
+    late.removeCallbacksAndMessages(null)
+    super.onDestroy()
   }
 
   override fun onBind(intent: Intent): IBinder = messenger.binder
 
   /** From [stayAwake]. */
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    starting = false
+    if (intent?.action == DISCONNECT) {
+      linked = null
+      Wifi.stop()
+      if (Running.project == null) {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        return START_NOT_STICKY
+      }
+    }
+    intent?.getStringExtra(NAME)?.let { opened = it }
+    show()
+    return START_NOT_STICKY
+  }
+
+  private val late = Handler(Looper.getMainLooper())
+
+  /** What Mate is awake for now; for nothing: it rests. */
+  private fun show() {
+    late.removeCallbacksAndMessages(null)
     val manager = getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.open_project), NotificationManager.IMPORTANCE_LOW))
     val back = PendingIntent.getActivity(this, 0, packageManager.getLaunchIntentForPackage(packageName), PendingIntent.FLAG_IMMUTABLE)
     if (installing) {
       val busy = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(getString(R.string.installing))
         .setContentText(getString(R.string.stays_connected)).setContentIntent(back).setOngoing(true).build()
-      startForeground(NOTE, busy, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-      return START_NOT_STICKY
+      return startForeground(NOTE, busy, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+    }
+    val pc = linked
+    if (Running.project == null && pc != null) {
+      val end = PendingIntent.getService(this, 1, Intent(this, MateService::class.java).setAction(DISCONNECT), PendingIntent.FLAG_IMMUTABLE)
+      val waits = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(getString(R.string.wifi_connected, pc))
+        .setContentText(getString(R.string.waits_for_projects)).setContentIntent(back).setOngoing(true)
+        .addAction(Notification.Action.Builder(null, getString(R.string.wifi_disconnect), end).build()).build()
+      startForeground(NOTE, waits, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+      late.postDelayed({ link(this, null) }, WAITS_MS)
+      return
     }
     val note = Notification.Builder(this, CHANNEL)
       .setSmallIcon(R.drawable.ic_notification)
-      .setContentTitle(getString(R.string.is_open, intent?.getStringExtra(NAME).orEmpty()))
+      .setContentTitle(getString(R.string.is_open, opened))
       .setContentText(getString(R.string.stays_connected))
       .setContentIntent(back)
       .setOngoing(true)
@@ -71,8 +119,7 @@ class MateService : Service() {
       .addAction(action(R.string.close, OpenProject.CLOSE))
       .build()
     startForeground(NOTE, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-    if (Running.project == null) rest(this) // closed again before this ran
-    return START_NOT_STICKY
+    if (Running.project == null) stopSelf() // nothing (any more)
   }
 
   /** The project's screen listens to both, as it does for TUMR (MATE-065). */
@@ -84,17 +131,61 @@ class MateService : Service() {
   companion object {
     private const val CHANNEL = "open-project"
     private const val NAME = "name"
+    private const val CALLS = "pc-calls"
+    private const val CALL = 2
+    private const val CALL_MS = 60_000L
     private const val NOTE = 1
+    private const val DISCONNECT = "com.tumr.mate.DISCONNECT"
+    private const val WAITS_MS = 30 * 60_000L
 
-    fun stayAwake(app: Context, id: String) {
-      val name = Projects(app).find(id)?.name ?: id
+    @Volatile private var now: MateService? = null
+    @Volatile private var opened = ""
+
+    /** The PC that Mate stays connected to behind other apps, or null. */
+    @Volatile private var linked: String? = null
+
+    /** MATE-168: from Mate's own screen, before it goes behind another app; null: not any more. */
+    fun link(app: Context, pc: String?) {
+      if (linked == pc && (pc == null || now != null)) return
+      linked = pc
+      if (installing || Running.project != null) return
+      if (pc != null) wake(app, Intent(app, MateService::class.java)) else rest(app)
+    }
+
+    /**
+     * Android was asked for the service and has not started it yet. Ending it now would end Mate
+     * ("did not then call startForeground"): it looks itself, as it starts, whether it is needed.
+     */
+    @Volatile private var starting = false
+
+    /** MATE-168: the PC opens a project and Mate is behind another app: only the person can bring it back. */
+    fun call(app: Context, pc: String) {
+      val manager = app.getSystemService(NotificationManager::class.java)
+      manager.createNotificationChannel(NotificationChannel(CALLS, app.getString(R.string.calls), NotificationManager.IMPORTANCE_HIGH))
+      val back = PendingIntent.getActivity(app, 0, app.packageManager.getLaunchIntentForPackage(app.packageName), PendingIntent.FLAG_IMMUTABLE)
+      val note = Notification.Builder(app, CALLS).setSmallIcon(R.drawable.ic_notification).setContentTitle(app.getString(R.string.pc_opens, pc))
+        .setContentText(app.getString(R.string.tap_to_show)).setContentIntent(back).setAutoCancel(true).setOnlyAlertOnce(true).setTimeoutAfter(CALL_MS).build()
+      manager.notify(CALL, note) // without the permission Android shows nothing
+    }
+
+    /** Mate is in front. */
+    fun answered(app: Context) = app.getSystemService(NotificationManager::class.java).cancel(CALL)
+
+    private fun wake(app: Context, intent: Intent) {
+      starting = true
       try {
-        app.startForegroundService(Intent(app, MateService::class.java).putExtra(NAME, name))
+        app.startForegroundService(intent)
       } catch (e: IllegalStateException) {
+        starting = false
         // Android 12 and newer allow it only while the project is in front; Mate was restarted behind
         // another app. It is bound all the same, and awake as soon as the project is in front.
         Log.w("Mate", "no foreground service now: ${e.message}")
       }
+    }
+
+    fun stayAwake(app: Context, id: String) {
+      val name = Projects(app).find(id)?.name ?: id
+      wake(app, Intent(app, MateService::class.java).putExtra(NAME, name))
     }
 
     @Volatile private var installing = false
@@ -106,7 +197,14 @@ class MateService : Service() {
     }
 
     fun rest(app: Context) {
-      app.stopService(Intent(app, MateService::class.java))
+      // still connected to a PC, and awake already: it only says something else now
+      val still = now
+      if (starting) return
+      if (linked != null && still != null) {
+        still.late.post { still.show() }
+      } else {
+        app.stopService(Intent(app, MateService::class.java))
+      }
     }
   }
 }

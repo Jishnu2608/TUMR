@@ -1,6 +1,7 @@
 package com.tumr.mate.data
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
 import org.json.JSONException
 import org.json.JSONObject
@@ -118,6 +119,28 @@ class Projects(context: Context) {
     if (config.isNotEmpty()) File(folder, CONFIG).apply { parentFile!!.mkdirs() }.writeText(config)
   }
 
+  /** MATE-170: the project's own icon, a PNG that TUMR sends as text; empty: it has none (any more). */
+  fun picture(folder: File, icon: String) {
+    val file = File(folder, ICON)
+    val png = runCatching { Base64.decode(icon, Base64.DEFAULT) }.getOrNull()?.takeIf { it.isNotEmpty() }
+    if (png == null) file.delete() else file.writeBytes(png)
+  }
+
+  /** Its name and icon of now; its place in the list stays, which is when it was open last. */
+  fun look(id: String, name: String, icon: String) {
+    val project = find(id) ?: return
+    val folder = folder(id)
+    if (project.name != name) {
+      val file = File(folder, DESCRIPTION)
+      val last = file.lastModified()
+      describe(folder, project.copy(name = name))
+      file.setLastModified(last)
+    }
+    picture(folder, icon)
+  }
+
+  fun icon(id: String) = File(folder(id), ICON)
+
   private fun unreadable(id: String, e: Exception): Project? {
     Log.w("Mate", "project $id cannot be read: ${e.message}")
     return null
@@ -126,6 +149,7 @@ class Projects(context: Context) {
   private companion object {
     const val DESCRIPTION = "project.json"
     const val HASH = "sha256"
+    const val ICON = "icon.png"
     const val CONFIG = "assets/app.config"
   }
 }

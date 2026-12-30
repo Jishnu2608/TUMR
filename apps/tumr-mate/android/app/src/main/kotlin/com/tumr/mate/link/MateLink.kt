@@ -115,12 +115,28 @@ object MateLink {
     val request = JSONObject(line(input))
     when (request.getString("cmd")) {
       "hello" -> return hello(app, request.optInt("protocol", PROTOCOL))
+      // MATE-168: over the cable: which of the paired devices this is
+      "who" -> return JSONObject().put("ok", true).put("device", Wifi.mark(app))
       "events" -> {
         // MATE-140: this TUMR also starts a project that a person taps
         if (request.optBoolean("starts")) AskPc.whileListening { events(request, output) } else events(request, output)
         return null
       }
       "starting" -> AskPc.answer(app, request.getString("project"), request.optString("error"))
+      // MATE-170: names and icons as TUMR has them now, for the projects that are here
+      "looks" -> {
+        val all = request.getJSONArray("projects")
+        val projects = Projects(app)
+        synchronized(turn) {
+          for (i in 0 until all.length()) all.getJSONObject(i).let { projects.look(it.getString("id"), it.getString("name"), it.optString("icon")) }
+        }
+        changed()
+      }
+      // MATE-172: TUMR asks to remove Mate; Android asks the person here, and only they decide
+      "leave" -> {
+        val screen = screen(app) ?: return error(NO_SCREEN)
+        screen.startActivity(Intent(Intent.ACTION_DELETE, android.net.Uri.fromParts("package", app.packageName, null)))
+      }
       "reload" -> OpenProject.reload(app)
       "close" -> OpenProject.close(app)
       "limit" -> {
@@ -206,6 +222,7 @@ object MateLink {
         return problem
       }
       projects.describe(folder, project)
+      projects.picture(folder, request.getJSONObject("project").optString("icon"))
       if (project.needsFile) projects.remember(folder, request.getString("sha256"))
       projects.configure(folder, request.getJSONObject("project").optString("config"))
       // while the open project is still in front: without it Android lets Mate open nothing
@@ -219,6 +236,7 @@ object MateLink {
       // TUMR sent the file before
       if (projects.find(project.id) == null) return "refused: this project needs its file"
       projects.describe(projects.folder(project.id), project)
+      projects.picture(projects.folder(project.id), request.getJSONObject("project").optString("icon"))
     }
     val activity = screen(app) ?: return NO_SCREEN
     return OpenProject.open(activity, project)

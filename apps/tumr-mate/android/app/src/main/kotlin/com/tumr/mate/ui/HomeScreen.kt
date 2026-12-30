@@ -1,9 +1,12 @@
 package com.tumr.mate.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -34,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,23 +46,28 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 import com.tumr.mate.R
 import com.tumr.mate.data.Engine
 import com.tumr.mate.data.Entry
 import com.tumr.mate.data.OwnApp
 import com.tumr.mate.data.Project
+import com.tumr.mate.data.Projects
 import com.tumr.mate.data.Way
 import com.tumr.mate.link.Choice
 import com.tumr.mate.link.Crash
@@ -66,6 +76,7 @@ import com.tumr.mate.link.Offer
 import com.tumr.mate.link.Running
 import com.tumr.mate.link.Wifi
 import com.tumr.mate.link.WifiState
+import kotlinx.coroutines.delay
 
 /** What a person can do in Mate's list. */
 interface HomeActions {
@@ -104,51 +115,67 @@ fun HomeScreen(list: List<Entry>, broken: List<String>, working: Boolean, act: H
   var cleaning by remember { mutableStateOf(false) }
   if (cleaning) CleanDialog(own, onNo = { cleaning = false }) { cleaning = false; act.remove(it) }
   Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-    Column(
-      Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Heading(LocalContext.current.run { applicationInfo.loadLabel(packageManager).toString() })
-      PcLine(busy, act)
-      Spacer(Modifier.height(4.dp))
-      if (crash != null) {
-        CrashCard(crash, busy, onOpen = list.find { it.id == crash.id && it.project != null }?.let { { act.open(it, Way.MATE) } }, act::read)
-      }
-      Running.limit?.let { LimitCard(it) { choice -> act.chosen(it, choice) } }
-      if (opening != null) {
-        Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          Text(stringResource(R.string.opening, opening), style = MaterialTheme.typography.titleLarge)
-          LinearProgressIndicator(Modifier.fillMaxWidth())
+    Box {
+      Column(
+        Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Heading(LocalContext.current.run { applicationInfo.loadLabel(packageManager).toString() })
+        PcLine(busy, act)
+        Spacer(Modifier.height(4.dp))
+        if (crash != null) {
+          CrashCard(crash, busy, onOpen = list.find { it.id == crash.id && it.project != null }?.let { { act.open(it, Way.MATE) } }, act::read)
         }
-      } else {
-        Running.asked?.let {
-          Text(stringResource(R.string.pc_starts, it.name), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-          LinearProgressIndicator(Modifier.fillMaxWidth())
+        Running.limit?.let { LimitCard(it) { choice -> act.chosen(it, choice) } }
+        broken.forEach { Text(stringResource(R.string.broken, it), color = MaterialTheme.colorScheme.error) }
+        if (list.isEmpty()) {
+          Text(stringResource(R.string.empty_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        } else {
+          Text(stringResource(R.string.projects), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+          list.forEach { e -> ProjectRow(e, enabled = !busy, onForget = { forget = e.project }, act) }
+          if (own.isNotEmpty()) TextButton({ cleaning = true }, enabled = !busy, contentPadding = PaddingValues(0.dp), shape = RoundedCornerShape(4.dp)) { Text(stringResource(R.string.clean_up)) }
+          Spacer(Modifier.height(12.dp))
         }
-        Running.building?.let {
-          Text(stringResource(R.string.own_builds, it), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-          LinearProgressIndicator(Modifier.fillMaxWidth())
+        // MATE-159: under the list, as its coming and going would move every project
+        Wifi.pc?.takeIf { Wifi.state == WifiState.UNREACHABLE }?.let {
+          Text(stringResource(R.string.wifi_unreachable_help, it.name), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Running.failure?.let {
-          Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, color = MaterialTheme.colorScheme.error)
+        Text(stringResource(R.string.empty_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
+          Text(stringResource(R.string.empty_command), Modifier.padding(16.dp), fontFamily = FontFamily.Monospace)
         }
+        Text(stringResource(R.string.shared_title), Modifier.padding(top = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.shared), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onAbout, contentPadding = PaddingValues(0.dp), shape = RoundedCornerShape(4.dp)) { Text(stringResource(R.string.about)) }
+        Spacer(Modifier.height(96.dp)) // room under the last line for what stands at the bottom
       }
-      broken.forEach { Text(stringResource(R.string.broken, it), color = MaterialTheme.colorScheme.error) }
-      if (list.isEmpty()) {
-        Text(stringResource(R.string.empty_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-      } else {
-        Text(stringResource(R.string.projects), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-        list.forEach { e -> ProjectRow(e, enabled = !busy, onForget = { forget = e.project }, act) }
-        if (own.isNotEmpty()) TextButton({ cleaning = true }, enabled = !busy, contentPadding = PaddingValues(0.dp), shape = RoundedCornerShape(4.dp)) { Text(stringResource(R.string.clean_up)) }
-        Spacer(Modifier.height(12.dp))
-      }
-      Text(stringResource(R.string.empty_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
-      Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-        Text(stringResource(R.string.empty_command), Modifier.padding(16.dp), fontFamily = FontFamily.Monospace)
-      }
-      Text(stringResource(R.string.shared_title), Modifier.padding(top = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-      Text(stringResource(R.string.shared), color = MaterialTheme.colorScheme.onSurfaceVariant)
-      TextButton(onAbout, contentPadding = PaddingValues(0.dp), shape = RoundedCornerShape(4.dp)) { Text(stringResource(R.string.about)) }
+      Now(opening, Modifier.align(Alignment.BottomCenter))
+    }
+  }
+}
+
+/**
+ * What happens now, at the bottom and over the list. MATE-159: above the list it pushed every
+ * project down, and a second tap in the same place opened its neighbour.
+ */
+@Composable
+private fun Now(opening: String?, modifier: Modifier) {
+  val going = opening?.let { stringResource(R.string.opening, it) }
+    ?: Running.asked?.let { stringResource(R.string.pc_starts, it.name) }
+    ?: Running.building?.let { stringResource(R.string.own_builds, it) }
+  val failure = Running.failure.takeIf { going == null }
+  val text = going ?: failure ?: return
+  Surface(
+    modifier.safeDrawingPadding().padding(16.dp).fillMaxWidth().semantics { liveRegion = if (failure == null) LiveRegionMode.Polite else LiveRegionMode.Assertive },
+    shape = RoundedCornerShape(10.dp),
+    color = if (failure == null) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.errorContainer,
+    contentColor = if (failure == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer,
+    shadowElevation = 6.dp,
+  ) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Text(text)
+      if (failure == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+      else TextButton({ Running.failure = null }, contentPadding = PaddingValues(0.dp), shape = RoundedCornerShape(4.dp)) { Text(stringResource(R.string.dismiss)) }
     }
   }
 }
@@ -212,6 +239,24 @@ private fun LimitCard(limit: Limit, onChoice: (Choice) -> Unit) = Surface(
   }
 }
 
+/** MATE-170: the project's own icon, small; one without shows its first letter, quietly. */
+@Composable
+private fun ProjectIcon(entry: Entry) {
+  val app = LocalContext.current.applicationContext
+  val file = remember(entry.id) { Projects(app).icon(entry.id) }
+  val icon = remember(entry.id, file.lastModified()) {
+    BitmapFactory.decodeFile(file.path)?.asImageBitmap()
+      ?: entry.own?.let { runCatching { app.packageManager.getApplicationIcon(it.packageName).toBitmap(128, 128).asImageBitmap() }.getOrNull() }
+  }
+  Box(
+    Modifier.padding(start = 14.dp).size(38.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).clearAndSetSemantics {},
+    contentAlignment = Alignment.Center,
+  ) {
+    if (icon != null) Image(icon, null, Modifier.fillMaxSize())
+    else Text(entry.name.firstOrNull(Char::isLetterOrDigit)?.uppercase() ?: "T", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMedium)
+  }
+}
+
 @Composable
 private fun ProjectRow(entry: Entry, enabled: Boolean, onForget: () -> Unit, act: HomeActions) {
   var menu by remember { mutableStateOf(false) }
@@ -227,7 +272,8 @@ private fun ProjectRow(entry: Entry, enabled: Boolean, onForget: () -> Unit, act
   )
   Surface(onClick = { act.open(entry, entry.way) }, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 14.dp)) {
+      ProjectIcon(entry)
+      Column(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 14.dp)) {
         Text(entry.name, style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.kind_and_place, engineName(entry.engine), place), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
@@ -251,8 +297,18 @@ private fun ProjectRow(entry: Entry, enabled: Boolean, onForget: () -> Unit, act
 private fun PcLine(busy: Boolean, act: HomeActions) {
   val pc = Wifi.pc
   Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-    Wifi.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Wifi.problem?.let { said ->
+      Text(said, color = MaterialTheme.colorScheme.error)
+      // an old code was opened, and the PC from before is there: read once, it is of no more use
+      LaunchedEffect(said, Wifi.state) {
+        if (Wifi.state == WifiState.CONNECTED) {
+          delay(8_000)
+          Wifi.problem = null
+        }
+      }
+    }
     if (pc == null) return@Column
+    // one line each: the list under it stays where it is
     val text = when (Wifi.state) {
       WifiState.CONNECTED -> R.string.wifi_connected
       WifiState.CONNECTING -> R.string.wifi_connecting

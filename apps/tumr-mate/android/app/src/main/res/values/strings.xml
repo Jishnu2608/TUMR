@@ -73,10 +73,15 @@
     <string name="demo">demo, runs without the PC</string>
     <string name="side_by_side">Show both side by side</string>
     <string name="pair_title">Connect to %1$s?</string>
-    <string name="pair_text">TUMR on that PC can then open and change projects in TUMR Mate over this Wi-Fi, as it does over a cable. The same number stands on your PC:</string>
+    <string name="pair_text">TUMR on that PC can then open and change projects in TUMR Mate over this network, as it does over a cable. The same number stands on your PC:</string>
+    <string name="waits_for_projects">Ready for the projects you open on your PC</string>
+    <string name="calls">Projects from your PC</string>
+    <string name="pc_opens">%1$s opens a project</string>
+    <string name="tap_to_show">Tap to see it here</string>
     <string name="wifi_connected">Connected to %1$s</string>
     <string name="wifi_connecting">Connecting to %1$s…</string>
-    <string name="wifi_unreachable">%1$s does not answer. Is TUMR running there, and are both in the same Wi-Fi?</string>
+    <string name="wifi_unreachable">%1$s does not answer</string>
+    <string name="wifi_unreachable_help">Is TUMR running on %1$s? Both must be in one network: the same Wi-Fi, this phone\'s hotspot, or USB tethering.</string>
     <string name="wifi_forgotten">%1$s no longer knows this phone. Show a new code there and scan it.</string>
     <string name="wifi_off">Not connected to %1$s</string>
     <string name="wifi_connect">Connect</string>
