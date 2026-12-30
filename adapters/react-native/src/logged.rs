@@ -52,7 +52,7 @@ pub fn errors(port: u16, package: &str) -> Vec<Logged> {
 }
 
 /// The debugger addresses (path and query) of the app's pages that take several debuggers.
-fn pages(list: &Value, package: &str) -> Vec<String> {
+pub(crate) fn pages(list: &Value, package: &str) -> Vec<String> {
     list.as_array()
         .into_iter()
         .flatten()
@@ -76,16 +76,22 @@ fn connect(port: u16) -> Option<TcpStream> {
     Some(s)
 }
 
-fn get(port: u16, path: &str) -> Option<Value> {
+pub(crate) fn get(port: u16, path: &str) -> Option<Value> {
+    serde_json::from_str(&text(port, path, 1 << 20, VISIT)?).ok()
+}
+
+/// What Metro serves at `path`, at most `most` bytes.
+pub(crate) fn text(port: u16, path: &str, most: u64, wait: Duration) -> Option<String> {
     use std::io::{Read, Write};
     let mut s = connect(port)?;
+    s.set_read_timeout(Some(wait)).ok()?;
     // HTTP/1.0: the answer ends with the connection and comes in one piece
     write!(s, "GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n").ok()?;
     let mut raw = Vec::new();
-    let _ = s.take(1 << 20).read_to_end(&mut raw);
+    let _ = s.take(most).read_to_end(&mut raw);
     let text = String::from_utf8_lossy(&raw);
     let (_, body) = text.split_once("\r\n\r\n")?;
-    serde_json::from_str(body).ok()
+    Some(body.to_string())
 }
 
 type Debugger = tungstenite::WebSocket<TcpStream>;
@@ -220,7 +226,7 @@ fn late(log: &str, saved: u64) -> bool {
 }
 
 /// Runs `code` in the app.
-fn run(port: u16, path: &str, code: &str) -> Option<Value> {
+pub(crate) fn run(port: u16, path: &str, code: &str) -> Option<Value> {
     use tungstenite::Message;
     let start = Instant::now();
     let mut ws = debugger(port, path)?;

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use tumr_adapter::{
     Adapter as _, AdapterContext, AdapterError, Event, Phase, PreviewHost, PreviewProject,
-    ReloadKind, RunningApp, Sink,
+    ReloadKind, RunningApp, Shared, Sink,
 };
 
 use crate::{adb, server, start_dev_server, start_serving, AdbTarget, Serving, Web};
@@ -117,11 +117,7 @@ impl WebPreview {
     fn open(&self, sink: &Sink) -> Result<(), AdapterError> {
         self.link()?;
         let begun = Instant::now();
-        let project = PreviewProject {
-            url: Some(format!("http://localhost:{}/", self.port)),
-            ..PreviewProject::default()
-        };
-        self.host.open(&project, sink)?;
+        self.host.open(&self.project(), sink)?;
         // MATE-072
         let line = if self.host.wait_shown(SHOWN) {
             let s = begun.elapsed().as_secs_f64();
@@ -131,6 +127,13 @@ impl WebPreview {
         };
         sink(Event::Log { line });
         Ok(())
+    }
+
+    fn project(&self) -> PreviewProject {
+        PreviewProject {
+            url: Some(format!("http://localhost:{}/", self.port)),
+            ..PreviewProject::default()
+        }
     }
 
     fn serving(&self) -> bool {
@@ -145,6 +148,15 @@ impl WebPreview {
 impl RunningApp for WebPreview {
     fn package(&self) -> &str {
         self.host.package()
+    }
+
+    fn shared(&self) -> Option<Shared> {
+        Some(Shared {
+            port: self.port,
+            project: self.project(),
+            refreshes: self.hmr,
+            returns: false,
+        })
     }
 
     fn device_back(&mut self, sink: &Sink) -> Result<(), AdapterError> {

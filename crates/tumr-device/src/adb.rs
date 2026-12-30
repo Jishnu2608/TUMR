@@ -104,6 +104,35 @@ impl From<io::Error> for AdbError {
     }
 }
 
+/// USB-D10, TB-135: adb names the phone in its errors ("device '…' not found"), and an error is shown
+/// and logged: the serial is masked where its words come in. Emulators keep their names.
+fn no_serial(said: &str) -> String {
+    use crate::device_model::{kind_of, mask};
+    let Some((before, rest)) = said.split_once("device '") else {
+        return said.to_string();
+    };
+    let Some((serial, after)) = rest.split_once('\'') else {
+        return said.to_string();
+    };
+    format!(
+        "{before}device '{}'{after}",
+        mask(serial, kind_of(serial, None))
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn an_error_does_not_name_the_phone() {
+    let said = no_serial("device 'ABC123DEF456' not found");
+    assert!(
+        !said.contains("ABC123") && said.ends_with("' not found"),
+        "{said}"
+    );
+    let own = "device 'emulator-5554' not found";
+    assert_eq!(no_serial(own), own);
+    assert_eq!(no_serial("closed"), "closed");
+}
+
 /// One connection to an adb server (each request needs its own connection).
 #[derive(Debug)]
 pub struct Connection {
@@ -142,7 +171,9 @@ impl Connection {
         self.stream.read_exact(&mut status).map_err(not_adb)?;
         match &status {
             b"OKAY" => Ok(()),
-            b"FAIL" => Err(AdbError::Fail(self.read_payload().unwrap_or_default())),
+            b"FAIL" => Err(AdbError::Fail(no_serial(
+                &self.read_payload().unwrap_or_default(),
+            ))),
             other => Err(AdbError::NotAdb(format!(
                 "unexpected reply {:?}",
                 String::from_utf8_lossy(other)

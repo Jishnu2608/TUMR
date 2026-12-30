@@ -8,6 +8,7 @@
 //! | Action | What it does |
 //! |---|---|
 //! | `enable-whpx` | `dism /Online /Enable-Feature /FeatureName:HypervisorPlatform /All /NoRestart` (restart needed) |
+//! | `allow-phones` | Windows Firewall: `tumr-core.exe` beside this helper may be called from the local network |
 //! | `enable-long-paths` | `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1` |
 
 use std::path::{Path, PathBuf};
@@ -30,16 +31,18 @@ pub mod exit {
 pub enum Action {
     EnableWhpx,
     EnableLongPaths,
+    AllowPhones,
 }
 
 impl Action {
-    pub const ALL: [Self; 2] = [Self::EnableWhpx, Self::EnableLongPaths];
+    pub const ALL: [Self; 3] = [Self::EnableWhpx, Self::EnableLongPaths, Self::AllowPhones];
 
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::EnableWhpx => "enable-whpx",
             Self::EnableLongPaths => "enable-long-paths",
+            Self::AllowPhones => "allow-phones",
         }
     }
 
@@ -53,6 +56,7 @@ impl Action {
         match self {
             Self::EnableWhpx => "Turn on Windows Hypervisor Platform",
             Self::EnableLongPaths => "Enable Win32 long paths",
+            Self::AllowPhones => "Let your phone reach TUMR",
         }
     }
 
@@ -61,6 +65,7 @@ impl Action {
         match self {
             Self::EnableWhpx => "The Android emulator needs hardware acceleration. This turns on the Windows optional feature \"Windows Hypervisor Platform\". Windows must restart afterwards.",
             Self::EnableLongPaths => "Lets programs use file paths longer than 260 characters (node_modules and native builds often need it). Sets one Windows setting; no restart needed for new programs.",
+            Self::AllowPhones => "TUMR Mate connects to this PC over Wi-Fi, a hotspot or USB tethering. This makes one rule in Windows Firewall: devices in the same local network may connect to TUMR, not the internet, and no other program changes. It replaces the rules Windows has for TUMR now. Only a phone you have paired gets an answer.",
         }
     }
 
@@ -78,6 +83,38 @@ impl Action {
             ],
         )
     }
+}
+
+/// The rule's name in Windows Firewall.
+pub const PHONES_RULE: &str = "TUMR: phones in the local network";
+
+/// The two `netsh` commands of `allow-phones`, for the Core at `core`. First every incoming rule for
+/// this program goes: a "no" to Windows' own question leaves one that blocks, and blocking wins.
+#[must_use]
+pub fn firewall_commands(core: &Path) -> [Vec<String>; 2] {
+    let program = format!("program={}", core.display());
+    let line = |parts: &[&str]| {
+        ["advfirewall", "firewall"]
+            .iter()
+            .chain(parts)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    [
+        line(&["delete", "rule", "name=all", "dir=in", &program]),
+        line(&[
+            "add",
+            "rule",
+            &format!("name={PHONES_RULE}"),
+            "dir=in",
+            "action=allow",
+            &program,
+            "protocol=TCP",
+            "remoteip=localsubnet",
+            "profile=any",
+            "enable=yes",
+        ]),
+    ]
 }
 
 pub const LONG_PATHS_KEY: &str = r"SYSTEM\CurrentControlSet\Control\FileSystem";
@@ -125,6 +162,24 @@ mod tests {
         ] {
             assert_eq!(Action::parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn only_the_core_and_the_local_network_are_let_in() {
+        let [first, second] = firewall_commands(Path::new(r"C:\T U\tumr-core.exe"));
+        assert_eq!(
+            first[2..],
+            [
+                "delete",
+                "rule",
+                "name=all",
+                "dir=in",
+                r"program=C:\T U\tumr-core.exe"
+            ]
+        );
+        assert!(second.contains(&r"program=C:\T U\tumr-core.exe".to_string()));
+        assert!(second.contains(&"remoteip=localsubnet".to_string()));
+        assert!(second.contains(&"action=allow".to_string()));
     }
 
     #[test]

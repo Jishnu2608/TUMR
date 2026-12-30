@@ -20,8 +20,9 @@
 pub mod bundler;
 pub mod logged;
 pub mod parked;
+pub mod places;
 mod preview;
-pub use preview::demo;
+pub use preview::{demo, CLOSED_EARLY};
 mod saved;
 
 use std::path::{Path, PathBuf};
@@ -195,8 +196,9 @@ fn wait_for_metro(ctx: &AdapterContext, port: u16, sink: &Sink) {
     });
     let name = format!("metro:{}", ctx.group);
     let start = Instant::now();
+    let since = tumr_device::cancel::since_now();
     while !metro_ready(port) {
-        if !ctx.supervisor.is_running(&name) || start.elapsed() > METRO_START {
+        if !ctx.supervisor.is_running(&name) || start.elapsed() > METRO_START || since.cancelled() {
             return; // wait_ready reports why
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -204,10 +206,34 @@ fn wait_for_metro(ctx: &AdapterContext, port: u16, sink: &Sink) {
 }
 
 /// First free port from 8081 (React Native's default, which native builds expect).
-fn metro_port() -> Result<u16, AdapterError> {
-    (8081..=8180)
+fn metro_port(from: u16) -> Result<u16, AdapterError> {
+    (from..=8180)
         .find(|&p| tumr_supervisor::ports::bindable(p))
         .ok_or_else(|| AdapterError::Failed("no free port for Metro in 8081..8180".into()))
+}
+
+/// The device reaches Metro on its own localhost through adb.
+fn forward(ctx: &AdapterContext, port: u16) -> Result<(), AdapterError> {
+    let p = format!("tcp:{port}");
+    adb(ctx, &["reverse", &p, &p])
+}
+
+/// The device itself uses this port already. MATE-163: a phone on the cable that is also here over
+/// the network holds it for that connection.
+fn taken_there(e: &AdapterError) -> bool {
+    e.to_string().contains("Address already in use")
+}
+
+/// A port that is free on this PC and on the device, forwarded.
+fn forwarded_port(ctx: &AdapterContext) -> Result<u16, AdapterError> {
+    let mut port = metro_port(8081)?;
+    loop {
+        match forward(ctx, port) {
+            Ok(()) => return Ok(port),
+            Err(e) if taken_there(&e) && port < 8180 => port = metro_port(port + 1)?,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Expo / Metro output that marks a finished bundle.
@@ -415,13 +441,14 @@ fn start_metro(
 ) -> Result<Metro, AdapterError> {
     // MATE-119: its port and its memory
     parked::end();
-    let port = metro_port()?;
-    // ADP-007: the device reaches Metro on localhost through adb
-    adb(
-        ctx,
-        &["reverse", &format!("tcp:{port}"), &format!("tcp:{port}")],
-    )?;
     let name = format!("metro:{}", ctx.group);
+    // MATE-163: one that an earlier start of this session left behind blocked every later one
+    if ctx.supervisor.is_running(&name) {
+        ctx.supervisor.stop(&name);
+        let _ = ctx.supervisor.wait_exit(&name, Duration::from_secs(5));
+    }
+    // ADP-007: the device reaches Metro on localhost through adb
+    let port = forwarded_port(ctx)?;
     let log = ctx
         .log_dir
         .join(format!("metro-{}.log", ctx.group.replace(':', "-")));
@@ -1446,6 +1473,15 @@ pub fn runtime_problem(message: &str) -> Problem {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_port_the_phone_uses_itself_is_told_from_other_errors() {
+        // as adb said it for a phone on the cable and on the network at once (MATE-163)
+        let said = "adb reverse tcp:8081 tcp:8081: adb.exe: error: cannot bind listener: Address already in use";
+        assert!(taken_there(&AdapterError::Failed(said.into())));
+        let gone = "adb reverse tcp:8081 tcp:8081: adb.exe: device offline";
+        assert!(!taken_there(&AdapterError::Failed(gone.into())));
+    }
+
     #[test]
     fn a_bundle_in_progress_is_not_done() {
         assert!(!bundled(" BUNDLE  ./index.js ░░░░░░░░░░░░░░░░ 0% (0/1)"));

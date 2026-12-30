@@ -108,6 +108,11 @@ pub(crate) fn take(ctx: &AdapterContext) -> Option<Metro> {
         && old.ctx.supervisor.is_running(&old.metro.name)
         && metro_ready(old.metro.port);
     if same {
+        if old.ctx.device.serial != ctx.device.serial {
+            // it may be the same phone over its other connection, which holds the port there
+            let p = format!("tcp:{}", old.metro.port);
+            let _ = crate::adb(&old.ctx, &["reverse", "--remove", &p]);
+        }
         return Some(old.metro);
     }
     end_metro(&old.ctx, &old.metro);

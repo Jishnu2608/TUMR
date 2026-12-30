@@ -290,6 +290,9 @@ fn spawn(
                             if tumr_adapter::ignored(&r) {
                                 burst += 1;
                                 last_burst = Instant::now();
+                            } else if p.is_dir() {
+                                // TB-132: a folder is no save (Flutter's tool touches some under
+                                // `android/`); what is saved in it has an event of its own
                             } else if !handled.knows(&r) {
                                 save(&mut pending, r);
                                 last_change = Instant::now();

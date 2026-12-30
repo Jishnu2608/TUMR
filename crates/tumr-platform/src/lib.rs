@@ -29,6 +29,7 @@ pub mod authenticode;
 pub mod console;
 pub mod elevate;
 #[cfg(windows)]
+pub mod firewall;
 pub mod folders;
 #[cfg(windows)]
 pub mod identity;

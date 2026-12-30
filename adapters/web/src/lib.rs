@@ -703,7 +703,14 @@ impl Adapter for Web {
             prepare_emulator_chrome(&app.dev);
             app.flags_written = true;
         }
-        let opened = app.dev.shell(&open_command(&url))?;
+        let opened = match app.dev.shell(&open_command(&url)) {
+            Ok(said) => said,
+            // TB-119: the dev server ran on, and no later run could start
+            Err(e) => {
+                Box::new(app).stop();
+                return Err(e);
+            }
+        };
         if opened.contains("Error") {
             let why = opened
                 .lines()
@@ -890,6 +897,10 @@ impl RunningApp for WebApp {
     fn shows_run_content(&mut self) -> Option<bool> {
         // Chrome holds the user's own tabs too: only the run's tab counts as the app
         Some(self.cdp.as_ref().is_some_and(cdp::Cdp::page_visible))
+    }
+
+    fn drawn(&mut self) -> Option<bool> {
+        Some(self.cdp.as_ref().is_some_and(cdp::Cdp::page_drawn))
     }
 
     fn stop(mut self: Box<Self>) {

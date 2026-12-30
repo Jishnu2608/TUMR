@@ -368,6 +368,42 @@ pub fn aehd_installed() -> bool {
     .is_some()
 }
 
+/// The IPv4 gateways of this PC's networks. On a phone's hotspot and over USB tethering, the phone.
+#[must_use]
+pub fn gateways() -> Vec<std::net::Ipv4Addr> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetIpForwardTable, MIB_IPFORWARDROW, MIB_IPFORWARDTABLE,
+    };
+
+    let mut size = 0u32;
+    // SAFETY: without a buffer it only says how large one must be.
+    unsafe { GetIpForwardTable(std::ptr::null_mut(), &raw mut size, 0) };
+    // u32 cells: the table starts with one and holds nothing with a stricter alignment
+    let mut buffer = vec![0u32; (size as usize).div_ceil(4) + 64];
+    size = u32::try_from(buffer.len() * 4).unwrap_or(0);
+    let table = buffer.as_mut_ptr().cast::<MIB_IPFORWARDTABLE>();
+    // SAFETY: `buffer` holds `size` bytes, aligned for the table.
+    if unsafe { GetIpForwardTable(table, &raw mut size, 0) } != 0 {
+        return Vec::new();
+    }
+    // SAFETY: Windows filled the table: the count, then as many rows, all inside `buffer`.
+    let rows: &[MIB_IPFORWARDROW] = unsafe {
+        std::slice::from_raw_parts(
+            (&raw const (*table).table).cast(),
+            (*table).dwNumEntries as usize,
+        )
+    };
+    let mut all: Vec<_> = rows
+        .iter()
+        .filter(|r| r.dwForwardDest == 0 && r.dwForwardMask == 0 && r.dwForwardNextHop != 0)
+        // in the order of the network: its first byte is the first part of the address
+        .map(|r| std::net::Ipv4Addr::from(r.dwForwardNextHop.to_ne_bytes()))
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

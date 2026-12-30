@@ -254,6 +254,30 @@ impl Locator {
         Some((key, SourceMap::parse(&serde_json::from_str(&text).ok()?)))
     }
 
+    /// TB-126: after a save Next.js runs the changed module by itself, `…/x.js?id=[project]/app/page.js
+    /// [app-rsc] (ecmascript)`, and counts its lines from the module's own start. The line (0-based)
+    /// of that start in the script; `None` for a script that was loaded whole.
+    fn module_start(&self, url: &str) -> Option<u32> {
+        let (_, rest) = url.strip_prefix("about://React/")?.split_once("file:///")?;
+        let (path, id) = rest.split_once("?id=")?;
+        let path = decoded(&decoded(path));
+        let inside = path
+            .strip_prefix(&self.project.display().to_string().replace('\\', "/"))?
+            .starts_with('/');
+        if !inside || path.split('/').any(|s| s == "..") {
+            return None;
+        }
+        // React adds a number of its own: `?14`
+        let id = id.rsplit_once('?').map_or(id, |(id, _)| id);
+        let name = format!("\"{}\",(", decoded(&decoded(id)).replace('+', " "));
+        std::fs::metadata(&path)
+            .ok()
+            .filter(|m| m.len() < 32 << 20)?;
+        let script = std::fs::read_to_string(&path).ok()?;
+        let at = script.lines().position(|l| l.contains(&name))?;
+        u32::try_from(at).ok()
+    }
+
     /// The project file, line and column (1-based) of a frame, when it is the project's code.
     pub fn locate(&mut self, f: &Frame) -> Option<(String, u32, u32)> {
         if let Some(rest) = f.url.strip_prefix("webpack-internal:///") {
@@ -264,12 +288,13 @@ impl Locator {
             return Some((file, f.line + 1, f.col + 1));
         }
         if let Some((script, map)) = self.server_script(&f.url) {
+            let line = f.line + self.module_start(&f.url).unwrap_or(0);
             let found = self
                 .maps
                 .entry(script)
                 .or_insert(map)
                 .as_ref()
-                .and_then(|m| m.lookup(f.line, f.col))
+                .and_then(|m| m.lookup(line, f.col))
                 .and_then(|(s, l, c)| Some((source_path(s)?, l, c)))?;
             let project = self.project.display().to_string().replace('\\', "/");
             let rel = found.0.strip_prefix(&project).unwrap_or(&found.0);
@@ -306,9 +331,9 @@ impl Locator {
     pub fn place(&mut self, frames: &[Frame]) -> (Option<String>, Option<u32>, Option<u32>) {
         for f in frames.iter().take(12) {
             if let Some((file, l, c)) = self.locate(f) {
-                // React makes up a function for the server's code: its line is where the component
-                // begins. The dev server's own log has the real one.
-                if f.url.starts_with("about://React/") {
+                // the line of a server script is only sure when its module's start is known; the
+                // dev server's own log has it otherwise
+                if f.url.starts_with("about://React/") && self.module_start(&f.url).is_none() {
                     return (Some(file), None, None);
                 }
                 return (Some(file), Some(l), Some(c));
@@ -477,6 +502,8 @@ pub enum Cmd {
     Reload,
     /// Asks whether the run's page is the visible tab.
     Visible(Sender<bool>),
+    /// TB-121: asks whether that tab has painted the page ([`DRAWN_JS`]).
+    Drawn(Sender<bool>),
     /// TB-53: asks the page for its visible elements ([`PAGE_JS`]).
     Page(Sender<Value>),
 }
@@ -530,6 +557,9 @@ fn connect(devtools: &DevTools, ws_path: &str) -> Option<Socket> {
 const VISIBLE_ID: u64 = 98;
 /// Id of the question for the page's elements.
 const PAGE_ID: u64 = 97;
+const DRAWN_ID: u64 = 96;
+/// A page without any content paints nothing: loaded for three seconds is enough then.
+const DRAWN_JS: &str = "document.visibilityState === 'visible' && (performance.getEntriesByName('first-contentful-paint').length > 0 || (document.readyState === 'complete' && performance.now() > performance.timing.loadEventEnd - performance.timeOrigin + 3000))";
 
 /// TB-53: the page's visible elements in device pixels: what can be used, and text that stands
 /// by itself. A password field gives no text.
@@ -657,6 +687,15 @@ impl Cdp {
         rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
     }
 
+    /// TB-121: whether the run's page can be seen: its tab is in front and has painted.
+    #[must_use]
+    pub fn page_drawn(&self) -> bool {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.connected()
+            && self.tx.send(Cmd::Drawn(tx)).is_ok()
+            && rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+    }
+
     /// TB-53: what the run's page shows now; `None` when it does not answer within two seconds.
     #[must_use]
     pub fn page(&self) -> Option<tumr_adapter::Page> {
@@ -695,13 +734,49 @@ struct Watch<'a> {
     sink: &'a Sink,
 }
 
+/// Who waits for which answer of the page.
+#[derive(Default)]
+struct Waiting {
+    asking: Vec<Sender<bool>>,
+    painting: Vec<Sender<bool>>,
+    reading: Vec<Sender<Value>>,
+    reloads: u64,
+}
+
+impl Waiting {
+    /// The DevTools message for a command. A dropped sender (no connection, an error) tells the
+    /// asker at once.
+    fn ask(&mut self, command: Cmd) -> Value {
+        let look = |id: u64, js: &str| {
+            json!({ "id": id, "method": "Runtime.evaluate",
+                "params": { "expression": js, "returnByValue": true } })
+        };
+        match command {
+            Cmd::Reload => {
+                self.reloads += 1;
+                json!({ "id": 100 + self.reloads, "method": "Page.reload", "params": { "ignoreCache": true } })
+            }
+            Cmd::Visible(tx) => {
+                self.asking.push(tx);
+                look(VISIBLE_ID, "document.visibilityState")
+            }
+            Cmd::Drawn(tx) => {
+                self.painting.push(tx);
+                look(DRAWN_ID, DRAWN_JS)
+            }
+            Cmd::Page(tx) => {
+                self.reading.push(tx);
+                look(PAGE_ID, PAGE_JS)
+            }
+        }
+    }
+}
+
 impl Watch<'_> {
     fn run(&mut self, loc: &mut Locator, prefix: &str) {
         let mut requests = HashMap::new();
-        let mut next_id = 100u64;
         let mut first = true;
-        let mut asking: Vec<Sender<bool>> = Vec::new();
-        let mut reading: Vec<Sender<Value>> = Vec::new();
+        let mut waiting = Waiting::default();
         while !self.stop.load(Ordering::Relaxed) {
             let found = self
                 .devtools
@@ -734,26 +809,7 @@ impl Watch<'_> {
                 let _ = ws.send(tungstenite::Message::text(m.to_string()));
             }
             while !self.stop.load(Ordering::Relaxed) {
-                let m = match self.rx.try_recv() {
-                    Ok(Cmd::Reload) => {
-                        next_id += 1;
-                        Some(
-                            json!({ "id": next_id, "method": "Page.reload", "params": { "ignoreCache": true } }),
-                        )
-                    }
-                    Ok(Cmd::Visible(tx)) => {
-                        asking.push(tx);
-                        Some(json!({ "id": VISIBLE_ID, "method": "Runtime.evaluate",
-                            "params": { "expression": "document.visibilityState", "returnByValue": true } }))
-                    }
-                    // a dropped sender (no connection, an error) tells the asker at once
-                    Ok(Cmd::Page(tx)) => {
-                        reading.push(tx);
-                        Some(json!({ "id": PAGE_ID, "method": "Runtime.evaluate",
-                            "params": { "expression": PAGE_JS, "returnByValue": true } }))
-                    }
-                    Err(_) => None,
-                };
+                let m = self.rx.try_recv().ok().map(|c| waiting.ask(c));
                 if let Some(m) = m {
                     if ws.send(tungstenite::Message::text(m.to_string())).is_err() {
                         break;
@@ -764,11 +820,16 @@ impl Watch<'_> {
                         if let Ok(v) = serde_json::from_str::<Value>(&t) {
                             if v["id"] == VISIBLE_ID {
                                 let visible = v["result"]["result"]["value"] == "visible";
-                                for tx in asking.drain(..) {
+                                for tx in waiting.asking.drain(..) {
                                     let _ = tx.send(visible);
                                 }
+                            } else if v["id"] == DRAWN_ID {
+                                let drawn = v["result"]["result"]["value"] == true;
+                                for tx in waiting.painting.drain(..) {
+                                    let _ = tx.send(drawn);
+                                }
                             } else if v["id"] == PAGE_ID {
-                                for tx in reading.drain(..) {
+                                for tx in waiting.reading.drain(..) {
                                     let _ = tx.send(v["result"]["result"]["value"].clone());
                                 }
                             } else {
@@ -786,10 +847,11 @@ impl Watch<'_> {
                     Err(_) => break,
                 }
             }
-            for tx in asking.drain(..) {
+            for tx in waiting.asking.drain(..) {
                 let _ = tx.send(false);
             }
-            reading.clear();
+            waiting.reading.clear();
+            waiting.painting.clear();
             self.connected.store(false, Ordering::Relaxed);
             let _ = ws.close(None);
         }
@@ -887,6 +949,43 @@ mod tests {
         }
         f.url = "about://React/Prerender/file:///C:/other/x.js?id=x?1".into();
         assert_eq!(loc.locate(&f), None, "nothing outside the project is read");
+    }
+
+    /// TB-126: the same error a second time; Next.js prints its place only once.
+    #[test]
+    fn a_module_that_next_ran_alone_gets_its_own_line() {
+        let root = project();
+        let at = root.display().to_string().replace('\\', "/");
+        let dir = root.join(".next/alone");
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = "a\nb\n}),\"[project]/src/page.js [app-rsc] (ecmascript)\",((c) => {\n\"use strict\";\n  boom();\n})";
+        std::fs::write(dir.join("[root]_._.js"), script).unwrap();
+        // line 5 of the script is line 3 of the source
+        let map =
+            json!({ "sources": [format!("file:///{at}/src/page.js")], "mappings": ";;;;AAEE" });
+        std::fs::write(dir.join("[root]_._.js.map"), map.to_string()).unwrap();
+        let mut loc = Locator::new(&root, 1);
+        let url = format!("about://React/Prerender/file:///{at}/.next/alone/%255Broot%255D_._.js");
+        let alone = Frame {
+            url: format!(
+                "{url}?id=%255Bproject%255D/src/page.js+%255Bapp-rsc%255D+(ecmascript)?14"
+            ),
+            line: 2,
+            col: 2,
+        };
+        assert_eq!(
+            loc.place(&[alone]),
+            (Some("src/page.js".into()), Some(3), Some(3))
+        );
+        let whole = Frame {
+            url: format!("{url}?3"),
+            line: 4,
+            col: 2,
+        };
+        assert_eq!(
+            loc.place(&[whole]),
+            (Some("src/page.js".into()), None, None)
+        );
     }
 
     #[test]

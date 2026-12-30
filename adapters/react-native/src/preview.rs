@@ -10,7 +10,7 @@ use serde_json::Value;
 use tumr_adapter::problems::LogFollower;
 use tumr_adapter::{
     AdapterContext, AdapterError, Event, Phase, PreviewHost, PreviewProject, ReloadKind,
-    RunningApp, Sink,
+    RunningApp, Shared, Sink,
 };
 
 use crate::{
@@ -21,6 +21,9 @@ use crate::{
 
 /// Expo's dev server answers for the entry named in `package.json` under this path.
 const EXPO_ENTRY: &str = ".expo/.virtual-metro-entry";
+
+/// The error of a start whose project went away before it could show anything.
+pub const CLOSED_EARLY: &str = "the project closed in TUMR Mate before its code had loaded";
 
 /// How long a project may start after its code has arrived (seen: 20 s on a slow emulator).
 const SHOWN: Duration = Duration::from_secs(60);
@@ -74,9 +77,13 @@ impl RnPreview {
     fn start(&mut self, sink: &Sink) -> Result<(), AdapterError> {
         self.host.wake();
         // MATE-119: the person closed the project a moment ago and wants it again
-        if let Some(mut m) = crate::parked::take(&self.ctx) {
-            let p = format!("tcp:{}", m.port);
-            adb(&self.ctx, &["reverse", &p, &p])?;
+        let kept = crate::parked::take(&self.ctx).and_then(|m| {
+            // MATE-163: never let go of one that runs
+            let there = crate::forward(&self.ctx, m.port);
+            there.map_err(|_| crate::end_metro(&self.ctx, &m)).ok()?;
+            Some(m)
+        });
+        if let Some(mut m) = kept {
             // what it says from now on
             m.follower = LogFollower::from_end(&m.log);
             sink(Event::Phase {
@@ -87,6 +94,7 @@ impl RnPreview {
             self.metro = Some(m);
             return self.open(sink);
         }
+        let since = tumr_device::cancel::since_now();
         self.settings = crate::parked::settings(&self.ctx.project);
         let m = start_metro(&self.ctx, mode(&self.ctx.project), false, sink)?;
         let port = m.port;
@@ -99,6 +107,9 @@ impl RnPreview {
             self.host.open(&describe(&self.ctx.project, port), sink)?;
         }
         wait_for_metro(&self.ctx, port, sink);
+        if since.cancelled() {
+            return Err(AdapterError::Stopped);
+        }
         if !metro_ready(port) {
             let text = std::fs::read_to_string(&log).unwrap_or_default();
             return Err(AdapterError::Failed(format!(
@@ -141,6 +152,7 @@ impl RnPreview {
     /// Until Metro has sent the project's code; an error in it is the project's build error.
     fn wait_bundle(&mut self, sink: &Sink) -> Result<(), AdapterError> {
         let begun = Instant::now();
+        let since = tumr_device::cancel::since_now();
         let mut quiet = Instant::now();
         let mut problems = Vec::new();
         let ctx = self.ctx.clone();
@@ -161,13 +173,14 @@ impl RnPreview {
                 }
                 None => {}
             }
+            if since.cancelled() {
+                return Err(AdapterError::Stopped);
+            }
             if !ctx.supervisor.is_running(&m.name) {
                 return Err(AdapterError::Failed("Metro stopped".into()));
             }
             if !self.host.is_open() {
-                return Err(AdapterError::LaunchFailed(
-                    "the project closed in TUMR Mate before its code had loaded".into(),
-                ));
+                return Err(AdapterError::LaunchFailed(CLOSED_EARLY.into()));
             }
             let now = size(m);
             if now != last {
@@ -214,6 +227,16 @@ impl RunningApp for RnPreview {
 
     fn bundler_port(&self) -> Option<u16> {
         self.metro.as_ref().map(|m| m.port)
+    }
+
+    fn shared(&self) -> Option<Shared> {
+        let port = self.bundler_port()?;
+        Some(Shared {
+            port,
+            project: describe(&self.ctx.project, port),
+            refreshes: true,
+            returns: true,
+        })
     }
 
     /// The link to the dev server is gone after an unplug or a restart. An open project notices

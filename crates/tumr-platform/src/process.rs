@@ -225,6 +225,25 @@ pub fn private_bytes(pid: u32) -> io::Result<u64> {
     })
 }
 
+/// The memory a process has reserved for itself, in RAM or not, in bytes. Unlike
+/// [`private_bytes`] it does not shrink when Windows moves pages out, so it can be compared over
+/// time.
+pub fn committed_bytes(pid: u32) -> io::Result<u64> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    with_process(pid, |h| {
+        // SAFETY: plain data; zero is a valid initial value.
+        let mut m: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        m.cb = u32::try_from(std::mem::size_of_val(&m)).unwrap_or(0);
+        // SAFETY: `h` is valid and `m` is as large as `cb` says.
+        if unsafe { K32GetProcessMemoryInfo(h, &raw mut m, m.cb) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(m.PagefileUsage as u64)
+    })
+}
+
 /// The processor time a process has used since its start.
 pub fn cpu_time(pid: u32) -> io::Result<Duration> {
     use windows_sys::Win32::System::Threading::GetProcessTimes;

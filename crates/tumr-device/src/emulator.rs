@@ -95,6 +95,37 @@ pub struct SnapshotRecord {
     /// the apps and their data back to that time.
     #[serde(default)]
     pub spare: bool,
+    /// TB-114: what the emulator took of the PC's memory at the first save after its last full
+    /// start, and at this save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<(u64, u64)>,
+}
+
+/// TB-114: the emulator (37.2.13) never gives some of its graphics memory back, not even when all
+/// of Android is stopped, and carries it on in its saved state: 6.2 GB became 7.8 in nine restarts.
+/// Only a full start helps. It takes longer, so it comes when it is worth it, and sooner when the
+/// PC is short of memory.
+const GROWN: u64 = 1024;
+const GROWN_SHORT: u64 = 512;
+/// What should stay free on the PC beside the emulator.
+const LEAVES: u64 = 3072;
+/// What a fresh emulator takes beside Android's own memory, for states from before this was noted.
+const BESIDE: u64 = 2048;
+
+/// Why this state is not worth loading any more.
+fn outgrown(r: &SnapshotRecord, free_mb: u64) -> Option<String> {
+    let (first, now) = r.memory_mb?;
+    let short = free_mb < now + LEAVES;
+    let grown = now.saturating_sub(first);
+    let limit = if short { GROWN_SHORT } else { GROWN };
+    let gb = |mb: u64| format!("{}.{}", mb / 1024, mb % 1024 * 10 / 1024);
+    (grown > limit).then(|| {
+        format!(
+            "the emulator had grown from {} to {} GB over its last starts, and a full start gives that back; apps and data stay",
+            gb(first),
+            gb(now)
+        )
+    })
 }
 
 fn now_unix() -> u64 {
@@ -197,7 +228,10 @@ pub fn warm_usable(
     if !avd_dir.join("snapshots").join(&r.name).is_dir() {
         return Err("the snapshot files are missing".into());
     }
-    Ok(r)
+    match outgrown(&r, crate::pc::free_memory() >> 20) {
+        Some(why) => Err(why),
+        None => Ok(r),
+    }
 }
 
 /// `Pkg.Revision` of the emulator package (`<sdk>/emulator/source.properties`).
@@ -482,6 +516,7 @@ impl Instance {
         gone()?;
         let _ = adb::shell(keep.adb_port, &serial, "am kill-all");
         gone()?;
+        let before = read_record(&keep.avd_dir);
         let grpc = self
             .report
             .grpc_port
@@ -505,9 +540,38 @@ impl Instance {
             std::thread::sleep(Duration::from_secs(2));
             save_snapshot(&keep, &mut self.report)?;
         }
+        self.note_memory(&keep.avd_dir, before.as_ref());
         write_apps(&keep.avd_dir, &apps);
         save_spare(&keep, &self.report);
         Ok(())
+    }
+
+    /// TB-114: how much the emulator takes now, beside what it took after its last full start.
+    fn note_memory(&self, avd_dir: &Path, before: Option<&SnapshotRecord>) {
+        let bytes: u64 = self
+            .supervisor
+            .pids(&self.name)
+            .into_iter()
+            .filter_map(|pid| tumr_platform::process::committed_bytes(pid).ok())
+            .sum();
+        let now = bytes >> 20;
+        let Some(r) = read_record(avd_dir).filter(|_| now > 0) else {
+            return;
+        };
+        let first = if self.report.mode == BootMode::Warm {
+            before.and_then(|b| b.memory_mb).map_or_else(
+                || now.min(u64::from(r.ram_mb.unwrap_or(4096)) + BESIDE),
+                |(first, _)| first,
+            )
+        } else {
+            now
+        };
+        tracing::info!(first, now, "the emulator's memory in MB at this save");
+        let r = SnapshotRecord {
+            memory_mb: Some((first, now)),
+            ..r
+        };
+        let _ = write_record(avd_dir, &r);
     }
 
     /// Ends an emulator that hangs, without asking it first.
@@ -1130,6 +1194,7 @@ fn save_snapshot(keep: &Keep, report: &mut BootReport) -> Result<(), String> {
             gpu_driver: keep.gpu_driver.clone(),
             ram_mb: ram_of(&keep.avd_dir),
             spare: false,
+            memory_mb: None,
         },
     )
     .map_err(|e| e.to_string())?;
@@ -1434,6 +1499,7 @@ mod tests {
             gpu_driver: None,
             ram_mb: None,
             spare: false,
+            memory_mb: None,
         };
         write_record(&d, &r).unwrap();
         assert!(warm_usable(&d, "host", "37.2.13", None)
@@ -1468,6 +1534,30 @@ mod tests {
         forget_record(&d);
         assert!(read_record(&d).is_none());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_emulator_that_has_grown_gets_a_full_start() {
+        let record = |memory_mb| SnapshotRecord {
+            name: SNAPSHOT.into(),
+            gpu: "host".into(),
+            emulator: "37.2.13".into(),
+            saved_unix: 1,
+            gpu_driver: None,
+            ram_mb: None,
+            spare: false,
+            memory_mb,
+        };
+        let plenty = 20_000;
+        assert_eq!(outgrown(&record(None), 0), None, "an older record");
+        assert_eq!(outgrown(&record(Some((6100, 7100))), plenty), None);
+        let why = outgrown(&record(Some((6144, 7936))), plenty).unwrap();
+        assert!(why.contains("from 6.0 to 7.7 GB"), "{why}");
+        // 8 GB free: not enough for it and the rest of the PC
+        assert!(outgrown(&record(Some((6100, 7000))), 8000).is_some());
+        assert_eq!(outgrown(&record(Some((6100, 6600))), 8000), None);
+        // smaller than at first is no reason
+        assert_eq!(outgrown(&record(Some((6100, 5900))), 0), None);
     }
 
     /// TB-99, TB-98: no processor time for 20 s is a hang; a little is not.

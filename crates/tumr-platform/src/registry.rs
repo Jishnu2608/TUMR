@@ -30,6 +30,70 @@ impl Hive {
     }
 }
 
+/// All text values of `key` (empty if the key does not exist).
+pub fn string_values(hive: Hive, key: &str) -> io::Result<Vec<String>> {
+    use windows_sys::Win32::Foundation::ERROR_NO_MORE_ITEMS;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegEnumValueW, RegOpenKeyExW, KEY_READ, REG_SZ,
+    };
+
+    let key_w = to_wide(key);
+    let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: NUL-terminated subkey; `h` is a valid out-pointer.
+    let rc = unsafe { RegOpenKeyExW(hive.raw(), key_w.as_ptr(), 0, KEY_READ, &raw mut h) };
+    if rc == ERROR_FILE_NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    if rc != ERROR_SUCCESS {
+        #[allow(clippy::cast_possible_wrap)]
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    let mut all = Vec::new();
+    let mut name = vec![0u16; 16_384]; // the longest name a value can have
+    let mut data = vec![0u16; 8_192];
+    let mut index = 0u32;
+    loop {
+        let mut name_len = u32::try_from(name.len()).unwrap_or(0);
+        let mut bytes = u32::try_from(data.len() * 2).unwrap_or(0);
+        let mut kind = 0u32;
+        // SAFETY: `h` is open; both buffers hold the lengths given with them (name in UTF-16
+        // units, data in bytes); the reserved pointer is null.
+        let rc = unsafe {
+            RegEnumValueW(
+                h,
+                index,
+                name.as_mut_ptr(),
+                &raw mut name_len,
+                std::ptr::null(),
+                &raw mut kind,
+                data.as_mut_ptr().cast(),
+                &raw mut bytes,
+            )
+        };
+        if rc == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        index += 1;
+        if rc == ERROR_MORE_DATA {
+            continue; // longer than any text this is for
+        }
+        if rc != ERROR_SUCCESS {
+            // SAFETY: `h` was opened above.
+            unsafe { RegCloseKey(h) };
+            #[allow(clippy::cast_possible_wrap)]
+            return Err(io::Error::from_raw_os_error(rc as i32));
+        }
+        if kind == REG_SZ {
+            let units = (bytes as usize / 2).min(data.len());
+            let text = String::from_utf16_lossy(&data[..units]);
+            all.push(text.trim_end_matches('\0').to_string());
+        }
+    }
+    // SAFETY: `h` was opened above.
+    unsafe { RegCloseKey(h) };
+    Ok(all)
+}
+
 /// Names of the direct subkeys of `key` (empty if the key does not exist).
 pub fn subkeys(hive: Hive, key: &str) -> io::Result<Vec<String>> {
     use windows_sys::Win32::Foundation::ERROR_NO_MORE_ITEMS;

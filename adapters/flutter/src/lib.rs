@@ -913,11 +913,7 @@ fn attach_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Option<Sessio
     let url = format!("http://127.0.0.1:{dev_port}{path}");
     let mut s = launch_tool(ctx, sink, Some((package, &url)), None).ok()?;
     s.attached = true;
-    if wait(&s.state, Duration::from_secs(60), |st| {
-        st.started.then_some(())
-    })
-    .is_err()
-    {
+    if !attached(&s.state, busy) {
         sink(Event::Phase {
             phase: Phase::Building,
             message: "attach did not connect; running the app instead".into(),
@@ -928,6 +924,23 @@ fn attach_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Option<Sessio
     }
     Some(s)
 }
+
+/// TB-122: waits until the tool has the app. It first says that it found the app, then sends its
+/// files: 40 s and more on an emulator that has just started. So it may take its time once it has
+/// said something; a tool that says nothing is given up sooner, as the next try worked at once.
+fn attached(state: &State, busy: bool) -> bool {
+    let silent = Duration::from_secs(if busy { 60 } else { 30 });
+    match wait(state, silent, |st| {
+        (st.started || st.app_id.is_some()).then_some(st.started)
+    }) {
+        Ok(true) => true,
+        Ok(false) => wait(state, SENDS_FILES, |st| st.started.then_some(())).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// How long the tool may send files to an app it has found.
+const SENDS_FILES: Duration = Duration::from_secs(150);
 
 /// Starts the tool and waits for `app.started` ([`attach_app`] first, [`launch_tool`] otherwise).
 fn run_app(ctx: &AdapterContext, sink: &Sink, package: &str) -> Result<Session, AdapterError> {
@@ -1835,6 +1848,24 @@ mod tests {
     use super::*;
 
     /// MATE-086: a tool that says nothing any more is ended; one that ends by itself is not.
+    #[test]
+    fn a_tool_that_found_the_app_may_take_its_time() {
+        let state: State = Arc::default();
+        let tell = state.clone();
+        std::thread::spawn(move || {
+            tell.0.lock().unwrap().app_id = Some("a1".into());
+            tell.1.notify_all();
+            std::thread::sleep(Duration::from_millis(300));
+            tell.0.lock().unwrap().started = true;
+            tell.1.notify_all();
+        });
+        assert!(attached(&state, false));
+        // it ended without the app
+        let gone: State = Arc::default();
+        gone.0.lock().unwrap().eof = true;
+        assert!(!attached(&gone, true));
+    }
+
     #[test]
     fn a_silent_tool_is_ended() {
         let dir = std::env::temp_dir().join(format!("tumr-silent-{}", std::process::id()));

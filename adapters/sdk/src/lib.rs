@@ -362,6 +362,18 @@ pub trait PreviewHost: Send + Sync + std::fmt::Debug {
     fn still_open(&self) -> bool;
 }
 
+/// MATE-167: what one more device needs to show the project that runs, from the same dev server.
+#[derive(Debug, Clone)]
+pub struct Shared {
+    /// The server's port, the same on this PC and on the device.
+    pub port: u16,
+    pub project: PreviewProject,
+    /// The server brings saved files into the open project by itself.
+    pub refreshes: bool,
+    /// After a moment without its server the open project connects again by itself.
+    pub returns: bool,
+}
+
 /// TB-18: what [`Adapter::build`] made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Built {
@@ -419,6 +431,7 @@ pub fn ignored(rel: &str) -> bool {
     rel.split('/').any(|seg| IGNORED_DIRS.contains(&seg))
         // tools rewrite these on every run (Flutter: android/local.properties)
         || name == "local.properties"
+        || name.starts_with("GeneratedPluginRegistrant.")
         || name.ends_with('~')
         || std::path::Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("tmp"))
         || name.starts_with(".#")
@@ -478,6 +491,11 @@ pub trait RunningApp: Send + std::fmt::Debug {
     fn bundler_port(&self) -> Option<u16> {
         None
     }
+    /// MATE-167: what the project's dev server gives to more devices. Default: nothing, as the
+    /// project is built into a file.
+    fn shared(&self) -> Option<Shared> {
+        None
+    }
     /// USB-204: the phone came back after an unplug, reboot or adb restart; restores what lives
     /// on the device side of adb (port reverses). Default: nothing to restore.
     ///
@@ -494,6 +512,12 @@ pub trait RunningApp: Send + std::fmt::Debug {
     /// user's Chrome), whether the run's own content is what the screen shows. Screens are read
     /// for agents only when it is. `None`: the app shows nothing but the run's content.
     fn shows_run_content(&mut self) -> Option<bool> {
+        None
+    }
+
+    /// TB-121: whether the first picture of the run can be seen, for apps that can tell it
+    /// themselves; `None` for the others.
+    fn drawn(&mut self) -> Option<bool> {
         None
     }
     /// Stops the app and the adapter's own tool (Flutter tool, Metro). Background helpers in
@@ -524,6 +548,7 @@ mod watch_tests {
             "node_modules/react/index.js",
             ".dart_tool/package_config.json",
             "android/local.properties",
+            "android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java",
             "lib/main.dart~",
             ".git/HEAD",
         ] {

@@ -501,6 +501,9 @@ pub fn missing_sdk_part(output: &str) -> Option<String> {
 /// Gradle's summary after `* What went wrong:` (up to the next `* ` section).
 #[must_use]
 pub fn gradle_failure(output: &str) -> Option<String> {
+    if let Some(why) = gradle_not_downloaded(output) {
+        return Some(why);
+    }
     let mut lines = output
         .lines()
         .skip_while(|l| !l.starts_with("* What went wrong:"));
@@ -513,12 +516,62 @@ pub fn gradle_failure(output: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.join(" "))
 }
 
+/// TB-128: the project's Gradle itself did not arrive. The wrapper then ends with a bare Java
+/// exception, before there is any "What went wrong".
+fn gradle_not_downloaded(output: &str) -> Option<String> {
+    let mut last = None;
+    let mut why = None;
+    for l in output.lines() {
+        if let Some(e) = l.strip_prefix("Exception in thread \"main\" ") {
+            last = Some(e.trim());
+        } else if l.contains("at org.gradle.wrapper.Download") {
+            why = last;
+        }
+    }
+    let why = why?;
+    // `java.net.ConnectException: Connection timed out: connect`
+    let why = why.split_once(": ").map_or(why, |(class, said)| {
+        if class.ends_with("UnknownHostException") {
+            why // the text is only the server's name
+        } else {
+            said.trim_end_matches(": connect")
+        }
+    });
+    Some(format!(
+        "could not download Gradle, which this project needs: {why}. Nothing is wrong in the project: check the internet connection and run it again"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn root() -> &'static Path {
         Path::new(r"C:\work\demo")
+    }
+
+    /// TB-128: seen with Flutter 3.38.5 on 2026-12-29; TUMR said "the app stopped".
+    #[test]
+    fn a_gradle_that_did_not_arrive_is_named() {
+        let log = |e: &str| {
+            format!(
+                "Downloading https://services.gradle.org/distributions/gradle-8.12-all.zip\nException in thread \"main\" {e}\n\tat java.base/sun.nio.ch.Net.connect0(Native Method)\n\tat org.gradle.wrapper.Download.downloadInternal(Download.java:58)\n\tat org.gradle.wrapper.GradleWrapperMain.main(GradleWrapperMain.java:61)\n[!] Gradle threw an error while downloading artifacts from the network.\nError: Gradle task assembleDebug failed with exit code 1"
+            )
+        };
+        let said = gradle_failure(&log(
+            "java.net.ConnectException: Connection timed out: connect",
+        ))
+        .unwrap();
+        assert!(
+            said.starts_with("could not download Gradle, which this project needs: Connection timed out. Nothing"),
+            "{said}"
+        );
+        let said = gradle_failure(&log("java.net.UnknownHostException: services.gradle.org"));
+        assert!(said
+            .unwrap()
+            .contains("UnknownHostException: services.gradle.org"));
+        let other = "Exception in thread \"main\" java.lang.IllegalStateException: x\n\tat a.b.C.d(C.java:1)";
+        assert_eq!(gradle_failure(other), None);
     }
 
     /// TB-95: seen with Expo SDK 57 on 2026-12-26; the run said only that Metro failed.
