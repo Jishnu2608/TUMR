@@ -8,6 +8,7 @@ release it drafts, so add that section before you run it. Changes not released y
 ## Unreleased
 
 - **A new TUMR window:** the way to your running app is at the side, step by step: Project, Device, Tools, Run, Agent. Each step shows what is set for your project and what comes next, for a project you have and for a new one. Home holds all your projects, with a phone made of pixels that fills up while your app builds. Click the logo to see how TUMR works. Help brings the right guide for the step you are on, and every step also shows its commands, with a button that opens PowerShell in your project. The window works at full size, beside your editor or as a narrow strip. Pin up to three projects to keep them in front, and take a break with Snake, Bricks or Sand while a build runs: the game stops when your app is up.
+- **The window works without a mouse:** Tab reaches everything with a clear ring, the arrow keys move through choices, Escape closes a question and brings you back, and the first Tab jumps past the side bar. Screen readers hear each page, its headings and what is done. Ctrl and + makes everything larger, the moving story has a pause button, and Windows' contrast themes are supported.
 - **A new logo:** a phone, half real and half pixels, with its own pointer and the TUMR lettering. The desktop window, the installer, the Windows icons, TUMR Mate, the agent plugins, the website and the README show it. In the window's heading, the taskbar, the browser tab and TUMR Mate the symbol follows your dark or light theme, and it is drawn for each size, so it stays sharp.
 - **TUMR notices an emulator that hangs:** at a start it tries again by itself, and while you work it says so and names the command for a fresh start.
 - **A React Native app that lost the screen while loading is opened again** after a few seconds, with a word about it.
@@ -15,6 +16,19 @@ release it drafts, so add that section before you run it. Changes not released y
 - **TUMR Mate where you look for your phone:** choose it in the setup, switch to it in the phone window's own tab, or start it from the home screen. Each place shows the code for the app, the connection and your project.
 - **An Expo project as its own app, in one step:** TUMR offers to make the `android` folder it needs, says what changes in the project, and goes on after your yes. Coding agents now always ask you before they install a project as its own app.
 - **Tap a project in TUMR Mate's list and it opens:** TUMR starts it on your PC by itself. A React Native or Expo project you closed a moment ago is back in seconds, because its dev server stays ready for ten minutes.
+- **All your devices on one shelf:** phone, foldable and tablet stand side by side in their shape, lit when they are here. Their order decides where a project opens, and you can rename, reorder or forget each one. Two devices with the same name both stay paired.
+- **One project on all your devices at once:** choose "All together", and phone, foldable and tablet show the same project side by side, with every saved change on all of them.
+- **Flutter saves stay hot reloads:** folders that Flutter's own tool touches no longer start a full build.
+- **TUMR Mate stays connected behind other apps:** put the phone aside, and a project you run on the PC still opens on it. After a longer pause it connects at once when you open it.
+- **Your apps with their own icons:** the project list in TUMR and in TUMR Mate shows each project's icon, read from its files. Rename a project in TUMR, and the new name shows everywhere.
+- **News about updates, for TUMR and TUMR Mate:** one small card tells you when either has a new version, and updates TUMR Mate on each of your phones. Say "Later", and the side bar keeps it at hand.
+- **Uninstall TUMR Mate in Settings:** every device that has it is listed there, and TUMR asks before it removes anything.
+- **Pair once, work anywhere:** TUMR Mate finds your PC again in another network, on your phone's own hotspot, and over USB tethering.
+- **Tap twice, open once:** a second tap in TUMR Mate's list lets the project go on starting, and what starts now stands at the bottom, so the list stays where it is.
+- **The right line, also after other changes:** a React Native error in a file you did not touch keeps its own line while you edit others. Expo 54 errors name file and line, and Next.js names the line each time the same error comes back.
+- **A web page is ready when you can see it:** `tumr run` ends when the page has been drawn, so the first screenshot shows it.
+- **A failed download is called one:** when Gradle cannot be downloaded, TUMR says so and that your project is fine.
+- **An emulator that has grown gets a fresh start:** TUMR notices how much memory the emulator takes over its starts, gives it back with a full start when it is worth it, and keeps your apps and data.
 - **A quick fix always shows:** when you repair a React Native error in the moment it appears, the error screen goes by itself, and live changes go on.
 - **TUMR Mate in VS Code:** the Mobile Preview has a TUMR Mate tab with the same three steps: get the app, connect, open your project.
 - **Update Flutter whenever you like:** TUMR notices another Flutter, gets the packages again and builds the app anew, so the first start fits. With several Flutter versions of its own, TUMR takes the newest.

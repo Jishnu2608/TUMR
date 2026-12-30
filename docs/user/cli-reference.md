@@ -42,7 +42,7 @@ Commands:
   update      Check for a newer version and install it (installed copies; portable copies get a link)
   clean       Delete the download cache, old logs and the quick-start states of emulators not started for 14 days (their apps and data stay)
   path        The install folder on your user PATH, so `tumr` works in any new terminal (off by default): `status`, `add`, `remove`. `restore` (the installer) adds it back only if you chose it
-  admin       Run one administrator action through a Windows UAC prompt: `enable-whpx` or `enable-long-paths`
+  admin       Run one administrator action through a Windows UAC prompt: `enable-whpx`, `enable-long-paths` or `allow-phones` (Windows Firewall, for TUMR Mate without a cable)
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1497,7 +1497,7 @@ Options:
 ## tumr admin
 
 ```text
-Run one administrator action through a Windows UAC prompt: `enable-whpx` or `enable-long-paths`
+Run one administrator action through a Windows UAC prompt: `enable-whpx`, `enable-long-paths` or `allow-phones` (Windows Firewall, for TUMR Mate without a cable)
 
 Usage: tumr admin [OPTIONS] <ACTION>
 

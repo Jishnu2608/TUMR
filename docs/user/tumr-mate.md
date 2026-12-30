@@ -61,7 +61,13 @@ shows both side by side, or forgets the project and its data.
 
 ## 3. Work without the cable
 
-Phone and PC in the same Wi-Fi:
+Phone and PC in the same network. All three ways work:
+
+- both in your Wi-Fi,
+- the PC in your phone's own hotspot,
+- the PC online through your phone's cable (USB tethering).
+
+Then connect once:
 
 1. On the PC, open the **TUMR Mate** tab of the phone window and press **Show code**, or run
    `tumr mate pair`.
@@ -71,17 +77,40 @@ Phone and PC in the same Wi-Fi:
 
 The phone now stands in `tumr device list`, and `tumr mate start --device <id>` opens projects on it
 as over the cable, with live changes, errors and crashes. It connects again by itself whenever
-TUMR Mate is open in this Wi-Fi.
+TUMR Mate is open and both are in one network, also in another one than before: pair once, then use
+it at home, at work and on your hotspot.
 
 - **The code works once, for five minutes.** Show it only to your own phone. The connection is
   encrypted, and your phone accepts no other PC in its place.
 - **TUMR listens in your network only while a phone is paired or a code is shown.** Windows may ask
-  once whether TUMR may do that: allow it for private networks.
+  once whether TUMR may do that: allow it. When Windows keeps phones out of the network you are in,
+  the **TUMR Mate** tab says so and has a button for it; `tumr admin allow-phones` does the same.
+  Windows asks for your yes, and only devices in your own network get in.
 - `tumr mate pair --list` shows the paired phones, `--forget <phone>` ends a pairing, `--off` and
   `--on` switch Wi-Fi for all of them. On the phone, use **Disconnect** or **Forget this PC**.
 
 Over Wi-Fi TUMR reaches TUMR Mate and the projects in it. For the phone's screen on your PC and for
 following a project's own app, plug in the cable.
+
+### Several devices
+
+A phone, a foldable and a tablet: pair each once, and all of them can be connected at the same time.
+**Your devices** on the page **Device** shows them in their shape, lit while they are here.
+
+- **The order is yours.** A project opens on the first device from the left that is here; when that one
+  is away, the next one gets it. **Earlier** and **Later** move a device.
+- **One tap decides:** a project tapped in TUMR Mate opens on the device you tapped.
+- **All together:** choose it on the shelf, and a project opens on every paired device in your network at
+  the same time. Each saved change reaches all of them, so you see phone, foldable and tablet side by
+  side. A device that joins later opens the project too. Closing it on one device leaves the others
+  running; closing it on the first one, or pressing **Stop**, closes it everywhere.
+- **First one here:** the project is on one device, and opening it on another moves it there.
+- **Beside Run** on Home you choose another device for now. In a terminal: `tumr mate start --device <id>`,
+  `tumr mate pair --first <name>` puts one
+  first, and `tumr mate pair --together on` opens projects on all of them.
+- **Put a device aside:** TUMR Mate stays connected behind other apps for 30 minutes, and its notification
+  says so. Later, open TUMR Mate on it, and it is here again.
+- **Rename** a device when you have two of the same, or **Forget** one you no longer use.
 
 ## 4. Show a project to somebody
 
@@ -94,6 +123,12 @@ for a meeting or a train. It is an entry of its own, "… (demo)"; the project y
 beside it. Flutter, Kotlin and Java projects run without the PC once they were opened.
 
 A web project needs a `build` script that makes finished pages (`dist`, `build` or `out`).
+
+## Uninstall TUMR Mate
+
+In the TUMR window, open **Settings** and press **Uninstall** beside the device. Over the cable TUMR removes it
+at once; without a cable, confirm it on the phone. What your projects saved in TUMR Mate goes with it; your
+projects on the PC stay. You can also uninstall it on the phone like any other app.
 
 ## When a project needs more than TUMR Mate has
 

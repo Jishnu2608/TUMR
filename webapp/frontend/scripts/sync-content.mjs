@@ -28,6 +28,7 @@ const files = [
   ["docs/user/privacy-and-security.md", "privacy-and-security.md"],
   ["docs/user/cli-reference.md", "cli-reference.md"],
   ["docs/user/troubleshooting.md", "troubleshooting.md"],
+  ["knowledge-pack/versions.json", "versions.json"],
   ["docs/agents/clients.md", "agent-clients.md"],
   ["SECURITY.md", "SECURITY.md"],
   ["CONTRIBUTING.md", "CONTRIBUTING.md"],

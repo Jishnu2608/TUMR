@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Reveal } from "@/components/motion/Reveal";
 import { FrameworkTabs } from "../FrameworkTabs";
 import { SectionHead } from "./SectionHead";
+import { Versions } from "./Versions";
 
 /**
  * R4: split heading. R7: the comparison became one tab per framework with a panel of plain,
@@ -22,6 +23,7 @@ export function Frameworks() {
         <div className="mt-14" data-reveal>
           <FrameworkTabs />
         </div>
+        <Versions />
         {/* release builds, new in 0.1.40 */}
         <div className="mt-12 grid gap-x-10 gap-y-3 border-t border-line pt-8 lg:grid-cols-12" data-reveal>
           <h3 className="t-sub lg:col-span-5">Ready to share? Build the release files</h3>
