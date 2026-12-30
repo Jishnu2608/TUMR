@@ -108,7 +108,8 @@ fn key_note(
     }
 }
 
-/// Whether TUMR needs its adb server now (an emulator, a session device or a run).
+/// Whether TUMR needs its adb server now (an emulator, a session device, a run, or a phone over
+/// Wi-Fi whose taps are heard through it).
 fn adb_in_use(state: &ApiState) -> bool {
     // TB-28: an emulator that is being stopped left `running` but still saves its state
     let emulator = tumr_device::emulator::process_name("");
@@ -118,6 +119,7 @@ fn adb_in_use(state: &ApiState) -> bool {
         .iter()
         .any(|p| p.name.starts_with(&emulator) && state.supervisor.is_running(&p.name))
         || !running(state).is_empty()
+        || crate::wifi_api::any_here(state)
         || state
             .session
             .lock()
@@ -332,6 +334,24 @@ pub(crate) fn registry_views(
     (reg.views(), reg.changes())
 }
 
+/// The ID of the device with this serial. MATE-165: also when nobody has asked for the device list
+/// since TUMR started, so the devices of now are looked at first.
+pub(crate) fn id_of(state: &ApiState, serial: &str) -> String {
+    let devices = state
+        .adb
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|t| t.snapshot().devices)
+        .unwrap_or_default();
+    registry_views(state, &devices);
+    let ids = state
+        .device_registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    ids.as_ref().map(|r| r.id_of(serial)).unwrap_or_default()
+}
+
 /// USB-D10: adb's raw list with phone serials masked (emulator names stay).
 fn masked_raw(devices: &[tumr_device::adb::Device]) -> Vec<tumr_device::adb::Device> {
     devices
@@ -344,6 +364,53 @@ fn masked_raw(devices: &[tumr_device::adb::Device]) -> Vec<tumr_device::adb::Dev
             }
         })
         .collect()
+}
+
+/// MATE-168: the devices with the names their owners know ("Pixel 9", not a factory code): the one
+/// given on the shelf for a paired one, else what the phone calls itself.
+fn with_names(
+    state: &ApiState,
+    devices: &[tumr_device::adb::Device],
+    views: &[tumr_device::device_model::DeviceView],
+) -> serde_json::Value {
+    static SAID: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let paired = state.wifi.get().map(|w| w.phones()).unwrap_or_default();
+    let mut names = std::collections::HashMap::new();
+    let mut pairs = std::collections::HashMap::new();
+    for d in devices.iter().filter(|d| d.is_ready() && !d.is_emulator()) {
+        let pair = crate::wifi_api::pairing_of(state, &d.serial);
+        let given = paired.iter().find(|p| Some(&p.id) == pair.as_ref());
+        if let Some(pair) = pair {
+            pairs.insert(id_of(state, &d.serial), pair);
+        }
+        let name = given.map(|p| p.name.clone()).or_else(|| {
+            let mut said = SAID
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(n) = said.get(&d.serial) {
+                return Some(n.clone());
+            }
+            let ask = "settings get global device_name";
+            let n = tumr_device::adb::shell(state.adb_port, &d.serial, ask).ok()?;
+            let n = Some(n.trim()).filter(|n| !n.is_empty() && *n != "null" && n.len() < 60)?;
+            said.insert(d.serial.clone(), n.to_string());
+            Some(n.to_string())
+        });
+        if let Some(name) = name {
+            names.insert(id_of(state, &d.serial), name);
+        }
+    }
+    let mut all = serde_json::json!(views);
+    for v in all.as_array_mut().into_iter().flatten() {
+        if let Some(n) = v["id"].as_str().and_then(|id| names.get(id)) {
+            v["name"] = n.clone().into();
+        }
+        if let Some(p) = v["id"].as_str().and_then(|id| pairs.get(id)) {
+            v["pair"] = p.clone().into();
+        }
+    }
+    all
 }
 
 pub fn list(state: &ApiState, id: Id) -> Response {
@@ -362,6 +429,7 @@ pub fn list(state: &ApiState, id: Id) -> Response {
     };
     let coexistence = tumr_device::foreign::scan(state.adb_port, user_adb_port());
     let (registry, registry_changes) = registry_views(state, &snapshot.devices);
+    let registry = with_names(state, &snapshot.devices, &registry);
     ok(
         id,
         &serde_json::json!({

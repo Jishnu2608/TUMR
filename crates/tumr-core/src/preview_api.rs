@@ -81,6 +81,34 @@ fn scrcpy_server(state: &ApiState) -> Option<std::path::PathBuf> {
     None
 }
 
+/// TB-133: a phone that runs the project without a cable shows its screen only over one. The same
+/// phone may be plugged in as well: then that connection; else there is no picture.
+fn with_screen(state: &ApiState, serial: String) -> Option<String> {
+    if !crate::wifi_api::over_wifi(state, &serial) {
+        return Some(serial);
+    }
+    let pair = crate::wifi_api::pairing_of(state, &serial)?;
+    let paired = state.wifi.get()?.phones();
+    let model = &paired.iter().find(|p| p.id == pair)?.model;
+    let twins = paired.iter().filter(|p| p.model == *model).count() > 1;
+    let now = {
+        let adb = state.adb.lock();
+        let adb = adb.unwrap_or_else(std::sync::PoisonError::into_inner);
+        adb.as_ref()?.snapshot().devices
+    };
+    let cables = now.into_iter().filter(|d| {
+        d.is_ready() && !d.is_emulator() && !crate::wifi_api::over_wifi(state, &d.serial)
+    });
+    let mut same = cables.filter(|d| {
+        match crate::wifi_api::pairing_of(state, &d.serial) {
+            Some(p) => p == pair,
+            // its Mate does not run now: the model tells, as long as only one phone has it
+            None => !twins && d.model.as_deref() == Some(model.as_str()),
+        }
+    });
+    same.next().map(|d| d.serial)
+}
+
 /// The device of the current session, as a preview target (USB-302: an emulator or a phone).
 fn current_target(state: &ApiState) -> Option<Target> {
     let s = crate::session_api::current(state)?;
@@ -88,7 +116,7 @@ fn current_target(state: &ApiState) -> Option<Target> {
         return None;
     }
     if s.is_phone() {
-        let serial = s.adb_serial.clone()?;
+        let serial = with_screen(state, s.adb_serial.clone()?)?;
         let server_file = scrcpy_server(state)?;
         return Some(Target {
             serial: s.device_id.clone()?,

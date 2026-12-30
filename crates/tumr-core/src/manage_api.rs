@@ -202,6 +202,12 @@ fn already(action: Action) -> Option<(&'static str, String)> {
             )),
             _ => None,
         },
+        Action::AllowPhones => tumr_platform::firewall::lets_phones_in().then(|| {
+            (
+                "already-on",
+                "Windows Firewall already lets phones reach TUMR".into(),
+            )
+        }),
         Action::EnableLongPaths => tumr_platform::os::long_paths_enabled()
             .ok()
             .filter(|on| *on)

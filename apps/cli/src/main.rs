@@ -118,6 +118,14 @@ enum MateAction {
         /// End the pairing of a phone (its name or id).
         #[arg(long, value_name = "PHONE", conflicts_with_all = ["off", "on"])]
         forget: Option<String>,
+        /// Put a device first (its name or id): it gets a project when nobody names a device and it is
+        /// here.
+        #[arg(long, value_name = "PHONE", conflicts_with_all = ["list", "forget", "off", "on"])]
+        first: Option<String>,
+        /// Where a project opens: `on`: on all of your devices that are here, at the same time; `off`:
+        /// on the first one that is here.
+        #[arg(long, value_name = "ON|OFF", value_parser = ["on", "off"], conflicts_with_all = ["list", "forget", "first", "off", "on"])]
+        together: Option<String>,
         /// No phone may connect over Wi-Fi; the pairings stay.
         #[arg(long, conflicts_with = "on")]
         off: bool,
@@ -645,7 +653,8 @@ enum Command {
         json: bool,
     },
     /// Run one administrator action through a Windows UAC prompt:
-    /// `enable-whpx` or `enable-long-paths`.
+    /// `enable-whpx`, `enable-long-paths` or `allow-phones` (Windows Firewall, for TUMR Mate
+    /// without a cable).
     Admin {
         action: String,
         /// Do not ask for confirmation (Windows still shows its UAC prompt).
@@ -1406,9 +1415,9 @@ fn run() -> ExitCode {
                     mate_cmd::build(&target, mate_cmd::Build { paths, only, source, device, yes, json }).await
                 }
                 MateAction::Qr => mate_cmd::qr(&target).await,
-                MateAction::Pair { list, forget, off, on } => {
+                MateAction::Pair { list, forget, first, together, off, on } => {
                     let on = (off || on).then_some(on);
-                    mate_cmd::pair(&target, mate_cmd::Pair { list, forget, on }).await
+                    mate_cmd::pair(&target, mate_cmd::Pair { list, forget, first, together: together.map(|t| t == "on"), on }).await
                 }
                 MateAction::Demo { path, device } => mate_cmd::demo(&target, &path, device).await,
                 MateAction::Start { path, device, profile, preview, full, show_icon, yes, json } => {

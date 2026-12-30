@@ -49,6 +49,7 @@ fn main() {
         activity: None,
         demo: false,
         sdk: String::new(),
+        icon: None,
     };
     let start = Instant::now();
     let answer = link

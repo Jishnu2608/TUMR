@@ -4,13 +4,16 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, PoisonError, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use serde_json::json;
 use tumr_api::methods::MateWifiParams;
 use tumr_api::rpc::{codes, Id, Response, RpcError};
-use tumr_mate::wifi::{Home, Wifi};
+use tumr_mate::wifi::{
+    call::{self, Way},
+    Home, Wifi,
+};
 
 use crate::api_server::{internal, ok, ApiState};
 
@@ -28,22 +31,64 @@ impl Home for Here {
         crate::auth::write_secret(&self.file, text.as_bytes())
     }
 
-    /// Only while TUMR's adb server runs: a phone in the room does not keep it awake.
+    /// MATE-160: with TUMR's adb server, which starts for it: a tap in Mate's list is heard only
+    /// through it, and Mate shows this PC as connected.
     fn attach(&self, port: u16) {
-        let runs = self
-            .state
-            .upgrade()
-            .is_some_and(|s| s.adb.try_lock().is_ok_and(|t| t.is_some()));
-        if runs {
-            // adb answers only once the device has, and who asks here is the device
-            let adb = self.adb_port;
-            std::thread::spawn(move || ask(adb, "connect", port));
-        }
+        let (state, adb) = (self.state.clone(), self.adb_port);
+        // adb answers only once the device has, and who asks here is the device
+        std::thread::spawn(move || {
+            let Some(state) = state.upgrade() else { return };
+            if let Err(e) = crate::device_api::ensure_tracker(&state) {
+                tracing::warn!(error = %e.message, "a phone is here over Wi-Fi, but adb did not start");
+                return;
+            }
+            ask(adb, "connect", port);
+        });
     }
 
     fn detach(&self, port: u16) {
         ask(self.adb_port, "disconnect", port);
     }
+
+    fn ways(&self) -> Vec<Way> {
+        ways()
+    }
+}
+
+/// MATE-158: into each network of this PC, to all in it, and to its gateway by name: on a phone's
+/// hotspot and over USB tethering that is the phone.
+fn ways() -> Vec<Way> {
+    let gateways = tumr_platform::system::gateways();
+    let mut all = Vec::new();
+    for i in if_addrs::get_if_addrs().unwrap_or_default() {
+        let if_addrs::IfAddr::V4(a) = &i.addr else {
+            continue;
+        };
+        if a.ip.is_loopback() || a.ip.is_link_local() || made_up(&i.name) {
+            continue;
+        }
+        let mask = u32::from(a.netmask);
+        let here = |g: &std::net::Ipv4Addr| u32::from(*g) & mask == u32::from(a.ip) & mask;
+        let to = a.broadcast.into_iter();
+        for to in to.chain(gateways.iter().copied().filter(here)) {
+            all.push((a.ip, std::net::SocketAddrV4::new(to, call::PORT)));
+        }
+    }
+    // an emulator is in no network of this PC: its tests name their own way
+    if let Some(to) = std::env::var("TUMR_WIFI_CALL")
+        .ok()
+        .and_then(|t| t.parse().ok())
+    {
+        all.push((std::net::Ipv4Addr::LOCALHOST, to));
+    }
+    all
+}
+
+/// Networks between this PC and its own virtual machines.
+fn made_up(name: &str) -> bool {
+    ["vEthernet", "VirtualBox", "VMware", "WSL", "Docker"]
+        .iter()
+        .any(|n| name.contains(n))
 }
 
 fn ask(adb_port: u16, what: &str, port: u16) {
@@ -88,6 +133,52 @@ pub(crate) fn attach_all(state: &ApiState) {
     }
 }
 
+/// MATE-166: where a project for TUMR Mate goes when nobody names a device: the first one in the
+/// owner's order that is here. Told to the person's own tools only (`mate.wifi` is admin): an agent
+/// never gets a phone by itself.
+fn first_here(state: &ApiState) -> Option<String> {
+    let phones = state.wifi.get()?.phones();
+    let p = phones.iter().find(|p| p.connected)?;
+    Some(crate::device_api::id_of(state, &p.serial))
+}
+
+/// MATE-168: the pairing of a phone on the cable, told by its Mate; `None` while nobody can say.
+/// Mate answers only while it runs, so what it said is kept.
+pub(crate) fn pairing_of(state: &ApiState, serial: &str) -> Option<String> {
+    type Said = std::collections::BTreeMap<String, (std::time::Instant, String)>;
+    static SAID: std::sync::Mutex<Said> = std::sync::Mutex::new(Said::new());
+    let phones = state.wifi.get()?.phones();
+    if let Some(p) = phones.iter().find(|p| p.serial == serial) {
+        return Some(p.id.clone());
+    }
+    let lock = || {
+        SAID.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let known = lock().get(serial).cloned();
+    let mark = match known {
+        Some((at, m)) if !m.is_empty() || at.elapsed() < Duration::from_secs(10) => m,
+        _ => {
+            let link = tumr_mate::link::Link {
+                adb_port: state.adb_port,
+                serial: serial.to_string(),
+                package: crate::mate_api::MATE.into(),
+            };
+            let m = link.who().unwrap_or_default();
+            lock().insert(serial.into(), (std::time::Instant::now(), m.clone()));
+            m
+        }
+    };
+    let of = |p: &&tumr_mate::wifi::PhoneView| !mark.is_empty() && p.device == mark;
+    phones.iter().find(of).map(|p| p.id.clone())
+}
+
+/// Whether a paired phone is connected now.
+pub(crate) fn any_here(state: &ApiState) -> bool {
+    let wifi = state.wifi.get();
+    wifi.is_some_and(|w| w.phones().iter().any(|p| p.connected))
+}
+
 /// Whether the device is a phone over Wi-Fi, reached through TUMR Mate.
 pub(crate) fn over_wifi(state: &ApiState, serial: &str) -> bool {
     state
@@ -103,10 +194,7 @@ fn hosts() -> Vec<String> {
         .into_iter()
         .filter_map(|i| match i.ip() {
             std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => {
-                let made = ["vEthernet", "VirtualBox", "VMware", "WSL", "Docker"]
-                    .iter()
-                    .any(|n| i.name.contains(n));
-                Some((made, ip.to_string()))
+                Some((made_up(&i.name), ip.to_string()))
             }
             _ => None,
         })
@@ -137,19 +225,40 @@ pub fn wifi(state: &ApiState, id: Id, p: &MateWifiParams) -> Response {
             Err(e) => return internal(id, &e),
         }
     }
+    if let Some(ids) = &p.order {
+        if let Err(e) = w.arrange(ids) {
+            return internal(id, &e);
+        }
+    }
+    if let Some((phone, name)) = &p.rename {
+        match w.rename(phone, name) {
+            Ok(true) => {}
+            Ok(false) => {
+                let m = "a device needs a name, and it must be a paired one";
+                return Response::err(Some(id), RpcError::new(codes::INVALID_PARAMS, m));
+            }
+            Err(e) => return internal(id, &e),
+        }
+    }
+    if let Some(together) = p.together {
+        if let Err(e) = w.set_together(together) {
+            return internal(id, &e);
+        }
+    }
+    let beside = crate::together::open_on(state);
     let mut v = w.state();
-    // its name for `--device`, when TUMR's adb server knows it
-    let ids = state
-        .device_registry
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    v["first"] = json!(first_here(state));
+    v["blocked"] = json!(tumr_platform::firewall::keeps_phones_out_now());
+    // its name for `--device`
     for (view, p) in v["phones"]
         .as_array_mut()
         .into_iter()
         .flatten()
         .zip(w.phones())
     {
-        view["device"] = json!(ids.as_ref().map(|r| r.id_of(&p.serial)));
+        view["device"] = json!(crate::device_api::id_of(state, &p.serial));
+        // MATE-167: the running project is open there too
+        view["beside"] = json!(beside.contains(&p.id));
     }
     ok(id, &v)
 }

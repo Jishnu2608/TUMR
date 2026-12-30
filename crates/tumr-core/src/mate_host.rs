@@ -12,11 +12,14 @@ use serde_json::{json, Value};
 use tumr_adapter::{AdapterError, PreviewHost, PreviewProject, Sink};
 use tumr_diagnostics::Category;
 use tumr_mate::link::{Cursor, Engine, Event, EventKind, Link, LinkError, Project};
+use tumr_mate::wifi::BEHIND;
 
 use crate::api_server::ApiState;
 
 /// The end of the old project and the start of the same one arrive as two events.
 const FOLLOWS: Duration = Duration::from_millis(1500);
+/// How long the person has to bring Mate back to the front.
+const TAP: Duration = Duration::from_secs(60);
 /// The device's log is read every 1.5 s, and it has the exception with its stack.
 const LOG_FIRST: Duration = Duration::from_secs(4);
 
@@ -32,6 +35,8 @@ pub struct MateHost {
     sdk: String,
     state: Weak<ApiState>,
     flags: Arc<Flags>,
+    /// MATE-167: the device's name, when the run itself is on another one.
+    beside: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -81,13 +86,26 @@ impl MateHost {
         Self {
             link,
             id: tumr_mate::link::project_id(project),
-            name: shown_name(project),
+            name: crate::home_api::name_of(&state.data_root, &project.display().to_string())
+                .unwrap_or_else(|| shown_name(project)),
             folder: project.display().to_string(),
             engine,
             sdk,
             state: state.self_ref.get().cloned().unwrap_or_default(),
             flags: Arc::default(),
+            beside: None,
         }
+    }
+
+    /// MATE-167: the project on one more device: closing it there, or a crash, leaves the run alone.
+    pub(crate) fn beside(mut self, name: &str) -> Self {
+        self.beside = Some(name.to_string());
+        self
+    }
+
+    /// Closed for good, by a person on the device or by the end of the run.
+    pub(crate) fn is_done(&self) -> bool {
+        self.flags.done.load(Ordering::SeqCst)
     }
 
     /// MATE-117: the screen Mate opens: the one with the icon.
@@ -111,15 +129,17 @@ impl MateHost {
         if self.flags.following.swap(true, Ordering::SeqCst) {
             return;
         }
-        crate::mate_limits::start(
-            crate::mate_limits::Watch {
-                state: self.state.clone(),
-                link: self.link.clone(),
-                id: self.id.clone(),
-                folder: self.folder.clone(),
-            },
-            self.flags.done.clone(),
-        );
+        if self.beside.is_none() {
+            crate::mate_limits::start(
+                crate::mate_limits::Watch {
+                    state: self.state.clone(),
+                    link: self.link.clone(),
+                    id: self.id.clone(),
+                    folder: self.folder.clone(),
+                },
+                self.flags.done.clone(),
+            );
+        }
         let (tx, rx) = channel();
         let (reader, actor) = (self.clone(), self.clone());
         std::thread::spawn(move || reader.read(&tx));
@@ -220,6 +240,8 @@ impl MateHost {
     }
 
     fn log(&self, level: char, text: &str) {
+        let named = self.beside.as_ref().map(|n| format!("{n}: {text}"));
+        let text = named.as_deref().unwrap_or(text);
         if let Some(state) = self.state.upgrade() {
             state
                 .diag
@@ -240,8 +262,12 @@ impl MateHost {
             );
             return;
         }
-        self.log('I', "the project was closed on the device; the run ends");
         self.flags.done.store(true, Ordering::SeqCst);
+        if self.beside.is_some() {
+            self.log('I', "closed there; it goes on on the others");
+            return;
+        }
+        self.log('I', "the project was closed on the device; the run ends");
         if let Some(state) = self.state.upgrade() {
             crate::run_api::closed_on_device(&state, &self.link.package);
         }
@@ -252,6 +278,13 @@ impl MateHost {
         let Some(state) = self.state.upgrade() else {
             return;
         };
+        if self.beside.is_some() {
+            // the log of this device is not read: what Mate tells is all there is
+            self.log('E', "the project crashed; a saved change opens it again");
+            let mut diag = state.diag.lock().unwrap_or_else(PoisonError::into_inner);
+            diag.problem(told_crash(text));
+            return;
+        }
         let known = |state: &ApiState| {
             let d = state.diag.lock().unwrap_or_else(PoisonError::into_inner);
             d.problems
@@ -363,6 +396,15 @@ impl PreviewHost for MateHost {
     }
 
     fn open(&self, p: &PreviewProject, sink: &Sink) -> Result<(), AdapterError> {
+        // MATE-159: a start that was cancelled opened its project and closed it again, which looked
+        // like a crash
+        let cancelled = || {
+            let state = self.state.upgrade();
+            state.is_some_and(|s| crate::run_api::is_cancelled(&s))
+        };
+        if cancelled() {
+            return Err(AdapterError::Stopped);
+        }
         // a late one would close the project again
         let waking = self
             .flags
@@ -388,17 +430,32 @@ impl PreviewHost for MateHost {
             activity: self.first_screen(p),
             demo: false,
             sdk: self.sdk.clone(),
+            icon: crate::icon::of(std::path::Path::new(&self.folder))
+                .map(|i| crate::icon::text(&i)),
         };
         self.flags.busy.store(true, Ordering::SeqCst);
         self.flags.shown.store(false, Ordering::SeqCst);
         self.follow();
-        let sent = crate::mate_api::bring_to_front(
-            self.link.adb_port,
-            &self.link.serial,
-            &self.link.package,
-        )
-        .map_err(AdapterError::LaunchFailed)
-        .and_then(|()| {
+        let front = || {
+            let l = &self.link;
+            crate::mate_api::bring_to_front(l.adb_port, &l.serial, &l.package)
+        };
+        let mut there = front();
+        // MATE-168: Mate shows a notification there; the devices beside are asked again later
+        let begun = std::time::Instant::now();
+        while self.beside.is_none()
+            && there.as_ref().is_err_and(|e| e.contains(BEHIND))
+            && begun.elapsed() < TAP
+            && !cancelled()
+        {
+            sink(tumr_adapter::Event::Phase {
+                phase: tumr_adapter::Phase::Launching,
+                message: "tap the notification of TUMR Mate on the phone, or open TUMR Mate there"
+                    .into(),
+            });
+            there = front();
+        }
+        let sent = there.map_err(AdapterError::LaunchFailed).and_then(|()| {
             self.link
                 .wait_ready(crate::mate_api::READY, || {
                     sink(tumr_adapter::Event::Log {

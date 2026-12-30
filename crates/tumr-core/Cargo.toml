@@ -43,6 +43,10 @@ sha2 = "0.10"
 getrandom = "0.3"
 if-addrs = "0.14"
 zip = { version = "9", default-features = false }
+# MATE-170: a project's own icon, drawn from its files
+resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
+roxmltree = "0.20"
+base64 = "0.22"
 # Async runtime: Ctrl+C handling now; named-pipe API and process supervision later (CORE-003, DEV-004).
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "sync", "net", "io-util"] }
 # Structured logging to rotating files (+ stderr in foreground mode).

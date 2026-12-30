@@ -675,6 +675,9 @@ pub(crate) fn check_saved(state: &ApiState, files: &std::collections::BTreeSet<S
                 .unwrap_or_else(PoisonError::into_inner)
                 .started_again();
         }
+        if app.shared().is_some() {
+            crate::together::reload(state, ReloadKind::Hot);
+        }
     }
 }
 
@@ -937,6 +940,7 @@ pub(crate) fn end_tools(state: &ApiState, keep: Option<&str>) {
 /// Stops the watcher and the app but keeps the run's background tools (Gradle daemon) warm:
 /// a device switch re-runs the project in the same group (AC-CLI-03).
 pub(crate) fn stop_app(state: &ApiState) -> Option<RunInfo> {
+    crate::together::stop(state);
     *state
         .run_retry
         .lock()
@@ -1653,6 +1657,7 @@ fn run_now(
     let start = std::time::Instant::now();
     tracing::info!(adapter = adapter.id(), project = %path, "run");
     let shown_in = host.as_ref().map(crate::mate_host::MateHost::view);
+    let in_mate = host.clone();
     let from = tumr_device::front::now(state.adb_port, &ctx.device.serial);
     let started = match host {
         None => adapter.start(&ctx, sink),
@@ -1738,7 +1743,14 @@ fn run_now(
                 .run_info
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = Some(info.clone());
-            wait_drawn(state, &info, from.as_deref());
+            crate::together::start(state, &info, &ctx);
+            // MATE-159: closed again before its first picture: nothing is left to wait for, and the
+            // next tap on it must not wait either
+            let closed = || {
+                use tumr_adapter::PreviewHost as _;
+                in_mate.as_ref().is_some_and(|h| !h.is_open())
+            };
+            wait_drawn(state, &info, from.as_deref(), &closed);
             let operation = end_operation(state, &run_id, crate::operation::Operation::succeed);
             note_busy_android(state, &ctx.device.serial);
             let note = crate::mate_full::after(state, &info);
@@ -1818,6 +1830,17 @@ fn run_now(
             };
             if let Some(ev) = ev {
                 let _ = session_api::apply(state, &mut s, ev, Some(&e.to_string()));
+            }
+            // TB-119: a dev server has a job of its own and is only named after the run. The one that
+            // stays ready after a person closed the project goes on (MATE-119)
+            if !e
+                .to_string()
+                .contains(tumr_adapter_react_native::CLOSED_EARLY)
+            {
+                let left = state.supervisor.stop_members(&ctx.group);
+                if left > 0 {
+                    tracing::info!(processes = left, "ended what the failed run left behind");
+                }
             }
             state.supervisor.stop_group(&ctx.group);
             tracing::warn!(adapter = adapter.id(), error = %e, "run failed");
@@ -2104,8 +2127,15 @@ pub(crate) fn reload_kind(
         .as_ref()
         .filter(|_| kind != ReloadKind::Hot)
         .and_then(|d| tumr_device::front::now(state.adb_port, &d.1));
+    // what it builds must not change while another device is being opened with it
+    let building = (app.shared().is_none() && kind != ReloadKind::Hot)
+        .then(|| crate::together::while_building(state));
     let r = app.reload(kind, &sink);
+    drop(building);
     drop(guard);
+    if r.is_ok() {
+        crate::together::reload(state, kind);
+    }
     // AUD-P2-25: the build is over; what it did not report again is fixed now (not before)
     state
         .diag
@@ -2154,7 +2184,7 @@ pub(crate) fn reload_kind(
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone();
                 if let Some(info) = info {
-                    wait_drawn(state, &info, from.as_deref());
+                    wait_drawn(state, &info, from.as_deref(), &|| false);
                 }
             }
             let operation = end_operation(state, &op_id, crate::operation::Operation::succeed);
@@ -2210,6 +2240,10 @@ pub fn stop(state: &ApiState, id: Id) -> Response {
     let cancelled = cancel_starting(state);
     let info = stop_run(state);
     tumr_adapter_react_native::parked::end();
+    // TB-119: a dev server that no run knows any more
+    let left = session_api::current(state).map_or(0, |s| {
+        state.supervisor.stop_members(&format!("run:{}", s.id))
+    });
     // TB-40: `tumr run --stop` ends the warm build tools too
     end_tools(state, None);
     if let (Some(i), Some(mut s)) = (&info, session_api::current(state)) {
@@ -2224,7 +2258,7 @@ pub fn stop(state: &ApiState, id: Id) -> Response {
     }
     ok(
         id,
-        &json!({ "stopped": info, "cancelled_build": cancelled }),
+        &json!({ "stopped": info, "cancelled_build": cancelled, "left_over": left }),
     )
 }
 
@@ -2401,9 +2435,13 @@ pub(crate) fn warn_low_memory(state: &ApiState, needs: u64, what: &str) {
 
 /// MATE-148: "ready" means that the app is there to be seen. An agent takes a screenshot right after
 /// it, and saw the home screen, the start screen or the version before.
-fn wait_drawn(state: &ApiState, info: &RunInfo, from: Option<&str>) {
+fn wait_drawn(state: &ApiState, info: &RunInfo, from: Option<&str>, closed: &dyn Fn() -> bool) {
     use tumr_device::front::Drawn;
     // Mate answers for a Flutter or web project itself once it is drawn; Flutter's own launch waits
+    if info.adapter == "web" && info.route != Route::Preview {
+        wait_page(state);
+        return;
+    }
     let (how, limit) = match info.adapter.as_str() {
         "gradle-android" => (Drawn::Displayed, 10),
         "react-native" => (Drawn::ReactViews, 30),
@@ -2416,6 +2454,9 @@ fn wait_drawn(state: &ApiState, info: &RunInfo, from: Option<&str>) {
     let begun = std::time::Instant::now();
     let limit = std::time::Duration::from_secs(limit);
     while begun.elapsed() < limit && !is_cancelled(state) && !has_errors(state) {
+        if closed() {
+            return;
+        }
         if tumr_device::front::drawn(state.adb_port, &info.serial, &info.package, how, from) {
             // the new screen still slides in
             std::thread::sleep(std::time::Duration::from_millis(350));
@@ -2426,6 +2467,30 @@ fn wait_drawn(state: &ApiState, info: &RunInfo, from: Option<&str>) {
     tracing::info!(
         s = begun.elapsed().as_secs(),
         "the app's first picture was not seen; going on"
+    );
+}
+
+/// TB-121: the page of a web app; Chrome opens about 5 s before it shows something.
+fn wait_page(state: &ApiState) {
+    let begun = std::time::Instant::now();
+    while begun.elapsed() < std::time::Duration::from_secs(30)
+        && !is_cancelled(state)
+        && !has_errors(state)
+    {
+        let drawn = state
+            .run_app
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            .map(|a| a.drawn());
+        match drawn {
+            Some(Some(false)) => std::thread::sleep(std::time::Duration::from_millis(200)),
+            _ => return,
+        }
+    }
+    tracing::info!(
+        s = begun.elapsed().as_secs(),
+        "the page was not seen to paint; going on"
     );
 }
 

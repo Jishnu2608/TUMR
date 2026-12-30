@@ -56,6 +56,9 @@ pub struct Project {
     /// MATE-139: the engine inside Mate that opens it, [`crate::check::Contents::engine`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sdk: String,
+    /// MATE-170: the project's own icon for Mate's list, a small PNG as base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// Where the card of a limit is.
@@ -338,6 +341,34 @@ impl Link {
         })
     }
 
+    /// MATE-170: the names and icons of projects, for those that this Mate has: `[{ id, name, icon }]`.
+    ///
+    /// # Errors
+    /// Mate does not run there, or is older than this question ([`LinkError::Refused`]).
+    pub fn looks(&self, projects: &Value) -> Result<(), LinkError> {
+        let request = json!({ "cmd": "looks", "projects": projects });
+        self.ask(&request, None, ANSWER).map(|_| ())
+    }
+
+    /// MATE-172: Android asks the person on the device whether Mate shall be uninstalled.
+    ///
+    /// # Errors
+    /// Mate does not answer, is not in front, or is older than this request.
+    pub fn leave(&self) -> Result<(), LinkError> {
+        self.ask(&json!({ "cmd": "leave" }), None, ANSWER)
+            .map(|_| ())
+    }
+
+    /// MATE-168: the device's lasting mark, the same one it is paired with over the network, so that
+    /// two of the same model on two cables are told apart.
+    ///
+    /// # Errors
+    /// Mate does not run there, or is older than this question.
+    pub fn who(&self) -> Result<String, LinkError> {
+        let v = self.ask(&json!({ "cmd": "who" }), None, Duration::from_secs(2))?;
+        Ok(v["device"].as_str().unwrap_or_default().to_string())
+    }
+
     /// MATE-085: [`Self::hello`], repeated while Mate starts. After a fresh install Android checks
     /// Mate's code first, which takes many seconds; the answer itself says that Mate is ready, no
     /// fixed time does. `starting` is called once when there is no answer within a second.
@@ -423,6 +454,9 @@ impl Link {
                 "activity": project.activity.as_deref().unwrap_or_default(),
             },
         });
+        if let Some(i) = &project.icon {
+            request["project"]["icon"] = i.clone().into();
+        }
         if let Some(c) = &project.config {
             request["project"]["config"] = c.clone().into();
         }
@@ -715,6 +749,7 @@ mod tests {
             activity: None,
             demo: false,
             sdk: String::new(),
+            icon: None,
         }
     }
 

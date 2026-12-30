@@ -142,6 +142,8 @@ pub struct ApiState {
     pub preview: std::sync::OnceLock<tumr_stream::PreviewServer>,
     /// TMW-10: phones that reach TUMR over Wi-Fi, made at the first use.
     pub wifi: std::sync::OnceLock<Arc<tumr_mate::wifi::Wifi>>,
+    /// MATE-167: the run's project on the owner's other devices.
+    pub together: crate::together::Together,
     /// The `Arc` this state lives in (set at start), for background threads such as the watcher.
     pub self_ref: std::sync::OnceLock<std::sync::Weak<ApiState>>,
 }
@@ -222,6 +224,7 @@ impl ApiState {
             diag_collector: Mutex::new(None),
             approvals: crate::agent_api::Approvals::default(),
             wifi: std::sync::OnceLock::new(),
+            together: crate::together::Together::default(),
             self_ref: std::sync::OnceLock::new(),
             preview: std::sync::OnceLock::new(),
         }
@@ -318,6 +321,8 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::APPROVALS_DECIDE
         | methods::AUDIT_LIST
         | methods::DIAGNOSTICS_FLAG
+        | methods::HOME_ICON
+        | methods::HOME_RENAME
         | methods::HOME_SUMMARY => Some(Scope::Admin),
         // USB-702: read-only methods are listed; anything else — a method added later without a
         // scope here — needs admin, so it is never reachable by an agent by accident
@@ -511,6 +516,8 @@ fn may_change_device(req: &Request) -> bool {
         | methods::SESSION_STOP
         | methods::SHUTDOWN
         | methods::HOME_SUMMARY
+        | methods::HOME_ICON
+        | methods::HOME_RENAME
         | methods::APPROVALS_LIST => false,
         methods::SESSION_START => ["apk", "package"].iter().any(|k| !req.params[k].is_null()),
         m => !matches!(required_scope(m), None | Some(Scope::Observe)),
@@ -773,6 +780,10 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             |id, p: tumr_api::methods::MateCheckParams| crate::mate_api::check(state, id, &p),
         ),
         methods::MATE_RELEASE => crate::mate_api::release_info(state, id),
+        methods::MATE_REMOVE => with_params(id, &req.params, |id, p: AppParams| {
+            crate::mate_updates::remove(state, id, &p)
+        }),
+        methods::MATE_UPDATES => crate::mate_updates::updates(state, id),
         methods::MATE_INSTALL => with_params(
             id,
             &req.params,
@@ -913,6 +924,8 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
             crate::diag_api::flag(state, id, &p)
         }),
         methods::HOME_SUMMARY => crate::home_api::summary(state, id),
+        methods::HOME_ICON => crate::home_api::icon(state, id, &req.params),
+        methods::HOME_RENAME => crate::home_api::rename(state, id, &req.params),
         methods::LOGS_TAIL => with_target(id, &req.params, |id, p: LogsParams| {
             crate::diag_api::logs(state, id, &p)
         }),

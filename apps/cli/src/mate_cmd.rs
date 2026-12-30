@@ -419,6 +419,16 @@ pub async fn start(target: &CoreTarget, a: Start) -> ExitCode {
         return ExitCode::from(2);
     }
     let person = !a.json && std::io::stdin().is_terminal();
+    // MATE-166: "TUMR Mate on my phone" was chosen in the setup, and no device was named
+    let mut a = a;
+    if a.route == "preview" && a.device.is_none() && a.profile.is_none() {
+        if let Some((id, name)) = first_here(target).await {
+            if !a.json {
+                println!("On {name}, the first of your devices that is here.");
+            }
+            a.device = Some(id);
+        }
+    }
     let mut route = a.route;
     let mut installed = false;
     let mut built = false;
@@ -746,17 +756,25 @@ pub async fn qr(target: &CoreTarget) -> ExitCode {
 pub struct Pair {
     pub list: bool,
     pub forget: Option<String>,
+    pub first: Option<String>,
+    pub together: Option<bool>,
     pub on: Option<bool>,
 }
 
 pub async fn pair(target: &CoreTarget, a: Pair) -> ExitCode {
     use std::io::IsTerminal;
-    let state = match call(target, methods::MATE_WIFI, json!({ "on": a.on })).await {
+    let state = match call(
+        target,
+        methods::MATE_WIFI,
+        json!({ "on": a.on, "together": a.together }),
+    )
+    .await
+    {
         Ok(v) => v,
         Err(e) => return fail(&e),
     };
     let phones = |v: &Value| v["phones"].as_array().cloned().unwrap_or_default();
-    if let Some(wanted) = &a.forget {
+    if let Some(wanted) = a.forget.as_ref().or(a.first.as_ref()) {
         let found = phones(&state).into_iter().find(|p| {
             [&p["name"], &p["id"], &p["device"]]
                 .iter()
@@ -767,6 +785,16 @@ pub async fn pair(target: &CoreTarget, a: Pair) -> ExitCode {
                 "no paired phone is called {wanted}; `tumr mate pair --list` shows them"
             ));
         };
+        if a.first.is_some() {
+            let order = json!({ "order": [p["id"]] });
+            return match call(target, methods::MATE_WIFI, order).await {
+                Ok(v) => {
+                    println!("{}", phones_text(&v));
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(&e),
+            };
+        }
         return match call(target, methods::MATE_WIFI, json!({ "forget": p["id"] })).await {
             Ok(_) => {
                 println!(
@@ -778,7 +806,7 @@ pub async fn pair(target: &CoreTarget, a: Pair) -> ExitCode {
             Err(e) => fail(&e),
         };
     }
-    if a.list || a.on.is_some() {
+    if a.list || a.on.is_some() || a.together.is_some() {
         println!("{}", phones_text(&state));
         return ExitCode::SUCCESS;
     }
@@ -786,7 +814,10 @@ pub async fn pair(target: &CoreTarget, a: Pair) -> ExitCode {
         eprintln!("tumr: a code connects whoever scans it, so only a person can show it: run `tumr mate pair` in a terminal, or press \"Phone\" in TUMR's window");
         return ExitCode::from(3);
     }
-    println!("This shows a code that connects one phone in your Wi-Fi to TUMR on this PC. Show it only to your own phone.");
+    println!("This shows a code that connects one phone in your network (Wi-Fi, the phone's hotspot, or USB tethering) to TUMR on this PC. Show it only to your own phone.");
+    if state["blocked"] == true {
+        println!("Windows Firewall may keep your phone out. To allow it in the local network: `tumr admin allow-phones` (Windows asks for permission).");
+    }
     if !matches!(ask("Show the code? [y/N] ").as_str(), "y" | "yes") {
         println!("Nothing was shown.");
         return ExitCode::from(3);
@@ -796,7 +827,7 @@ pub async fn pair(target: &CoreTarget, a: Pair) -> ExitCode {
         Err(e) => return fail(&e),
     };
     println!(
-        "\nConnect to this PC\n\n{}\nSame Wi-Fi. Scan with the phone's camera and open the code in TUMR Mate. It shows the number {}.\nWorks once, for 5 minutes. Waiting for the phone (Ctrl+C ends it) ...",
+        "\nConnect to this PC\n\n{}\nBoth in one network. Scan with the phone's camera and open the code in TUMR Mate. It shows the number {}.\nWorks once, for 5 minutes. Waiting for the phone (Ctrl+C ends it) ...",
         offer["terminal"].as_str().unwrap_or_default(),
         offer["digits"].as_str().unwrap_or("?")
     );
@@ -828,20 +859,36 @@ pub async fn pair(target: &CoreTarget, a: Pair) -> ExitCode {
     }
 }
 
+/// The device that a project goes to by itself: its id and name.
+async fn first_here(target: &CoreTarget) -> Option<(String, String)> {
+    let chosen = call(target, methods::SETTINGS_RUN_ON, Value::Null).await;
+    if chosen.ok()?["mate"] != true {
+        return None;
+    }
+    let v = call(target, methods::MATE_WIFI, json!({})).await.ok()?;
+    let id = v["first"].as_str()?.to_string();
+    let phones = v["phones"].as_array()?;
+    let p = phones.iter().find(|p| p["device"] == id.as_str())?;
+    Some((id, p["name"].as_str()?.to_string()))
+}
+
 fn phones_text(v: &Value) -> String {
     let phones = v["phones"].as_array().cloned().unwrap_or_default();
     if phones.is_empty() {
         return "No phone is paired. `tumr mate pair` shows a code for one.".into();
     }
-    let mut lines = vec![if v["on"] == true {
-        "Phones paired over Wi-Fi:".to_string()
+    let mut lines = vec![if v["on"] == true && v["together"] == true {
+        "Your devices, in your order. A project opens on all of them that are here:".to_string()
+    } else if v["on"] == true {
+        "Your devices, in your order. The first one that is here gets a project:".to_string()
     } else {
         "Phones paired over Wi-Fi (switched off; `tumr mate pair --on`):".to_string()
     }];
-    for p in &phones {
+    for (i, p) in phones.iter().enumerate() {
         let s = |k: &str| p[k].as_str().unwrap_or("?");
         lines.push(format!(
-            "  {:<24} {}  {}",
+            "  {}. {:<24} {}  {}",
+            i + 1,
             s("name"),
             s("device"),
             if p["connected"] == true {
@@ -851,7 +898,18 @@ fn phones_text(v: &Value) -> String {
             }
         ));
     }
-    lines.push("Open a project there: tumr mate start --device <id>".into());
+    lines.push("Open a project on another one: tumr mate start --device <id>".into());
+    if phones.len() > 1 {
+        lines.push("Put one first: tumr mate pair --first <name>".into());
+        lines.push(
+            if v["together"] == true {
+                "Only on the first one: tumr mate pair --together off"
+            } else {
+                "On all of them at the same time: tumr mate pair --together on"
+            }
+            .into(),
+        );
+    }
     lines.join("\n")
 }
 

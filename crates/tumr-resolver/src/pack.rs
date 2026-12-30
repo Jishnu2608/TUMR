@@ -220,6 +220,26 @@ pub struct MateSource {
 impl MateRelease {
     /// Where every release of Mate lies.
     pub const PLACE: &str = "https://github.com/Jishnu2608/TUMR/releases/download/mate-v";
+
+    /// MATE-171: a release that was announced on its own ([`Self::FEED`]), after this TUMR was built.
+    /// Its files lie where Mate's releases lie, and what is installed is checked again: its hash, and
+    /// that it is signed with Mate's own key.
+    #[must_use]
+    pub fn is_ours(&self) -> bool {
+        let others = self.emulator.iter().chain(self.source.iter());
+        let files = others.map(|o| (&o.url, &o.sha256));
+        files.chain([(&self.url, &self.sha256)]).all(|(url, hash)| {
+            url.starts_with(Self::PLACE)
+                && !url.contains("..")
+                && !url.contains('%')
+                && hash.len() == 64
+                && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+    }
+
+    /// Always the newest one; `mate-feed.yml` writes it when a release is published.
+    pub const FEED: &str =
+        "https://github.com/Jishnu2608/TUMR/releases/download/mate-feed/mate.json";
 }
 
 /// Why a pack was rejected.

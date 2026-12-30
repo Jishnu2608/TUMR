@@ -442,19 +442,21 @@ pub(crate) fn pub_caches(toolchains: &Path) -> Vec<std::path::PathBuf> {
 }
 
 /// MATE-082: Mate's release, from the signed Knowledge Pack.
-struct Release {
-    release: tumr_resolver::pack::MateRelease,
+pub(crate) struct Release {
+    pub release: tumr_resolver::pack::MateRelease,
     /// A local file server stands in for GitHub (tests, before the first release).
-    test: bool,
+    pub test: bool,
 }
 
 /// `TUMR_MATE_TEST_RELEASE` names a JSON file with a release on this PC, as an emulator reaches it
 /// (`http://10.0.2.2:<port>/…`); any other address in it is ignored.
-fn release() -> Option<Release> {
+pub(crate) fn release(state: &ApiState) -> Option<Release> {
     let bundled = tumr_resolver::pack::Pack::bundled()
         .ok()
         .and_then(|p| p.mate);
-    if let Some(release) = bundled {
+    // MATE-171: one that was published after this TUMR was built
+    let newer = crate::mate_updates::announced(state, bundled.as_ref());
+    if let Some(release) = newer.or(bundled) {
         return Some(Release {
             release,
             test: false,
@@ -475,7 +477,7 @@ fn release() -> Option<Release> {
 /// `mate.release`: `url` is null before Mate's first release.
 /// `at_hand`: it has a release, or somebody installed it from a file before.
 pub fn release_info(state: &ApiState, id: Id) -> Response {
-    let Some(r) = release() else {
+    let Some(r) = release(state) else {
         let file = state.data_root.join("mate-apk.txt").is_file();
         return ok(id, &json!({ "url": null, "at_hand": file }));
     };
@@ -494,7 +496,7 @@ pub fn release_info(state: &ApiState, id: Id) -> Response {
 /// Mate's release on this PC, downloaded once and checked against the pack's SHA-256.
 fn fetch(state: &ApiState, emulator: bool) -> Result<std::path::PathBuf, RpcError> {
     let unavailable = |e: String| RpcError::new(codes::UNAVAILABLE, e);
-    let r = release().ok_or_else(|| {
+    let r = release(state).ok_or_else(|| {
         unavailable("TUMR Mate has no release yet; name its file with `--apk`".into())
     })?;
     let folder = state.data_root.join("cache").join("mate");
@@ -573,7 +575,7 @@ fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcEr
     } else if let Some(f) = std::fs::read_to_string(&last)
         .ok()
         .map(|t| std::path::PathBuf::from(t.trim()))
-        .filter(|f| release().is_none() && f.is_file())
+        .filter(|f| release(state).is_none() && f.is_file())
     {
         (false, f)
     } else {
@@ -629,15 +631,24 @@ fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcEr
         "other"
     };
     let refused = refused.or_else(|| {
-        let own = release().is_some_and(|r| r.test) || signed_by == "release";
+        let own = release(state).is_some_and(|r| r.test) || signed_by == "release";
         (from_release && !own)
             .then(|| "the downloaded file is not signed with TUMR Mate's own key".to_string())
     });
     let done = p.confirmed && refused.is_none();
     if done {
         let server = crate::device_api::adb_server(state).map_err(unavailable)?;
-        tumr_device::app::install(&server, serial, apk)
-            .map_err(|e| unavailable(format!("the install failed: {e}")))?;
+        if let Err(e) = tumr_device::app::install(&server, serial, apk) {
+            // MATE-171: without a cable Mate itself passes its successor to Android, which ends it
+            // for that: no answer comes, and it calls again when a person opens it
+            if !(here.is_some() && back_with(state, serial, &version)) {
+                return Err(unavailable(if crate::wifi_api::over_wifi(state, serial) {
+                    format!("open TUMR Mate on {} again; if it still has the old version, update it over the cable", t.shown)
+                } else {
+                    format!("the install failed: {e}")
+                }));
+            }
+        }
         tracing::info!(package = %package, version = %version, "TUMR Mate installed");
         if here.is_none() {
             crate::mate_full::mate_is_new(state, serial, &package);
@@ -652,6 +663,20 @@ fn install_inner(state: &ApiState, p: &MateInstallParams) -> Result<Value, RpcEr
         "signed_by": signed_by, "sha256": sha256,
         "keeps_projects": here.is_some(), "refused": refused, "done": done,
     }))
+}
+
+/// Whether a phone without a cable comes back with this version of Mate within a moment.
+fn back_with(state: &ApiState, serial: &str, version: &str) -> bool {
+    let begun = std::time::Instant::now();
+    while crate::wifi_api::over_wifi(state, serial) && begun.elapsed().as_secs() < 45 {
+        let phones = state.wifi.get().map(|w| w.phones()).unwrap_or_default();
+        let mut here = phones.iter().filter(|p| p.serial == serial && p.connected);
+        if here.any(|p| p.mate == version) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    false
 }
 
 /// The Mate that is on the device already, if any.

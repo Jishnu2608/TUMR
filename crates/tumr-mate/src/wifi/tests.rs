@@ -424,3 +424,53 @@ fn adb_sees_a_device_and_the_phone_does_the_work() {
         "{asked:?}"
     );
 }
+
+/// MATE-166: a phone, a foldable and a tablet with one name: all three stay, and so do their order,
+/// their shapes and the names their owner gives them.
+#[test]
+fn the_owners_order_and_names_are_kept() {
+    let (w, kept) = pc();
+    let pair = |form: &str| {
+        let c = Code::of(&w.offer(&[HOST.into()], None).unwrap());
+        let me = c.ask(
+            &json!({ "pair": c.key, "name": "A phone", "package": "com.tumr.mate",
+            "device": format!("mark-{form}") }),
+        );
+        (c, me)
+    };
+    let mut ids = Vec::new();
+    for form in ["phone", "foldable", "tablet"] {
+        let (c, me) = pair(form);
+        let who = json!({ "phone": me["phone"], "secret": me["secret"], "control": true,
+            "facts": { "model": "M1", "form": form, "device": format!("mark-{form}") } });
+        let mut stays = c.dial(&who).unwrap();
+        assert!(line(&mut stays).contains("\"ok\""));
+        ids.push(me["phone"].as_str().unwrap().to_string());
+    }
+    // the tablet first; what is not named keeps its order behind it
+    w.arrange(&ids[2..]).unwrap();
+    assert!(w.rename(&ids[1], "My fold\n").unwrap());
+    assert!(!w.rename(&ids[1], "  ").unwrap(), "a device needs a name");
+    assert!(!w.rename("nobody", "x").unwrap());
+    // MATE-167: one at a time until the owner wants all of them
+    assert!(!w.together());
+    w.set_together(true).unwrap();
+    let text = kept.0.lock().unwrap().0.clone();
+    let again = Wifi::new(Box::new(Kept::default()), "PC", Some(&text));
+    assert!(again.together() && again.state()["together"] == true);
+    let again = again.phones();
+    let seen: Vec<_> = again.iter().map(|p| (p.name.as_str(), p.form)).collect();
+    let wanted = [
+        ("A phone 3", Form::Tablet),
+        ("A phone", Form::Phone),
+        ("My fold", Form::Foldable),
+    ];
+    assert_eq!(seen, wanted);
+    assert!(again.iter().all(|p| p.model == "M1" && p.seen_unix > 0));
+    // the fold is paired once more: its old place, and the name it was given
+    let (_, me) = pair("foldable");
+    let now = w.phones();
+    assert_eq!(now.len(), 3);
+    assert_eq!(now[2].name, "My fold");
+    assert_eq!(now[2].id, me["phone"].as_str().unwrap());
+}

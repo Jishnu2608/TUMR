@@ -441,6 +441,8 @@ pub async fn stop(target: &CoreTarget) -> ExitCode {
         Ok(v) if v["stopped"].is_null() => {
             if v["cancelled_build"] == true {
                 println!("Stopped the start that was in progress.");
+            } else if v["left_over"].as_u64().unwrap_or(0) > 0 {
+                println!("Stopped a dev server that an earlier run had left behind.");
             } else {
                 println!("Nothing was running.");
             }

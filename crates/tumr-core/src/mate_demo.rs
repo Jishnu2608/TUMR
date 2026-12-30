@@ -78,9 +78,11 @@ fn inner(state: &ApiState, p: &MateDemoParams) -> Result<Value, RpcError> {
         };
         let zip = work.join("demo.zip");
         pack(&files, &zip).map_err(failed)?;
-        let name = folder
-            .file_name()
-            .map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned());
+        let name = crate::home_api::name_of(&state.data_root, &path).unwrap_or_else(|| {
+            folder
+                .file_name()
+                .map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned())
+        });
         let project = Project {
             id: id.clone(),
             name: format!("{name} (demo)"),
@@ -92,6 +94,7 @@ fn inner(state: &ApiState, p: &MateDemoParams) -> Result<Value, RpcError> {
             activity: None,
             demo: true,
             sdk: String::new(), // `send_inner` chooses it
+            icon: crate::icon::of(folder).map(|i| crate::icon::text(&i)),
         };
         crate::mate_api::send_inner(
             state,

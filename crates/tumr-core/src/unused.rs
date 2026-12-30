@@ -34,6 +34,7 @@ fn only_looks(method: &str) -> bool {
             | methods::INFO
             | methods::AUTH_LOGIN
             | methods::HOME_SUMMARY
+            | methods::HOME_ICON
             | methods::APPROVALS_LIST
             | methods::SESSION_STATUS
             | methods::PROJECT_STATUS
@@ -47,6 +48,7 @@ fn only_looks(method: &str) -> bool {
             | methods::DEVICE_POSTURE
             | methods::MATE_STATUS
             | methods::MATE_RELEASE
+            | methods::MATE_UPDATES
             | methods::MATE_LIST
             | methods::MATE_WIFI
             | methods::SETTINGS_RUN_ON

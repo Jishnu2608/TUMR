@@ -7,6 +7,7 @@
 //! everything TUMR does with a phone on a cable works the same way, within Mate's own rights.
 
 mod adbd;
+pub mod call;
 mod tls;
 
 use std::collections::{BTreeMap, HashMap};
@@ -92,6 +93,9 @@ struct Saved {
     on: bool,
     #[serde(default)]
     phones: Vec<Phone>,
+    /// MATE-167: a project opens on all of them that are here.
+    #[serde(default)]
+    together: bool,
 }
 
 /// A phone that was paired.
@@ -103,7 +107,47 @@ struct Phone {
     secret_sha256: String,
     /// Where adb finds it on this PC; always the same, as the device's name comes from it.
     adb_port: u16,
+    /// MATE-166: what it said about itself, for the time when it is not here.
+    #[serde(default)]
+    model: String,
+    /// The same for one device as long as it has this Mate, also after Mate was installed again;
+    /// empty from a Mate before 0.1.0.
+    #[serde(default)]
+    device: String,
+    #[serde(default)]
+    form: Form,
+    /// The version of its Mate; empty: not said yet.
+    #[serde(default)]
+    mate: String,
+    /// When it was here last (Unix time); 0: not since this is noted.
+    #[serde(default)]
+    seen_unix: u64,
 }
+
+/// MATE-166: the shape of a device, so that its owner tells it from the others at a glance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Form {
+    #[default]
+    Phone,
+    Foldable,
+    Tablet,
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// A name as people give it: one line, at most 40 characters.
+fn plain(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+    name.trim().to_string()
+}
+
+/// MATE-168: what `am start` answers while Mate is behind another app: it is a person's turn.
+pub const BEHIND: &str = "only while it is open";
 
 /// A paired phone, as TUMR shows it.
 #[derive(Debug, Clone, Serialize)]
@@ -111,9 +155,17 @@ pub struct PhoneView {
     pub id: String,
     pub name: String,
     pub connected: bool,
+    pub model: String,
+    pub form: Form,
+    pub seen_unix: u64,
     /// Its name in adb. Never shown (USB-D10).
     #[serde(skip)]
     pub serial: String,
+    /// The version of its Mate, as it said it last.
+    pub mate: String,
+    /// The device's lasting mark; empty from an older Mate.
+    #[serde(skip)]
+    pub device: String,
 }
 
 /// A code that can be scanned now.
@@ -140,6 +192,10 @@ pub trait Home: Send + Sync {
     /// adb should connect to this port of this PC, if it runs.
     fn attach(&self, port: u16);
     fn detach(&self, port: u16);
+    /// The networks of this PC, to say where it is ([`call`]).
+    fn ways(&self) -> Vec<call::Way> {
+        Vec::new()
+    }
 }
 
 pub struct Wifi {
@@ -187,6 +243,8 @@ struct Facts {
     version: String,
     version_code: u64,
     model: String,
+    device: String,
+    form: Form,
     permissions: Vec<String>,
 }
 
@@ -292,6 +350,7 @@ impl Wifi {
         self.save()?;
         let stop = Arc::new(AtomicBool::new(false));
         *server = Some(stop.clone());
+        call::keep(self.me.clone(), pin.clone(), stop.clone());
         let me = self.me.clone();
         std::thread::Builder::new()
             .name("mate-wifi".into())
@@ -312,6 +371,13 @@ impl Wifi {
                 }
             })?;
         Ok(pin)
+    }
+
+    /// A paired phone is not here, and may come.
+    fn misses_a_phone(&self) -> bool {
+        let here = lock(&self.here);
+        let s = lock(&self.saved);
+        s.on && s.phones.iter().any(|p| !here.contains_key(&p.id))
     }
 
     /// Nobody can reach this PC any more, unless a paired phone may.
@@ -395,9 +461,57 @@ impl Wifi {
                 id: p.id.clone(),
                 name: p.name.clone(),
                 connected: here.contains_key(&p.id),
+                model: p.model.clone(),
+                form: p.form,
+                seen_unix: p.seen_unix,
                 serial: serial(p.adb_port),
+                mate: p.mate.clone(),
+                device: p.device.clone(),
             })
             .collect()
+    }
+
+    /// MATE-166: the owner's order; the first one that is here gets a project. Phones that `ids`
+    /// leaves out keep their order behind the others.
+    pub fn arrange(&self, ids: &[String]) -> io::Result<()> {
+        let place = |p: &Phone| ids.iter().position(|i| *i == p.id).unwrap_or(ids.len());
+        lock(&self.saved).phones.sort_by_key(place);
+        self.save()
+    }
+
+    /// Another name, for somebody with two of the same. False: there is no such phone, or no name.
+    pub fn rename(&self, id: &str, name: &str) -> io::Result<bool> {
+        let name = plain(name);
+        {
+            let mut s = lock(&self.saved);
+            let Some(p) = s.phones.iter_mut().find(|p| p.id == id) else {
+                return Ok(false);
+            };
+            if name.is_empty() {
+                return Ok(false);
+            }
+            p.name = name;
+        }
+        self.save()?;
+        Ok(true)
+    }
+
+    /// Notes what the phone says about itself, and that it is (or was) here.
+    fn note(&self, id: &str, facts: Option<&Facts>) {
+        {
+            let mut s = lock(&self.saved);
+            let Some(p) = s.phones.iter_mut().find(|p| p.id == id) else {
+                return;
+            };
+            p.seen_unix = now_unix();
+            if let Some(f) = facts {
+                p.model = plain(&f.model);
+                p.device = plain(&f.device);
+                p.form = f.form;
+                p.mate = plain(&f.version);
+            }
+        }
+        let _ = self.save();
     }
 
     /// `on`, the seconds the code still works, and how many phones were paired since the start.
@@ -408,8 +522,18 @@ impl Wifi {
             .map(|o| o.until.saturating_duration_since(Instant::now()).as_secs())
             .filter(|s| *s > 0);
         let (count, last) = lock(&self.paired).clone();
-        json!({ "on": lock(&self.saved).on, "phones": self.phones(), "code_seconds": left,
+        json!({ "on": lock(&self.saved).on, "together": self.together(), "phones": self.phones(), "code_seconds": left,
             "paired": count, "last": last })
+    }
+
+    /// MATE-167: whether a project opens on all devices that are here, or on the first one only.
+    pub fn together(&self) -> bool {
+        lock(&self.saved).together
+    }
+
+    pub fn set_together(&self, together: bool) -> io::Result<()> {
+        lock(&self.saved).together = together;
+        self.save()
     }
 
     pub fn set_on(&self, on: bool) -> io::Result<()> {
@@ -466,7 +590,7 @@ impl Wifi {
     fn greet(self: &Arc<Self>, stream: Stream, hello: &Value) -> io::Result<()> {
         let text = |k: &str| hello[k].as_str().unwrap_or_default().to_string();
         if let Some(key) = hello["pair"].as_str() {
-            let answer = self.pair(key, &text("name"), &text("package"))?;
+            let answer = self.pair(key, &text("name"), &text("package"), &text("device"))?;
             return stream.send_line(&answer);
         }
         let id = text("phone");
@@ -485,6 +609,7 @@ impl Wifi {
         }
         if hello["control"] == true {
             let facts = serde_json::from_value(hello["facts"].clone()).unwrap_or_default();
+            self.note(&id, Some(&facts));
             self.stay(stream, &phone, facts);
             return Ok(());
         }
@@ -515,7 +640,7 @@ impl Wifi {
         Ok(())
     }
 
-    fn pair(&self, key: &str, name: &str, package: &str) -> io::Result<Value> {
+    fn pair(&self, key: &str, name: &str, package: &str, device: &str) -> io::Result<Value> {
         {
             let mut open = lock(&self.open);
             let Some(o) = open.as_mut().filter(|o| o.until > Instant::now()) else {
@@ -534,8 +659,8 @@ impl Wifi {
             *open = None; // it works once
         }
         let secret = random(32)?;
-        let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
-        let phone = Phone {
+        let name = plain(name);
+        let mut phone = Phone {
             id: random(8)?,
             name: if name.is_empty() {
                 "phone".into()
@@ -545,14 +670,40 @@ impl Wifi {
             package: package.into(),
             secret_sha256: hash(&secret),
             adb_port: random_port()?,
+            model: String::new(),
+            device: plain(device),
+            form: Form::Phone,
+            mate: String::new(),
+            seen_unix: now_unix(),
         };
         let answer = json!({ "ok": true, "name": self.name, "phone": phone.id, "secret": secret });
         {
             let mut s = lock(&self.saved);
-            // the same phone again: its old secret is of no use to anybody
-            s.phones
-                .retain(|p| p.name != phone.name || p.package != phone.package);
-            s.phones.push(phone.clone());
+            // the same phone again: its old secret is of no use to anybody. It keeps its place and
+            // the name its owner gave it
+            let same = |p: &Phone| {
+                p.package == phone.package
+                    && if p.device.is_empty() || phone.device.is_empty() {
+                        p.name == phone.name
+                    } else {
+                        p.device == phone.device
+                    }
+            };
+            let at = s.phones.iter().position(same);
+            if let Some(old) = at.map(|i| s.phones.remove(i)) {
+                phone.name = old.name;
+                phone.form = old.form;
+                phone.model = old.model;
+            }
+            // two of the same model have the same name
+            let first = phone.name.clone();
+            let mut n = 2;
+            while s.phones.iter().any(|p| p.name == phone.name) {
+                phone.name = format!("{first} {n}");
+                n += 1;
+            }
+            let at = at.unwrap_or(s.phones.len());
+            s.phones.insert(at, phone.clone());
             s.on = true;
         }
         self.save()?;
@@ -636,6 +787,8 @@ impl Wifi {
         let mut all = lock(&self.here);
         if all.get(&phone.id).is_some_and(|h| Arc::ptr_eq(h, &here)) {
             all.remove(&phone.id);
+            drop(all);
+            self.note(&phone.id, None);
         }
     }
 }

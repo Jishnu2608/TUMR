@@ -346,21 +346,22 @@ impl DiagStore {
             d.context.clone_from(&self.context);
         }
         if d.source == "web" && d.file.is_some() {
-            // TB-126: one error of a server component, told by the browser (without its line) and
-            // by the dev server (with it): only the one with the line is listed
+            // TB-126: one error of a server component, told by the browser (sometimes without its
+            // line) and by the dev server: listed once, with the line
             let same = |a: &Diagnostic, b: &Diagnostic| {
                 let bare = |m: &str| m.trim_start_matches("Uncaught ").to_string();
                 a.source == b.source && a.file == b.file && bare(&a.message) == bare(&b.message)
             };
-            if d.line.is_none() {
-                let checking = &self.checking;
-                if self.problems.entries().iter().any(|e| {
-                    let k = &e.diagnostic;
-                    k.line.is_some() && same(k, &d) && !checking.contains_key(&k.fingerprint)
-                }) {
-                    return;
-                }
-            } else {
+            let checking = &self.checking;
+            if self.problems.entries().iter().any(|e| {
+                let k = &e.diagnostic;
+                let place = k.line.is_some() && (d.line.is_none() || d.line == k.line);
+                let words = d.line.is_none() || d.message != k.message;
+                place && words && same(k, &d) && !checking.contains_key(&k.fingerprint)
+            }) {
+                return;
+            }
+            if d.line.is_some() {
                 self.problems
                     .retain(|e| e.diagnostic.line.is_some() || !same(&e.diagnostic, &d));
             }
@@ -463,7 +464,7 @@ impl DiagStore {
             let d = &e.diagnostic;
             // TB-126: a dev server is faster than TUMR's look at the folder: the error of the new
             // code was there 44 ms before the save was noticed, and went with the old ones
-            if d.source == "web" && saved_at.is_some_and(|at| e.last_seen_ms >= at) {
+            if of_page(d) && saved_at.is_some_and(|at| e.last_seen_ms >= at) {
                 continue;
             }
             // TB-64: a crash is history, until the file it happened in was saved: then the new
@@ -471,7 +472,7 @@ impl DiagStore {
             let crash_edited = d.category == Category::Crash
                 && saved.is_some_and(|s| d.file.is_some() && !untouched(d, s) && in_project(d));
             // a web page asks again for what failed, such as itself (HTTP 500 of its dev server)
-            let asked_again = d.category == Category::Network && d.source == "web";
+            let asked_again = d.category == Category::Network && of_page(d);
             if !matches!(d.category, Category::Build | Category::Runtime)
                 && !crash_edited
                 && !asked_again
@@ -742,6 +743,14 @@ fn since_arg(ms: u64) -> String {
     format!("{}.{:03}", ms / 1000, ms % 1000)
 }
 
+/// Told by the web page: its own errors, and its requests that failed.
+fn of_page(d: &Diagnostic) -> bool {
+    matches!(d.source.as_str(), "web" | "web-network")
+}
+
+/// A file with its line and column, as far as they are known.
+type Place = (String, Option<u32>, Option<u32>);
+
 struct Poll {
     port: u16,
     serial: String,
@@ -765,7 +774,9 @@ struct Poll {
     whose: Whose,
     /// Metro's answers per bundle position (`None`: not in the project / no answer), so an error
     /// that repeats on every render is mapped once.
-    mapped: HashMap<tumr_diagnostics::JsFrame, Option<(String, u32, Option<u32>)>>,
+    mapped: HashMap<tumr_diagnostics::JsFrame, Option<Place>>,
+    /// TB-120: where each file stands in the code the app started with.
+    moves: Arc<Mutex<tumr_adapter_react_native::places::Moves>>,
 }
 
 /// One `POST` to a server on this PC; the body of a 200 answer. Plain HTTP/1.1 with
@@ -852,13 +863,57 @@ fn own_places(answer: &str, project: &Path) -> Vec<(String, String, u32, Option<
         .collect()
 }
 
+/// TB-127: Expo 54 names the file and leaves out the line (`"lineNumber":null`). The source map
+/// has it; without the map the file alone is better than nothing.
+fn from_map(f: &tumr_diagnostics::JsFrame, answer: &str) -> Option<Place> {
+    let v: Value = serde_json::from_str(answer).ok()?;
+    let frame = &v["stack"][0];
+    let file = frame["file"].as_str().filter(|f| !f.starts_with("http"))?;
+    if !frame["lineNumber"].is_null() {
+        return None;
+    }
+    let place = tumr_diagnostics::metro_port(&f.url)
+        .and_then(|port| tumr_adapter_react_native::places::map(port, &f.url))
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|map| tumr_adapter_web::sourcemap::SourceMap::parse(&map))
+        .and_then(|map| {
+            let (_, line, column) = map.lookup(f.line.checked_sub(1)?, f.column)?;
+            Some((line + 1, column + 1))
+        });
+    Some((file.to_string(), place.map(|p| p.0), place.map(|p| p.1)))
+}
+
 /// A path Metro reported, relative to the project when inside it and outside `node_modules`.
 fn project_file(file: &str, project: &Path) -> Option<String> {
     let rel = tumr_adapter::problems::relative(file, project);
     tumr_diagnostics::classify::is_app_file(&rel).then_some(rel)
 }
 
+/// React Native has loaded its code: `Running "app" with {"rootTag":11,…}`.
+fn app_loaded(tag: &str, message: &str) -> bool {
+    tag == "ReactNativeJS" && message.starts_with("Running \"")
+}
+
 impl Poll {
+    /// TB-120: beside the reading, as Metro may be busy.
+    fn note_places(&self) {
+        let Some(port) = self.bundler else { return };
+        let (moves, package) = (self.moves.clone(), self.package.clone());
+        std::thread::spawn(move || {
+            let places = tumr_adapter_react_native::places::Places::of_app(port, &package);
+            if places.is_none() {
+                tracing::debug!(%package, "the places of its files are not known");
+            }
+            let mut moves = moves.lock().unwrap_or_else(PoisonError::into_inner);
+            moves.started(places);
+        });
+    }
+
+    fn moved(&self, port: u16, url: &str, line: u32) -> u32 {
+        let mut moves = self.moves.lock().unwrap_or_else(PoisonError::into_inner);
+        moves.line(port, url, line)
+    }
+
     /// AUD-P0-2: React Native 0.77+ logs JS errors only here (`ReactNativeJS` at E), not
     /// through Metro, so they are read from the app's device log and mapped to their source
     /// line through Metro (outside the store's lock: that asks Metro over HTTP)
@@ -913,8 +968,8 @@ impl Poll {
             .iter()
             .take(MAPPED_FRAMES)
             .map(|f| {
-                json!({ "file": f.url, "lineNumber": f.line, "column": f.column,
-                    "methodName": f.method })
+                json!({ "file": f.url, "lineNumber": self.moved(port, &f.url, f.line),
+                    "column": f.column, "methodName": f.method })
             })
             .collect();
         let body = json!({ "stack": stack }).to_string();
@@ -936,7 +991,10 @@ impl Poll {
     /// Maps the error's innermost app frame in a Metro bundle to its source line (at most three
     /// frames, each asked once). Without an answer the error keeps its component name only.
     fn locate_js(&mut self, e: &mut tumr_diagnostics::JsError) {
-        for f in tumr_diagnostics::bundle_frames(e).into_iter().take(3) {
+        for mut f in tumr_diagnostics::bundle_frames(e).into_iter().take(3) {
+            if let Some(port) = tumr_diagnostics::metro_port(&f.url) {
+                f.line = self.moved(port, &f.url, f.line);
+            }
             let found = if let Some(v) = self.mapped.get(&f) {
                 v.clone()
             } else {
@@ -949,7 +1007,12 @@ impl Poll {
                             Duration::from_secs(3),
                         )
                     })
-                    .and_then(|b| tumr_diagnostics::parse_symbolicated(&b))
+                    .and_then(|b| {
+                        tumr_diagnostics::parse_symbolicated(&b).map_or_else(
+                            || from_map(&f, &b),
+                            |(file, l, c)| Some((file, Some(l), c)),
+                        )
+                    })
                     .and_then(|(file, l, c)| {
                         project_file(&file, &self.project).map(|rel| (rel, l, c))
                     });
@@ -958,7 +1021,7 @@ impl Poll {
             };
             if let Some((file, line, column)) = found {
                 e.file = Some(file);
-                e.line = Some(line);
+                e.line = line;
                 e.column = column;
                 return;
             }
@@ -1106,6 +1169,9 @@ impl Poll {
         self.lost_changes |= fresh
             .iter()
             .any(|(_, _, tag, msg)| gave_up_changes(tag, msg));
+        if fresh.iter().any(|(_, _, tag, msg)| app_loaded(tag, msg)) {
+            self.note_places();
+        }
         self.js_errors(store, &fresh);
         embedded_errors(store, &fresh, self.whose, &self.project);
         // EXPO-003: an Expo native module missing from the build (once per module)
@@ -1244,6 +1310,7 @@ pub fn collect_crash(
         project: project.to_path_buf(),
         bundler: None,
         mapped: HashMap::new(),
+        moves: Arc::default(),
         anr_looked: None,
         pids: HashSet::new(),
         lost_changes: false,
@@ -1303,6 +1370,7 @@ pub fn start_collector(
         project: project.to_path_buf(),
         bundler,
         mapped: HashMap::new(),
+        moves: Arc::default(),
         anr_looked: None,
         pids: HashSet::new(),
         lost_changes: false,
@@ -1683,6 +1751,14 @@ mod tests {
                 .collect();
             assert_eq!(lines, [Some(18)], "server first: {server_first}");
         }
+        // both know the line
+        for (first, second) in [(server, browser), (browser, server)] {
+            let mut s = DiagStore::default();
+            s.problem(error(first, Some(18)));
+            s.problem(error(second, Some(18)));
+            s.problem(error(second, Some(40)));
+            assert_eq!(s.problems.len(), 2, "the same words elsewhere are another");
+        }
     }
 
     #[test]
@@ -1734,6 +1810,17 @@ mod tests {
         s.reload_started(Some(&saved));
         s.reload_finished();
         assert!(s.problems.entries().is_empty(), "older than the repair");
+        // the page itself, asked for while its code was broken; it stayed in the list for good
+        s.problem(tumr_diagnostics::from_message(
+            "web-network",
+            "HTTP 500 for http://localhost:8209/",
+            Category::Runtime,
+        ));
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(&file, "z").unwrap();
+        s.reload_started(Some(&saved));
+        s.reload_finished();
+        assert!(s.problems.entries().is_empty(), "asked for again");
     }
 
     #[test]
@@ -2002,6 +2089,7 @@ mod tests {
             project: PathBuf::from(project),
             bundler: None,
             mapped: HashMap::new(),
+            moves: Arc::default(),
             anr_looked: None,
             pids: HashSet::new(),
             lost_changes: false,
@@ -2026,6 +2114,18 @@ mod tests {
         let mut again = tumr_diagnostics::parse_js_error(&text).unwrap();
         poll.locate_js(&mut again);
         assert_eq!(again.line, Some(41));
+    }
+
+    /// TB-127: the answer of Expo 54, seen on 2026-12-30; here the map is not served either.
+    #[test]
+    fn a_file_without_its_line_is_still_named() {
+        let port = fake_metro(
+            r#"{"codeFrame":null,"stack":[{"file":"D:\\Work\\ex54\\App.js","lineNumber":null,"column":null,"methodName":"App","collapse":true}]}"#,
+        );
+        let text = format!("{{ [ReferenceError: Property 'x' doesn't exist]\n  componentStack: '\n    at App (http://localhost:{port}/App.bundle//&platform=android:21:19)',\n  isComponentError: true }}");
+        let mut e = tumr_diagnostics::parse_js_error(&text).unwrap();
+        poll_for(r"D:\Work\ex54").locate_js(&mut e);
+        assert_eq!((e.file.as_deref(), e.line), (Some("App.js"), None));
     }
 
     /// TB-49: two errors with one message, thrown in two files, are two problems.

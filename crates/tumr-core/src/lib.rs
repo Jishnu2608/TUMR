@@ -23,6 +23,7 @@ pub mod doctor;
 pub mod fold_api;
 pub mod gpu_mode;
 pub mod home_api;
+mod icon;
 pub mod install_api;
 pub mod instance;
 pub mod key_api;
@@ -38,6 +39,7 @@ pub mod mate_host;
 pub(crate) mod mate_limits;
 pub(crate) mod mate_space;
 pub(crate) mod mate_tap;
+mod mate_updates;
 pub mod operation;
 pub mod paths;
 pub mod preview_api;
@@ -84,4 +86,5 @@ mod tests {
         assert_eq!(VERSION.split('.').count(), 3);
     }
 }
+pub mod together;
 pub mod wifi_api;

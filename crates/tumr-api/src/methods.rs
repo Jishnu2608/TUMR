@@ -176,6 +176,12 @@ pub const MATE_INSTALL: &str = "mate.install";
 pub const MATE_BUILD: &str = "mate.build";
 /// MATE-082: the address of TUMR Mate's release and its QR code; nothing before the first release.
 pub const MATE_RELEASE: &str = "mate.release";
+/// MATE-172: takes TUMR Mate off a device ([`AppParams`], `confirm`): `{ asked }`, true: Android asks
+/// on the phone (without a cable). The pairing ends with it. Scope: admin.
+pub const MATE_REMOVE: &str = "mate.remove";
+/// MATE-171: devices whose TUMR Mate is older than its newest release: `{ version, notes, devices:
+/// [{ id, name, installed, here }] }`; `version` null: nothing newer is known. Scope: admin.
+pub const MATE_UPDATES: &str = "mate.updates";
 /// TB-13: `mate.send` [`MateSendParams`] → `{ device, package, project, bytes, seconds }`: hands a
 /// project (and its built file) to TUMR Mate, which opens it. Scope: admin (it reads a file of
 /// this PC; agents get projects opened by `project.run` instead).
@@ -188,7 +194,8 @@ pub const MATE_LIST: &str = "mate.list";
 /// says what would go. Scope: admin.
 pub const MATE_CLEAN: &str = "mate.clean";
 /// MATE-101: `mate.wifi` [`MateWifiParams`] → `{ on, phones, code_seconds, paired, last }`: the
-/// phones that reach TUMR over Wi-Fi. With `on` or `forget` it changes that first. Scope: admin.
+/// phones that reach TUMR over Wi-Fi, in the owner's order. With `on`, `forget`, `order` or `rename`
+/// it changes that first. Scope: admin.
 pub const MATE_WIFI: &str = "mate.wifi";
 /// MATE-101: `mate.pair` → `{ url, link, digits, seconds, rows, terminal }`: a new code that
 /// connects one phone, once, for five minutes. Only for a person: whoever scans it can open
@@ -291,6 +298,11 @@ pub const DIAGNOSTICS_GET: &str = "diagnostics.get";
 pub const DIAGNOSTICS_FLAG: &str = "diagnostics.flag";
 /// The setup window's home screen: recent projects, status, problems, agent-fix feed.
 pub const HOME_SUMMARY: &str = "home.summary";
+
+/// MATE-170: a recent project's own icon (`{path}`), a PNG as base64; `null`: it has none.
+pub const HOME_ICON: &str = "home.icon";
+/// MATE-170: another name for a recent project (`{path, name}`); an empty one: its folder's again.
+pub const HOME_RENAME: &str = "home.rename";
 /// `logs.tail` [`LogsParams`] → `{ lines: [{seq, at_ms, source, level, tag, pid, text}], cursor }`:
 /// the run's tool output (`tool`), progress (`tumr`) and the app's device log (`logcat`).
 /// Scope: observe.
@@ -836,6 +848,15 @@ pub struct MateWifiParams {
     /// The code is not shown any more: it stops working.
     #[serde(default)]
     pub hide_code: bool,
+    /// MATE-166: the ids in the owner's order; the first one that is here gets a project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<String>>,
+    /// The id of a phone and its new name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rename: Option<(String, String)>,
+    /// MATE-167: a project opens on all paired devices that are here, not only on the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub together: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1170,7 +1191,7 @@ pub struct RemoveComponentParams {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminRunParams {
-    /// `enable-whpx` | `enable-long-paths`
+    /// `enable-whpx` | `enable-long-paths` | `allow-phones`
     pub action: String,
 }
 

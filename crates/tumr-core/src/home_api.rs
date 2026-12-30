@@ -10,7 +10,7 @@ use std::sync::PoisonError;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tumr_api::rpc::{Id, Response};
+use tumr_api::rpc::{codes, Id, Response, RpcError};
 
 use crate::api_server::{ok, ApiState};
 
@@ -23,6 +23,15 @@ pub struct RecentProject {
     pub adapter: String,
     pub last_run_unix: u64,
     pub runs: u32,
+    /// MATE-170: what the owner calls it, when that is not the folder's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+fn key(path: &str) -> String {
+    path.trim_end_matches(['\\', '/'])
+        .replace('/', "\\")
+        .to_lowercase()
 }
 
 fn now_unix() -> u64 {
@@ -47,15 +56,8 @@ pub fn with_run(
     adapter: &str,
     at: u64,
 ) -> Vec<RecentProject> {
-    let key = |p: &str| {
-        p.trim_end_matches(['\\', '/'])
-            .replace('/', "\\")
-            .to_lowercase()
-    };
-    let runs = list
-        .iter()
-        .find(|r| key(&r.path) == key(project))
-        .map_or(0, |r| r.runs);
+    let before = list.iter().find(|r| key(&r.path) == key(project));
+    let (runs, name) = before.map_or((0, None), |r| (r.runs, r.name.clone()));
     list.retain(|r| key(&r.path) != key(project));
     list.insert(
         0,
@@ -64,6 +66,7 @@ pub fn with_run(
             adapter: adapter.to_string(),
             last_run_unix: at,
             runs: runs + 1,
+            name,
         },
     );
     list.truncate(KEEP);
@@ -73,8 +76,48 @@ pub fn with_run(
 /// Called when a project starts running.
 pub fn record_run(data_root: &Path, project: &str, adapter: &str) {
     let list = with_run(load(data_root), project, adapter, now_unix());
-    if let Ok(text) = serde_json::to_string_pretty(&list) {
-        let _ = std::fs::write(data_root.join(FILE), text);
+    let _ = save(data_root, &list);
+}
+
+fn save(data_root: &Path, list: &[RecentProject]) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(list).map_err(std::io::Error::other)?;
+    std::fs::write(data_root.join(FILE), text)
+}
+
+/// The name the owner gave the project, or `None`.
+pub(crate) fn name_of(data_root: &Path, project: &str) -> Option<String> {
+    let mut all = load(data_root).into_iter();
+    all.find(|r| key(&r.path) == key(project))?.name
+}
+
+/// `home.icon`: only of a project in the list, whose files TUMR reads anyway.
+pub fn icon(state: &ApiState, id: Id, p: &Value) -> Response {
+    let path = p["path"].as_str().unwrap_or_default();
+    let known = load(&state.data_root)
+        .iter()
+        .any(|r| key(&r.path) == key(path));
+    let icon = known.then(|| crate::icon::of(Path::new(path))).flatten();
+    ok(id, &json!({ "png": icon.as_ref().map(crate::icon::text) }))
+}
+
+/// `home.rename`.
+pub fn rename(state: &ApiState, id: Id, p: &Value) -> Response {
+    let path = p["path"].as_str().unwrap_or_default();
+    let name = p["name"].as_str().unwrap_or_default();
+    let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+    let name = Some(name.trim().to_string()).filter(|n| !n.is_empty());
+    let mut list = load(&state.data_root);
+    let Some(r) = list.iter_mut().find(|r| key(&r.path) == key(path)) else {
+        let e = RpcError::new(codes::INVALID_PARAMS, "TUMR has not run this project yet");
+        return Response::err(Some(id), e);
+    };
+    r.name.clone_from(&name);
+    match save(&state.data_root, &list) {
+        Ok(()) => {
+            crate::mate_tap::renamed(state);
+            ok(id, &json!({ "name": name }))
+        }
+        Err(e) => crate::api_server::internal(id, &e),
     }
 }
 
@@ -85,7 +128,8 @@ pub fn summary(state: &ApiState, id: Id) -> Response {
         .map(|r| {
             let exists = Path::new(&r.path).is_dir();
             json!({ "path": r.path, "adapter": r.adapter, "last_run_unix": r.last_run_unix,
-                    "runs": r.runs, "exists": exists })
+                    "runs": r.runs, "exists": exists, "name": r.name,
+                    "icon": crate::icon::of(Path::new(&r.path)).map(|i| i.mark) })
         })
         .collect();
     let session = crate::session_api::current(state);
@@ -149,6 +193,11 @@ mod tests {
             ("d:/a/", 2, 3)
         );
         assert_eq!(l[1].path, r"D:\b");
+        // MATE-170: a name of its own stays with it
+        let mut l = l;
+        l[1].name = Some("Shop".into());
+        let l = with_run(l, "d:/B", "react-native", 4);
+        assert_eq!(l[0].name.as_deref(), Some("Shop"));
         let mut many = Vec::new();
         for i in 0..20 {
             many = with_run(many, &format!(r"D:\p{i}"), "x", i);
