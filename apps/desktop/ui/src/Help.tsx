@@ -39,6 +39,8 @@ function commandsOf(phase: Phase, fresh: boolean, j: Journey): Line[] {
         [j.device === "mate" ? `tumr mate start${at}` : `tumr run${at}`, j.device === "mate" ? "Opens it in TUMR Mate and follows your changes." : "Builds, starts and follows your changes."],
         ["tumr problems", "What is wrong now, with file and line."],
         ["tumr run --stop", "Stops the app."],
+        [`tumr build${at}`, "Makes a file of the app. Add --release for a store."],
+        [`tumr test${at}`, "Runs the project's unit tests."],
       ];
     case "agent":
       return [

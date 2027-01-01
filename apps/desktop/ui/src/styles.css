@@ -397,6 +397,9 @@ pre.diff { margin: 4px 0 8px; max-height: 220px; overflow: auto; background: var
 .pv-menu button:disabled { opacity: 0.55; cursor: default; }
 .pv-menu button.on { opacity: 1; }
 .pv-menu button span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.pv-does { min-width: 236px; }
+.pv-does button { flex-direction: column; gap: 1px; height: auto; }
+.pv-does button b { font-weight: 600; }
 .pv-menu-empty { padding: 8px; color: var(--muted); font-size: 12px; }
 .dg-checking { font-size: 11px; color: var(--muted); white-space: nowrap; animation: pulse 1.2s ease-in-out infinite; }
 .dg-remains { font-size: 11px; color: var(--muted); white-space: nowrap; }

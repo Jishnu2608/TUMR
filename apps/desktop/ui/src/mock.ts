@@ -77,6 +77,13 @@ const createFrameworks = [
 ];
 let flutterInstalled = false;
 let createJob: { req: any; polls: number; cancelled: boolean } | null = null;
+let mockTrusted = [{ path: "D:\\Work\\my-app", trusted_unix: 1798700000, exists: true }, { path: "D:\\Work\\shop-app", trusted_unix: 1798300000, exists: true }, { path: "E:\\old\\first-try", trusted_unix: 1796000000, exists: false }];
+let mockClients = [{ id: "c1", name: "Claude Code", scopes: ["observe", "interact", "control"], created_unix: 1798000000, grants: ["project:D:\\Work\\my-app", "device:switch"] }, { id: "c2", name: "Codex", scopes: ["observe", "interact", "control"], created_unix: 1798100000, grants: [] as string[] }];
+let mockKey = "tumr";
+let mockBroken = true;
+let mockOff = false;
+let mockResting = ["tumr_fold_api36"];
+const mockToolsGone: string[] = [];
 const query = (k: string) => new URLSearchParams(window.location.search).get(k) === "1";
 
 function mockCreateCheck(r: any): any {
@@ -155,6 +162,7 @@ export async function mockCall(method: string, _params: any): Promise<any> {
         trusted: false,
       };
     case "project.trust":
+      if ((_params as any)?.trusted === false) mockTrusted = mockTrusted.filter((f) => f.path !== (_params as any).path);
       return { path: "D:\\Work\\my-app", trusted: true };
     case "install.prepare":
       return {
@@ -204,10 +212,10 @@ export async function mockCall(method: string, _params: any): Promise<any> {
       if ((_params as { sizes?: boolean } | undefined)?.sizes !== false) await new Promise((r) => setTimeout(r, 2500));
       return {
         components: [
-          { id: "jdk/temurin@17.0.21+9", version: "17.0.21+9", ok: true, size_bytes: 317718528 },
+          { id: "jdk/temurin@17.0.21+9", version: "17.0.21+9", ok: !(mockBroken && query("broken")), problem: mockBroken && query("broken") ? "java.exe does not start" : undefined, size_bytes: 317718528 },
           { id: "android/platforms/android-36", version: "2", ok: true, size_bytes: 105906176 },
           { id: "android/system-images/android-36/google_apis/x86_64", version: "7", ok: true, size_bytes: 2415919104 },
-        ],
+        ].filter((c) => !mockToolsGone.includes(c.id)),
         disk: { total_bytes: 6764573491, android_user_home_bytes: 11811160064, download_cache_bytes: 733930, temp_bytes: 0, logs_bytes: 0, staging_bytes: 0 },
         saved_states: [
           { avd: "tumr_standard_api36", bytes: 3199205376, unused_days: 0 },
@@ -217,6 +225,53 @@ export async function mockCall(method: string, _params: any): Promise<any> {
         unused_after_days: 14,
         custom_mates: [{ id: "mate/58", name: "TUMR Mate 58 (custom)", projects: ["shop"], bytes: 780_000_000, unused_days: 3 }],
       };
+    // TB-162; `?broken=1`: one tool needs a repair
+    case "project.trusted":
+      return { folders: mockTrusted };
+    case "project.build":
+      await new Promise((r) => setTimeout(r, 2500));
+      if (query("buildfails")) return { status: "build_failed", error: "The build failed.", problems: [{ message: "Unresolved reference 'spanTxt'.", file: "WorldTime.kt", line: 47 }] };
+      return (_params as any).release
+        ? { status: "built", files: [{ file: "D:\\Work\\my-app\\app\\build\\outputs\\apk\\release\\app-release-unsigned.apk", bytes: 8912896, signed: "no" }, { file: "D:\\Work\\my-app\\app\\build\\outputs\\bundle\\release\\app-release.aab", bytes: 7340032, signed: "own" }], seconds: 61 }
+        : { status: "built", apk: "D:\\Work\\my-app\\app\\build\\outputs\\apk\\debug\\app-debug.apk", bytes: 12582912, seconds: 9 };
+    case "project.test":
+      await new Promise((r) => setTimeout(r, 2000));
+      return query("testsfail") ? { status: "failed", passed: 11, failed: 1, skipped: 0, seconds: 14, failures: [{ message: "expected 18:30 but was 19:30", file: "WorldTimeTest.kt", line: 22 }] } : { status: "passed", passed: 12, failed: 0, skipped: 0, seconds: 14, failures: [] };
+    case "project.debug_key": {
+      const print = (n: number, seed: number) => Array.from({ length: n }, (_, i) => ((i * 37 + seed) % 256).toString(16).padStart(2, "0").toUpperCase()).join(":");
+      if ((_params as any).use_key) mockKey = (_params as any).use_key;
+      return { uses: mockKey === "tumr" ? "default" : mockKey, keys: [{ id: "tumr", file: "D:\\TUMR\\debug.keystore", sha1: print(20, 11), sha256: print(32, 5) }, { id: "studio", file: "C:\\Users\\you\\.android\\debug.keystore", sha1: print(20, 90), sha256: print(32, 77) }], last_build: null };
+    }
+    case "auth.client.list":
+      return mockClients;
+    case "auth.client.grants":
+      mockClients = mockClients.map((c) => (c.id === (_params as any).id ? { ...c, grants: (_params as any).grants } : c));
+      return {};
+    case "auth.client.revoke":
+      mockClients = mockClients.filter((c) => c.id !== (_params as any).id);
+      return { revoked: true };
+    case "audit.list": {
+      const at = Math.floor(Date.now() / 1000);
+      const all = [["c1", "device.screenshot", null, 40], ["c1", "diagnostics.list", null, 55], ["c1", "project.run", "D:\\Work\\my-app", 180], ["c2", "project.test", "D:\\Work\\shop-app", 4000], ["c2", "device.input", "tap 540 1200", 4100]] as const;
+      return { entries: all.filter(([c]) => !(_params as any)?.client || c === (_params as any).client).map(([client_id, action, detail, ago]) => ({ client_id, action, detail, at_unix: at - ago })) };
+    }
+    case "components.repair":
+      mockBroken = false;
+      return { removed: [{ id: "jdk/temurin@17.0.21+9", path: "", freed_bytes: 317718528 }] };
+    case "components.remove":
+      mockToolsGone.push((_params as any).id);
+      return { id: (_params as any).id, path: "", freed_bytes: 105906176 };
+    case "session.stop":
+      mockOff = true;
+      return { session: null };
+    case "device.stop":
+      if ((_params as any).now) mockResting = [];
+      return { avd: "tumr_standard_api36", stopped: true, saving: true };
+    case "app.restart":
+    case "app.clear_data":
+    case "app.uninstall":
+      await new Promise((r) => setTimeout(r, 600));
+      return {};
     case "components.clean":
       await new Promise((r) => setTimeout(r, 800));
       return { freed_bytes: 4057674474, saved_states: [] };
@@ -304,6 +359,8 @@ export async function mockCall(method: string, _params: any): Promise<any> {
       const want = new URLSearchParams(window.location.search).get("phone");
       const there = want && performance.now() > 4000 && performance.now() < 30000;
       return {
+        emulators: mockOff ? [] : [{ avd: "tumr_standard_api36", serial: "emulator-5554" }],
+        resting: mockOff ? ["tumr_standard_api36"] : mockResting,
         registry: [
           { id: "d-0", kind: "emulator", status: "authorised", model: "sdk_gphone64_x86_64" },
           ...(query("shelf") ? mockShelf.filter((x) => x.connected).map((x) => ({ id: x.device, kind: "network", status: "authorised", model: x.model, name: x.name })) : []),
@@ -342,7 +399,7 @@ export async function mockCall(method: string, _params: any): Promise<any> {
         return { session: { avd: "tumr_standard_api36", profile: "standard", serial: "emulator-5554", state: t < 6000 ? "booting" : t < 19_000 ? "building" : "launching" } };
       }
       // `?restartnote=1`: TUMR found the emulator's screen broken
-      return { restart_note: query("restartnote") ? "The emulator does not draw the app that is open. A restart helps: your apps and their data stay." : null, session: { avd: `tumr_${mockFold() ?? "standard"}_api36`, profile: mockFold() ?? "standard", serial: "emulator-5554", state: "crashed" } };
+      return { restart_note: query("restartnote") ? "The emulator does not draw the app that is open. A restart helps: your apps and their data stay." : null, boot: { avd: "tumr_standard_api36" }, session: { avd: `tumr_${mockFold() ?? "standard"}_api36`, profile: mockFold() ?? "standard", serial: "emulator-5554", app: "com.example.demo", state: mockOff ? "stopped" : "crashed" } };
     case "diagnostics.flag":
       return { flagged: (_params as any)?.fingerprint };
     case "mate.remove":

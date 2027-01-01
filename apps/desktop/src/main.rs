@@ -44,6 +44,22 @@ const ALLOWED: &[&str] = &[
     methods::DEVICE_PREPARE,
     methods::SESSION_STATUS,
     methods::SESSION_START,
+    // TB-162: what the window offers beside the commands; what deletes asks in the window first
+    methods::SESSION_STOP,
+    methods::DEVICE_STOP,
+    methods::APP_RESTART,
+    methods::APP_CLEAR_DATA,
+    methods::APP_UNINSTALL,
+    methods::PROJECT_BUILD,
+    methods::PROJECT_TEST,
+    methods::PROJECT_DEBUG_KEY,
+    methods::PROJECT_TRUSTED,
+    methods::COMPONENTS_REMOVE,
+    methods::COMPONENTS_REPAIR,
+    methods::AUTH_CLIENT_LIST,
+    methods::AUTH_CLIENT_GRANTS,
+    methods::AUTH_CLIENT_REVOKE,
+    methods::AUDIT_LIST,
     methods::PROJECT_RELOAD,
     methods::PROJECT_STOP,
     methods::PROJECT_STATUS,
@@ -131,6 +147,10 @@ impl Bridge {
             methods::PROJECT_RUN
                 | methods::SESSION_START
                 | methods::COMPONENTS_LIST
+                | methods::COMPONENTS_REMOVE
+                | methods::COMPONENTS_REPAIR
+                | methods::PROJECT_BUILD
+                | methods::PROJECT_TEST
                 | methods::MATE_INSTALL
                 | methods::MATE_BUILD
         ) {
@@ -170,17 +190,27 @@ impl Bridge {
     }
 }
 
+/// Whether the page may make this call. TB-162: it may remove a tool, but never one that others need
+/// (`force` is for the command line).
+fn may_call(method: &str, params: &Value) -> Result<(), String> {
+    if !ALLOWED.contains(&method) {
+        return Err(format!(
+            "method '{method}' is not available to the desktop window"
+        ));
+    }
+    if method == methods::COMPONENTS_REMOVE && params.get("force").is_some_and(|f| f != false) {
+        return Err("removing a tool that others need is not available to the desktop window; use `tumr remove --force`".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn core_call(
     bridge: tauri::State<'_, Bridge>,
     method: String,
     params: Value,
 ) -> Result<Value, String> {
-    if !ALLOWED.contains(&method.as_str()) {
-        return Err(format!(
-            "method '{method}' is not available to the desktop window"
-        ));
-    }
+    may_call(&method, &params)?;
     bridge.call(&method, params).await
 }
 
@@ -694,17 +724,25 @@ mod tests {
     #[test]
     fn only_wizard_methods_are_allowed() {
         assert!(ALLOWED.contains(&methods::INSTALL_START));
+        // the owner asked for the agents' list and for repairing and removing tools on 2027-01-01
+        // (TB-162); what makes a new token, ends TUMR or installs an app from a file stays out
         for m in [
             methods::SHUTDOWN,
             methods::AUTH_CLIENT_CREATE,
-            methods::AUTH_CLIENT_LIST,
-            methods::COMPONENTS_REMOVE,
-            methods::COMPONENTS_REPAIR,
+            methods::APP_INSTALL,
         ] {
             assert!(
-                !ALLOWED.contains(&m),
+                may_call(m, &Value::Null).is_err(),
                 "{m} must not be reachable from the web view"
             );
+        }
+        let remove = |p: Value| may_call(methods::COMPONENTS_REMOVE, &p);
+        assert!(remove(serde_json::json!({ "id": "jdk/x" })).is_ok());
+        for forced in [
+            serde_json::json!({ "id": "jdk/x", "force": true }),
+            serde_json::json!({ "id": "jdk/x", "force": "yes" }),
+        ] {
+            assert!(remove(forced).is_err(), "only with the command");
         }
     }
 }

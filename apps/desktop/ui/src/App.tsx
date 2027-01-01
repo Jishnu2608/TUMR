@@ -8,6 +8,7 @@ import { Intro } from "./Intro";
 import { baseName, Hints, PHASES, phaseOf, Rail, useJourney, type Phase } from "./Journey";
 import { call, DocsPage, inTauri, loadWizard, openDocs, openInEditor, openPreview, openProblems, pickFolder, saveWizard, size, Step, WizardState } from "./api";
 import { MateRemove } from "./MateRemove";
+import { BuildFile, EmulatorsNow, InstalledTools, RunTests, SigningKeys, TrustedFolders } from "./Manage";
 import { UpdateToast } from "./Update";
 import { AgentsStep } from "./Agents";
 import { CreateWizard } from "./Create";
@@ -253,7 +254,7 @@ export function App() {
               {view === "intro" && <Intro journey={journey} fresh={fresh} onStart={() => add("open")} onCreate={() => add("new")} onHome={() => show("home")} onPhase={openPhase} />}
               {view === "home" && <Home summary={shownHome} journey={journey} picked={path} onPick={pick} onPhase={openPhase} onAdd={add} />}
               {view === "help" && <Help here={from ? STEP_DOCS[from] : null} journey={journey} />}
-              {view === "settings" && <SettingsView onDevice={() => openPhase("device")} />}
+              {view === "settings" && <SettingsView projects={shownHome?.recent ?? []} onDevice={() => openPhase("device")} />}
               {view === "step" && (
                 <div className="step">
                   <div className="step-body" key={state.step}>
@@ -266,6 +267,7 @@ export function App() {
                         <h2>First, a project</h2>
                         <p className="why">This step works on a project. Bring one you have, or start a new one.</p>
                         <StartChoice onPick={add} />
+                        {phase.id === "tools" && <InstalledTools />}
                       </section>
                     ) : (
                       <StepPage run={live || home?.run ? { device: home?.session?.serial ?? home?.run?.serial ?? "", project: baseName(home?.run?.project ?? ""), path: home?.run?.project ?? "", route: home?.run?.route } : null} state={state} path={path} blank={blank} way={way} setWay={setWay} go={go} missing={journey.missing} settled={journey.done.device === true} onDevice={() => setChanged((n) => n + 1)} onSettle={settle} onHome={() => show("home")} onPc={() => show("settings")} />
@@ -766,6 +768,7 @@ function PlanStep({ path, onPc, onBack, onNext }: { path: string; onPc: () => vo
           ))}
         </div>
       )}
+      <InstalledTools onChanged={reload} />
       {installs.length === 0 ? (
         <Nav onBack={onBack} onNext={() => onNext(false, true)} nextLabel="Next: run it" />
       ) : (
@@ -1180,7 +1183,7 @@ function ReadyStep({ onBack, onNext }: { onBack: () => void; onNext: () => void 
       <Why step="ready" />
       <p>
         {r.components.length} components installed and checked{full ? ` (${size(full.disk.total_bytes)})` : ""}.
-        {broken.length > 0 && <strong className="warn"> {broken.length} need repair — run setup again.</strong>}
+        {broken.length > 0 && <strong className="warn"> {broken.length} {broken.length === 1 ? "needs" : "need"} a repair: see Tools.</strong>}
       </p>
       {full && <DiskBreakdown components={full.components} disk={full.disk} states={full.saved_states} unusedAfter={full.unused_after_days} mates={full.custom_mates} />}
       {sizes.loading && <DiskSkeleton />}
@@ -1512,6 +1515,7 @@ function TargetStep({ run, path, settled, onChanged, onBack, onNext }: { run: No
           <MateList />
         </details>
       )}
+      {runOn !== "phone" && runOn !== "mate" && <EmulatorsNow />}
       <Nav onBack={onBack} onNext={onNext} nextDisabled={!runOn && !settled} nextLabel="Next: the tools" />
       {!runOn && !settled && <p className="small muted">Pick one to go on.</p>}
     </section>
@@ -1578,7 +1582,7 @@ function LoadNow() {
 }
 
 /** Settings for this PC, and what TUMR found on it. */
-function SettingsView({ onDevice }: { onDevice: () => void }) {
+function SettingsView({ projects, onDevice }: { projects: Recent[]; onDevice: () => void }) {
   return (
     <>
       <section>
@@ -1586,6 +1590,8 @@ function SettingsView({ onDevice }: { onDevice: () => void }) {
         <p className="why">Where your apps run is set in <button className="link" onClick={onDevice}>Device</button>, and your coding agents under Agent.</p>
         <PathOption />
       </section>
+      <TrustedFolders />
+      <section><SigningKeys projects={projects} /></section>
       <MateRemove />
       <PcView />
     </>
@@ -1738,6 +1744,7 @@ function RunStep({ run: now, path, missing, onTools, onBack, onNext }: { /** wha
       <p className="small muted">
         From a terminal the same is <code>tumr run</code> in the project folder.
       </p>
+      {(ok || !missing) && !busy && <><BuildFile path={path} /><RunTests path={path} /></>}
       <Nav onBack={onBack} onNext={onNext} nextLabel={ok ? "Next: your agent" : "Skip to your agent"} quiet={!ok} />
     </section>
   );

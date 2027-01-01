@@ -7,6 +7,7 @@ import { Why } from "./why";
 import { ConnectCard } from "./MatePhone";
 import { agentCli, call } from "./api";
 import { moveInside, stop } from "./a11y";
+import { AgentRights } from "./Manage";
 
 /** Where an agent is connected: this project privately (Claude Code), a file in the project, or every project. */
 type Scope = "local" | "project" | "user";
@@ -87,6 +88,7 @@ export function AgentsStep({ project, onBack, onDone }: { project: string; onBac
       </p>
       {/* MATE-101: once an agent can work with it */}
       {rows?.some((r) => r.local_connected || r.project_connected || r.user_connected) && <ConnectCard />}
+      <AgentRights />
       {onBack && (
         <div className="nav">
           <button className="secondary" onClick={onBack}>Back</button>

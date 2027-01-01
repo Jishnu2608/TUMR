@@ -3,10 +3,11 @@
  * project. Its screen shows the project's letter, fills from below while the app is built and
  * started, and lights up when it runs. Decorative: everything it shows is also said in words.
  *
- * One canvas, no library. It draws only while something changes, twinkles a little when idle, and
- * stops when the window is hidden or another program is in front.
+ * One canvas, no library. It draws only the cells that change, twinkles a little while somebody is
+ * at the window, and rests otherwise (TB-159).
  */
 import { useEffect, useRef } from "react";
+import { isAwake } from "./rest";
 
 export type Mode = "idle" | "starting" | "running" | "problem";
 export type Tone = "signal" | "coral" | "sage" | "bone";
@@ -16,6 +17,8 @@ const ROWS = 41;
 /** The phone inside the field. */
 const P = { x: 4, y: 2, w: 21, h: 37 };
 const LETTER = { w: 15, h: 17 };
+/** The fades are slow: 20 pictures a second are enough for them. The pointer's light gets them all. */
+const FRAME_MS = 50;
 
 type Rgb = [number, number, number, number];
 
@@ -91,6 +94,10 @@ export function PixelPhone({ label, tone, mode, progress }: { label: string; ton
     let pointer: { x: number; y: number } | null = null;
     let beat = 0;
     let first = true;
+    let pause = 0;
+    let gone = false;
+    /** Everything is drawn again: another size or theme. */
+    let whole = true;
 
     const colours = () => {
       const s = getComputedStyle(document.documentElement);
@@ -154,10 +161,14 @@ export function PixelPhone({ label, tone, mode, progress }: { label: string; ton
 
     const paint = (t: number): boolean => {
       let busy = false;
-      g.clearRect(0, 0, cv.width, cv.height);
+      const all = whole;
+      whole = false;
+      if (all) g.clearRect(0, 0, cv.width, cv.height);
       for (let i = 0; i < N; i++) {
         const o = i * 4;
+        let changed = all;
         if (start[i] >= 0) {
+          changed = true;
           const k = Math.min(1, Math.max(0, (t - start[i]) / 320));
           const e = 1 - (1 - k) ** 3;
           for (let q = 0; q < 4; q++) now[o + q] = from[o + q] + (to[o + q] - from[o + q]) * e;
@@ -170,7 +181,13 @@ export function PixelPhone({ label, tone, mode, progress }: { label: string; ton
         if (Math.abs(heat[i] - near) > 0.02) {
           heat[i] += (near - heat[i]) * 0.2;
           busy = true;
-        } else heat[i] = near;
+          changed = true;
+        } else if (heat[i] !== near) {
+          heat[i] = near;
+          changed = true;
+        }
+        if (!changed) continue;
+        if (!all) g.clearRect(ox + x * cell, oy + y * cell, cell, cell);
         const a = now[o + 3];
         if (a < 0.01) continue;
         const gap = cell * (0.14 - 0.1 * heat[i]);
@@ -181,10 +198,19 @@ export function PixelPhone({ label, tone, mode, progress }: { label: string; ton
     };
 
     const frame = (t: number) => {
-      raf = paint(t) ? requestAnimationFrame(frame) : 0;
+      raf = 0;
+      if (paint(t)) next(pointer ? 0 : FRAME_MS);
+    };
+    const next = (wait: number) => {
+      // a timer between two pictures: asking for every frame keeps the whole window awake
+      if (wait) pause = window.setTimeout(() => { pause = 0; raf = requestAnimationFrame(frame); }, wait - 16);
+      else raf = requestAnimationFrame(frame);
     };
     const run = () => {
-      if (!raf) raf = requestAnimationFrame(frame);
+      if (raf) return;
+      window.clearTimeout(pause);
+      pause = 0;
+      next(0);
     };
     const refresh = () => {
       const w = want.current;
@@ -209,6 +235,7 @@ export function PixelPhone({ label, tone, mode, progress }: { label: string; ton
       cell = Math.max(2, Math.floor(Math.min(w / COLS, h / ROWS)));
       ox = Math.round((w - cell * COLS) / 2);
       oy = Math.round((h - cell * ROWS) / 2);
+      whole = true;
       run();
     };
     const ro = new ResizeObserver(size);
@@ -217,6 +244,7 @@ export function PixelPhone({ label, tone, mode, progress }: { label: string; ton
     const theme = () => {
       c = colours();
       aim(0);
+      whole = true;
       run();
     };
     dark.addEventListener("change", theme);
@@ -234,20 +262,23 @@ export function PixelPhone({ label, tone, mode, progress }: { label: string; ton
     cv.addEventListener("pointermove", move);
     cv.addEventListener("pointerleave", leave);
     idle = window.setInterval(() => {
-      if (still.matches || document.hidden || !document.hasFocus()) return;
+      if (still.matches || !isAwake()) return;
       beat++;
       aim(want.current.mode === "starting" ? 120 : 500);
       run();
     }, 700);
     // the letter is right only once its font is there
     document.fonts.load('600 100px "Geist"').finally(() => {
+      if (gone) return; // another one draws on this canvas now
       drawn = "";
       size();
       refresh();
     });
     return () => {
+      gone = true;
       kick.current = null;
       cancelAnimationFrame(raf);
+      window.clearTimeout(pause);
       window.clearInterval(idle);
       ro.disconnect();
       dark.removeEventListener("change", theme);

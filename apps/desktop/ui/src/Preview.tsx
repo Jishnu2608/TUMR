@@ -4,10 +4,10 @@
 // PRV-016: the screen sits in a phone body (thin bezel, punch-hole camera) and shows an
 // in-display fingerprint sensor while the lock screen or an app's biometric prompt waits for one.
 import { bentScale, type Pose } from "./bent";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, MonitorUp, Power, RefreshCw, RotateCwSquare, ScrollText, Square, TriangleAlert, Volume1, Volume2 } from "lucide-react";
-import { call, inApp, inTauri, setWindowTitle, widenWindow } from "./api";
+import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, MonitorOff, MonitorUp, Power, AppWindow, RefreshCw, RotateCwSquare, ScrollText, Square, TriangleAlert, Volume1, Volume2 } from "lucide-react";
+import { call, inApp, inEditor, inTauri, setWindowTitle, widenWindow } from "./api";
 import { createRenderer, FrameRenderer, percentiles, type Renderer } from "./gl";
 import { Approvals, DiagnosticsPanel, RunBanner, useProblems } from "./Problems";
 import { UpdateToast } from "./Update";
@@ -166,6 +166,9 @@ export function Preview() {
   const frozen = useRef(false);
   /** TB-158: why the emulator should be restarted now, in TUMR's words. */
   const [restartNote, setRestartNote] = useState("");
+  /** TB-162: the app in front of this session, and an emulator that was stopped from here. */
+  const [app, setApp] = useState("");
+  const [off, setOff] = useState<{ size: string; now: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState(false);
   const mateThere = useMateAtHand();
@@ -223,6 +226,8 @@ export function Preview() {
       call<{ session?: { app?: string | null; profile?: string; state?: string } | null; device_note?: string | null; restart_note?: string | null }>("session.status")
         .then((s) => {
           setRestartNote(s.restart_note ?? "");
+          setApp(s.session?.state && !["stopped", "idle", "device_error"].includes(s.session.state) ? s.session.app ?? "" : "");
+          if (s.session?.state === "running") setOff(null);
           // TB-98: the emulator is there but does not answer; ends with the next picture, or here
           if (s.device_note) {
             frozen.current = true;
@@ -803,6 +808,36 @@ export function Preview() {
       return r.run ? "The emulator is fresh, and your project is open again" : "The emulator is fresh";
     }).finally(() => setSwitching(null));
   };
+  /** TB-162: a click for `tumr device stop`, and `--now`. */
+  const stopEmulator = (now: boolean) => {
+    const size = profile;
+    act("Stopping the emulator", async () => {
+      await call("session.stop");
+      if (now) await call("device.stop", { profile: size, now });
+      setApp("");
+      setRestartNote("");
+      setOff({ size, now });
+      return now ? "The emulator ends and frees its memory" : "The emulator sleeps: start it again, and it is back in a second";
+    });
+  };
+  const startAgain = () => {
+    const size = off?.size ?? profile;
+    setSwitching({ to: size, t0: Date.now(), cold: false, again: true });
+    act("Starting the emulator", async () => {
+      await call("session.start", { profile: size });
+      setOff(null);
+      return "The emulator is back. Run your project with the menu above.";
+    }).finally(() => setSwitching(null));
+  };
+  const appDo = (what: "restart" | "clear_data" | "uninstall") =>
+    act(what === "restart" ? "Starting the app again" : what === "clear_data" ? "Clearing the app's data" : "Uninstalling the app", async () => {
+      if (what === "restart") await call("app.restart", { package: app });
+      else if (what === "clear_data") {
+        await call("app.clear_data", { package: app, confirm: true });
+        await call("app.restart", { package: app });
+      } else await call("app.uninstall", { package: app, confirm: true });
+      return what === "restart" ? "The app started again" : what === "clear_data" ? "The app is as if newly installed" : "The app is uninstalled. Run your project to install it again.";
+    });
   /** AUD-P1-45: boots each device that has no snapshot yet, one after the other, in the background. */
   const prepareOthers = async () => {
     const todo = profiles.filter((p) => p.warm === false && !p.preparing && p.profile.id !== profile).map((p) => p.profile.id);
@@ -1039,6 +1074,7 @@ export function Preview() {
               onClick={restartEmulator}
             ><MonitorUp /></IconButton>
           )}
+          {profile !== "phone" && (device || !inApp) && <StopEmulator disabled={busy || !profile} onStop={stopEmulator} />}
         </span>
         <span className="pv-group" role="group" aria-label="App">
           <IconButton
@@ -1067,6 +1103,7 @@ export function Preview() {
           >
             <Square />
           </IconButton>
+          {ownApp(app) && <AppMenu app={app} disabled={busy} onDo={appDo} />}
         </span>
         {inTauri && <ProjectMenu disabled={busy} onRun={(path, name) => act(`Running ${name}`, async () => {
           const r = await call<{ status: string; package?: string; error?: string }>("project.run", { path, watch: true });
@@ -1261,6 +1298,12 @@ export function Preview() {
               <button type="button" disabled={busy || !profile} onClick={restartEmulator}>Restart the emulator</button>
             </div>
           )}
+          {off && !switching && (
+            <div className="pv-restart" role="status">
+              <span>{off.now ? "The emulator is stopped." : "The emulator sleeps for a while and is back in a second."}</span>
+              <button type="button" disabled={busy} onClick={startAgain}>Start it again</button>
+            </div>
+          )}
           {renderNote && !status && !switchStage && (
             <div className="pv-render-note" role="status">
               {renderNote}
@@ -1362,6 +1405,80 @@ type FoldInfo = {
 const STEP_NAMES: Record<number, string> = { 0: "closed", 30: "closed", 60: "half open", 90: "half open", 120: "half open", 180: "open flat" };
 
 /** AUD-P1-40/41: the hinge control: the posture in words, angle steps and a slider. */
+/** TB-162: a menu under a button of the bar. */
+function BarMenu({ label, icon, disabled, children }: { label: string; icon: ReactNode; disabled: boolean; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = usePopup(open, () => setOpen(false));
+  const menu = useRef<HTMLDivElement>(null);
+  // never over the edge of the window
+  const [left, setLeft] = useState(0);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const from = box.current!.getBoundingClientRect().left;
+    setLeft(Math.max(6 - from, Math.min(0, window.innerWidth - 8 - from - menu.current!.offsetWidth)));
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <span className="pv-projects" ref={box}>
+      <IconButton label={label} disabled={disabled} pressed={open} onClick={() => setOpen(!open)}>{icon}</IconButton>
+      {open && <div ref={menu} style={{ left }} className="pv-menu pv-does" role="menu" aria-label={label} onKeyDown={(e) => moveInside(e, "walk")}>{children(() => setOpen(false))}</div>}
+    </span>
+  );
+}
+
+function StopEmulator({ disabled, onStop }: { disabled: boolean; onStop: (now: boolean) => void }) {
+  return (
+    <BarMenu label="Stop the emulator" icon={<MonitorOff />} disabled={disabled}>
+      {(close) => (
+        <>
+          <button role="menuitem" onClick={() => { close(); onStop(false); }}><b>Stop it</b><span>Back in a second within 15 minutes</span></button>
+          <button role="menuitem" onClick={() => { close(); onStop(true); }}><b>Stop and free its memory</b><span>About 5 GB</span></button>
+        </>
+      )}
+    </BarMenu>
+  );
+}
+
+/** A web project's app is Chrome, and a project in TUMR Mate runs inside Mate: neither is the person's own,
+ *  and clearing or uninstalling it would take far more than the project. */
+const ownApp = (pkg: string) => !!pkg && !/^(com\.android\.|com\.google\.|com\.tumr\.mate|host\.exp\.)/.test(pkg);
+
+const APP_ASKS = {
+  clear_data: { title: "Clear the app's data?", text: "Everything the app saved on this phone goes: accounts, settings and files. This cannot be taken back. Your project on the PC stays.", yes: "Clear its data" },
+  uninstall: { title: "Uninstall the app?", text: "The app and everything it saved on this phone go. This cannot be taken back. Your project on the PC stays, and the next run installs the app again.", yes: "Uninstall" },
+} as const;
+
+function AppMenu({ app, disabled, onDo }: { app: string; disabled: boolean; onDo: (what: "restart" | "clear_data" | "uninstall") => void }) {
+  const [ask, setAsk] = useState<keyof typeof APP_ASKS | null>(null);
+  return (
+    <>
+      <BarMenu label={inEditor ? "Start the app again" : "Start the app fresh, clear its data or uninstall it"} icon={<AppWindow />} disabled={disabled}>
+        {(close) => (
+          <>
+            <button role="menuitem" onClick={() => { close(); onDo("restart"); }}><b>Start it again</b><span>Its data stays</span></button>
+            {/* in VS Code's panel nothing that deletes is offered (apps/cli/src/rpc_cmd.rs) */}
+            {!inEditor && <button role="menuitem" onClick={() => { close(); setAsk("clear_data"); }}><b>Clear its data…</b><span>As if newly installed</span></button>}
+            {!inEditor && <button role="menuitem" onClick={() => { close(); setAsk("uninstall"); }}><b>Uninstall it…</b><span>From this phone</span></button>}
+          </>
+        )}
+      </BarMenu>
+      {ask && createPortal(
+        <Modal title={APP_ASKS[ask].title} onClose={() => setAsk(null)}>
+          <p>{APP_ASKS[ask].text}</p>
+          <p className="folder-line"><code>{app}</code></p>
+          <div className="row">
+            <span />
+            <span>
+              <button className="secondary" data-first onClick={() => setAsk(null)}>Keep it</button>{" "}
+              <button className="secondary danger" onClick={() => { setAsk(null); onDo(ask); }}>{APP_ASKS[ask].yes}</button>
+            </span>
+          </div>
+        </Modal>,
+        document.body,
+      )}
+    </>
+  );
+}
+
 function HingeMenu({ fold, disabled, onAngle }: { fold: FoldInfo | null; disabled: boolean; onAngle: (a: number) => void }) {
   const [open, setOpen] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);

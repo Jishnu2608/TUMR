@@ -5,6 +5,7 @@ import { ArrowRight, Check, Pause, Play } from "lucide-react";
 import { useMateAtHand } from "./MateProjects";
 import { PHASES, type Journey, type Phase } from "./Journey";
 import { PixelPhone, type Mode, type Tone } from "./PixelPhone";
+import { useAwake } from "./rest";
 
 const STORY: { text: string; mode: Mode; label: string; tone: Tone; ms: number }[] = [
   { text: "Your agent writes some code", mode: "idle", label: "T", tone: "signal", ms: 2400 },
@@ -31,8 +32,10 @@ export function Intro({ journey, fresh, onStart, onCreate, onHome, onPhase }: { 
   const [paused, setPaused] = useState(still);
   const [progress, setProgress] = useState(0);
   const beat = STORY[at];
+  const awake = useAwake();
   useEffect(() => {
-    if (paused) return;
+    // nobody is here: it waits where it is
+    if (paused || !awake) return;
     const t0 = Date.now();
     setProgress(0);
     const fill = beat.mode === "starting" ? window.setInterval(() => setProgress(Math.min(1, (Date.now() - t0) / (beat.ms - 300))), 160) : 0;
@@ -41,7 +44,7 @@ export function Intro({ journey, fresh, onStart, onCreate, onHome, onPhase }: { 
       window.clearInterval(fill);
       window.clearTimeout(t);
     };
-  }, [at, paused]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [at, paused, awake]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <section className="hero intro" style={{ "--letters": 11 } as CSSProperties}>
