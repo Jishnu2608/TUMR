@@ -70,7 +70,7 @@ Windows 11, 64-bit (x64), build 22000 or later, with hardware virtualization tur
 
 ## Copyright and trademark information
 
-Copyright © 2026 Jishnudeep Borah. Licensed under the Apache License 2.0. Android is a trademark of Google LLC.
+Copyright © 2027 Jishnudeep Borah. Licensed under the Apache License 2.0. Android is a trademark of Google LLC.
 
 ## Developed by
 

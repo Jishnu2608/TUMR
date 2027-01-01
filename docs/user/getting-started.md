@@ -36,7 +36,7 @@ Start **Toolchain Universal Mobile Runtime** from the Start menu. The path to yo
 
 5. **Agent.** Lists the coding agents on your PC (Claude Code, Codex, Grok Build, Claude Desktop, VS Code, Antigravity) and connects the one you choose, showing every file it changes first (see step 4 below). It can also open the agent in your project.
 
-**Home** holds all your projects, each with its own app icon. Pin up to three to keep them in front, and press **Rename** to call one what you like. Pick one and press **Run**, and the phone on the right fills up while your app builds; one line below always says what to do next.
+**Home** holds all your projects, each with its own app icon. Pin up to three to keep them in front, and press **Rename** to call one what you like. Right-click a project for more: open its folder, **Remove from Home** (the folder stays on your PC) or **Delete project** (it goes to the Windows Recycle Bin). Pick one and press **Run**, and the phone on the right fills up while your app builds; one line below always says what to do next.
 
 ![Home with a project picked, ready to run](images/home.png)
 

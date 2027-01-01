@@ -33,7 +33,8 @@ section when you report it.
 
 ## Graphics: what TUMR does on its own
 - The emulator uses the graphics card. If the app's screen stays black, TUMR restarts the
-  emulator; if it stays black, it switches to software graphics and says so in Problems.
+  emulator; if it stays black, it switches to software graphics and says so in Problems. The next
+  start tries the graphics card again; after two such starts in a row, software graphics stay.
 - After a graphics driver update, the emulator starts fresh once instead of loading its saved
   state.
 - You can choose the mode yourself: `tumr run --gpu host` (graphics card) or

@@ -187,7 +187,7 @@ Start with `tumr problems` (or ☰ in the preview window). Every problem has a *
 | Symptoms | The problem "The emulator stopped drawing the app": the app runs and Android lists its buttons, but the preview stays black. |
 | Likely cause | The emulator lost its connection to the PC's graphics card, usually after a long session; some graphics drivers do this more often. |
 | How to check | `tumr screenshot` is black too; the phone's home screen may still show. |
-| Fix | TUMR first fixes this itself: it restarts the emulator and the app, and if the screen is black again right away it switches to software graphics and says so in Problems. If you still see it, stop the emulator and run again (`tumr device stop <profile>`, then `tumr run`). If it keeps happening, use software graphics: `tumr run --gpu swiftshader`. It is slower, and later runs keep it until you run `tumr run --gpu host`. To set it permanently, put `gpu = "swiftshader"` under `[device]` in `%USERPROFILE%\.tumr\config.toml`. |
+| Fix | TUMR first fixes this itself: it restarts the emulator and the app, and if the screen is black again right away it switches to software graphics and says so in Problems. For an app you opened by hand, and for a frozen screen, the phone window says so and offers **Restart the emulator**; the same button is always in the bar above the phone. It starts the emulator fresh, keeps your apps and their data, and opens your project again. In a terminal: `tumr device use <profile> --cold`. If it keeps happening, use software graphics: `tumr run --gpu swiftshader`. It is slower, and later runs keep it until you run `tumr run --gpu host`. To set it permanently, put `gpu = "swiftshader"` under `[device]` in `%USERPROFILE%\.tumr\config.toml`. |
 
 
 ## Phone over USB

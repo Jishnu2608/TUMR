@@ -3,6 +3,7 @@
 /workflow_context.md
 /todo.md
 /todo_android.md
+/benchmarks.md
 
 # Build output of throwaway PoCs
 /poc/**/target/

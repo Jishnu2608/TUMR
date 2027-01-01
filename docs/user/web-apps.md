@@ -76,8 +76,8 @@ Chrome must be installed on the phone (it is on almost all Android phones).
 - TUMR's emulator image (Google APIs) includes Chrome. On the emulator only, TUMR skips Chrome's
   first-run screens. It removes that setting again when the run stops.
 - Chrome may still ask once about notifications on a new emulator. Answer it in the preview.
-- Right after a cold boot the emulator can be slow for a minute or two ("System UI isn't
-  responding"). Choose **Wait**.
+- Right after a cold boot the emulator can be busy for a minute or two. If Android says "System UI
+  isn't responding", TUMR answers it for you.
 
 ## Limits
 
