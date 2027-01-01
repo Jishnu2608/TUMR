@@ -4,7 +4,7 @@
 //! "Wait" (the same as a person would; nothing is closed) and records a device warning.
 //! The app's own ANR is not touched: that one is a real problem for the developer to see.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{adb, ui};
 
@@ -66,20 +66,106 @@ pub fn tap_wait(port: u16, serial: &str, [x, y]: [i32; 2]) -> bool {
     adb::shell(port, serial, &c).is_ok_and(|o| o.contains("tapped"))
 }
 
-/// Chooses "Wait" in the dialog (found in the UI tree); Back closes it the same way when the
-/// button cannot be found. Returns whether the dialog is gone afterwards.
+/// What to choose in the dialog about Android's own user interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// "Wait": nothing is closed.
+    Wait,
+    /// "Close app": Android ends its user interface and starts it again within a second or two. The
+    /// app in front stays.
+    Restart,
+}
+
+/// TB-138: decides the answers for one emulator. Android asks again about 5 s after a "Wait" for as
+/// long as a touch from before is open, also when its user interface works again (2026-12-31: 41
+/// times in twelve minutes). Starting the user interface anew ends that at once.
+#[derive(Debug, Default)]
+pub struct Dialogs {
+    waits: u32,
+    last: Option<Instant>,
+    restarts: Vec<Instant>,
+}
+
+impl Dialogs {
+    /// So often "Wait" gets its chance.
+    const WAITS: u32 = 2;
+    /// A dialog after such a pause is a new story.
+    const AGAIN: Duration = Duration::from_secs(60);
+    /// At most this many restarts in [`Self::LATELY`]: each is work for an Android that has too much.
+    const RESTARTS: usize = 2;
+    const LATELY: Duration = Duration::from_secs(300);
+
+    /// The answer to a dialog that shows now, and whether it is the first of its story.
+    pub fn answer(&mut self, now: Instant) -> (Answer, bool) {
+        let first = self
+            .last
+            .is_none_or(|t| now.duration_since(t) > Self::AGAIN);
+        if first {
+            self.waits = 0;
+        }
+        self.last = Some(now);
+        self.restarts
+            .retain(|t| now.duration_since(*t) < Self::LATELY);
+        if self.waits < Self::WAITS || self.restarts.len() >= Self::RESTARTS {
+            self.waits += 1;
+            return (Answer::Wait, first);
+        }
+        self.waits = 0;
+        self.restarts.push(now);
+        (Answer::Restart, first)
+    }
+}
+
+/// Gives this answer in the dialog (its button is found in the UI tree); Back means "Wait" when the
+/// buttons cannot be found. A restart is tried up to three times: one tap that missed left the dialog
+/// there for 20 s more (2026-12-31). Returns whether the dialog is gone afterwards.
 #[must_use = "whether the dialog is gone"]
-pub fn dismiss(port: u16, serial: &str) -> bool {
-    let wait = ui::dump(port, serial).ok().and_then(|nodes| {
-        nodes
-            .iter()
-            .find(|n| n.text.eq_ignore_ascii_case("Wait"))
-            .map(|n| format!("tap {} {}", n.center[0], n.center[1]))
-    });
-    let input = wait.unwrap_or_else(|| "keyevent KEYCODE_BACK".into());
-    let _ = adb::shell(port, serial, &while_shown(&input, &SYSTEM.join("|")));
-    std::thread::sleep(Duration::from_millis(600));
-    system_anr(port, serial).is_none()
+pub fn choose(port: u16, serial: &str, answer: Answer) -> bool {
+    let (id, text, tries) = match answer {
+        Answer::Wait => ("android:id/aerr_wait", "Wait", 1),
+        Answer::Restart => ("android:id/aerr_close", "Close app", 3),
+    };
+    for left in (0..tries).rev() {
+        let button = ui::dump(port, serial).ok().and_then(|nodes| {
+            nodes
+                .iter()
+                .find(|n| n.id == id || n.text.eq_ignore_ascii_case(text))
+                .map(|n| format!("tap {} {}", n.center[0], n.center[1]))
+        });
+        let input = match button {
+            Some(tap) => tap,
+            None if left > 0 => continue,
+            None => "keyevent KEYCODE_BACK".into(),
+        };
+        let _ = adb::shell(port, serial, &while_shown(&input, &SYSTEM.join("|")));
+        std::thread::sleep(Duration::from_millis(600));
+        if system_anr(port, serial).is_none() {
+            return true;
+        }
+    }
+    false
+}
+
+/// TB-138: answers the dialog until it stays away, for a moment at which nobody else does (a start or
+/// a stop of the emulator). Whether it stayed away.
+#[must_use = "whether the dialog stayed away"]
+pub fn settle(port: u16, serial: &str) -> bool {
+    /// Android asks again after about 5 s.
+    const STAYS: Duration = Duration::from_secs(6);
+    if system_anr(port, serial).is_none() {
+        return true;
+    }
+    let mut dialogs = Dialogs::default();
+    for _ in 0..4 {
+        if system_anr(port, serial).is_some() {
+            let _ = choose(port, serial, dialogs.answer(Instant::now()).0);
+        }
+        std::thread::sleep(STAYS);
+        if system_anr(port, serial).is_none() {
+            return true;
+        }
+    }
+    false
 }
 
 /// The name in `Window{40d2a90 u0 com.x.app/com.x.app.MainActivity}`: always the third word.
@@ -124,6 +210,24 @@ mod tests {
         let normal = "  mCurrentFocus=Window{2 u0 com.tumr.samples.rncalc/com.tumr.samples.rncalc.MainActivity}";
         assert_eq!(focused_anr(normal), None);
         assert_eq!(focused_anr(""), None);
+    }
+
+    /// TB-138: the dialogs of 2026-12-31 came every 16 s for twelve minutes.
+    #[test]
+    fn a_dialog_that_comes_back_ends_with_a_restart() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut d = Dialogs::default();
+        assert_eq!(d.answer(at(0)), (Answer::Wait, true));
+        assert_eq!(d.answer(at(16)), (Answer::Wait, false));
+        assert_eq!(d.answer(at(32)), (Answer::Restart, false));
+        // still overloaded: the new one gets its chances too, and no third restart soon
+        let later: Vec<Answer> = (3..9).map(|i| d.answer(at(i * 16)).0).collect();
+        assert_eq!(later.iter().filter(|a| **a == Answer::Restart).count(), 1);
+        // a quiet minute: a new story
+        assert_eq!(d.answer(at(200)), (Answer::Wait, true));
+        assert_eq!(d.answer(at(210)).0, Answer::Wait);
+        assert_eq!(d.answer(at(400)), (Answer::Wait, true));
     }
 
     #[test]

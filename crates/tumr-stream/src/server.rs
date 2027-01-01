@@ -219,6 +219,8 @@ struct Crop {
 struct Newest {
     /// The stream the slot belongs to now, and its picture.
     slot: Mutex<(u64, Option<Picture>)>,
+    /// TB-154: how the newest picture is turned (`Rotation` of the emulator).
+    turned: std::sync::atomic::AtomicI32,
     came: tokio::sync::Notify,
 }
 
@@ -247,6 +249,11 @@ impl Newest {
         if s.0 != stream {
             return None;
         }
+        let turned = p.img.format.as_ref().and_then(|f| f.rotation.as_ref());
+        self.turned.store(
+            turned.map_or(0, |r| r.rotation),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let late = s.1.replace(p).is_some();
         drop(s);
         self.came.notify_one();
@@ -555,7 +562,10 @@ async fn handle(stream: TcpStream, inner: Arc<Inner>) {
                                 }
                             }
                             _ => {
-                                if let (Some(tx), Some(ev)) = (&input, protocol::to_input(&msg, device).map(|e| protocol::offset_touch(e, offset))) {
+                                let turned = pictures.turned.load(std::sync::atomic::Ordering::Relaxed);
+                                let ev = protocol::to_input(&msg, protocol::turned_size(device, turned))
+                                    .map(|e| protocol::offset_touch(protocol::unturned_touch(e, device, turned), offset));
+                                if let (Some(tx), Some(ev)) = (&input, ev) {
                                     if tx.send(ev).await.is_ok() {
                                         inner.stats.lock().unwrap_or_else(PoisonError::into_inner).input(us(received.elapsed()));
                                     }

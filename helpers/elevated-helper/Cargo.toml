@@ -17,3 +17,6 @@ tumr-platform = { path = "../../crates/tumr-platform" }
 
 [lints]
 workspace = true
+
+[build-dependencies]
+tauri-winres = "0.3"

@@ -36,6 +36,50 @@ pub fn now(port: u16, serial: &str) -> Option<Load> {
     parse(&String::from_utf8_lossy(&out))
 }
 
+/// Two lines `cpu …` of `/proc/stat`: the share of its processors that Android did not use between them.
+fn idle_share(out: &str) -> Option<f64> {
+    let times = |l: &str| -> Option<(f64, f64)> {
+        let v: Vec<f64> = l
+            .strip_prefix("cpu ")?
+            .split_whitespace()
+            .filter_map(|x| x.parse().ok())
+            .collect();
+        // user nice system idle iowait …
+        (v.len() > 4).then(|| (v[3] + v[4], v.iter().sum()))
+    };
+    let mut lines = out.lines().filter_map(times);
+    let (a, b) = (lines.next()?, lines.next()?);
+    let all = b.1 - a.1;
+    (all > 0.0).then(|| ((b.0 - a.0) / all).clamp(0.0, 1.0))
+}
+
+/// TB-145: waits, at most `limit`, until Android rests: for two looks in a row it leaves most of its
+/// processors idle. The mean of `/proc/loadavg` tells only of the last minute.
+#[must_use = "whether it rests"]
+pub fn rests(port: u16, serial: &str, limit: Duration) -> bool {
+    const RESTS: f64 = 0.7;
+    let begun = Instant::now();
+    let mut calm = 0;
+    loop {
+        let cmd = "grep '^cpu ' /proc/stat; sleep 1.5; grep '^cpu ' /proc/stat";
+        let idle = adb::shell_bytes(port, serial, cmd, Duration::from_secs(10))
+            .ok()
+            .and_then(|o| idle_share(&String::from_utf8_lossy(&o)));
+        tracing::debug!(serial, idle, "Android's processors at rest");
+        calm = if idle.is_some_and(|i| i >= RESTS) {
+            calm + 1
+        } else {
+            0
+        };
+        if calm >= 2 {
+            return true;
+        }
+        if begun.elapsed() > limit {
+            return false;
+        }
+    }
+}
+
 /// The longest wait for a calm Android.
 pub const LONGEST: Duration = Duration::from_secs(120);
 
@@ -68,6 +112,15 @@ mod tests {
         assert!(l("6.53 9.1 7.0 2/2100 8123\n2\n").busy(), "two processors");
         assert_eq!(parse(""), None);
         assert_eq!(parse("sh: not found\n"), None);
+    }
+
+    /// TB-145
+    #[test]
+    fn how_much_of_android_rests() {
+        let two = "cpu  100 0 100 800 0 0 0\ncpu  110 0 120 860 10 0 0\n";
+        assert!((idle_share(two).unwrap() - 0.7).abs() < 0.01);
+        assert_eq!(idle_share("cpu  1 2 3 4 5\n"), None, "one look");
+        assert_eq!(idle_share(""), None);
     }
 
     #[test]

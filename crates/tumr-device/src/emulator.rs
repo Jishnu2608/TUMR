@@ -76,6 +76,9 @@ pub fn renderer_in_log(log: &str) -> Option<String> {
 /// to software graphics on it).
 pub const RENDER_FAILED: &str = "render health check failed after a cold boot";
 
+/// TB-141: no picture came at all. That is a busy PC, not the graphics card.
+pub const NO_PICTURE: &str = "Android started, but no picture of its screen came. The PC is probably too busy at the moment: start it again when the build or scan beside it is done";
+
 /// How the warm-boot snapshot was taken.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotRecord {
@@ -95,6 +98,10 @@ pub struct SnapshotRecord {
     /// the apps and their data back to that time.
     #[serde(default)]
     pub spare: bool,
+    /// TB-145: Android was calm when it was saved. States from before that are left behind once: more
+    /// of them are damaged, and each state passes its damage on to the next.
+    #[serde(default)]
+    pub calm: bool,
     /// TB-114: what the emulator took of the PC's memory at the first save after its last full
     /// start, and at this save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,6 +203,12 @@ pub fn warm_usable(
     gpu_driver: Option<&str>,
 ) -> Result<SnapshotRecord, String> {
     let r = read_record(avd_dir).ok_or("no warm snapshot yet")?;
+    if !r.calm {
+        return Err(
+            "the snapshot was saved by an older TUMR; from now on they are saved in a safer way"
+                .into(),
+        );
+    }
     if canonical_gpu_mode(&r.gpu) != canonical_gpu_mode(gpu) {
         return Err(format!(
             "the snapshot was taken with GPU mode '{}', this boot uses '{gpu}'",
@@ -522,13 +535,17 @@ impl Instance {
             .grpc_port
             .map(|p| crate::grpc::Emulator::new(p, self.report.grpc_token.clone()));
         // TB-46: a frozen screen still shows its last picture; saved, it would come back frozen
-        if !crate::focus::ensure(keep.adb_port, &serial)
-            || !check_render(keep.adb_port, &serial, grpc.as_ref()).ok
-        {
-            return Err("its screen did not draw".into());
+        let slack = crate::pc::slack(self.pid());
+        let drawn = crate::focus::ensure(keep.adb_port, &serial)
+            && check_render(keep.adb_port, &serial, grpc.as_ref(), slack).ok
+            && !health::session_broken(Path::new(&self.report.log));
+        if !drawn {
+            // TB-139: the state it was loaded from may be the reason: kept, every start is black
+            forget_record(&keep.avd_dir);
+            return Err("its screen did not draw; the next start is a full one".into());
         }
         // TB-60: such a state is not saved, and the one it came from is not used again
-        if starts_no_apps(keep.adb_port, &serial) {
+        if starts_no_apps_within(keep.adb_port, &serial, slack) {
             forget_record(&keep.avd_dir);
             return Err("it started no new apps; the next start is a fresh one".into());
         }
@@ -542,8 +559,69 @@ impl Instance {
         }
         self.note_memory(&keep.avd_dir, before.as_ref());
         write_apps(&keep.avd_dir, &apps);
-        save_spare(&keep, &self.report);
-        Ok(())
+        self.prove(&keep)
+    }
+
+    /// TB-145: tries out what was just saved: the emulator loads it in place, and Android has to answer,
+    /// start an app and draw it, as at a start. About one state in four is dead, at random and for good
+    /// (the emulator's own fault, 37.2.13 and 37.3.10 alike). Measured with 32 new states: 23 of the 25
+    /// that passed worked in a new emulator too, and one of the 7 that did not. So a dead one is hardly
+    /// ever met at a start: the other one is taken, or the next start is a full one.
+    fn prove(&self, keep: &Keep) -> Result<(), String> {
+        let Some(r) = read_record(&keep.avd_dir) else {
+            return Err("its record is gone".into());
+        };
+        let all = Instant::now();
+        for state in [SNAPSHOT, SPARE] {
+            // somebody waits for this stop: a full start costs less than a second long trial
+            if state == SPARE && (!r.spare || all.elapsed() > TRIAL) {
+                break;
+            }
+            let begun = Instant::now();
+            let found = self.comes_back(state);
+            let good = found == Checked::Good;
+            tracing::info!(avd = %keep.avd_dir.display(), state, good, seconds = secs(begun.elapsed()), "the saved state was tried out");
+            if good {
+                let r = SnapshotRecord {
+                    name: state.into(),
+                    // the first one is known to be dead then
+                    spare: r.spare && state == SNAPSHOT,
+                    ..r
+                };
+                return write_record(&keep.avd_dir, &r).map_err(|e| e.to_string());
+            }
+            if found == Checked::Hangs {
+                // it does not load the other one either
+                break;
+            }
+        }
+        forget_record(&keep.avd_dir);
+        Err("the saved state did not come back to life; the next start is a full one, and the apps stay".into())
+    }
+
+    /// Whether the emulator works after it loaded this state in place.
+    fn comes_back(&self, state: &str) -> Checked {
+        let loaded =
+            Console::connect(self.report.console_port, Duration::from_secs(5)).and_then(|mut c| {
+                let slack = crate::pc::slack(self.pid());
+                c.set_timeout(LOADS_IN_PLACE.mul_f64(slack).min(TRIAL));
+                c.command(&format!("avd snapshot load {state}"))
+            });
+        if let Err(e) = loaded {
+            tracing::warn!(state, error = %e, "the saved state could not be loaded");
+            return Checked::Hangs;
+        }
+        let (port, serial) = (
+            self.keep.as_ref().map_or(0, |k| k.adb_port),
+            &self.report.serial,
+        );
+        if let Err(e) = adb::reconnect(port, serial) {
+            tracing::debug!(error = %e, "asking adb for a new connection failed");
+        }
+        let slack = crate::pc::slack(self.pid());
+        // more programs than at a start: nobody waits for an app now, and each one may be the first
+        // that stays black
+        checked(port, &self.report, slack, 3)
     }
 
     /// TB-114: how much the emulator takes now, beside what it took after its last full start.
@@ -574,9 +652,39 @@ impl Instance {
         let _ = write_record(avd_dir, &r);
     }
 
+    /// Stops an emulator that no longer draws. TB-139: the state it came from is not used again.
+    pub fn stop_broken(self) {
+        if let Some(keep) = &self.keep {
+            forget_record(&keep.avd_dir);
+            // what the apps wrote last stays; one that hangs does not answer in this time
+            if self.is_running() {
+                let _ = disk_settles(keep.adb_port, &self.report.serial, Duration::from_secs(5));
+            }
+        }
+        self.stop();
+    }
+
     /// Ends an emulator that hangs, without asking it first.
     fn kill(self) {
+        self.end();
+    }
+
+    /// Ends the process tree and waits until it is gone. TB-142: the emulator refuses a second start
+    /// of the same phone while the first one still lets go of its files, which takes long on a busy PC.
+    fn end(&self) {
+        const GONE: Duration = Duration::from_secs(30);
+        let pids = self.supervisor.pids(&self.name);
+        // ends qemu and any other member of the job, then forgets the process
         self.supervisor.remove(&self.name);
+        let begun = Instant::now();
+        let left = |p: &&u32| tumr_platform::process::is_running(**p).unwrap_or(false);
+        while pids.iter().any(|p| left(&p)) {
+            if begun.elapsed() > GONE {
+                tracing::warn!(name = %self.name, "the emulator's process is still there");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     /// Asks the emulator to quit (console `kill`), then ends the process tree if it does not.
@@ -589,8 +697,7 @@ impl Instance {
                 .supervisor
                 .wait_exit(&self.name, Duration::from_secs(15));
         }
-        // ends qemu and any other member of the job, then forgets the process
-        self.supervisor.remove(&self.name);
+        self.end();
         // SNAP-004: the emulator holds its 4 GB memory file open while it runs, so it can only go
         // now; Windows may need a moment to let go of it
         if let Some(keep) = &self.keep {
@@ -633,6 +740,16 @@ const CHROME_ENDS: Duration = Duration::from_secs(4);
 /// The console's answer when an app that draws with Vulkan is still there.
 const SAVE_SKIPPED: &str = "Snapshot save is skipped";
 
+/// TB-145: loading a state in place takes 5 to 6 s; one that hangs is as dead as one that does not
+/// answer.
+const LOADS_IN_PLACE: Duration = Duration::from_secs(15);
+/// After so long with one state the other is not tried any more (seen: 120 s for two dead ones).
+const TRIAL: Duration = Duration::from_secs(30);
+/// How long a stop waits for Android to have nothing left to do. It has a lot in its first one or two
+/// minutes only.
+const CALM_AT_LAST: Duration = Duration::from_secs(40);
+const BUSY_ANDROID: &str = "Android was still busy after its start";
+
 /// How long a healthy disk may take, on a slow PC too.
 const DISK: Duration = Duration::from_secs(10);
 
@@ -670,6 +787,11 @@ fn wait_for_calm(adb_port: u16, serial: &str) {
 /// on a healthy one, so it has to stay for some seconds. TB-69: no answer is a bad sign too: with
 /// such a process `ps` itself often hangs, while the shell answers and the screen draws.
 pub(crate) fn starts_no_apps(adb_port: u16, serial: &str) -> bool {
+    starts_no_apps_within(adb_port, serial, 1.0)
+}
+
+/// `slack`: by how much its limits grow on a busy PC ([`crate::pc::slack`]).
+fn starts_no_apps_within(adb_port: u16, serial: &str, slack: f64) -> bool {
     let mut silent = 0;
     for i in 0..6 {
         if i > 0 {
@@ -679,7 +801,7 @@ pub(crate) fn starts_no_apps(adb_port: u16, serial: &str) -> bool {
             adb_port,
             serial,
             "ps -A -o STAT,NAME",
-            Duration::from_secs(5),
+            Duration::from_secs(5).mul_f64(slack),
         );
         match ps.map(|b| stuck_starters(&String::from_utf8_lossy(&b))) {
             Ok(0) => return false,
@@ -798,14 +920,35 @@ const SILENT: &str = "Android no longer answers";
 
 /// Whether Android's shell answers; a busy one gets two tries.
 fn echoes(adb_port: u16, serial: &str) -> bool {
-    (0..2).any(|_| {
-        adb::shell_bytes(adb_port, serial, "echo here", Duration::from_secs(6))
-            .is_ok_and(|o| o.trim_ascii() == b"here")
-    })
+    echoes_within(adb_port, serial, Duration::from_secs(6))
 }
 
-/// Waits (up to 12 s) for a healthy launcher screen; returns the last assessment.
-fn check_render(adb_port: u16, serial: &str, grpc: Option<&crate::grpc::Emulator>) -> Health {
+/// TB-140: a connection that is refused comes back at once, so it is the time that counts, not the
+/// number of tries: a good state was given up within a second.
+fn echoes_within(adb_port: u16, serial: &str, limit: Duration) -> bool {
+    let begun = Instant::now();
+    loop {
+        let said = adb::shell_bytes(adb_port, serial, "echo here", limit);
+        if said.is_ok_and(|o| o.trim_ascii() == b"here") {
+            return true;
+        }
+        if begun.elapsed() > limit * 2 {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// Waits (up to 12 s, on a busy PC by `slack` longer) for a healthy launcher screen; returns the
+/// last assessment. TB-141: a picture that does not come says nothing about the graphics card, so
+/// it is waited for five times as long.
+fn check_render(
+    adb_port: u16,
+    serial: &str,
+    grpc: Option<&crate::grpc::Emulator>,
+    slack: f64,
+) -> Health {
+    let answer = Duration::from_secs(6).mul_f64(slack);
     // PRV-013: the emulator's virtual UWB chip fails soon after boot, and the system image's own
     // UWB diagnostics then file a full bug report ("Screenshot taken with bug report" on the
     // screen). Apps almost never need UWB on an emulator; the setting persists in the AVD.
@@ -813,7 +956,7 @@ fn check_render(adb_port: u16, serial: &str, grpc: Option<&crate::grpc::Emulator
         problem: Some(SILENT.into()),
         ..Health::default()
     };
-    if !echoes(adb_port, serial) {
+    if !echoes_within(adb_port, serial, answer) {
         return silent();
     }
     let _ = adb::shell(adb_port, serial, "cmd uwb disable-uwb");
@@ -821,10 +964,11 @@ fn check_render(adb_port: u16, serial: &str, grpc: Option<&crate::grpc::Emulator
     let _ = adb::shell(adb_port, serial, "input keyevent KEYCODE_HOME");
     let start = Instant::now();
     let mut last = Health::default();
-    while start.elapsed() < Duration::from_secs(12) {
+    let limit = Duration::from_secs(12).mul_f64(slack);
+    while start.elapsed() < limit || (last.width == 0 && start.elapsed() < limit * 5) {
         std::thread::sleep(Duration::from_millis(400));
         // TB-115: a picture is waited for up to 50 s, which is pointless without an answer
-        if !echoes(adb_port, serial) {
+        if !echoes_within(adb_port, serial, answer) {
             return silent();
         }
         last = grab(adb_port, serial, grpc);
@@ -962,11 +1106,14 @@ fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
         opts.cold_timeout
     };
     let mut idle = Idle::default();
+    // TB-140: a late answer on a busy PC is no broken state, so the limits count fair time
+    let mut clock = crate::pc::Fair::default();
     // TB-69: since when the emulator runs the loaded state while adb gets no answer
-    let mut silent: Option<Instant> = None;
+    let mut silent: Option<Duration> = None;
     // TB-115: since when adb sees the device that does not say it has started
-    let mut seen: Option<Instant> = None;
+    let mut seen: Option<Duration> = None;
     loop {
+        let now = clock.tick(inst.pid());
         if !inst.is_running() {
             let code = opts
                 .supervisor
@@ -985,7 +1132,7 @@ fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
             keep_log(&log);
             return Err(format!("{HUNG}; log: {}", kept_log(&log).display()));
         }
-        if start.elapsed() > timeout {
+        if now > timeout || start.elapsed() > timeout * 3 {
             inst.stop();
             keep_log(&log);
             return Err(format!(
@@ -1009,12 +1156,13 @@ fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
         }
         if warm {
             if online {
-                seen.get_or_insert_with(Instant::now);
+                seen.get_or_insert(now);
             } else if silent.is_none() && runs(console) {
-                silent = Some(Instant::now());
+                silent = Some(now);
             }
-            let bad = seen.is_some_and(|t| t.elapsed() > STARTED_AFTER_LOAD)
-                || (!online && silent.is_some_and(|t| t.elapsed() > ANSWER_AFTER_LOAD));
+            let since = |t: Duration| now.saturating_sub(t);
+            let bad = seen.is_some_and(|t| since(t) > STARTED_AFTER_LOAD)
+                || (!online && silent.is_some_and(|t| since(t) > ANSWER_AFTER_LOAD));
             let hangs = silent.is_none()
                 && seen.is_none()
                 && start.elapsed() > LOAD_HANGS_AFTER
@@ -1043,7 +1191,8 @@ fn launch(opts: &BootOptions, state: Option<&str>) -> Result<Instance, String> {
         .report
         .grpc_port
         .map(|p| crate::grpc::Emulator::new(p, inst.report.grpc_token.clone()));
-    inst.report.health = check_render(opts.adb_port, &serial, grpc.as_ref());
+    let slack = crate::pc::slack(inst.pid());
+    inst.report.health = check_render(opts.adb_port, &serial, grpc.as_ref(), slack);
     inst.report.seconds = secs(start.elapsed());
     // TB-115: frozen just after its start: no use to ask it to quit, and a new start may work
     if inst.report.health.problem.as_deref() == Some(SILENT) {
@@ -1173,9 +1322,19 @@ fn dir_size(dir: &Path) -> u64 {
     })
 }
 
-/// Saves the warm snapshot of a healthy emulator and records how it was taken.
+/// Saves the warm snapshot of a healthy emulator and its [`SPARE`], and records how they were taken.
+///
+/// TB-145: only from a calm Android. Measured with new states each time (2026-12-31, emulator 37.2.13):
+/// soon after a start 6 of 16 never came back to life, later 2 of 16; standing still during the save
+/// changed nothing. A busy one is not saved at all: the next start is a full one, apps and data stay.
 fn save_snapshot(keep: &Keep, report: &mut BootReport) -> Result<(), String> {
     wait_for_calm(keep.adb_port, &report.serial);
+    if !crate::load::rests(keep.adb_port, &report.serial, CALM_AT_LAST) {
+        forget_record(&keep.avd_dir);
+        return Err(format!(
+            "{BUSY_ANDROID}; the next start is a full one, and the apps stay"
+        ));
+    }
     let mut c = Console::connect(report.console_port, Duration::from_secs(5))?;
     c.set_timeout(Duration::from_secs(180));
     // TB-69: directly before the save, so that no disk write is under way in it
@@ -1183,6 +1342,11 @@ fn save_snapshot(keep: &Keep, report: &mut BootReport) -> Result<(), String> {
         return Err("its disk did not come to rest".into());
     }
     c.command(&format!("avd snapshot save {SNAPSHOT}"))?;
+    // TB-69: a second one, some moments later: one that is bad says nothing about the other. Without
+    // it the first simply stands alone
+    std::thread::sleep(Duration::from_secs(1));
+    let spare = disk_settles(keep.adb_port, &report.serial, DISK)
+        && c.command(&format!("avd snapshot save {SPARE}")).is_ok();
     let _ = prune_quickboot(&keep.avd_dir);
     write_record(
         &keep.avd_dir,
@@ -1193,7 +1357,8 @@ fn save_snapshot(keep: &Keep, report: &mut BootReport) -> Result<(), String> {
             saved_unix: now_unix(),
             gpu_driver: keep.gpu_driver.clone(),
             ram_mb: ram_of(&keep.avd_dir),
-            spare: false,
+            spare,
+            calm: true,
             memory_mb: None,
         },
     )
@@ -1202,103 +1367,209 @@ fn save_snapshot(keep: &Keep, report: &mut BootReport) -> Result<(), String> {
     Ok(())
 }
 
-/// TB-69: saves the same moment again as [`SPARE`]; without it the first state simply stands alone.
-fn save_spare(keep: &Keep, report: &BootReport) {
-    let saved = disk_settles(keep.adb_port, &report.serial, DISK)
-        && Console::connect(report.console_port, Duration::from_secs(5))
-            .and_then(|mut c| {
-                c.set_timeout(Duration::from_secs(60));
-                c.command(&format!("avd snapshot save {SPARE}"))
-            })
-            .is_ok();
-    if let Some(r) = read_record(&keep.avd_dir).filter(|_| saved) {
-        let _ = write_record(&keep.avd_dir, &SnapshotRecord { spare: true, ..r });
+/// Starts from the state that was proven at the stop ([`Instance::prove`]). When it is bad after all,
+/// the other one hardly ever helps (never in 5 such starts on 2026-12-31) and takes as long to try as
+/// a full start does, so that comes next.
+fn launch_saved(opts: &BootOptions, record: &SnapshotRecord) -> Result<Instance, String> {
+    let state = if record.name == SPARE {
+        SPARE
+    } else {
+        SNAPSHOT
+    };
+    let begun = Instant::now();
+    let launched = launch(opts, Some(state));
+    let up = secs(begun.elapsed());
+    let bad = |why: String| {
+        tracing::warn!(avd = %opts.avd, state, up, seconds = secs(begun.elapsed()), why, "the saved state is bad");
+        Err(why)
+    };
+    let inst = match launched {
+        Ok(inst) => inst,
+        Err(e) => return bad(format!("loading the snapshot failed: {e}")),
+    };
+    if !inst.report.health.ok {
+        return Ok(inst); // black: the caller looks at it
     }
+    let slack = crate::pc::slack(inst.pid());
+    let why = match checked(opts.adb_port, &inst.report, slack, 1) {
+        Checked::Good => return Ok(inst),
+        Checked::Bad(why) => why,
+        Checked::Hangs => "Android hung after its state was loaded",
+    };
+    inst.kill();
+    bad(why.into())
 }
 
-/// TB-69: starts from the saved state, and from its spare when the first one is bad. The error of
-/// the last one when none works.
-fn launch_saved(opts: &BootOptions, spare: bool) -> Result<Instance, String> {
-    let mut last = String::new();
-    for state in [Some(SNAPSHOT), spare.then_some(SPARE)]
-        .into_iter()
-        .flatten()
-    {
-        let begun = Instant::now();
-        let launched = launch(opts, Some(state));
-        let up = secs(begun.elapsed());
-        let note = |why: &str| {
-            tracing::warn!(avd = %opts.avd, state, up, seconds = secs(begun.elapsed()), why, "the saved state is bad");
-        };
-        match launched {
-            Ok(inst) if inst.report.health.ok && !works(opts.adb_port, &inst.report.serial) => {
-                last = "the saved state did not work".into();
-                note(&last);
-                inst.kill();
-            }
-            // the spare is of the same moment: it would be as black
-            Ok(inst) if inst.report.health.ok && !draws_apps(opts.adb_port, &inst.report) => {
-                let why = "Android did not open an app after its state was loaded";
-                note(why);
-                inst.kill();
-                return Err(why.into());
-            }
-            Ok(mut inst) => {
-                // the first state is bad: the next stop writes a new one in any case
-                inst.used = state == SPARE;
-                return Ok(inst);
-            }
-            Err(e) => {
-                note(&e);
-                last = format!("loading the snapshot failed: {e}");
-            }
+/// What a look at an emulator with a loaded state found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Checked {
+    Good,
+    Bad(&'static str),
+    /// No result in time: some question got no answer.
+    Hangs,
+}
+
+/// TB-155: all checks of a loaded state together get this long, on a busy PC half as long again. A
+/// good one needs 6 to 9 s, also beside 6 of 8 busy processors. Each check has a limit of its own, but
+/// a state that hung at the wrong moment went through one after the other: 72 s.
+const CHECKS: Duration = Duration::from_secs(20);
+/// For each program more than one; it takes about 4 s.
+const ONE_MORE: Duration = Duration::from_secs(5);
+
+/// Looks whether Android works after its state was loaded and draws `programs` new ones.
+fn checked(adb_port: u16, report: &BootReport, slack: f64, programs: u32) -> Checked {
+    let report = report.clone();
+    let limit = CHECKS + ONE_MORE * (programs - 1);
+    in_time(limit.mul_f64(slack.min(1.5)), move || {
+        // it answers at once or not at all
+        let answers = Duration::from_secs(5).mul_f64(slack.min(2.0));
+        if !echoes_within(adb_port, &report.serial, answers)
+            || !works(adb_port, &report.serial, slack)
+        {
+            Checked::Bad("the saved state did not work")
+        } else if draws_apps(adb_port, &report, slack, programs) {
+            Checked::Good
+        } else {
+            Checked::Bad("Android did not open an app after its state was loaded")
         }
-    }
-    Err(last)
+    })
+    .unwrap_or(Checked::Hangs)
+}
+
+/// The result of `work`, or `None` after `limit`. What still waits then ends by its own limits, at the
+/// latest when the emulator ends.
+fn in_time<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tell.send(work());
+    });
+    told.recv_timeout(limit).ok()
 }
 
 /// Whether a started emulator is of use: its disk finishes writes, and Android starts apps.
-fn works(adb_port: u16, serial: &str) -> bool {
-    disk_settles(adb_port, serial, DISK) && !starts_no_apps(adb_port, serial)
+fn works(adb_port: u16, serial: &str, slack: f64) -> bool {
+    disk_settles(adb_port, serial, DISK.mul_f64(slack))
+        && !starts_no_apps_within(adb_port, serial, slack)
 }
 
 /// TB-84: some states come back with a broken picture: Android's home screen still draws, and with
 /// the first app that opens everything is black until a cold boot. So one of Android's own pages is
-/// opened and looked at (about a second); what cannot be looked at counts as drawn.
-fn draws_apps(adb_port: u16, report: &BootReport) -> bool {
+/// opened and looked at (about a second); what cannot be looked at counts as drawn while Android
+/// still answers. TB-145: a state may also die here, seconds after it was loaded; no picture and no
+/// dialog were taken for a good sign then, and a dead emulator was handed over.
+///
+/// TB-139: that page itself may still be drawn, and all is black from the next screen on, so the home
+/// screen is looked at once more. The emulator also tells it in its log, but only later.
+fn draws_apps(adb_port: u16, report: &BootReport, slack: f64, programs: u32) -> bool {
+    // to test what a run does about a state that is bad all the same
+    if std::env::var_os("TUMR_TRUST_STATE").is_some() {
+        return true;
+    }
     let shell = |c: &str| adb::shell(adb_port, &report.serial, c);
+    let begun = Instant::now();
+    // the emulator may have tried out a broken state before
+    let errors = health::gl_errors(Path::new(&report.log));
+    let step = |what: &str| {
+        tracing::debug!(avd = %report.avd, slack, seconds = secs(begun.elapsed()), "loaded state: {what}");
+    };
+    let alive = || {
+        let limit = Duration::from_secs(4).mul_f64(slack.min(2.0));
+        echoes_within(adb_port, &report.serial, limit)
+    };
+    let grpc = report
+        .grpc_port
+        .map(|p| crate::grpc::Emulator::new(p, report.grpc_token.clone()));
+    let first = grab(adb_port, &report.serial, grpc.as_ref());
     // TB-96: "no answer" and "timeout" are what a state that hangs says, and a busy Android too
     let opened = shell("am start -W -n com.android.settings/.Settings");
+    tracing::debug!(?opened, "loaded state: the first page");
     if opened
         .as_ref()
         .map_or(true, |o| o.contains("Status: timeout"))
     {
-        return app_came(adb_port, &report.serial) && answers(adb_port, &report.serial);
+        // a good state opens it within 1 to 3 s beside 6 of 8 busy processors; seen: 81 s for a dead one
+        let slack = slack.min(1.5);
+        return alive()
+            && app_came(adb_port, &report.serial, slack)
+            && answers(adb_port, &report.serial, slack);
     }
-    let grpc = report
-        .grpc_port
-        .map(|p| crate::grpc::Emulator::new(p, report.grpc_token.clone()));
+    step("a page opened");
     // the home screen slides away first, and that one draws
     std::thread::sleep(Duration::from_millis(800));
-    let mut drawn = false;
-    // an app may need a moment to appear; the broken picture stays black, or of one colour
-    for _ in 0..20 {
-        let seen = grab(adb_port, &report.serial, grpc.as_ref());
-        drawn = seen.width == 0 || seen.ok;
-        if drawn {
-            break;
+    // an app may need a moment to appear; the broken picture stays black, or of one colour. Beside 6
+    // of 8 busy processors a good state draws within a second, a dead one not within 30 s either
+    //
+    // TB-137: the picture also has to change. Instead of going black, a dead state may leave the home
+    // screen standing, which looked like a drawn program.
+    let appears = |before: &Health| {
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(8).mul_f64(slack.min(2.0)) {
+            let seen = grab(adb_port, &report.serial, grpc.as_ref());
+            if seen.width == 0 {
+                return alive().then_some(seen);
+            }
+            if seen.ok && !seen.same_picture(before) {
+                return Some(seen);
+            }
+            std::thread::sleep(Duration::from_millis(400));
         }
-        std::thread::sleep(Duration::from_millis(400));
+        None
+    };
+    let page = appears(&first);
+    step("the page was looked at");
+    let home = |before: &Health| {
+        let _ = shell("am force-stop com.android.settings; input keyevent KEYCODE_HOME");
+        // the home screen comes back
+        std::thread::sleep(Duration::from_millis(800));
+        appears(before)
+    };
+    let Some(mut at_home) = page.and_then(|p| home(&p)) else {
+        tracing::info!(avd = %report.avd, "loaded state: the first page or the home screen does not appear");
+        return false;
+    };
+    step("the home screen was looked at");
+    // Up to here Android's settings may have been running already. Some states draw those, but start no
+    // new program, or draw it black (2026-12-31, Tablet), and the home screen behind it looked like a
+    // good picture. So: a new program, Android's word that it is there, and two looks at it.
+    let opens = || {
+        let said = shell("am start -S -W -n com.android.settings/.Settings");
+        tracing::debug!(?said, "loaded state: a new program");
+        said.is_ok_and(|o| o.contains("Status: ok"))
+    };
+    for nth in 1..=programs {
+        if !(opens() || (alive() && opens())) {
+            return false;
+        }
+        let mut shown = Health::default();
+        for _ in 0..2 {
+            std::thread::sleep(Duration::from_millis(1000));
+            let Some(seen) = appears(&at_home) else {
+                tracing::info!(avd = %report.avd, nth, "loaded state: a new program does not appear");
+                return false;
+            };
+            shown = seen;
+        }
+        step("a new program was looked at");
+        let Some(seen) = home(&shown) else {
+            tracing::info!(avd = %report.avd, nth, "loaded state: the home screen does not come back");
+            return false;
+        };
+        at_home = seen;
     }
-    let _ = shell("am force-stop com.android.settings; input keyevent KEYCODE_HOME");
-    drawn && crate::anr::system_anr(adb_port, &report.serial).is_none()
+    step("both once more");
+    !health::broken_since(Path::new(&report.log), errors)
+        && crate::anr::settle(adb_port, &report.serial)
+        && alive()
 }
 
 /// TB-115: a state may come back in which Android answers every question, but starts no program: the
 /// page asked for never gets a process. A busy Android starts it, only late.
-fn app_came(adb_port: u16, serial: &str) -> bool {
+fn app_came(adb_port: u16, serial: &str, slack: f64) -> bool {
     let begun = Instant::now();
-    while begun.elapsed() < Duration::from_secs(15) {
+    while begun.elapsed() < Duration::from_secs(15).mul_f64(slack) {
         let pid = adb::shell_bytes(
             adb_port,
             serial,
@@ -1316,15 +1587,15 @@ fn app_came(adb_port: u16, serial: &str) -> bool {
 /// TB-96: whether Android itself answers: none of its own parts is reported as hanging, and one
 /// cheap question comes back within 20 s. A state saved from an Android that hung stays like that
 /// for minutes; a cold start takes half a minute.
-fn answers(adb_port: u16, serial: &str) -> bool {
+fn answers(adb_port: u16, serial: &str, slack: f64) -> bool {
     let user = adb::shell_bytes(
         adb_port,
         serial,
         "am get-current-user",
-        Duration::from_secs(20),
+        Duration::from_secs(20).mul_f64(slack),
     );
     user.is_ok_and(|o| is_user(&String::from_utf8_lossy(&o)))
-        && crate::anr::system_anr(adb_port, serial).is_none()
+        && crate::anr::settle(adb_port, serial)
 }
 
 fn is_user(out: &str) -> bool {
@@ -1365,7 +1636,7 @@ fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
     let mut cold_reason = warm.as_ref().err().cloned();
     let mut attempts = 1;
     if let Ok(record) = &warm {
-        match launch_saved(opts, record.spare) {
+        match launch_saved(opts, record) {
             Ok(mut inst) if inst.report.health.ok => {
                 inst.report.attempts = attempts;
                 inst.keep = opts.save_snapshot.then(|| keep.clone());
@@ -1394,7 +1665,7 @@ fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
         attempts += 1;
     }
     let mut inst = match launch(opts, None) {
-        Err(e) if e.starts_with(HUNG) => {
+        Err(e) if e.starts_with(HUNG) && !opts.supervisor.is_closed() => {
             attempts += 1;
             cold_reason = Some(format!("{e}; started again"));
             launch(opts, None)?
@@ -1403,10 +1674,27 @@ fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
     };
     inst.report.cold_reason = cold_reason;
     inst.report.attempts = attempts;
-    if !inst.report.health.ok {
-        let problem = inst.report.health.problem.clone().unwrap_or_default();
+    // TB-141: on a busy PC a black screen may only be a late one: once more before the graphics
+    // card is blamed
+    if !inst.report.health.ok
+        && inst.report.health.width > 0
+        && crate::pc::slack(inst.pid()) >= crate::pc::BUSY
+    {
         inst.stop();
-        return Err(format!("{RENDER_FAILED}: {problem}"));
+        inst = launch(opts, None)?;
+        inst.report.cold_reason =
+            Some("the screen stayed black while the PC was busy; started again".into());
+        inst.report.attempts = attempts + 1;
+    }
+    if !inst.report.health.ok {
+        let health = inst.report.health.clone();
+        inst.stop();
+        let problem = health.problem.unwrap_or_default();
+        return Err(if health.width == 0 {
+            format!("{NO_PICTURE} ({problem})")
+        } else {
+            format!("{RENDER_FAILED}: {problem}")
+        });
     }
     if opts.save_snapshot {
         // OPT-101: the first stop saves the state; here the user would wait about 10 s for it
@@ -1418,6 +1706,19 @@ fn boot_checked(opts: &BootOptions) -> Result<Instance, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TB-155
+    #[test]
+    fn a_check_that_hangs_ends_in_time() {
+        let begun = Instant::now();
+        let slow = in_time(Duration::from_millis(100), || {
+            std::thread::sleep(Duration::from_secs(3));
+            1
+        });
+        assert_eq!(slow, None);
+        assert!(begun.elapsed() < Duration::from_secs(2));
+        assert_eq!(in_time(Duration::from_secs(5), || 2), Some(2));
+    }
 
     /// TB-116: a volume that somebody chose stays.
     #[test]
@@ -1499,6 +1800,7 @@ mod tests {
             gpu_driver: None,
             ram_mb: None,
             spare: false,
+            calm: true,
             memory_mb: None,
         };
         write_record(&d, &r).unwrap();
@@ -1513,6 +1815,13 @@ mod tests {
         assert!(warm_usable(&d, "host", "38.0.1", None)
             .unwrap_err()
             .contains("emulator 37.2.13"));
+        // TB-145: saved from a running phone
+        let running = r#"{"name":"tumr_warm","gpu":"host","emulator":"37.2.13","saved_unix":1}"#;
+        std::fs::write(d.join(RECORD_FILE), running).unwrap();
+        assert!(warm_usable(&d, "host", "37.2.13", None)
+            .unwrap_err()
+            .contains("older TUMR"));
+        write_record(&d, &r).unwrap();
         // HW-07: an older record without a driver is trusted
         assert!(warm_usable(&d, "host", "37.2.13", Some("32.0.101.8860")).is_ok());
         let with = SnapshotRecord {
@@ -1546,6 +1855,7 @@ mod tests {
             gpu_driver: None,
             ram_mb: None,
             spare: false,
+            calm: true,
             memory_mb,
         };
         let plenty = 20_000;

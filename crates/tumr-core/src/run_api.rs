@@ -234,6 +234,10 @@ fn watch_system_dialogs(state: &ApiState, serial: String) {
             if !news.came() && i % 4 != 0 {
                 continue;
             }
+            // TB-138: Android's own user interface is the business of the emulator's watcher
+            if emulator && tumr_device::anr::system_anr(port, &serial).is_some() {
+                continue;
+            }
             let Some(found) = tumr_device::ui::dump(port, &serial)
                 .ok()
                 .and_then(|n| anr_dialog(&n))
@@ -319,6 +323,15 @@ fn check_drawn_later(state: &ApiState, serial: String) {
             let Some(report) = weak.upgrade().and_then(|s| gpu_of(&s)) else {
                 return;
             };
+            // read now: a run notes its app only after it has asked for these looks
+            let package = weak.upgrade().map_or_else(String::new, |s| {
+                s.run_info
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_ref()
+                    .filter(|r| r.serial == serial)
+                    .map_or_else(String::new, |r| r.package.clone())
+            });
             let display = report
                 .grpc_port
                 .map(|p| tumr_device::grpc::Emulator::new(p, report.grpc_token.clone()));
@@ -328,8 +341,11 @@ fn check_drawn_later(state: &ApiState, serial: String) {
                     tumr_device::health::check_display(port, &serial, &d, new)
                 })
                 .or_else(|| {
-                    (nth == 0)
-                        .then(|| tumr_device::health::check_app_drawn(port, &serial))
+                    (nth <= 1)
+                        .then(|| {
+                            tumr_device::health::check_app_drawn(port, &serial)
+                                .or_else(|| home_stays(port, &serial, &report.health, &package))
+                        })
                         .flatten()
                 });
             let Some(state) = weak.upgrade().filter(|_| same()) else {
@@ -375,9 +391,37 @@ fn check_drawn_later(state: &ApiState, serial: String) {
     });
 }
 
+/// TB-137: a broken graphics session may leave the home screen standing instead of going black, while
+/// Android says that the app is in front. Two looks, as the app may be on its way in.
+pub(crate) fn home_stays(
+    port: u16,
+    serial: &str,
+    home: &tumr_device::health::Health,
+    package: &str,
+) -> Option<&'static str> {
+    let still = || {
+        let raw = tumr_device::adb::shell_bytes(
+            port,
+            serial,
+            "screencap",
+            std::time::Duration::from_secs(20),
+        );
+        raw.is_ok_and(|r| tumr_device::health::assess(&r).same_picture(home))
+            && tumr_device::app::in_front(port, serial, package)
+    };
+    if package.is_empty() || !still() {
+        return None;
+    }
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    still().then_some(tumr_device::health::APP_NOT_DRAWN)
+}
+
 /// When TUMR looks whether a started app is on the emulator's screen, each after the one before.
-const LOOKS: [std::time::Duration; 3] = [
-    std::time::Duration::from_secs(8),
+/// The first one comes early: a saved state may pass every check and still go black with the app
+/// (2027-01-01, 1 of about 50 starts).
+const LOOKS: [std::time::Duration; 4] = [
+    std::time::Duration::from_secs(3),
+    std::time::Duration::from_secs(5),
     std::time::Duration::from_secs(8),
     std::time::Duration::from_secs(14),
 ];
@@ -2369,6 +2413,11 @@ impl AnrNews {
         let (lines, next) = b.lock().unwrap_or_else(PoisonError::into_inner).read(&f, 1);
         self.seen.set(next);
         !lines.is_empty()
+    }
+
+    /// Like [`Self::came`], but `false` as long as there is no live log to look at.
+    pub(crate) fn told(&self) -> bool {
+        (self.live)().is_some() && self.came()
     }
 }
 

@@ -303,6 +303,11 @@ pub const HOME_SUMMARY: &str = "home.summary";
 pub const HOME_ICON: &str = "home.icon";
 /// MATE-170: another name for a recent project (`{path, name}`); an empty one: its folder's again.
 pub const HOME_RENAME: &str = "home.rename";
+/// Takes a project off the list (`{path}`); its folder stays. Scope: admin.
+pub const HOME_REMOVE: &str = "home.remove";
+/// Moves a listed project's folder to the Recycle Bin and takes it off the list (`{path, confirm}`).
+/// Scope: admin, after a person said yes in the window.
+pub const HOME_DELETE: &str = "home.delete";
 /// `logs.tail` [`LogsParams`] → `{ lines: [{seq, at_ms, source, level, tag, pid, text}], cursor }`:
 /// the run's tool output (`tool`), progress (`tumr`) and the app's device log (`logcat`).
 /// Scope: observe.

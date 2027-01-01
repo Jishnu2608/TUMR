@@ -82,12 +82,39 @@ fn part_of(exe: &str) -> &'static str {
     }
 }
 
+/// The program that Android runs in; the emulator's helpers wait like everything else.
+fn is_android(exe: &str) -> bool {
+    exe.to_ascii_lowercase().starts_with("qemu-system")
+}
+
+/// Somebody looks at an emulator, or waits for it.
+fn wanted(state: &ApiState, busy: bool) -> bool {
+    busy || !state
+        .booting
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty()
+        || state.preview.get().is_some_and(|p| p.clients() > 0)
+}
+
+/// TB-144: Android gives its own parts and every app a few seconds for an answer; beside a build or a
+/// scan the emulator does not get them. So it goes first while somebody uses it. Measured 2026-12-31
+/// with 6 of 8 processors busy: an app opens in 2.4 to 2.5 s instead of 2.7 s to more than 10 s. An
+/// emulator uses up to four processors, so a PC with no more than those keeps the usual order.
+fn preferred(pc: Pc, wanted: bool) -> bool {
+    wanted && pc.cores > 4
+}
+
 fn is_build(part: &str) -> bool {
     matches!(part, "java" | "build")
 }
 
 #[derive(Debug)]
 struct Seen {
+    /// TB-144: the emulator goes before other programs ([`preferred`]).
+    preferred: bool,
+    /// TB-144: it was taken out of Windows' power throttling.
+    full_speed: bool,
     part: &'static str,
     cpu: Duration,
     /// Since when a Java program does nothing.
@@ -156,6 +183,7 @@ pub fn start(state: &ApiState) {
 }
 
 /// One look; `took`: the time since the one before.
+#[allow(clippy::too_many_lines)] // one step after the other
 fn look(state: &ApiState, pc: Pc, took: Duration) {
     let mut ours = state.supervisor.all_pids();
     ours.push(std::process::id());
@@ -177,6 +205,7 @@ fn look(state: &ApiState, pc: Pc, took: Duration) {
         .current
         .is_some()
         || tool_works(state);
+    let prefer = preferred(pc, wanted(state, busy));
     let memory = tumr_device::pc::free_memory();
     guard(state, memory);
     let limit = idle_limit(memory);
@@ -204,7 +233,15 @@ fn look(state: &ApiState, pc: Pc, took: Duration) {
             cpu,
             idle: now,
             free: None,
+            preferred: false,
+            full_speed: false,
         });
+        if !s.full_speed && is_android(name) {
+            if let Err(e) = tumr_platform::process::full_speed(pid) {
+                tracing::warn!(error = %e, "Windows keeps slowing the emulator down");
+            }
+            s.full_speed = true;
+        }
         let share = cpu.saturating_sub(s.cpu).as_secs_f64() / took.as_secs_f64().max(0.1);
         s.cpu = cpu;
         if busy || share > NOTHING {
@@ -214,6 +251,11 @@ fn look(state: &ApiState, pc: Pc, took: Duration) {
             // ended meanwhile: nothing to do
             let _ = tumr_platform::process::leave_free(pid, free);
             s.free = Some(free);
+        }
+        if s.preferred != (prefer && is_android(name)) {
+            // ended meanwhile: nothing to do
+            let _ = tumr_platform::process::prefer(pid, !s.preferred);
+            s.preferred = !s.preferred;
         }
         if s.part == "java" && now.duration_since(s.idle) >= limit {
             idle.push(pid);
@@ -322,6 +364,17 @@ fn end_java(state: &ApiState, pids: &[u32], limit: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TB-144
+    #[test]
+    fn only_a_wanted_android_goes_first() {
+        let pc = |cores| Pc { cores, memory: 0 };
+        assert!(preferred(pc(8), true));
+        assert!(!preferred(pc(8), false), "nobody looks at it");
+        assert!(!preferred(pc(4), true), "it would take the whole PC");
+        assert!(is_android("qemu-system-x86_64-headless.exe"));
+        assert!(!is_android("netsimd.exe") && !is_android("java.exe"));
+    }
 
     const GB: u64 = 1 << 30;
 

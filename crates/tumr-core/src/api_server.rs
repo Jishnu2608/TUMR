@@ -323,6 +323,8 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         | methods::DIAGNOSTICS_FLAG
         | methods::HOME_ICON
         | methods::HOME_RENAME
+        | methods::HOME_REMOVE
+        | methods::HOME_DELETE
         | methods::HOME_SUMMARY => Some(Scope::Admin),
         // USB-702: read-only methods are listed; anything else — a method added later without a
         // scope here — needs admin, so it is never reachable by an agent by accident
@@ -518,6 +520,8 @@ fn may_change_device(req: &Request) -> bool {
         | methods::HOME_SUMMARY
         | methods::HOME_ICON
         | methods::HOME_RENAME
+        | methods::HOME_REMOVE
+        | methods::HOME_DELETE
         | methods::APPROVALS_LIST => false,
         methods::SESSION_START => ["apk", "package"].iter().any(|k| !req.params[k].is_null()),
         m => !matches!(required_scope(m), None | Some(Scope::Observe)),
@@ -926,6 +930,8 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
         methods::HOME_SUMMARY => crate::home_api::summary(state, id),
         methods::HOME_ICON => crate::home_api::icon(state, id, &req.params),
         methods::HOME_RENAME => crate::home_api::rename(state, id, &req.params),
+        methods::HOME_REMOVE => crate::home_api::remove(state, id, &req.params),
+        methods::HOME_DELETE => crate::home_api::delete(state, id, &req.params),
         methods::LOGS_TAIL => with_target(id, &req.params, |id, p: LogsParams| {
             crate::diag_api::logs(state, id, &p)
         }),

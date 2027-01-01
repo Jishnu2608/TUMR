@@ -124,28 +124,35 @@ pub fn tree_cpu_time(pid: u32, without: &[&str]) -> Duration {
         .sum()
 }
 
-/// How much of the PC's processors was used during `over`, 0 to 1.
+/// All processors of the PC together since its start: the time without work, and all time.
 #[must_use]
-pub fn pc_load(over: Duration) -> f64 {
+pub fn pc_times() -> Option<(Duration, Duration)> {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::GetSystemTimes;
     let ticks = |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-    let read = || {
-        // SAFETY: FILETIME is plain data; three valid out-pointers.
-        let (mut idle, mut kernel, mut user): (FILETIME, FILETIME, FILETIME) =
-            unsafe { std::mem::zeroed() };
-        // SAFETY: as above. Kernel time includes the idle time.
-        let ok = unsafe { GetSystemTimes(&raw mut idle, &raw mut kernel, &raw mut user) } != 0;
-        ok.then(|| (ticks(&idle), ticks(&kernel) + ticks(&user)))
-    };
-    let before = read();
+    // SAFETY: FILETIME is plain data; three valid out-pointers.
+    let (mut idle, mut kernel, mut user): (FILETIME, FILETIME, FILETIME) =
+        unsafe { std::mem::zeroed() };
+    // SAFETY: as above. Kernel time includes the idle time.
+    let ok = unsafe { GetSystemTimes(&raw mut idle, &raw mut kernel, &raw mut user) } != 0;
+    // in steps of 100 ns
+    let time = |t: u64| Duration::from_micros(t / 10);
+    ok.then(|| (time(ticks(&idle)), time(ticks(&kernel) + ticks(&user))))
+}
+
+/// How much of the PC's processors was used during `over`, 0 to 1.
+#[must_use]
+pub fn pc_load(over: Duration) -> f64 {
+    let before = pc_times();
     std::thread::sleep(over);
-    let (Some((idle, all)), Some((idle2, all2))) = (before, read()) else {
+    let (Some((idle, all)), Some((idle2, all2))) = (before, pc_times()) else {
         return 0.0;
     };
-    #[allow(clippy::cast_precision_loss)] // a share
-    let share = idle2.saturating_sub(idle) as f64 / all2.saturating_sub(all).max(1) as f64;
-    (1.0 - share).clamp(0.0, 1.0)
+    let all = all2.saturating_sub(all).as_secs_f64();
+    if all <= 0.0 {
+        return 0.0;
+    }
+    (1.0 - idle2.saturating_sub(idle).as_secs_f64() / all).clamp(0.0, 1.0)
 }
 
 /// The processors a process may use: all that this program has but `free` of them (0: all). What it
@@ -318,6 +325,56 @@ pub fn disinherit_std_handles() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// TB-144: takes a process out of Windows' power throttling. Windows 11 puts programs without a window
+/// on the slow cores of a processor that has fast and slow ones. For the headless emulator that means
+/// starts two to three times as long and Android's own parts too late for their limits (Google's issue
+/// 572278410; the emulator does this itself from 37.3.6 on).
+pub fn full_speed(pid: u32) -> io::Result<()> {
+    use windows_sys::Win32::System::Threading::{
+        ProcessPowerThrottling, SetProcessInformation, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+        PROCESS_SET_INFORMATION,
+    };
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        // we decide about the speed, and it is not reduced
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: 0,
+    };
+    let size = u32::try_from(std::mem::size_of_val(&state)).unwrap_or(0);
+    with_rights(pid, PROCESS_SET_INFORMATION, |h| {
+        // SAFETY: a valid handle, and the struct that belongs to this information class.
+        let ok = unsafe {
+            SetProcessInformation(h, ProcessPowerThrottling, (&raw const state).cast(), size)
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    })
+}
+
+/// TB-144: lets a process go before programs of normal priority when all processors are busy, or
+/// takes that back. Never above what Windows itself needs.
+pub fn prefer(pid: u32, on: bool) -> io::Result<()> {
+    use windows_sys::Win32::System::Threading::{
+        SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+        PROCESS_SET_INFORMATION,
+    };
+    let class = if on {
+        ABOVE_NORMAL_PRIORITY_CLASS
+    } else {
+        NORMAL_PRIORITY_CLASS
+    };
+    with_rights(pid, PROCESS_SET_INFORMATION, |h| {
+        // SAFETY: a valid handle with the right to set the priority.
+        if unsafe { SetPriorityClass(h, class) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    })
 }
 
 /// Whether a process with this id currently exists.

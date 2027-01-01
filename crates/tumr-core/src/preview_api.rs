@@ -146,7 +146,12 @@ fn current_target(state: &ApiState) -> Option<Target> {
         grpc_token: r.grpc_token.clone(),
         width: r.health.width,
         height: r.health.height,
-        view: crate::fold_api::view(state, &r.serial, &r.avd),
+        // closed on its cover screen, or showing another size: only that part of its screen
+        view: crate::fold_api::view(state, &r.serial, &r.avd).or_else(|| {
+            let size = device_api::other_size(&r.serial)?;
+            let panel = (r.health.width, r.health.height);
+            Some(crate::custom_sizes::shown_part(panel, size))
+        }),
         phone: None,
     })
 }

@@ -63,3 +63,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 
 [lints]
 workspace = true
+
+[build-dependencies]
+tauri-winres = "0.3"

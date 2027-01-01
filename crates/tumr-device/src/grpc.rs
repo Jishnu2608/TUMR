@@ -23,12 +23,22 @@ pub struct ImageFormat {
     /// 0 = PNG, 1 = RGBA8888, 2 = RGB888
     #[prost(int32, tag = "1")]
     pub format: i32,
+    /// Only in answers.
+    #[prost(message, optional, tag = "2")]
+    pub rotation: Option<Rotation>,
     #[prost(uint32, tag = "3")]
     pub width: u32,
     #[prost(uint32, tag = "4")]
     pub height: u32,
     #[prost(uint32, tag = "5")]
     pub display: u32,
+}
+
+/// How the picture is turned: 0 upright, 1 landscape, 2 upside down, 3 landscape the other way.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Rotation {
+    #[prost(int32, tag = "1")]
+    pub rotation: i32,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -299,6 +309,7 @@ impl Emulator {
             width,
             height,
             display: 0,
+            rotation: None,
         }))?;
         g.server_streaming(req, path, ProstCodec::<ImageFormat, Image>::default())
             .await
@@ -328,6 +339,24 @@ impl Emulator {
     }
 
     /// `getStatus`: emulator version, uptime (ms), booted.
+    /// TB-154: how the emulator is turned now ([`Rotation`]).
+    pub fn turned(&self) -> Res<i32> {
+        let img: Image = block(self.unary(
+            "getScreenshot",
+            ImageFormat {
+                format: 2,
+                width: 32,
+                height: 32,
+                display: 0,
+                rotation: None,
+            },
+        ))?;
+        Ok(img
+            .format
+            .and_then(|f| f.rotation)
+            .map_or(0, |r| r.rotation))
+    }
+
     pub fn status(&self) -> Res<EmulatorStatus> {
         block(self.unary::<Empty, EmulatorStatus>("getStatus", Empty {}))
     }
@@ -341,6 +370,7 @@ impl Emulator {
                 width,
                 height,
                 display: 0,
+                rotation: None,
             },
         ))?;
         let (w, h) = img.format.map_or((0, 0), |f| (f.width, f.height));

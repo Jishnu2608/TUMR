@@ -678,9 +678,10 @@ enum SizeAction {
         /// Screen diagonal in inches, only for the label.
         #[arg(long)]
         diagonal: Option<f64>,
-        /// Exact: an emulator of its own with exactly this screen (no black edges). Switching to
-        /// or between exact sizes restarts it (about 1.5 minutes); about 1 GB of disk once.
-        /// Without it: fast, on the standard emulator (seconds).
+        /// Exact: an emulator of its own with exactly this screen, sharp for wide sizes too. Each
+        /// switch to it starts it fresh (about half a minute, the first time about 1.5 minutes); 6 GB
+        /// of free disk space while it runs, about 1 GB of it stays. Without it: fast, on the
+        /// standard emulator (seconds).
         #[arg(long)]
         exact: bool,
     },
@@ -1739,7 +1740,7 @@ async fn status(target: &CoreTarget, json: bool) -> ExitCode {
                 if let Some(note) = session
                     .ok()
                     .as_ref()
-                    .and_then(|s| s["device_note"].as_str())
+                    .and_then(|s| s["device_note"].as_str().or(s["restart_note"].as_str()))
                 {
                     println!("\n{note}");
                 }

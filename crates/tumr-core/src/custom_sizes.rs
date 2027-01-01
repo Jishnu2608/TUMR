@@ -6,8 +6,8 @@
 //!
 //! "Exact" sizes (the middle way, owner 2026-12-17) use one shared emulator, `custom`: before
 //! each start TUMR writes the size into its hardware definition and boots it without a
-//! snapshot (a snapshot fits one screen only). The window then has the exact shape; a switch
-//! between exact sizes restarts that emulator (about 1.5 minutes); about 1 GB of disk once.
+//! snapshot (a snapshot fits one screen only). Every pixel is then real; a switch between exact
+//! sizes starts that emulator fresh (about half a minute); see [`EXACT_NEEDS`] for the disk.
 
 use std::path::{Path, PathBuf};
 
@@ -154,6 +154,27 @@ pub fn load(data_root: &Path) -> Vec<CustomSize> {
         .unwrap_or_default()
 }
 
+/// TB-148: where Android draws a screen of `size` on an emulator whose own screen is `panel`: as large
+/// as it fits, in the middle (x, y, width, height).
+#[must_use]
+pub fn shown_part(panel: (u32, u32), size: (u32, u32)) -> (u32, u32, u32, u32) {
+    let (pw, ph) = (u64::from(panel.0), u64::from(panel.1));
+    let (w, h) = (u64::from(size.0.max(1)), u64::from(size.1.max(1)));
+    // width-bound or height-bound, whichever is tighter
+    let (vw, vh) = if pw * h <= ph * w {
+        (pw, h * pw / w)
+    } else {
+        (w * ph / h, ph)
+    };
+    let small = |v: u64| u32::try_from(v & !1).unwrap_or(u32::MAX);
+    let (vw, vh) = (small(vw).max(2), small(vh).max(2));
+    ((panel.0 - vw) / 2, (panel.1 - vh) / 2, vw, vh)
+}
+
+/// What an exact size needs on the disk: about 1 GB that stays, and 4.3 GB while it runs (the
+/// emulator writes the phone's memory there and deletes it at the stop).
+pub const EXACT_NEEDS: u64 = 6 << 30;
+
 /// Written to a temporary file and renamed, so a half-written list never stays behind.
 fn save(data_root: &Path, list: &[CustomSize]) -> Result<(), String> {
     let f = file(data_root);
@@ -175,8 +196,11 @@ pub fn find(data_root: &Path, id: &str) -> Option<CustomSize> {
 ///
 /// # Errors
 /// The size is outside the limits, or the list cannot be written.
-pub fn add(data_root: &Path, s: CustomSize) -> Result<CustomSize, String> {
+pub fn add(data_root: &Path, mut s: CustomSize) -> Result<CustomSize, String> {
     s.check()?;
+    // TB-148: no screen has an odd number of pixels, and pictures and videos of one do not work
+    s.width &= !1;
+    s.height &= !1;
     let mut list = load(data_root);
     list.retain(|x| x.name != s.name);
     list.push(s.clone());
@@ -212,6 +236,21 @@ mod tests {
             diagonal_in: None,
             exact: false,
         }
+    }
+
+    /// TB-148: measured on the standard emulator (1080 x 2400).
+    #[test]
+    fn a_size_is_shown_in_the_middle_of_the_emulators_screen() {
+        let on = |w, h| shown_part((1080, 2400), (w, h));
+        assert_eq!(on(1080, 2400), (0, 0, 1080, 2400));
+        assert_eq!(on(1080, 2340), (0, 30, 1080, 2340), "compact");
+        assert_eq!(on(1440, 3120), (0, 30, 1080, 2340), "large");
+        assert_eq!(on(2000, 1200), (0, 876, 1080, 648), "a wide tablet");
+        assert_eq!(
+            on(1080, 3000),
+            (108, 0, 864, 2400),
+            "longer than the emulator"
+        );
     }
 
     #[test]

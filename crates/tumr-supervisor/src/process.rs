@@ -202,6 +202,7 @@ struct Inner {
     /// Shared jobs by group name.
     groups: Mutex<HashMap<String, KillOnCloseJob>>,
     shutdown: AtomicBool,
+    closed: AtomicBool,
 }
 
 impl Inner {
@@ -300,6 +301,9 @@ fn monitor(inner: &Weak<Inner>) {
     }
 }
 
+/// Why nothing starts any more.
+pub const CLOSED: &str = "TUMR is stopping";
+
 /// The Supervisor. Cloning shares the same process table.
 #[derive(Debug, Clone)]
 pub struct Supervisor {
@@ -355,6 +359,10 @@ impl Supervisor {
         String,
     > {
         let mut procs = self.inner.lock();
+        // asked with the table locked: what starts now is seen by the shutdown that follows
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(CLOSED.into());
+        }
         if let Some(e) = procs.get(&spec.name) {
             if matches!(e.state, RunState::Running | RunState::Restarting) {
                 return Err(format!("{} is already running", spec.name));
@@ -517,8 +525,21 @@ impl Supervisor {
         procs.remove(name);
     }
 
+    /// TB-143: nothing new starts from now on; what runs goes on. The first step of a Core that
+    /// ends: an emulator that was just starting began anew after its end, and nobody owned it.
+    pub fn close(&self) {
+        self.inner.closed.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether [`Self::close`] was called.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.inner.closed.load(Ordering::SeqCst)
+    }
+
     /// Stops everything and ends the monitor (Core shutdown).
     pub fn shutdown(&self) {
+        self.close();
         self.inner.shutdown.store(true, Ordering::SeqCst);
         self.inner
             .groups

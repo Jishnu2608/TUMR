@@ -35,3 +35,6 @@ serde_json = "1"
 
 [lints]
 workspace = true
+
+[build-dependencies]
+tauri-winres = "0.3"

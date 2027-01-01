@@ -36,6 +36,12 @@ pub fn fallback(choice: &Choice) -> Option<&'static str> {
     (ours && !software).then_some(SOFTWARE_MODE)
 }
 
+/// TB-141: the same after the first time; the next start tries the graphics card again.
+pub const FALLBACK_ONCE_NOTE: &str = "The emulator could not draw with this PC's graphics card this time, so TUMR started it with software graphics (`swiftshader`). Everything works, but the preview is slower. The next start tries the graphics card again.";
+
+/// So many starts in a row must fail with the graphics card before software graphics stay.
+const STRIKES: u32 = 2;
+
 /// Where a mode came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -63,6 +69,32 @@ pub struct Choice {
 struct Remembered {
     emulator: String,
     gpu: String,
+    /// TB-141: starts in a row at which the graphics card did not draw.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    strikes: u32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde asks for a reference
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// What to remember after the graphics card did not draw once more.
+fn struck(before: Option<&Remembered>, emulator: &str) -> Remembered {
+    let strikes = before
+        .filter(|r| r.emulator == emulator)
+        .map_or(0, |r| r.strikes)
+        + 1;
+    let gpu = if strikes >= STRIKES {
+        SOFTWARE_MODE
+    } else {
+        DEFAULT_MODE
+    };
+    Remembered {
+        emulator: emulator.to_string(),
+        gpu: gpu.to_string(),
+        strikes,
+    }
 }
 
 /// The emulator mode for a name (HW-12: older names map to their current meaning).
@@ -176,15 +208,25 @@ pub fn graphics(state: &ApiState) -> tumr_env::capabilities::EmulatorGraphics {
     }
 }
 
-/// HW-01: tells the user (Problems, Device) that TUMR switched to software graphics.
+/// HW-01: tells the user (Problems, Device) that TUMR switched to software graphics. TB-141: they stay
+/// only after the second such start in a row, for one may be the PC's bad moment.
 pub fn note_fallback(state: &ApiState) {
+    let note = emulator_version(state).map_or(FALLBACK_NOTE, |emulator| {
+        let r = struck(read_remembered(&state.data_root).as_ref(), &emulator);
+        write_remembered(state, &r);
+        if r.strikes < STRIKES {
+            FALLBACK_ONCE_NOTE
+        } else {
+            FALLBACK_NOTE
+        }
+    });
     state
         .diag
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .problem(tumr_diagnostics::from_message(
             "render",
-            FALLBACK_NOTE,
+            note,
             tumr_diagnostics::Category::Device,
         ));
 }
@@ -197,12 +239,17 @@ pub fn remember(state: &ApiState, mode: &str) {
     let r = Remembered {
         emulator,
         gpu: mode.to_string(),
+        strikes: 0,
     };
-    if read_remembered(&state.data_root).as_ref() == Some(&r) {
+    write_remembered(state, &r);
+}
+
+fn write_remembered(state: &ApiState, r: &Remembered) {
+    if read_remembered(&state.data_root).as_ref() == Some(r) {
         return;
     }
     let path = state.data_root.join(REMEMBERED_FILE);
-    match serde_json::to_vec_pretty(&r) {
+    match serde_json::to_vec_pretty(r) {
         Ok(bytes) => {
             if let Err(e) = std::fs::write(&path, bytes) {
                 tracing::warn!(error = %e, "could not remember the GPU mode");
@@ -228,6 +275,19 @@ mod tests {
         assert_eq!(d(None, "").source, Source::Remembered);
         let none = decide(None, "", None, v, false).unwrap();
         assert_eq!((none.mode.as_str(), none.source), ("host", Source::Default));
+    }
+
+    /// TB-141: one bad moment does not make every later start slow.
+    #[test]
+    fn software_graphics_stay_after_the_second_time() {
+        let one = struck(None, "37");
+        assert_eq!((one.gpu.as_str(), one.strikes), ("host", 1));
+        let two = struck(Some(&one), "37");
+        assert_eq!((two.gpu.as_str(), two.strikes), ("swiftshader", 2));
+        assert_eq!(struck(Some(&two), "38").gpu, "host", "a new emulator");
+        let old: Remembered =
+            serde_json::from_str(r#"{"emulator":"37","gpu":"swiftshader"}"#).unwrap();
+        assert_eq!(old.strikes, 0, "a file from before");
     }
 
     #[test]

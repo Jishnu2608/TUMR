@@ -19,6 +19,26 @@ pub struct Health {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The brightness of some samples, to tell two pictures apart ([`Health::same_picture`]).
+    #[serde(skip)]
+    pub(crate) sketch: Vec<u8>,
+}
+
+impl Health {
+    /// TB-137: whether both show the same screen. A broken graphics session does not always end in
+    /// black: the last picture, mostly the home screen, may simply stay there (2027-01-01, Tablet),
+    /// while Android says that the app is in front.
+    #[must_use]
+    pub fn same_picture(&self, other: &Self) -> bool {
+        let n = self.sketch.len();
+        if n == 0 || (self.width, self.height, n) != (other.width, other.height, other.sketch.len())
+        {
+            return false;
+        }
+        let pairs = self.sketch.iter().zip(&other.sketch);
+        // an icon or a widget on the home screen may change, and an app changes far more
+        pairs.filter(|(a, b)| a.abs_diff(**b) > 12).count() * 100 < n * 3
+    }
 }
 
 /// Minimum share of lit pixels for a healthy launcher screen.
@@ -122,6 +142,20 @@ pub fn gl_errors(log: &std::path::Path) -> usize {
     })
 }
 
+/// TB-139: the emulator's graphics session is broken for good: everything is black from the second
+/// screen on, at every start from that saved state. Measured 2026-12-31: 470 such errors in one start,
+/// none in any healthy one.
+#[must_use]
+pub fn session_broken(log: &std::path::Path) -> bool {
+    broken_since(log, 0)
+}
+
+/// The same for the time since the log had `before` such errors.
+#[must_use]
+pub fn broken_since(log: &std::path::Path, before: usize) -> bool {
+    gl_errors(log).saturating_sub(before) >= GL_ERRORS
+}
+
 /// The display shows one single colour while Android's own picture has content. Android's picture
 /// alone does not tell: it was right while the display was white.
 fn display_broken(display: &Health, android: &Health) -> bool {
@@ -166,12 +200,17 @@ pub fn assess_pixels(w: u32, h: u32, body: &[u8]) -> Health {
     let step = (((bottom - top) * w) / 40_000).max(1);
     let (mut seen, mut lit) = (0usize, 0usize);
     let mut colours = std::collections::HashSet::new();
+    let mut sketch = Vec::new();
     let mut i = top * w;
     while i < bottom * w {
         let p = &body[i * 4..i * 4 + 4];
         let (r, g, b) = (u32::from(p[0]), u32::from(p[1]), u32::from(p[2]));
+        let bright = (r * 3 + g * 6 + b) / 10;
+        if seen % 16 == 0 {
+            sketch.push(u8::try_from(bright).unwrap_or(u8::MAX));
+        }
         seen += 1;
-        if (r * 3 + g * 6 + b) / 10 > 24 {
+        if bright > 24 {
             lit += 1;
         }
         if colours.len() < 1024 {
@@ -192,6 +231,7 @@ pub fn assess_pixels(w: u32, h: u32, body: &[u8]) -> Health {
         lit: (lit * 1000.0).round() / 1000.0,
         colours: colours.len(),
         ok,
+        sketch,
         problem: (!ok).then(|| {
             "the screen is black although Android reports the system as running (GPU / snapshot mismatch)".to_string()
         }),
@@ -273,6 +313,34 @@ pub(crate) mod tests {
         assert_eq!(super::gl_errors(&log), 2);
         std::fs::remove_file(&log).unwrap();
         assert_eq!(super::gl_errors(&log), 0);
+    }
+
+    #[test]
+    fn a_picture_that_stays_is_recognised() {
+        #[allow(clippy::cast_possible_truncation)]
+        let home = |clock: u8| {
+            assess(&frame(108, 240, move |x, y| {
+                if x < 8 && (100..110).contains(&y) {
+                    [clock, clock, clock, 255]
+                } else {
+                    [(x * 2) as u8, y as u8, 120, 255]
+                }
+            }))
+        };
+        let app = assess(&frame(108, 240, |_, y| {
+            if y % 9 == 0 {
+                [20, 20, 20, 255]
+            } else {
+                [250, 250, 250, 255]
+            }
+        }));
+        assert!(
+            home(0).same_picture(&home(255)),
+            "only a small part changed"
+        );
+        assert!(!home(0).same_picture(&app));
+        // no picture is never the same as another
+        assert!(!Health::default().same_picture(&Health::default()));
     }
 
     #[test]

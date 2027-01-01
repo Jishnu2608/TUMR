@@ -106,6 +106,7 @@ fn prune_old_records(db: &tumr_storage::Db, paths: &CorePaths) {
 }
 
 /// Runs the Core until `shutdown` completes.
+#[allow(clippy::too_many_lines)] // one step after the other
 pub async fn run<F>(paths: &CorePaths, shutdown: F) -> Result<RunOutcome, LockError>
 where
     F: Future<Output = ()>,
@@ -203,6 +204,8 @@ where
         uptime_s = started.elapsed().as_secs(),
         "shutdown requested; stopping"
     );
+    // TB-143: a start that is under way ends here instead of beginning again
+    state.supervisor.close();
     let _ = stop_tx.send(true);
     let _ = server.await;
     // The active session ends with the Core; then its emulators and every supervised process.

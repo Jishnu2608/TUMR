@@ -41,6 +41,8 @@ pub mod package;
 #[cfg(windows)]
 pub mod process;
 #[cfg(windows)]
+pub mod recycle;
+#[cfg(windows)]
 pub mod registry;
 #[cfg(windows)]
 pub mod secure_file;

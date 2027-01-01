@@ -1420,11 +1420,8 @@ pub fn size_remove(state: &ApiState, id: Id, name: &str) -> Response {
 
 /// Whether the AVD in `dir` has the product's warm snapshot (and its record).
 fn snapshot_ready(dir: &Path) -> bool {
-    tumr_device::emulator::read_record(dir).is_some()
-        && dir
-            .join("snapshots")
-            .join(tumr_device::emulator::SNAPSHOT)
-            .is_dir()
+    tumr_device::emulator::read_record(dir)
+        .is_some_and(|r| r.calm && dir.join("snapshots").join(r.name).is_dir())
 }
 
 /// `device.prepare` (AUD-P1-45): boots a profile's emulator once in the background so its warm
@@ -1612,11 +1609,46 @@ pub(crate) fn apply_display(
     if !serial.starts_with("emulator-") {
         return Some(Err("display sizes apply to emulators only".into()));
     }
-    Some(
-        tumr_device::adb::shell(state.adb_port, serial, &cmd)
-            .map(|_| cmd)
-            .map_err(|e| e.to_string()),
-    )
+    let done = tumr_device::adb::shell(state.adb_port, serial, &cmd);
+    if done.is_ok() {
+        let size = match crate::custom_sizes::find(&state.data_root, profile) {
+            Some(c) => (!c.exact).then_some((c.width, c.height)),
+            None => tumr_device::catalog::display_on_host(profile)
+                .flatten()
+                .map(|p| (p.width, p.height)),
+        };
+        let mut all = sizes();
+        all.retain(|(s, _)| s != serial);
+        all.extend(size.map(|s| (serial.to_string(), s)));
+    }
+    Some(done.map(|_| cmd).map_err(|e| e.to_string()))
+}
+
+/// TB-148: emulators that show another size than their own screen has, and which.
+static SIZES: std::sync::Mutex<Vec<(String, (u32, u32))>> = std::sync::Mutex::new(Vec::new());
+
+fn sizes() -> std::sync::MutexGuard<'static, Vec<(String, (u32, u32))>> {
+    SIZES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The size this emulator shows, when it is not its own.
+pub(crate) fn other_size(serial: &str) -> Option<(u32, u32)> {
+    sizes().iter().find(|(s, _)| s == serial).map(|(_, z)| *z)
+}
+
+/// What a started emulator shows, whatever its saved state held (TB-146: after every start).
+pub(crate) fn set_screen(state: &ApiState, r: &tumr_device::emulator::BootReport, profile: &str) {
+    // SNAP-003: the shared emulator keeps the last size it was set to: set it for this profile
+    if let Some(Err(e)) = apply_display(state, &r.serial, profile) {
+        tracing::warn!(profile, error = %e, "setting the screen size failed");
+    }
+    // AUD-P1-41: a foldable starts open flat on its inner screen
+    let g = r
+        .grpc_port
+        .map(|port| tumr_device::grpc::Emulator::new(port, r.grpc_token.clone()));
+    crate::fold_api::on_boot(state, &r.serial, &r.avd, g.as_ref());
 }
 
 /// Removes the AVD from the "booting" set when the boot ends (also on panic).
@@ -1642,7 +1674,7 @@ pub fn boot(state: &ApiState, id: Id, p: &BootDeviceParams) -> Response {
     };
     match boot_avd(state, &avd, p.cold, p.window, p.gpu.as_deref()) {
         Ok(r) => {
-            let _ = apply_display(state, &r.serial, &p.profile);
+            set_screen(state, &r, &p.profile);
             ok(id, &r)
         }
         Err(e) => Response::err(Some(id), e),
@@ -1757,6 +1789,20 @@ pub(crate) fn boot_avd(
     opts.discovery_dirs = tumr_env::recipe::emulator_discovery_dirs(&ctx);
     // DEVP-02: the exact emulator's screen changes between starts: never from a snapshot
     let exact = avd.profile == crate::custom_sizes::EXACT_AVD;
+    if exact {
+        let free = tumr_platform::system::disk_space(&state.toolchains).map(|d| d.free_bytes);
+        if let Ok(free) = free {
+            if free < crate::custom_sizes::EXACT_NEEDS {
+                return Err(RpcError::new(
+                    codes::UNAVAILABLE,
+                    format!(
+                        "an exact size needs 6 GB of free disk space while it runs (about 1 GB of it stays); {} GB are free. The fast way needs none",
+                        free >> 30
+                    ),
+                ));
+            }
+        }
+    }
     opts.force_cold = cold || exact;
     if exact {
         opts.save_snapshot = false;
@@ -1781,7 +1827,10 @@ pub(crate) fn boot_avd(
             }
             let r = inst.report.clone();
             record_boot(state, &r);
-            crate::gpu_mode::remember(state, &r.gpu);
+            // TB-141: what TUMR fell back to is counted there, and not simply remembered
+            if choice.source != crate::gpu_mode::Source::Fallback {
+                crate::gpu_mode::remember(state, &r.gpu);
+            }
             *state
                 .gpu_choice
                 .lock()
@@ -1821,6 +1870,10 @@ const LOST_BUSY: u32 = 10;
 /// emulator's process stands still as well, four minutes when it works.
 const SILENT_IDLE: u32 = 3;
 const SILENT: u32 = 14;
+/// TB-158: questions to Android's window manager without an answer in a row, one about every 12 s,
+/// while the shell still answers.
+const MUTE: u32 = 4;
+const MUTE_BUSY: u32 = 10;
 /// After this many repairs in a row without effect the watcher only keeps looking.
 const REPAIRS: u32 = 3;
 
@@ -1840,6 +1893,109 @@ pub(crate) fn frozen_note(serial: &str) -> Option<String> {
     })
 }
 
+/// TB-158: emulators that answer, but whose screen TUMR found broken, and what is wrong.
+static BROKEN: std::sync::Mutex<Vec<(String, &'static str)>> = std::sync::Mutex::new(Vec::new());
+
+/// An app, mostly one opened by hand, is there, but its screen stays black or shows the one before.
+const APP_BLACK: &str = "The emulator does not draw the app that is open. A restart helps: your apps and their data stay.";
+/// Nothing on the screen moves, and turning it off and on did not help.
+const STANDS_STILL: &str =
+    "The emulator's screen is frozen. A restart helps: your apps and their data stay.";
+const NO_ANSWER: &str =
+    "The emulator does not answer any more. A restart helps: your apps and their data stay.";
+
+fn broken() -> std::sync::MutexGuard<'static, Vec<(String, &'static str)>> {
+    BROKEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// TB-158: why the person should restart this emulator now; `None` while all is well. TUMR restarts
+/// it by itself only for a project it runs: an app opened by hand may be black on purpose.
+pub(crate) fn restart_note(serial: &str) -> Option<&'static str> {
+    if frozen().iter().any(|s| s == serial) {
+        return Some(NO_ANSWER);
+    }
+    broken().iter().find(|(s, _)| s == serial).map(|(_, w)| *w)
+}
+
+/// Sets (`Some`) or ends what [`restart_note`] says; the first time it also goes to the log.
+fn advise(state: &ApiState, serial: &str, why: Option<&'static str>) {
+    let before = {
+        let mut b = broken();
+        let old = b.iter().find(|(s, _)| s == serial).map(|(_, w)| *w);
+        b.retain(|(s, _)| s != serial);
+        b.extend(why.map(|w| (serial.to_string(), w)));
+        old
+    };
+    if let Some(w) = why.filter(|w| before != Some(*w)) {
+        tracing::warn!(serial = %serial, "a restart of the emulator is advised: {w}");
+        let size = crate::session_api::current(state)
+            .filter(|s| s.serial.as_deref() == Some(serial))
+            .map_or_else(|| "standard".into(), |s| s.profile);
+        say_warning(
+            state,
+            &format!("{w} \"Restart the emulator\" in the phone window, or `tumr device use {size} --cold`"),
+        );
+    } else if why.is_none() && before.is_some() {
+        tracing::info!(serial = %serial, "the emulator draws again");
+    }
+}
+
+/// TB-158: looks at each app once it has come to the front, also at one opened by hand.
+#[derive(Default)]
+struct AppLooks {
+    window: String,
+    looks: u32,
+    /// The home screen as it was last seen; before that the picture of the start, which shows it
+    /// only after a start from a saved state.
+    home: Option<tumr_device::health::Health>,
+}
+
+impl AppLooks {
+    /// The first looks at an app; later ones only while something is wrong with it.
+    const LOOKS: u32 = 2;
+
+    /// Whether `window`, in front now, is to be looked at. Not the package: an app that was closed and
+    /// opened again between two checks is a new case.
+    fn due(&mut self, window: &str, wrong: bool) -> bool {
+        if self.window != window {
+            (self.window, self.looks) = (window.to_string(), 0);
+        }
+        self.looks = self.looks.saturating_add(1);
+        wrong || self.looks <= Self::LOOKS
+    }
+
+    fn look(&mut self, state: &ApiState, serial: &str, window: &str, package: &str) {
+        let wrong = broken().iter().any(|(s, _)| s == serial);
+        // a run looks at its own app and restarts by itself
+        if state.run_turn.try_lock().is_err() || !self.due(window, wrong) {
+            return;
+        }
+        let Some(report) = running(state).into_iter().find(|r| r.serial == serial) else {
+            return;
+        };
+        let black = tumr_device::health::check_app_drawn(state.adb_port, serial)
+            .filter(|_| display_black(&report));
+        let problem = if package.contains("launcher") {
+            // the home screen may of course show itself
+            if black.is_none() {
+                let time = Duration::from_secs(20);
+                let raw = tumr_device::adb::shell_bytes(state.adb_port, serial, "screencap", time);
+                self.home = raw
+                    .ok()
+                    .map(|r| tumr_device::health::assess(&r))
+                    .filter(|h| h.ok);
+            }
+            black
+        } else {
+            let home = self.home.as_ref().unwrap_or(&report.health);
+            black.or_else(|| crate::run_api::home_stays(state.adb_port, serial, home, package))
+        };
+        advise(state, serial, problem.map(|_| APP_BLACK));
+    }
+}
+
 /// TB-98: whether the emulator is frozen: it did not answer `silent` times in a row and its
 /// process does nothing, or it has been silent for minutes. A busy one works and answers late.
 fn is_frozen(silent: u32, idle: bool) -> bool {
@@ -1848,6 +2004,7 @@ fn is_frozen(silent: u32, idle: bool) -> bool {
 
 /// TB-46: turns the screen of TUMR's emulator off and on when it froze, for as long as the
 /// emulator runs. One watcher per emulator: after a quick restart the old one goes on.
+#[allow(clippy::too_many_lines)] // one step after the other
 fn watch_screen(state: &ApiState, serial: String) {
     static WATCHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let watched = || {
@@ -1867,20 +2024,30 @@ fn watch_screen(state: &ApiState, serial: String) {
         let (mut lost, mut failed) = (0, 0);
         let (mut bluetooth, mut healed) = (tumr_device::bluetooth::Watch::default(), false);
         let mut pause = CHECK;
+        let mut dialogs = tumr_device::anr::Dialogs::default();
+        let news = weak
+            .upgrade()
+            .map(|s| crate::run_api::AnrNews::new(&s, &serial));
         let (mut silent, mut still) = (0, tumr_device::emulator::Idle::default());
+        let (mut apps, mut mute) = (AppLooks::default(), 0);
         loop {
-            std::thread::sleep(pause);
+            wait_for_news(pause, news.as_ref());
             let Some(state) = weak.upgrade() else { break };
             if !running(&state).iter().any(|r| r.serial == serial) {
                 // taken off first: the new emulator may get the same serial
                 watched().retain(|s| *s != serial);
                 frozen().retain(|s| *s != serial);
+                broken().retain(|(s, _)| *s != serial);
                 if has_crashed(&serial) {
                     crate::run_api::recover_frozen(&state, &serial);
                 }
                 return;
             }
-            let (focus, pid) = tumr_device::focus::state_and_bluetooth(port, &serial);
+            let tumr_device::focus::Look {
+                focus,
+                bluetooth: pid,
+                app,
+            } = tumr_device::focus::look(port, &serial);
             if focus == tumr_device::focus::Focus::Unknown && !answers(port, &serial) {
                 silent += 1;
                 let idle = emulator_pid(&state, &serial).is_some_and(|p| still.hangs(p));
@@ -1913,35 +2080,99 @@ fn watch_screen(state: &ApiState, serial: String) {
             }
             match focus {
                 tumr_device::focus::Focus::Lost => lost += 1,
-                tumr_device::focus::Focus::Fine => (lost, failed) = (0, 0),
-                tumr_device::focus::Focus::Unknown => {}
+                tumr_device::focus::Focus::Fine => {
+                    (lost, failed) = (0, 0);
+                    if restart_note(&serial) == Some(STANDS_STILL) {
+                        advise(&state, &serial, None);
+                    }
+                    if let Some((window, package)) = app {
+                        apps.look(&state, &serial, &window, &package);
+                    }
+                }
+                tumr_device::focus::Focus::Dialog => {
+                    (lost, mute) = (0, 0);
+                    crate::diag_api::answer_system_anr(&state.diag, port, &serial, &mut dialogs);
+                    continue;
+                }
+                // the shell answers, but Android's window manager does not
+                tumr_device::focus::Focus::Unknown => {
+                    mute += 1;
+                    let busy = tumr_device::pc::slack(emulator_pid(&state, &serial))
+                        >= tumr_device::pc::BUSY;
+                    if mute >= if busy { MUTE_BUSY } else { MUTE } {
+                        advise(&state, &serial, Some(STANDS_STILL));
+                    }
+                    continue;
+                }
             }
+            mute = 0;
             if lost < LOST || failed >= REPAIRS {
                 continue;
             }
-            let busy =
-                tumr_device::load::now(port, &serial).is_some_and(tumr_device::load::Load::busy);
+            let busy = tumr_device::load::now(port, &serial)
+                .is_some_and(tumr_device::load::Load::busy)
+                || tumr_device::pc::slack(emulator_pid(&state, &serial)) >= tumr_device::pc::BUSY;
             if busy && lost < LOST_BUSY {
+                continue;
+            }
+            // TB-149: a frozen screen stands still; one that moves only takes its time
+            if picture_moves(&state, &serial) {
+                lost = 0;
                 continue;
             }
             lost = 0;
             let ok = tumr_device::focus::revive(port, &serial);
             failed += u32::from(!ok);
             tracing::warn!(serial = %serial, ok, "frozen emulator screen: turned off and on");
-            let text = if ok {
-                "the emulator's screen was frozen; TUMR turned it off and on, and it works again"
-            } else {
-                "the emulator's screen is frozen; if it stays so, start it fresh: `tumr device use standard --cold`"
-            };
-            state
-                .diag
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .log("tumr", 'W', None, None, text);
+            if ok {
+                say_warning(
+                    &state,
+                    "the emulator's screen was frozen; TUMR turned it off and on, and it works again",
+                );
+            }
+            advise(&state, &serial, (!ok).then_some(STANDS_STILL));
         }
         frozen().retain(|s| *s != serial);
+        broken().retain(|(s, _)| *s != serial);
         watched().retain(|s| *s != serial);
     });
+}
+
+/// Whether the emulator's own display is black as well. Android's screenshot alone is not enough: it
+/// leaves out the windows of apps that forbid screenshots, such as a bank's.
+fn display_black(r: &tumr_device::emulator::BootReport) -> bool {
+    r.grpc_port
+        .map(|p| tumr_device::grpc::Emulator::new(p, r.grpc_token.clone()))
+        .and_then(|g| g.screenshot_rgba().ok())
+        .is_some_and(|(pixels, w, h)| !tumr_device::health::assess_pixels(w, h, &pixels).ok)
+}
+
+/// Whether the emulator's picture changes within two seconds.
+fn picture_moves(state: &ApiState, serial: &str) -> bool {
+    let Some(r) = running(state).into_iter().find(|r| r.serial == serial) else {
+        return false;
+    };
+    let Some(g) = r
+        .grpc_port
+        .map(|p| tumr_device::grpc::Emulator::new(p, r.grpc_token.clone()))
+    else {
+        return false;
+    };
+    let look = || g.screenshot_rgba().ok().map(|(pixels, ..)| pixels);
+    let first = look();
+    std::thread::sleep(Duration::from_secs(2));
+    first.is_some() && first != look()
+}
+
+/// Waits for `pause`; TB-138: shorter when Android's log tells that something does not respond.
+fn wait_for_news(pause: Duration, news: Option<&crate::run_api::AnrNews>) {
+    let begun = std::time::Instant::now();
+    while begun.elapsed() < pause {
+        std::thread::sleep(Duration::from_secs(1));
+        if news.is_some_and(crate::run_api::AnrNews::told) {
+            break;
+        }
+    }
 }
 
 /// Whether the device's shell says anything at all within 5 s.
@@ -2079,7 +2310,7 @@ fn stop_instance(inst: tumr_device::emulator::Instance, name: &str, keep: bool) 
     let kept = if keep {
         inst.stop_keeping()
     } else {
-        inst.stop();
+        inst.stop_broken();
         Err("it no longer drew".into())
     };
     let (saved, why) = (kept.is_ok(), kept.err());
@@ -2109,13 +2340,73 @@ fn drop_exact_snapshot(state: &ApiState, name: &str) {
     }
 }
 
+/// TB-147: the emulator that shows a size: compact, large and the user's fast sizes are the standard
+/// one, all exact sizes share one. `None`: there is no such size.
+fn emulator_of(data_root: &Path, profile: &str) -> Option<&'static str> {
+    if profile == crate::custom_sizes::EXACT_AVD {
+        return Some(crate::custom_sizes::EXACT_AVD);
+    }
+    match crate::custom_sizes::find(data_root, profile) {
+        Some(c) if c.exact => Some(crate::custom_sizes::EXACT_AVD),
+        Some(_) => Some("standard"),
+        None => tumr_device::catalog::host(profile).map(|h| h.id),
+    }
+}
+
 pub fn stop(state: &ApiState, id: Id, p: &DeviceRefParams) -> Response {
+    let Some(emulator) = emulator_of(&state.data_root, &p.profile) else {
+        return Response::err(
+            Some(id),
+            RpcError::new(
+                codes::INVALID_PARAMS,
+                format!(
+                    "unknown size '{}'; `tumr device profiles` lists them",
+                    p.profile
+                ),
+            ),
+        );
+    };
     let name = match api_level(state, p.api.as_deref()) {
-        Ok((_, api)) => tumr_device::avd::avd_name(&p.profile, &api),
+        Ok((_, api)) => tumr_device::avd::avd_name(emulator, &api),
         Err(e) => return Response::err(Some(id), e),
     };
     let stopped = stop_avd(state, &name);
     ok(id, &serde_json::json!({ "avd": name, "stopped": stopped }))
+}
+
+/// So much memory should be free when two emulators overlap for a moment.
+const FOR_TWO: u64 = 8 << 30;
+
+/// Whether the PC has room for the end of one emulator beside the start of another.
+fn room_for_two(small: bool, free: u64, slack: f64) -> bool {
+    !small && (free == 0 || free >= FOR_TWO) && slack < tumr_device::pc::BUSY
+}
+
+/// TB-142: the emulator of the size before is saved (about 4 GB) and stopped. With enough room that
+/// happens beside the start of the next one; else first the one, then the other: together they made
+/// each other late, and Android's own parts with them.
+pub(crate) fn stop_for_switch(state: &ApiState, name: &str, from: &str, to: &str) {
+    let pid = running(state)
+        .iter()
+        .find(|r| r.avd == name)
+        .and_then(|r| emulator_pid(state, &r.serial));
+    let small = tumr_device::pc::Pc::here().small();
+    let (free, slack) = (tumr_device::pc::free_memory(), tumr_device::pc::slack(pid));
+    if room_for_two(small, free, slack) {
+        stop_avd_background(state, name);
+        return;
+    }
+    tracing::info!(
+        small,
+        free_mb = free >> 20,
+        slack,
+        "one emulator after the other"
+    );
+    crate::run_api::say(
+        state,
+        &format!("the PC is busy: saving {from} first, then {to} starts"),
+    );
+    stop_avd(state, name);
 }
 
 /// Takes the AVD's emulator out of the running set and stops it on a background thread (a device
@@ -2162,7 +2453,65 @@ pub fn stop_all(state: &ApiState) {
 
 #[cfg(test)]
 mod usb_tests {
-    use super::{frozen_note, is_frozen};
+    use super::{frozen_note, is_frozen, restart_note, AppLooks, APP_BLACK, BROKEN};
+
+    /// TB-158
+    #[test]
+    fn each_app_in_front_is_looked_at_and_a_broken_screen_is_told() {
+        let mut a = AppLooks::default();
+        assert!(a.due("com.x", false) && a.due("com.x", false));
+        assert!(!a.due("com.x", false), "it drew: enough");
+        assert!(a.due("com.x", true), "until it draws again");
+        assert!(a.due("com.y", false), "another app");
+        assert!(a.due("com.x", false), "opened again");
+
+        assert_eq!(restart_note("emulator-158"), None);
+        BROKEN
+            .lock()
+            .unwrap()
+            .push(("emulator-158".into(), APP_BLACK));
+        assert_eq!(restart_note("emulator-158"), Some(APP_BLACK));
+        BROKEN.lock().unwrap().retain(|(s, _)| s != "emulator-158");
+    }
+
+    /// TB-147
+    #[test]
+    fn every_size_names_the_emulator_that_shows_it() {
+        let root = std::env::temp_dir().join(format!("tumr-emulator-of-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let add = |name: &str, exact| {
+            let s = crate::custom_sizes::CustomSize {
+                name: name.into(),
+                width: 1080,
+                height: 2424,
+                density: 420,
+                diagonal_in: None,
+                exact,
+            };
+            crate::custom_sizes::add(&root, s).unwrap();
+        };
+        add("quick", false);
+        add("own", true);
+        let of = |p: &str| super::emulator_of(&root, p);
+        assert_eq!(of("compact"), Some("standard"));
+        assert_eq!(of("large"), Some("standard"));
+        assert_eq!(of("fold"), Some("fold"));
+        assert_eq!(of("custom-quick"), Some("standard"));
+        assert_eq!(of("custom-own"), Some("custom"));
+        assert_eq!((of("custom-none"), of("huge")), (None, None));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// TB-142
+    #[test]
+    fn two_emulators_overlap_only_with_room() {
+        let gb = |n: u64| n << 30;
+        assert!(super::room_for_two(false, gb(16), 1.0));
+        assert!(super::room_for_two(false, 0, 1.0), "memory not known");
+        assert!(!super::room_for_two(true, gb(16), 1.0));
+        assert!(!super::room_for_two(false, gb(6), 1.0));
+        assert!(!super::room_for_two(false, gb(16), 2.0), "a build runs");
+    }
 
     #[test]
     fn a_frozen_emulator_is_told_from_a_busy_one() {

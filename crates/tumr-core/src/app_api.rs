@@ -272,7 +272,9 @@ pub fn screenshot(state: &ApiState, id: Id, p: &TargetParams) -> Response {
         // keeping the aspect ratio (a width alone is ignored)
         g.screenshot_png_at(max, max.saturating_mul(4))
     };
-    let (png, source) = match &t.grpc {
+    // upside down, Android keeps its picture as it was and only the emulator's turns
+    let own = own_screen_grpc(state, &t).filter(|g| g.turned().is_ok_and(|r| r != 2));
+    let (png, source) = match own {
         Some(g) => match p
             .max_width
             .map_or_else(|| g.screenshot_png(), |m| scaled(g, m))
@@ -446,6 +448,25 @@ fn need<T: Copy>(v: Option<T>, name: &str) -> Result<T, RpcError> {
     v.ok_or_else(|| RpcError::new(codes::INVALID_PARAMS, format!("`{name}` is required")))
 }
 
+/// TB-153: the emulator's direct way for touches and pictures counts the pixels of its own screen. When
+/// Android shows another size there (large, compact, a size of one's own, a closed foldable), the
+/// numbers of `ui_tree` and of the picture did not fit, and taps landed beside their target. Then
+/// Android is asked instead: it knows its own pixels.
+fn own_screen_grpc<'a>(state: &ApiState, t: &'a Target) -> Option<&'a Emulator> {
+    let cover = t
+        .avd
+        .as_deref()
+        .and_then(|avd| crate::fold_api::view(state, &t.serial, avd));
+    let other = cover.is_some() || crate::device_api::other_size(&t.serial).is_some();
+    t.grpc.as_ref().filter(|_| !other)
+}
+
+/// TB-154: the same for touches, which the emulator takes in the pixels of the upright phone only: a
+/// turned one is left to Android.
+fn upright_grpc<'a>(state: &ApiState, t: &'a Target) -> Option<&'a Emulator> {
+    own_screen_grpc(state, t).filter(|g| g.turned().is_ok_and(|r| r == 0))
+}
+
 #[allow(clippy::many_single_char_names)] // t / p / s / g / x / y
 fn do_input(state: &ApiState, t: &Target, p: &InputParams) -> Result<&'static str, RpcError> {
     let port = state.adb_port;
@@ -453,7 +474,7 @@ fn do_input(state: &ApiState, t: &Target, p: &InputParams) -> Result<&'static st
     match p.action {
         InputAction::Tap => {
             let (x, y) = (need(p.x, "x")?, need(p.y, "y")?);
-            match &t.grpc {
+            match upright_grpc(state, t) {
                 Some(g) => g.tap(x, y).map(|()| "grpc"),
                 None => tumr_device::ui::tap(port, s, x, y).map(|()| "adb"),
             }
@@ -462,7 +483,7 @@ fn do_input(state: &ApiState, t: &Target, p: &InputParams) -> Result<&'static st
             let from = (need(p.x, "x")?, need(p.y, "y")?);
             let to = (need(p.x2, "x2")?, need(p.y2, "y2")?);
             let ms = p.ms.unwrap_or(300).clamp(50, 5000);
-            match &t.grpc {
+            match upright_grpc(state, t) {
                 Some(g) => g.swipe(from, to, ms).map(|()| "grpc"),
                 None => tumr_device::ui::swipe(port, s, from, to, ms).map(|()| "adb"),
             }

@@ -176,6 +176,42 @@ pub fn to_input(m: &ClientMsg, device: (u32, u32)) -> Option<InputEvent> {
     }
 }
 
+/// TB-154: the size of an upright screen (or the part of it that is shown) as the window sees it when
+/// the phone is turned: 0 upright, 1 landscape, 2 upside down, 3 landscape the other way.
+#[must_use]
+pub fn turned_size((w, h): (u32, u32), turned: i32) -> (u32, u32) {
+    if turned % 2 == 0 {
+        (w, h)
+    } else {
+        (h, w)
+    }
+}
+
+/// TB-154: where a point of the turned picture is on the upright screen of `size`. The emulator takes
+/// touches only there; without this every touch on a turned phone went elsewhere.
+#[must_use]
+pub fn unturned((x, y): (i32, i32), size: (u32, u32), turned: i32) -> (i32, i32) {
+    let last = |v: u32| i32::try_from(v).unwrap_or(i32::MAX).saturating_sub(1);
+    let (w, h) = (last(size.0), last(size.1));
+    match turned {
+        1 => (w - y, x),
+        2 => (w - x, h - y),
+        3 => (y, h - x),
+        _ => (x, y),
+    }
+}
+
+/// [`unturned`] for all fingers of a touch.
+#[must_use]
+pub fn unturned_touch(mut e: InputEvent, size: (u32, u32), turned: i32) -> InputEvent {
+    if let Some(t) = e.touch_event.as_mut() {
+        for p in &mut t.touches {
+            (p.x, p.y) = unturned((p.x, p.y), size, turned);
+        }
+    }
+    e
+}
+
 /// AUD-P1-42/43: a touch in the cover screen's pixels → the emulator's screen pixels (the cover
 /// screen is a centred part of the inner screen; the emulator does not remap touches).
 #[must_use]
@@ -207,9 +243,15 @@ pub fn crop_view(
     view: (u32, u32, u32, u32),
 ) -> Option<(Vec<u8>, u32, u32)> {
     let (fw, fh) = frame;
-    let (sw, sh) = screen;
+    let (mut sw, mut sh) = screen;
+    let mut view = view;
     if fw == 0 || fh == 0 || sw == 0 || sh == 0 {
         return None;
+    }
+    // the phone is turned: so is its picture. The part is centred, so it does not matter which way
+    if (fw > fh) != (sw > sh) {
+        (sw, sh) = (sh, sw);
+        view = (view.1, view.0, view.3, view.2);
     }
     let ratio = |w: u32, h: u32| f64::from(w) / f64::from(h);
     // already the cover screen's shape: nothing to do
@@ -267,6 +309,26 @@ pub fn stream_size(device: (u32, u32), canvas: (u32, u32)) -> (u32, u32) {
 mod tests {
     use super::*;
 
+    /// TB-154: measured with a button of Android's settings on a turned phone.
+    #[test]
+    fn a_touch_on_a_turned_phone_finds_its_place() {
+        let screen = (1080, 2400);
+        assert_eq!(unturned((433, 846), screen, 0), (433, 846));
+        assert_eq!(unturned((433, 846), screen, 3), (846, 1966));
+        assert_eq!(unturned((433, 846), screen, 1), (233, 433));
+        assert_eq!(unturned((0, 0), screen, 2), (1079, 2399));
+        assert_eq!(turned_size(screen, 1), (2400, 1080));
+        // all corners stay on the screen
+        for turned in 0..4 {
+            let (w, h) = turned_size(screen, turned);
+            let (w, h) = (i32::try_from(w).unwrap() - 1, i32::try_from(h).unwrap() - 1);
+            for p in [(0, 0), (w, 0), (0, h), (w, h)] {
+                let (x, y) = unturned(p, screen, turned);
+                assert!((0..1080).contains(&x) && (0..2400).contains(&y), "{turned}");
+            }
+        }
+    }
+
     #[test]
     fn the_cover_screen_offsets_touches_and_crops_frames() {
         let t = offset_touch(InputEvent::touch(10, 20, 1, 0), (442, 0));
@@ -277,6 +339,10 @@ mod tests {
         let (out, w, h) = crop_view(&rgb, (4, 2), (4, 2), (1, 0, 2, 2)).unwrap();
         assert_eq!((w, h), (2, 2));
         assert_eq!(out, [3, 4, 5, 6, 7, 8, 15, 16, 17, 18, 19, 20]);
+        // turned by 90 degrees: the same part of a 2 x 4 frame
+        let (out, w, h) = crop_view(&rgb, (2, 4), (4, 2), (1, 0, 2, 2)).unwrap();
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(out, rgb[6..18]);
         // the emulator already sent the cover screen: unchanged
         assert!(crop_view(&rgb[..12], (2, 2), (4, 2), (1, 0, 2, 2)).is_none());
     }

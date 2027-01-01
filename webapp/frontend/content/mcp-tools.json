@@ -1880,7 +1880,7 @@
   {
     "name": "add_device_size",
     "title": "Add a device size",
-    "description": "A device size of your own: name (a-z, 0-9, -), width and height in pixels (320 to 3840, at most 3 times as long as wide), density in dpi (120 to 640), optional diagonal in inches. Default fast: shown on the standard emulator, switching takes seconds, an unusual shape shows black edges. `exact: true`: an emulator of its own with exactly this screen; switching to or between exact sizes restarts it (about 1.5 minutes), about 1 GB of disk once. Then switch_device with `custom-<name>`.",
+    "description": "A device size of your own: name (a-z, 0-9, -), width and height in pixels (320 to 3840, at most 3 times as long as wide), density in dpi (120 to 640), optional diagonal in inches. Default fast: shown on the standard emulator, switching takes seconds, a wide size looks less sharp. `exact: true`: an emulator of its own with exactly this screen; each switch to it starts it fresh (about half a minute), 6 GB of free disk space while it runs, about 1 GB of it stays. Then switch_device with `custom-<name>`.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -656,23 +656,34 @@ fn lock(s: &Mutex<DiagStore>) -> std::sync::MutexGuard<'_, DiagStore> {
     s.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// AUD-P1-9: dismisses Android's own "isn't responding" dialog (System UI, launcher) by choosing
-/// "Wait" and records a device warning; true when there was one. The app's own ANR is left alone.
-pub fn clear_system_anr(store: &Mutex<DiagStore>, port: u16, serial: &str) -> bool {
+/// AUD-P1-9: answers Android's own "isn't responding" dialog (System UI, launcher) on TUMR's
+/// emulator and records a device warning, once per story. TB-138: the emulator's watcher
+/// (`device_api::watch_screen`) is the only one that does so. The app's own ANR is left alone.
+pub fn answer_system_anr(
+    store: &Mutex<DiagStore>,
+    port: u16,
+    serial: &str,
+    dialogs: &mut tumr_device::anr::Dialogs,
+) {
+    use tumr_device::anr::Answer;
     let Some(pkg) = tumr_device::anr::system_anr(port, serial) else {
-        return false;
+        return;
     };
-    let gone = tumr_device::anr::dismiss(port, serial);
-    let msg = if gone {
-        format!("Android's {pkg} was not responding (common right after the emulator starts); the runtime chose Wait and the dialog is gone")
-    } else {
-        format!("Android's {pkg} is not responding; choose Wait on the phone")
+    let (answer, first) = dialogs.answer(std::time::Instant::now());
+    let gone = tumr_device::anr::choose(port, serial, answer);
+    tracing::info!(package = %pkg, ?answer, gone, "system ANR dialog");
+    let msg = match answer {
+        Answer::Wait if !first => return,
+        Answer::Wait => format!(
+            "Android's {pkg} was not responding (common while the PC is busy); TUMR chose Wait"
+        ),
+        Answer::Restart => format!(
+            "Android's {pkg} kept asking for time, so TUMR restarted it; your app stays open"
+        ),
     };
     let mut d = tumr_diagnostics::from_message("device", &msg, Category::Device);
     d.severity = tumr_diagnostics::Severity::Warning;
     lock(store).problem(d);
-    tracing::info!(package = %pkg, dismissed = gone, "system ANR dialog");
-    true
 }
 
 /// Severity order of logcat levels.
@@ -766,7 +777,6 @@ struct Poll {
     /// Metro's port (TB-49); it stays the same while the app runs.
     bundler: Option<u16>,
     /// When Android's own "isn't responding" dialog was looked for.
-    anr_looked: Option<std::time::Instant>,
     /// The app's processes at the last look (OPT-113).
     pids: HashSet<u32>,
     /// MATE-115: React Native has given up its live changes since the last look.
@@ -1068,14 +1078,6 @@ impl Poll {
 
     #[allow(clippy::too_many_lines)] // one look: crashes, ANRs, the app's lines
     fn run(&mut self, store: &Mutex<DiagStore>) {
-        // AUD-P1-9: about every 15 s, Android's own "isn't responding" dialog
-        if self
-            .anr_looked
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(15))
-        {
-            self.anr_looked = Some(std::time::Instant::now());
-            clear_system_anr(store, self.port, &self.serial);
-        }
         let since = since_arg(self.since_ms);
         // crash buffer: count only this package's crashes after the run started
         // USB-402: an unreachable device is skipped, not read as an empty (cleared) buffer, or
@@ -1311,7 +1313,6 @@ pub fn collect_crash(
         bundler: None,
         mapped: HashMap::new(),
         moves: Arc::default(),
-        anr_looked: None,
         pids: HashSet::new(),
         lost_changes: false,
         whose: Whose::App,
@@ -1371,7 +1372,6 @@ pub fn start_collector(
         bundler,
         mapped: HashMap::new(),
         moves: Arc::default(),
-        anr_looked: None,
         pids: HashSet::new(),
         lost_changes: false,
         whose: match route {
@@ -2090,7 +2090,6 @@ mod tests {
             bundler: None,
             mapped: HashMap::new(),
             moves: Arc::default(),
-            anr_looked: None,
             pids: HashSet::new(),
             lost_changes: false,
             whose: Whose::App,

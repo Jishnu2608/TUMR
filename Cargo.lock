@@ -6568,6 +6568,7 @@ version = "0.1.40"
 dependencies = [
  "clap",
  "serde_json",
+ "tauri-winres",
  "tokio",
  "tumr-api",
  "tumr-core",
@@ -6595,6 +6596,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tauri-winres",
  "tokio",
  "tracing",
  "tracing-appender",
@@ -6684,6 +6686,7 @@ dependencies = [
 name = "tumr-elevate"
 version = "0.1.40"
 dependencies = [
+ "tauri-winres",
  "tumr-platform",
 ]
 

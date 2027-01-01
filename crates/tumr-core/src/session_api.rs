@@ -299,7 +299,8 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
     // Android hangs
     if p.cold && device_api::running(state).iter().any(|r| r.avd == avd.name) {
         crate::run_api::stop_app(state);
-        device_api::stop_avd(state, &avd.name);
+        // TB-158: its state is not worth saving, and a broken one took up to a minute to find that out
+        device_api::stop_broken_avd(state, &avd.name);
     }
     let mut s = match refresh(state) {
         // the same device is already up and nothing new to launch (whatever the app's state:
@@ -351,7 +352,7 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
             // and the old emulator shuts down while the new one boots
             crate::run_api::stop_app(state);
             if !old.is_phone() {
-                device_api::stop_avd_background(state, &old.avd);
+                device_api::stop_for_switch(state, &old.avd, &old.profile, &p.profile);
             }
             apply(
                 state,
@@ -415,21 +416,7 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
         .active_device
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = None;
-    // SNAP-003: the shared emulator keeps the last size it was set to (also in its snapshot):
-    // set it for this profile on every boot
-    if let Some(Err(e)) = device_api::apply_display(state, &boot.serial, &p.profile) {
-        tracing::warn!(profile = %p.profile, error = %e, "setting the screen size failed");
-    }
-    // AUD-P1-41: a foldable starts open flat on its inner screen, whatever its snapshot held
-    if let Some(r) = device_api::running(state)
-        .into_iter()
-        .find(|r| r.serial == boot.serial)
-    {
-        let g = r
-            .grpc_port
-            .map(|port| tumr_device::grpc::Emulator::new(port, r.grpc_token.clone()));
-        crate::fold_api::on_boot(state, &boot.serial, &r.avd, g.as_ref());
-    }
+    device_api::set_screen(state, &boot, &p.profile);
     let how = format!(
         "{:?} boot in {} s on {}",
         boot.mode, boot.seconds, boot.serial
@@ -438,26 +425,6 @@ fn start_inner(state: &ApiState, p: &StartSessionParams) -> Result<serde_json::V
     apply(state, &mut s, Event::DeviceOnline, Some(&how))?;
     // USB-401: the device log of this run
     device_api::follow_session_device_log(state);
-    // AUD-P1-9: in the first minute and a half after a boot Android's System UI is often slow
-    // and shows "isn't responding" over the app: choose Wait for the user
-    if let Some(weak) = state.self_ref.get().cloned() {
-        let serial = boot.serial.clone();
-        let news = crate::run_api::AnrNews::new(state, &serial);
-        let _ = std::thread::Builder::new()
-            .name("tumr-anr-guard".into())
-            .spawn(move || {
-                for i in 1..=30 {
-                    std::thread::sleep(std::time::Duration::from_secs(3));
-                    // OPT-127: at once when the log tells of one, else every 15 s
-                    if !news.came() && i % 5 != 0 {
-                        continue;
-                    }
-                    let Some(st) = weak.upgrade() else { return };
-                    crate::diag_api::clear_system_anr(&st.diag, st.adb_port, &serial);
-                }
-            });
-    }
-
     launch_part(state, &mut s, &boot.serial, p, Some(&boot))
 }
 
@@ -784,6 +751,8 @@ pub fn status(state: &ApiState, id: Id) -> Response {
             "session": s,
             // TB-98: the emulator runs, but does not answer
             "device_note": boot.as_ref().and_then(|b| device_api::frozen_note(&b.serial)),
+            // TB-158: why the person should restart the emulator now
+            "restart_note": boot.as_ref().and_then(|b| device_api::restart_note(&b.serial)),
             "boot": boot,
             "events": events,
             "processes": state.supervisor.list(),

@@ -248,6 +248,13 @@ pub fn shell_bytes(
     Ok(out)
 }
 
+/// Lets the server drop its connection to this device and make a new one, which it does by itself.
+/// TB-145: an emulator that has loaded a state knows nothing of the connection from before.
+pub fn reconnect(port: u16, serial: &str) -> Result<(), AdbError> {
+    let mut c = Connection::open(port, Duration::from_secs(5))?;
+    c.request(&format!("host-serial:{serial}:reconnect"))
+}
+
 /// [`shell_bytes`] as trimmed text.
 pub fn shell(port: u16, serial: &str, cmd: &str) -> Result<String, AdbError> {
     let out = shell_bytes(port, serial, cmd, Duration::from_secs(10))?;
