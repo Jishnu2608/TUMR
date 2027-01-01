@@ -62,11 +62,11 @@ Working in VS Code? The [VS Code extension](vscode.md) does the same from the Co
 
 Saved files reload by themselves: Flutter hot reload, Metro Fast Refresh, and for Kotlin/Java an incremental Gradle rebuild and reinstall (under 40 s). `tumr reload full` forces a rebuild.
 
-Using Google sign-in, Firebase or Maps? `tumr key show` prints the SHA-1 and SHA-256 fingerprints to register. `tumr key use studio` signs this project's builds with Android Studio's debug key, so both tools update the same installed app.
+Using Google sign-in, Firebase or Maps? `tumr key show` prints the SHA-1 and SHA-256 fingerprints to register. `tumr key use studio` signs this project's builds with Android Studio's debug key, so both tools update the same installed app. In the TUMR window: Settings, **Signing key and fingerprints**.
 
-`tumr build` makes the debug APK of a Kotlin or Java project and prints its path, with no device needed. `tumr build --release` makes the release APK and AAB of every Android project (Flutter, React Native and Expo too), signed as your project says; add `--debug-key` to try the release build on a device.
+`tumr build` makes the debug APK of a Kotlin or Java project and prints its path, with no device needed. `tumr build --release` makes the release APK and AAB of every Android project (Flutter, React Native and Expo too), signed as your project says; add `--debug-key` to try the release build on a device. In the TUMR window: Run, **Make a file of your app**.
 
-`tumr test` runs a project's unit tests on your PC, with no device needed, and lists each failed test with its file and line. It works for Kotlin and Java (Gradle), Flutter (`flutter test`), and React Native, Expo and web projects (the `test` script of `package.json`, with Jest or Vitest).
+`tumr test` runs a project's unit tests on your PC, with no device needed, and lists each failed test with its file and line. It works for Kotlin and Java (Gradle), Flutter (`flutter test`), and React Native, Expo and web projects (the `test` script of `package.json`, with Jest or Vitest). In the TUMR window: Run, **Run its tests**.
 
 ![The Problems panel of the preview window, with a "How to fix" link for each category](images/preview-problems.png)
 

@@ -73,6 +73,9 @@ pub struct DeviceConfig {
     /// `swiftshader` (software graphics) for PCs whose graphics driver fails. Empty =
     /// the mode the last successful start used with this emulator version, else `host`.
     pub gpu: String,
+    /// TB-161: a stopped emulator sleeps so many minutes before it ends, for a start within seconds.
+    /// 0 = never.
+    pub sleep_minutes: u32,
 }
 
 impl Default for DeviceConfig {
@@ -80,6 +83,7 @@ impl Default for DeviceConfig {
         Self {
             adb_port: 5137,
             gpu: String::new(),
+            sleep_minutes: 15,
         }
     }
 }
@@ -183,6 +187,9 @@ adb_port = 5137
 # slower; for PCs where the app shows a black screen). Empty = the mode of the
 # last successful start, else "host". `tumr run --gpu <mode>` overrides it for one run.
 gpu = ""
+# A stopped emulator sleeps this many minutes, so that it is back within seconds. It uses no
+# processor then, but keeps its memory; it ends sooner when the PC needs that. 0 = never.
+sleep_minutes = 15
 
 [update]
 # Release manifest checked at start and by `tumr update` (only that file is downloaded; you

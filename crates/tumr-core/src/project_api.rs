@@ -55,9 +55,34 @@ pub fn detect(state: &ApiState, id: Id, p: &ProjectPathParams) -> Response {
     )
 }
 
+/// TB-162: the trusted folders, for the list in the window's settings.
+pub fn trusted(state: &ApiState, id: Id) -> Response {
+    let all = state
+        .db
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .trusted_projects();
+    match all {
+        Ok(all) => {
+            let folders: Vec<_> = all
+                .into_iter()
+                .map(|(path, at)| {
+                    let exists = Path::new(&path).is_dir();
+                    serde_json::json!({ "path": path, "trusted_unix": at, "exists": exists })
+                })
+                .collect();
+            ok(id, &serde_json::json!({ "folders": folders }))
+        }
+        Err(e) => internal(id, &e),
+    }
+}
+
 pub fn trust(state: &ApiState, id: Id, client: Option<&str>, p: &TrustParams) -> Response {
-    if let Err(e) = check_dir(&p.path) {
-        return Response::err(Some(id), e);
+    // trust can be taken from a folder that is gone
+    if p.trusted {
+        if let Err(e) = check_dir(&p.path) {
+            return Response::err(Some(id), e);
+        }
     }
     let db = state
         .db

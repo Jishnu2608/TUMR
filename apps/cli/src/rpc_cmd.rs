@@ -33,6 +33,10 @@ pub const ALLOWED: &[&str] = &[
     methods::DEVICE_LIST,
     methods::SESSION_STATUS,
     methods::SESSION_START,
+    // TB-162: the phone window's "Stop the emulator" and "Start it again"; nothing that deletes
+    methods::SESSION_STOP,
+    methods::DEVICE_STOP,
+    methods::APP_RESTART,
     methods::PROJECT_STATUS,
     methods::PROJECT_RELOAD,
     methods::PROJECT_STOP,

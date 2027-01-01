@@ -20,12 +20,12 @@ use tumr_api::frame::{read_frame, write_frame, ReadFrame};
 use tumr_api::methods::{
     self, AcceptLicenceParams, AdapterCheckParams, AdminRunParams, AppParams, AuditParams,
     BootDeviceParams, ClientInfo, CoreInfo, CreateClientParams, CreateClientResult,
-    CreateDeviceParams, DecideParams, DeviceRefParams, DiagnosticGetParams, DiagnosticsParams,
-    DigestParams, GrantsParams, InputParams, InstallAppParams, JobParams, LoginParams, LoginResult,
-    LogsParams, Pong, PostureParams, PreviewOpenParams, ProfilesParams, ProjectPathParams,
-    ProjectPlanParams, ReloadParams, RemoveComponentParams, RevokeClientParams, RevokeClientResult,
-    RotateParams, RunParams, RunStatusParams, SelfTestParams, ShutdownAccepted, StartSessionParams,
-    TargetParams, TrustParams,
+    CreateDeviceParams, DecideParams, DiagnosticGetParams, DiagnosticsParams, DigestParams,
+    GrantsParams, InputParams, InstallAppParams, JobParams, LoginParams, LoginResult, LogsParams,
+    Pong, PostureParams, PreviewOpenParams, ProfilesParams, ProjectPathParams, ProjectPlanParams,
+    ReloadParams, RemoveComponentParams, RevokeClientParams, RevokeClientResult, RotateParams,
+    RunParams, RunStatusParams, SelfTestParams, ShutdownAccepted, StartSessionParams,
+    StopDeviceParams, TargetParams, TrustParams,
 };
 use tumr_api::rpc::{codes, parse_request, Id, Request, Response, RpcError};
 use tumr_api::{API_VERSION, MAX_MESSAGE_BYTES};
@@ -58,6 +58,8 @@ pub struct ApiState {
     pub adb: Mutex<Option<tumr_device::tracker::Tracker>>,
     /// Emulators the product started (DEV-003), by AVD name.
     pub emulators: Mutex<std::collections::HashMap<String, tumr_device::emulator::Instance>>,
+    /// TB-160: emulators that were stopped and still save their state, by AVD name.
+    pub(crate) endings: Mutex<std::collections::HashMap<String, Arc<crate::device_api::Ending>>>,
     /// USB-D12 (a): last time something needed TUMR's adb server; the idle stop uses it.
     pub adb_last_use: Mutex<std::time::Instant>,
     /// TB-124: last time somebody used an emulator (`unused.rs`).
@@ -182,6 +184,7 @@ impl ApiState {
             adb_port: tumr_device::server::DEFAULT_PORT,
             adb: Mutex::new(None),
             emulators: Mutex::new(std::collections::HashMap::new()),
+            endings: Mutex::new(std::collections::HashMap::new()),
             gpu_choice: Mutex::new(None),
             device_registry: Mutex::new(None),
             adb_last_use: Mutex::new(std::time::Instant::now()),
@@ -263,6 +266,7 @@ fn own_app_forced(req: &Request, limited: bool) -> Option<Request> {
 /// nothing; after login they are rejected as "method not found".
 #[must_use]
 #[allow(clippy::match_same_arms)] // the admin methods stay listed, though unknown ones need admin too
+#[allow(clippy::too_many_lines)] // one line per method
 pub fn required_scope(method: &str) -> Option<Scope> {
     match method {
         methods::DEVICE_CREATE
@@ -300,6 +304,7 @@ pub fn required_scope(method: &str) -> Option<Scope> {
         methods::PING | methods::AUTH_LOGIN => None,
         methods::SHUTDOWN
         | methods::PROJECT_TRUST
+        | methods::PROJECT_TRUSTED
         | methods::COMPONENTS_REMOVE
         | methods::COMPONENTS_REPAIR
         | methods::COMPONENTS_CLEAN
@@ -459,18 +464,11 @@ pub(crate) fn sanitize_strings(v: &mut serde_json::Value) {
 /// Handles one request on a connection (blocking; env.scan takes seconds — the server runs it
 /// on a blocking thread).
 pub fn dispatch(state: &ApiState, conn: &mut Connection, req: &Request) -> Response {
-    let changes = may_change_device(req);
-    if changes {
-        mark_used(state);
-    }
     crate::unused::asked(state, &req.method);
     let mut resp = dispatch_checked(state, conn, req);
     crate::unused::asked(state, &req.method); // it may have taken long
-    if changes {
-        mark_used(state); // the request may have started one
-    }
-    // USB-701 / USB-D10: a phone serial never leaves the Core, also not inside text adb wrote
-    // (`adb.exe: device '<serial>' not found`): every client gets the opaque id instead
+                                              // USB-701 / USB-D10: a phone serial never leaves the Core, also not inside text adb wrote
+                                              // (`adb.exe: device '<serial>' not found`): every client gets the opaque id instead
     let serials = state
         .device_registry
         .lock()
@@ -506,38 +504,6 @@ pub fn dispatch(state: &ApiState, conn: &mut Connection, req: &Request) -> Respo
     }
     crate::agent_api::audit(state, conn.principal.as_ref(), req, &resp);
     resp
-}
-
-/// OPT-133: whether a request may change something on an emulator. In doubt it does: only starting,
-/// stopping and reading leave an emulator as it was.
-fn may_change_device(req: &Request) -> bool {
-    match req.method.as_str() {
-        methods::DEVICE_BOOT
-        | methods::DEVICE_STOP
-        | methods::DEVICE_PREPARE
-        | methods::SESSION_STOP
-        | methods::SHUTDOWN
-        | methods::HOME_SUMMARY
-        | methods::HOME_ICON
-        | methods::HOME_RENAME
-        | methods::HOME_REMOVE
-        | methods::HOME_DELETE
-        | methods::APPROVALS_LIST => false,
-        methods::SESSION_START => ["apk", "package"].iter().any(|k| !req.params[k].is_null()),
-        m => !matches!(required_scope(m), None | Some(Scope::Observe)),
-    }
-}
-
-/// See [`may_change_device`]: every emulator that runs counts as used from here on.
-fn mark_used(state: &ApiState) {
-    for e in state
-        .emulators
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .values_mut()
-    {
-        e.mark_used();
-    }
 }
 
 #[allow(clippy::too_many_lines)] // one flat match over all API methods
@@ -651,6 +617,7 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
                 crate::project_api::trust(state, id, client.as_deref(), &p)
             })
         }
+        methods::PROJECT_TRUSTED => crate::project_api::trusted(state, id),
         methods::DEVICE_LIST => crate::device_api::list(state, id),
         methods::DEVICE_DOCTOR => crate::device_api::doctor(state, id),
         methods::DEVICE_LOGS
@@ -727,7 +694,7 @@ fn dispatch_checked(state: &ApiState, conn: &mut Connection, req: &Request) -> R
         methods::DEVICE_BOOT => with_params(id, &req.params, |id, p: BootDeviceParams| {
             crate::device_api::boot(state, id, &p)
         }),
-        methods::DEVICE_STOP => with_params(id, &req.params, |id, p: DeviceRefParams| {
+        methods::DEVICE_STOP => with_params(id, &req.params, |id, p: StopDeviceParams| {
             crate::device_api::stop(state, id, &p)
         }),
         methods::DEVICE_SCREENSHOT => with_target(id, &req.params, |id, p: TargetParams| {
@@ -1515,42 +1482,6 @@ mod tests {
         assert!(v.to_string().contains("d-0123456789ab"));
     }
 
-    /// OPT-133: only what surely leaves the emulator alone lets its next stop go without a save.
-    #[test]
-    fn what_uses_an_emulator() {
-        let uses = |m: &str, p: Value| {
-            may_change_device(&Request {
-                jsonrpc: "2.0".into(),
-                id: Id::Num(1),
-                method: m.into(),
-                params: p,
-            })
-        };
-        for m in [
-            methods::PROJECT_RUN,
-            methods::APP_INSTALL,
-            methods::DEVICE_INPUT,
-            methods::PREVIEW_OPEN,
-            methods::DEVICE_ROTATE,
-            methods::MATE_INSTALL,
-            "some.new_method",
-        ] {
-            assert!(uses(m, Value::Null), "{m}");
-        }
-        for m in [
-            methods::DEVICE_BOOT,
-            methods::DEVICE_STOP,
-            methods::DEVICE_LIST,
-        ] {
-            assert!(!uses(m, Value::Null), "{m}");
-        }
-        assert!(!uses(
-            methods::SESSION_START,
-            json!({ "profile": "standard", "apk": null })
-        ));
-        assert!(uses(methods::SESSION_START, json!({ "apk": "C:/x.apk" })));
-    }
-
     /// USB-702: a method nobody gave a scope needs admin (fail closed).
     #[test]
     fn unknown_methods_need_admin() {
@@ -1969,6 +1900,15 @@ mod tests {
                 .code,
             codes::FORBIDDEN
         );
+        // TB-162: which folders are trusted is the person's
+        assert_eq!(
+            call(&s, &mut agent, methods::PROJECT_TRUSTED, Value::Null)
+                .unwrap_err()
+                .code,
+            codes::FORBIDDEN
+        );
+        let none = call(&s, &mut admin, methods::PROJECT_TRUSTED, Value::Null).unwrap();
+        assert_eq!(none["folders"], json!([]));
 
         let list: Vec<ClientInfo> = serde_json::from_value(
             call(&s, &mut admin, methods::AUTH_CLIENT_LIST, Value::Null).unwrap(),

@@ -54,9 +54,10 @@ fn idle_share(out: &str) -> Option<f64> {
 }
 
 /// TB-145: waits, at most `limit`, until Android rests: for two looks in a row it leaves most of its
-/// processors idle. The mean of `/proc/loadavg` tells only of the last minute.
+/// processors idle. The mean of `/proc/loadavg` tells only of the last minute. `go_on`: asked before
+/// each look; false ends the wait.
 #[must_use = "whether it rests"]
-pub fn rests(port: u16, serial: &str, limit: Duration) -> bool {
+pub fn rests(port: u16, serial: &str, limit: Duration, go_on: &dyn Fn() -> bool) -> bool {
     const RESTS: f64 = 0.7;
     let begun = Instant::now();
     let mut calm = 0;
@@ -74,7 +75,7 @@ pub fn rests(port: u16, serial: &str, limit: Duration) -> bool {
         if calm >= 2 {
             return true;
         }
-        if begun.elapsed() > limit {
+        if begun.elapsed() > limit || !go_on() {
             return false;
         }
     }

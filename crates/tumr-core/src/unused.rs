@@ -147,7 +147,7 @@ fn end(state: &ApiState, since: Duration) {
         }
     }
     for name in names {
-        crate::device_api::stop_avd(state, &name);
+        crate::device_api::stop_avd_background(state, &name);
     }
     touch(state);
 }

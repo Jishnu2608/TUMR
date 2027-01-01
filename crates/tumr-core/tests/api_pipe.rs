@@ -745,7 +745,7 @@ async fn device_catalogue_and_lazy_creation() {
         .unwrap();
     assert_eq!(
         stop,
-        serde_json::json!({ "avd": "tumr_standard_api36", "stopped": false })
+        serde_json::json!({ "avd": "tumr_standard_api36", "stopped": false, "saving": false })
     );
 }
 

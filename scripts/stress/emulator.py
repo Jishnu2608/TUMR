@@ -94,7 +94,7 @@ class Bench:
         link = self.tools / "android-sdk"
         if not link.exists():
             subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(Path(a.sdk))], check=True, capture_output=True)
-        (self.home / "config.toml").write_text(f"[storage]\ntoolchains_dir = '{self.tools}'\n[device]\nadb_port = {PORT}\n[update]\nmanifest_url = \"off\"\n")
+        (self.home / "config.toml").write_text(f"[storage]\ntoolchains_dir = '{self.tools}'\n[device]\nadb_port = {PORT}\nsleep_minutes = 0\n[update]\nmanifest_url = \"off\"\n")
 
     def cli(self, *args: str, limit: int = 900) -> tuple[int, str]:
         r = subprocess.run([self.a.tumr, *args], env=self.env, capture_output=True, text=True, encoding="utf8", errors="replace", stdin=subprocess.DEVNULL, timeout=limit)
@@ -139,6 +139,9 @@ class Bench:
         code, text = self.cli("device", "stop", size)
         if code or "stopped" not in text:
             self.fail(f"{size}: did not stop: {text.strip()[-200:]}")
+        # TB-160: the answer comes at once; the state is saved and tried out after it
+        while time.time() - begun < 180 and not any("emulator stopped" in x for x in self.log(begun - 1)):
+            time.sleep(0.5)
         return time.time() - begun
 
     def pictures(self, serial: str) -> tuple[int, int]:
@@ -196,17 +199,22 @@ class Bench:
                     waits.append(took)
                     # used like by a person, so that the stop saves a new state each time
                     self.cli("input", "key", "home", "--target", serial)
+                    time.sleep(1.5)  # Android may act on it late, and would put the app away again
                     opened = self.app(serial)
                     time.sleep(1.5)
                     android, tumr = self.pictures(serial)
                     front = self.front(serial)
                     if opened is not None and (min(android, tumr) < self.a.drawn or front != self.a.activity.split("/")[0]):
                         # black, or something else in front: does it stay so, and what does Android say?
-                        time.sleep(8)
+                        since = time.time()
+                        while time.time() - since < 25 and not any("is advised" in x for x in self.log(since - 15)):
+                            time.sleep(1)
+                        # TB-158: TUMR has to notice it and offer a restart
+                        told = f"TUMR says so after {time.time() - since:.0f} s" if time.time() - since < 25 else "TUMR says NOTHING"
                         later = self.pictures(serial)
                         crash = " / ".join(self.sh(serial, "logcat -d -b crash -t 6").split("\n")[:4])[:300]
                         self.keep_logs(serial, f"{size}-{busy}-{n + 1}")
-                        print(f"   LOOK: {size}, start {n + 1}: front {front}, 8 s later {self.front(serial)}, lit {later[0]}/{later[1]} %; crash log: {crash or 'empty'}")
+                        print(f"   LOOK: {size}, start {n + 1}: {told}; front {front}, then {self.front(serial)}, lit {later[0]}/{later[1]} %; crash log: {crash or 'empty'}")
                     self.stop(size)
                     log = self.log(begun)
                     bad = sum("the saved state is bad" in x for x in log)

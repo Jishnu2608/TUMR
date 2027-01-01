@@ -246,7 +246,7 @@ Commands:
   size          Your own device sizes, shown on the standard emulator (switching takes seconds). Use one with `tumr run --profile custom-<name>`
   create        Create the emulator (AVD) for a size class from the product's own hardware definition
   boot          Boot the emulator for a size class headless (creates it if needed). Warm boots from the product's snapshot when the GPU mode still matches; checks that the screen renders
-  stop          Stop an emulator the product started
+  stop          Stop an emulator the product started. It sleeps for some minutes first, so that it is back within seconds when you start it again
   use           Start a session on a size class: boot it (switching from another device), optionally install and launch an app. A phone's ID (`d-…` from `tumr device list`) starts the session on that phone instead
   rotate        Rotate the emulator 90° (left or right)
   posture       Fold or unfold a foldable emulator while it runs: a posture (closed, half-opened, opened) or `--angle` in degrees (0 closed, 90 half open, 180 open flat). Closed, the app moves to the cover screen. Without either it shows the hinge as it is
@@ -447,7 +447,7 @@ Options:
 ### tumr device stop
 
 ```text
-Stop an emulator the product started
+Stop an emulator the product started. It sleeps for some minutes first, so that it is back within seconds when you start it again
 
 Usage: tumr device stop [OPTIONS] <PROFILE>
 
@@ -456,6 +456,7 @@ Arguments:
 
 Options:
       --api <API>  
+      --now        End it at once: frees its memory (about 5 GB)
   -h, --help       Print help
 ```
 

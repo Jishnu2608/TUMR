@@ -776,7 +776,7 @@ pub(crate) fn end(state: &ApiState, why: &str) -> Result<Option<Session>, RpcErr
     if s.state.is_active() {
         crate::run_api::stop_run(state);
         if !s.is_phone() {
-            device_api::stop_avd(state, &s.avd);
+            device_api::stop_avd_background(state, &s.avd);
         }
         apply(state, &mut s, Event::Stop, Some(why))?;
         // USB-401: the session's device log ends with it (the file stays as a retained run)

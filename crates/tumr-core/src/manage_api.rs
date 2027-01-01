@@ -127,7 +127,7 @@ pub fn repair(state: &ApiState, id: Id) -> Response {
     }
 }
 
-/// SNAP-004: the quick-start states on disk, without those of running emulators.
+/// SNAP-004: the quick-start states on disk, without those of emulators that run, sleep or still end.
 fn saved_states(state: &ApiState) -> Vec<SavedState> {
     let running = crate::device_api::running(state);
     tumr_device::emulator::saved_states(
@@ -136,6 +136,7 @@ fn saved_states(state: &ApiState) -> Vec<SavedState> {
     )
     .into_iter()
     .filter(|s| running.iter().all(|r| r.avd != s.avd))
+    .filter(|s| !crate::device_api::is_ending(state, &s.avd))
     .collect()
 }
 
@@ -153,14 +154,14 @@ fn drop_unused_states(state: &ApiState) -> Vec<SavedState> {
         .collect()
 }
 
-/// OPT-126: deletes the emulator's own `default_boot` state, which TUMR never loads, of stopped
-/// emulators. Only when somebody asks for exactly that.
+/// OPT-126: deletes what older versions saved for stopped emulators, which TUMR never loads any more.
+/// Only when somebody asks for exactly that.
 fn drop_leftovers(state: &ApiState, id: Id) -> Response {
     let home = crate::device_api::avd_home(state);
     let mut freed = 0;
     for s in saved_states(state).iter().filter(|s| s.leftover_bytes > 0) {
-        let bytes = tumr_device::emulator::prune_quickboot(&home.join(format!("{}.avd", s.avd)));
-        tracing::info!(avd = %s.avd, bytes, "unused default_boot state deleted");
+        let bytes = tumr_device::emulator::prune_old(&home.join(format!("{}.avd", s.avd)));
+        tracing::info!(avd = %s.avd, bytes, "old saved states deleted");
         freed += bytes;
     }
     ok(id, &serde_json::json!({ "freed_bytes": freed }))

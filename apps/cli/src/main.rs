@@ -824,11 +824,15 @@ enum DeviceAction {
         #[arg(long)]
         json: bool,
     },
-    /// Stop an emulator the product started.
+    /// Stop an emulator the product started. It sleeps for some minutes first, so that it is back
+    /// within seconds when you start it again.
     Stop {
         profile: String,
         #[arg(long)]
         api: Option<String>,
+        /// End it at once: frees its memory (about 5 GB).
+        #[arg(long)]
+        now: bool,
     },
     /// Start a session on a size class: boot it (switching from another device), optionally
     /// install and launch an app. A phone's ID (`d-…` from `tumr device list`) starts the
@@ -1365,8 +1369,8 @@ fn run() -> ExitCode {
                     gpu,
                     json,
                 } => device_cmd::boot(&target, &profile, api, cold, window, gpu, json).await,
-                DeviceAction::Stop { profile, api } => {
-                    device_cmd::stop(&target, &profile, api).await
+                DeviceAction::Stop { profile, api, now } => {
+                    device_cmd::stop(&target, &profile, api, now).await
                 }
                 DeviceAction::Use {
                     profile,

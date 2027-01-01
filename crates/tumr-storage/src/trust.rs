@@ -38,6 +38,17 @@ impl Db {
         )? == 1)
     }
 
+    /// TB-162: every trusted folder with the time it was trusted, the newest first.
+    pub fn trusted_projects(&self) -> Result<Vec<(String, i64)>, StorageError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT path, trusted_unix FROM trusted_projects ORDER BY trusted_unix DESC, path",
+        )?;
+        let all = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(all)
+    }
+
     /// Is this folder, or a folder containing it, trusted?
     pub fn is_trusted(&self, path: &str) -> Result<bool, StorageError> {
         let key = path_key(path);
@@ -84,6 +95,10 @@ mod tests {
         );
         assert!(!db.is_trusted(r"D:\Work").unwrap(), "parent is not trusted");
         assert_eq!(db.trusted_since(r"D:/Work/App").unwrap(), Some(7));
+        db.trust_project(r"D:\Work\Newer", None, 9).unwrap();
+        let all = db.trusted_projects().unwrap();
+        assert_eq!(all[0], (r"D:\Work\Newer".to_string(), 9), "newest first");
+        assert_eq!(all.len(), 2);
         assert!(db.untrust_project(r"D:\WORK\APP").unwrap());
         assert!(!db.is_trusted(r"D:\Work\App\android").unwrap());
     }

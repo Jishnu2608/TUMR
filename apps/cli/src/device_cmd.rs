@@ -674,15 +674,18 @@ pub async fn boot(
     ExitCode::SUCCESS
 }
 
-pub async fn stop(target: &CoreTarget, profile: &str, api: Option<String>) -> ExitCode {
+pub async fn stop(target: &CoreTarget, profile: &str, api: Option<String>, now: bool) -> ExitCode {
     let mut c = match target.connect_or_start().await {
         Ok((c, _)) => c,
         Err(e) => return fail(&e),
     };
-    let params = serde_json::json!({ "profile": profile, "api": api });
+    let params = serde_json::json!({ "profile": profile, "api": api, "now": now });
     match c.call::<Value>(methods::DEVICE_STOP, params).await {
         Ok(v) if v["stopped"] == true => {
             println!("{} stopped", v["avd"].as_str().unwrap_or("?"));
+            if v["saving"] == true && !now {
+                println!("TUMR keeps it ready for a while: start it again, and it is back within seconds. To free its memory now: tumr device stop {profile} --now");
+            }
             ExitCode::SUCCESS
         }
         Ok(v) => {

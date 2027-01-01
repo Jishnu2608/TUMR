@@ -1,6 +1,6 @@
 # How we compare Android Studio and TUMR
 
-**Version 1.2 (draft), 1 January 2027.** Written before the first measurement.
+**Version 1.4 (draft), 1 January 2027.** Written before the first measurement.
 
 > **First campaign: Android Studio against TUMR, with the controls C1 and C2.** Genymotion (GM) is set aside until its licence question is settled ([section 8](#8-what-gets-published-and-what-this-cannot-show)). Its rules stay in this file, so that it can join later under the same conditions. Until then every "all three" below means the programs that take part.
 
@@ -185,7 +185,12 @@ One run cannot show scatter, so B1 is described, not ranked.
 | Phone, cold | Start command | `sys.boot_completed`, and separately: an app is drawn | 10 |
 | Phone, from a saved state | Start command | An app is drawn | 10 |
 | Phone, very first time | Start command on a new phone | An app is drawn | 3 |
-| Phone, stop | Stop command | Its last process is gone | 10 |
+| Phone wanted again | Start command, 3 minutes after a normal stop | An app is drawn | 10 |
+| Phone, stop | Stop command | Two times: the command is done; its last process is gone | 10 |
+
+"Wanted again" shows what each program does with a phone that was stopped a moment ago. TUMR lets it sleep for 15 minutes and keeps its memory; the report says so beside the time, with the memory. An emulator that is simply left open is there at once in every program. All other stops end the phone for good (TUMR: `--now`).
+
+The starts and the stop are measured twice: for a phone that is stopped some seconds after its app opened, and for one that was used for two minutes. Both are reported.
 
 "Drawn" means: the picture taken through `adb` shows the app's content. The same check for all.
 
@@ -239,7 +244,7 @@ Measured in five situations, 10 times each: **program idle** (5 min), **phone id
 
 | Value | Source | How it is counted |
 |---|---|---|
-| **Memory** | `Process V2`, private working set; and the PC's total committed memory | Sum over all processes that belong to the program, helpers and build tools included |
+| **Memory** | How much the PC's free memory falls; beside it `Process V2`, private working set | The first is the value compared. The sum over the program's processes misses a phone's memory that lies in a file, which is so for Android Studio and the controls |
 | **Processor** | `Processor time` | Seconds of processor time, and share of the whole PC |
 | **Graphics card** | `GPU Engine`, `GPU Process Memory` | Use and memory |
 | **Disk** | `IO Read/Write Bytes` | Bytes read and written per start, stop and build |
@@ -353,6 +358,8 @@ Genymotion's free edition is for personal use only. Its [terms](https://www.geny
 | 1.0 draft | 1 January 2027 | First version, before any measurement |
 | 1.1 draft | 1 January 2027 | Genymotion set aside, first campaign with Android Studio and TUMR. No measurement had been made |
 | 1.2 draft | 1 January 2027 | 7-Zip instead of stress-ng for the load: stress-ng needs a Linux layer in Windows, which could change how the emulators run. No measurement had been made. Final after the owner has read it and the pilot has tested it |
+| 1.3 draft | 1 January 2027 | After a short trial of the scripts (8 starts, numbers thrown away). Memory: the private sum left out most of the controls' phone memory. Starts and stop: also after two minutes of use, because a stop after seconds is rare in real work; the case with seconds stays in the report, TUMR was slower there. Stop: two times, because TUMR was changed to answer before its process ends |
+| 1.4 draft | 1 January 2027 | New test "wanted again", because TUMR now lets a stopped phone sleep. It is a test of its own, so that a sleeping phone never counts as a start from a saved state. A phone counts as gone only after it stayed away for 6 s, because TUMR now starts it once more to try out what it saved. Before any real run |
 
 ---
 

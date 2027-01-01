@@ -36,6 +36,9 @@ pub const PROJECT_DETECT: &str = "project.detect";
 /// `project.trust` [`TrustParams`] → [`TrustResult`]. Workspace trust: the product only runs a
 /// project's build scripts after the user trusted the folder. Scope: admin.
 pub const PROJECT_TRUST: &str = "project.trust";
+/// TB-162: `project.trusted` → `{ folders: [{ path, trusted_unix, exists }] }`, the newest first.
+/// Scope: admin.
+pub const PROJECT_TRUSTED: &str = "project.trusted";
 
 /// `device.list` → `{ "server": {port, protocol, connected, last_error}, "devices": [Device],
 /// "coexistence": Coexistence }`. Starts the product's private adb server on first use
@@ -107,8 +110,9 @@ pub const DEVICE_CREATE: &str = "device.create";
 /// GPU mode is recorded (DEV-003/009). Returns the running report if already booted.
 /// Scope: control.
 pub const DEVICE_BOOT: &str = "device.boot";
-/// `device.stop` [`DeviceRefParams`] → `{ "stopped": bool }`. Stops an emulator the product
-/// started. Scope: control.
+/// `device.stop` [`StopDeviceParams`] → `{ "avd", "stopped": bool, "saving": bool }`. Stops an emulator
+/// the product started. It answers at once; with `saving` its state is written afterwards, then it sleeps
+/// for some minutes (`[device] sleep_minutes`), and a start meanwhile takes it back. Scope: control.
 pub const DEVICE_STOP: &str = "device.stop";
 
 // ---- device interaction (DEV-005/006, step 2.5) ---------------------------------------------
@@ -620,6 +624,17 @@ pub struct DeviceRefParams {
     pub profile: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<String>,
+}
+
+/// Parameters of [`DEVICE_STOP`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopDeviceParams {
+    pub profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
+    /// End it as soon as its state is saved, instead of letting it sleep first.
+    #[serde(default)]
+    pub now: bool,
 }
 
 /// Parameters of [`DEVICE_AUTHORIZE`].

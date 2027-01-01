@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use tumr_api::methods::{BootDeviceParams, CreateDeviceParams, DeviceRefParams, ProfilesParams};
+use tumr_api::methods::{BootDeviceParams, CreateDeviceParams, ProfilesParams, StopDeviceParams};
 use tumr_api::rpc::{codes, Id, Response, RpcError};
 use tumr_device::server::AdbServer;
 use tumr_device::tracker::Tracker;
@@ -465,6 +465,8 @@ pub fn list(state: &ApiState, id: Id) -> Response {
                 .collect::<Vec<_>>(),
             "detach_unsupported": snapshot.detach_unsupported,
             "emulators": emulators,
+            // TB-162: stopped ones that still save or sleep, and so keep their memory
+            "resting": endings(state).keys().cloned().collect::<Vec<_>>(),
             "coexistence": coexistence,
         }),
     )
@@ -1420,8 +1422,12 @@ pub fn size_remove(state: &ApiState, id: Id, name: &str) -> Response {
 
 /// Whether the AVD in `dir` has the product's warm snapshot (and its record).
 fn snapshot_ready(dir: &Path) -> bool {
-    tumr_device::emulator::read_record(dir)
-        .is_some_and(|r| r.calm && dir.join("snapshots").join(r.name).is_dir())
+    tumr_device::emulator::read_record(dir).is_some_and(|r| {
+        r.name == tumr_device::emulator::STATE
+            && r.calm
+            && !r.in_use
+            && dir.join("snapshots").join(r.name).is_dir()
+    })
 }
 
 /// `device.prepare` (AUD-P1-45): boots a profile's emulator once in the background so its warm
@@ -1700,15 +1706,173 @@ pub(crate) fn note_app(state: &ApiState, avd: &str, package: &str) {
     tumr_device::emulator::note_app(&dir, package);
 }
 
-/// TB-28: an emulator that a device switch is stopping in the background may still save its
-/// state; its next start waits for that.
-fn wait_for_stop(state: &ApiState, name: &str) {
+/// TB-160: a stop answers at once, and the emulator saves its state afterwards (the median of 350 stops
+/// was 42 to 50 s). What others want of it meanwhile.
+#[derive(Debug, Default)]
+pub(crate) struct Ending(
+    std::sync::atomic::AtomicU8,
+    /// TB-161: it ends when its state is saved, and does not sleep first.
+    std::sync::atomic::AtomicBool,
+);
+
+impl Ending {
+    const WANTED: u8 = 1;
+    const HURRY: u8 = 2;
+
+    /// Somebody starts it again: it need not end.
+    fn want_back(&self) {
+        // one that has to end now stays so
+        let _ = self.0.compare_exchange(
+            0,
+            Self::WANTED,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+
+    /// It has to be gone soon: TUMR ends, or another emulator needs the room.
+    fn hurry(&self) {
+        self.0
+            .store(Self::HURRY, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn no_sleep(&self) {
+        self.1.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether it may go on sleeping.
+    fn sleeps(&self) -> bool {
+        self.undisturbed() && !self.1.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn undisturbed(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) == 0
+    }
+
+    /// Whether it goes back to work after its saving ended with `saved`.
+    fn goes_back(&self, saved: &Result<(), String>) -> bool {
+        let usable = saved.as_ref().map_or_else(
+            |e| e == tumr_device::emulator::NOT_ASKED_ANY_MORE,
+            |()| true,
+        );
+        usable && self.0.load(std::sync::atomic::Ordering::SeqCst) == Self::WANTED
+    }
+}
+
+fn endings(
+    state: &ApiState,
+) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, std::sync::Arc<Ending>>> {
+    state
+        .endings
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether this emulator was stopped and still sleeps, or writes or tries out its state.
+pub(crate) fn is_ending(state: &ApiState, name: &str) -> bool {
+    endings(state).contains_key(name)
+}
+
+/// Waits until none of the `names` is ending any more, at most `limit`.
+fn wait_for_endings(state: &ApiState, names: &[String], limit: Duration) {
+    let start = std::time::Instant::now();
+    while names.iter().any(|n| endings(state).contains_key(n)) && start.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// TB-161: so much memory has to be free when a stopped emulator goes to sleep with its own 5 GB, and so
+/// much while it sleeps: builds come first.
+const FREE_TO_SLEEP: u64 = 6 << 30;
+const FREE_ASLEEP: u64 = 3 << 30;
+
+/// Whether a stopped emulator may sleep with `free` bytes of memory (0: not known).
+fn may_sleep(minutes: u32, free: u64) -> bool {
+    minutes > 0 && free >= FREE_TO_SLEEP
+}
+
+/// TB-161: a stopped emulator sleeps instead of ending, so that it is back within seconds. Returns whether
+/// it is wanted again, or `None` when it is of no use then. Else it has to end, which it does asleep: its
+/// state is written from the moment when Android was calm. When the PC is switched off meanwhile, the next
+/// start is a full one; apps and data are on the disk.
+fn sleep_until_wanted(
+    data_root: &Path,
+    inst: &tumr_device::emulator::Instance,
+    ending: &Ending,
+) -> Option<bool> {
+    let minutes = tumr_storage::config::Config::load_in(data_root)
+        .unwrap_or_default()
+        .device
+        .sleep_minutes;
+    if !ending.sleeps() || !may_sleep(minutes, tumr_device::pc::free_memory()) {
+        return Some(false);
+    }
+    if let Err(e) = inst.sleep() {
+        tracing::warn!(error = %e, "the emulator does not go to sleep");
+        return Some(false);
+    }
+    let avd = inst.report.avd.as_str();
+    tracing::info!(avd, minutes, "the stopped emulator sleeps");
+    let begun = std::time::Instant::now();
+    let limit = Duration::from_secs(u64::from(minutes) * 60);
+    let mut looked = begun;
+    while ending.sleeps() && begun.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(50));
+        if looked.elapsed() > Duration::from_secs(5) {
+            looked = std::time::Instant::now();
+            if !inst.is_running() || tumr_device::pc::free_memory() < FREE_ASLEEP {
+                break;
+            }
+        }
+    }
+    let wanted = ending.goes_back(&Ok(()));
+    let woken = wanted && inst.is_running() && inst.wake();
+    tracing::info!(
+        avd,
+        wanted,
+        woken,
+        seconds = begun.elapsed().as_secs_f32(),
+        "the sleep is over"
+    );
+    (woken || !wanted).then_some(woken)
+}
+
+/// The longest end of one that is asked to hurry, or wanted back: it writes its state, and a trial of it
+/// that has begun goes on to its end.
+const ENDS: Duration = Duration::from_secs(100);
+
+/// TB-28, TB-160: an emulator of this name that was stopped may still save its state. Its next start
+/// takes it back where it can (`cold`: it does not want it, only the end). Others have to be gone
+/// first when the PC has no room for two.
+fn wait_for_stop(state: &ApiState, name: &str, cold: bool) {
+    let (same, others): (Vec<_>, Vec<_>) = endings(state)
+        .iter()
+        .map(|(n, e)| (n.clone(), e.clone()))
+        .partition(|(n, _)| n == name);
+    for (_, e) in &same {
+        if cold {
+            e.hurry();
+        } else {
+            e.want_back();
+        }
+    }
+    let mut wait: Vec<String> = same.into_iter().map(|(n, _)| n).collect();
+    let here = tumr_device::pc::Pc::here().small();
+    let (free, slack) = (tumr_device::pc::free_memory(), tumr_device::pc::slack(None));
+    if !others.is_empty() && !room_for_two(here, free, slack) {
+        for (n, e) in others {
+            e.hurry();
+            wait.push(n);
+        }
+    }
+    wait_for_endings(state, &wait, ENDS);
+    if running(state).iter().any(|r| r.avd == name) {
+        return; // it is back
+    }
     let process = tumr_device::emulator::process_name(name);
     let start = std::time::Instant::now();
-    while state.supervisor.is_running(&process)
-        && start.elapsed() < std::time::Duration::from_secs(60)
-    {
-        std::thread::sleep(std::time::Duration::from_millis(200));
+    while state.supervisor.is_running(&process) && start.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -1758,7 +1922,13 @@ pub(crate) fn boot_avd(
         name: avd.name.clone(),
     };
     ensure_tracker(state)?;
-    wait_for_stop(state, &avd.name);
+    wait_for_stop(state, &avd.name, cold);
+    if let Some(r) = running(state).into_iter().find(|r| r.avd == avd.name) {
+        if !cold && r.gpu == gpu {
+            return Ok(r); // TB-160: it had been stopped, and is back
+        }
+        stop_broken_avd(state, &avd.name);
+    }
     let sdk = state.toolchains.join("android-sdk");
     let emulator = sdk.join("emulator").join("emulator.exe");
     if !emulator.is_file() {
@@ -1919,6 +2089,51 @@ pub(crate) fn restart_note(serial: &str) -> Option<&'static str> {
     broken().iter().find(|(s, _)| s == serial).map(|(_, w)| *w)
 }
 
+/// Notes that the emulator has just started (`Some`: whether from a saved state), or takes that note.
+fn new_start(serial: &str, warm: Option<bool>) -> Option<bool> {
+    static NEW: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+    let mut all = NEW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let old = all.iter().position(|(s, _)| s == serial);
+    let old = old.map(|i| all.swap_remove(i).1);
+    all.extend(warm.map(|w| (serial.to_string(), w)));
+    old
+}
+
+/// A full start of this emulator, and `package` again on it.
+fn start_over(state: &ApiState, avd: &str, package: &str) {
+    let session =
+        crate::session_api::current(state).filter(|s| s.avd == avd && s.state.is_active());
+    let done = if let Some(s) = session {
+        let p = tumr_api::methods::StartSessionParams {
+            profile: s.profile,
+            device: None,
+            api: None,
+            cold: true,
+            apk: None,
+            package: Some(package.to_string()),
+            gpu: None,
+        };
+        crate::session_api::ensure_device(state, &p).map_err(|e| e.message)
+    } else {
+        stop_broken_avd(state, avd);
+        let size = avd
+            .strip_prefix("tumr_")
+            .and_then(|a| a.split("_api").next())
+            .unwrap_or("standard");
+        resolve_avd(state, size, None)
+            .and_then(|a| boot_avd(state, &a, true, false, None))
+            .map_err(|e| e.message)
+            .and_then(|r| {
+                tumr_device::app::launch(state.adb_port, &r.serial, package, None).map(|_| ())
+            })
+    };
+    if let Err(e) = done {
+        tracing::warn!(avd, package, error = %e, "starting over after a bad saved state");
+    }
+}
+
 /// Sets (`Some`) or ends what [`restart_note`] says; the first time it also goes to the log.
 fn advise(state: &ApiState, serial: &str, why: Option<&'static str>) {
     let before = {
@@ -1945,6 +2160,8 @@ fn advise(state: &ApiState, serial: &str, why: Option<&'static str>) {
 /// TB-158: looks at each app once it has come to the front, also at one opened by hand.
 #[derive(Default)]
 struct AppLooks {
+    /// TB-161: the first app after a start from a saved state completes that start's short look.
+    unproven: Option<std::time::Instant>,
     window: String,
     looks: u32,
     /// The home screen as it was last seen; before that the picture of the start, which shows it
@@ -1992,7 +2209,48 @@ impl AppLooks {
             let home = self.home.as_ref().unwrap_or(&report.health);
             black.or_else(|| crate::run_api::home_stays(state.adb_port, serial, home, package))
         };
+        if package.contains("launcher") {
+            advise(state, serial, problem.map(|_| APP_BLACK));
+            return;
+        }
+        let first = self.unproven.is_some();
+        if problem.is_some() || self.looks >= Self::LOOKS {
+            self.unproven = None;
+        }
+        let by_run = state
+            .run_info
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|r| r.serial == serial);
+        if problem.is_some() && first && !by_run {
+            // the state was bad after all. Not asked: this belongs to the start
+            tracing::warn!(
+                serial,
+                package,
+                "the first app is not drawn: the saved state is bad"
+            );
+            say_warning(
+                state,
+                "the emulator came back without a picture; TUMR starts it fresh and opens the app again",
+            );
+            start_over(state, &report.avd, package);
+            return;
+        }
         advise(state, serial, problem.map(|_| APP_BLACK));
+    }
+
+    /// How soon the next look is due.
+    fn pause(&self, normal: Duration) -> Duration {
+        const SOON: Duration = Duration::from_secs(2);
+        let fresh = self
+            .unproven
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(120));
+        if fresh {
+            SOON
+        } else {
+            normal
+        }
     }
 }
 
@@ -2031,7 +2289,7 @@ fn watch_screen(state: &ApiState, serial: String) {
         let (mut silent, mut still) = (0, tumr_device::emulator::Idle::default());
         let (mut apps, mut mute) = (AppLooks::default(), 0);
         loop {
-            wait_for_news(pause, news.as_ref());
+            wait_for_news(apps.pause(pause), news.as_ref());
             let Some(state) = weak.upgrade() else { break };
             if !running(&state).iter().any(|r| r.serial == serial) {
                 // taken off first: the new emulator may get the same serial
@@ -2042,6 +2300,9 @@ fn watch_screen(state: &ApiState, serial: String) {
                     crate::run_api::recover_frozen(&state, &serial);
                 }
                 return;
+            }
+            if let Some(warm) = new_start(&serial, None) {
+                apps.unproven = warm.then(std::time::Instant::now);
             }
             let tumr_device::focus::Look {
                 focus,
@@ -2215,6 +2476,10 @@ fn heal_bluetooth(state: &ApiState, serial: &str, on: bool) {
 
 /// HW-09: a successful boot in the render-check history.
 fn record_boot(state: &ApiState, r: &tumr_device::emulator::BootReport) {
+    new_start(
+        &r.serial,
+        Some(r.mode == tumr_device::emulator::BootMode::Warm),
+    );
     watch_screen(state, r.serial.clone());
     if let Some(note) = apps_gone_note(&r.apps_gone) {
         crate::run_api::say(state, &note);
@@ -2291,18 +2556,13 @@ pub(crate) fn stop_broken_avd(state: &ApiState, name: &str) -> bool {
     stop_avd_as(state, name, false)
 }
 
-/// Takes an emulator out of the running ones, to stop it. OPT-133: a phone window sends its touches
-/// past the API, so where one was open the emulator counts as used.
+/// Takes an emulator out of the running ones, to stop it.
 fn take_emulator(state: &ApiState, name: &str) -> Option<tumr_device::emulator::Instance> {
-    let mut inst = state
+    state
         .emulators
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(name)?;
-    if state.preview.get().is_some() {
-        inst.mark_used();
-    }
-    Some(inst)
+        .remove(name)
 }
 
 fn stop_instance(inst: tumr_device::emulator::Instance, name: &str, keep: bool) {
@@ -2335,7 +2595,7 @@ fn stop_avd_as(state: &ApiState, name: &str, keep: bool) -> bool {
 fn drop_exact_snapshot(state: &ApiState, name: &str) {
     if name.starts_with(&format!("tumr_{}_", crate::custom_sizes::EXACT_AVD)) {
         let dir = avd_home(state).join(format!("{name}.avd"));
-        let freed = tumr_device::emulator::prune_quickboot(&dir);
+        let freed = tumr_device::emulator::prune_state(&dir);
         tracing::info!(avd = %name, freed, "exact emulator: quick-start snapshot deleted");
     }
 }
@@ -2353,7 +2613,7 @@ fn emulator_of(data_root: &Path, profile: &str) -> Option<&'static str> {
     }
 }
 
-pub fn stop(state: &ApiState, id: Id, p: &DeviceRefParams) -> Response {
+pub fn stop(state: &ApiState, id: Id, p: &StopDeviceParams) -> Response {
     let Some(emulator) = emulator_of(&state.data_root, &p.profile) else {
         return Response::err(
             Some(id),
@@ -2370,8 +2630,19 @@ pub fn stop(state: &ApiState, id: Id, p: &DeviceRefParams) -> Response {
         Ok((_, api)) => tumr_device::avd::avd_name(emulator, &api),
         Err(e) => return Response::err(Some(id), e),
     };
-    let stopped = stop_avd(state, &name);
-    ok(id, &serde_json::json!({ "avd": name, "stopped": stopped }))
+    let mut stopped = stop_avd_background(state, &name);
+    if p.now {
+        // also one that sleeps already
+        if let Some(e) = endings(state).get(&name) {
+            e.no_sleep();
+            stopped = true;
+        }
+    }
+    ok(
+        id,
+        // TB-160: `saving`: its state is written after this answer
+        &serde_json::json!({ "avd": name, "stopped": stopped, "saving": stopped }),
+    )
 }
 
 /// So much memory should be free when two emulators overlap for a moment.
@@ -2411,20 +2682,65 @@ pub(crate) fn stop_for_switch(state: &ApiState, name: &str, from: &str, to: &str
 
 /// Takes the AVD's emulator out of the running set and stops it on a background thread (a device
 /// switch boots the next one meanwhile).
-pub(crate) fn stop_avd_background(state: &ApiState, name: &str) {
-    let inst = take_emulator(state, name);
-    if let Some(i) = inst {
-        let name = name.to_string();
-        let dir = avd_home(state).join(format!("{name}.avd"));
-        let exact = name.starts_with(&format!("tumr_{}_", crate::custom_sizes::EXACT_AVD));
-        std::thread::spawn(move || {
-            stop_instance(i, &name, true);
-            if exact {
-                let freed = tumr_device::emulator::prune_quickboot(&dir);
-                tracing::info!(avd = %name, freed, "exact emulator: quick-start snapshot deleted");
-            }
-        });
-    }
+///
+/// TB-160: also every stop that a person asks for: the answer comes at once. A start of the same one
+/// meanwhile gets it back instead of waiting for its end ([`wait_for_stop`]).
+pub(crate) fn stop_avd_background(state: &ApiState, name: &str) -> bool {
+    let ending = std::sync::Arc::new(Ending::default());
+    let mut inst = {
+        // both at once: a start that comes now finds it in one of the two
+        let mut all = endings(state);
+        let Some(inst) = take_emulator(state, name) else {
+            return false;
+        };
+        all.insert(name.to_string(), ending.clone());
+        inst
+    };
+    let Some(state) = state.self_ref.get().and_then(std::sync::Weak::upgrade) else {
+        stop_instance(inst, name, true);
+        drop_exact_snapshot(state, name);
+        endings(state).remove(name);
+        return true;
+    };
+    let name = name.to_string();
+    crate::preview_api::refresh_target(&state);
+    std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let ready = inst.ready_in_peace(&|| ending.undisturbed());
+        let mut back = ending.goes_back(&ready) && inst.is_running();
+        let (mut asked, mut fit) = (start, true);
+        if !back && ready.is_ok() && inst.is_running() {
+            let slept = sleep_until_wanted(&state.data_root, &inst, &ending);
+            (back, fit) = (slept == Some(true), slept.is_some());
+            asked = std::time::Instant::now();
+        }
+        let seconds = asked.elapsed().as_secs_f64();
+        if back {
+            inst.given_back(ready.is_ok(), seconds);
+            let serial = inst.report.serial.clone();
+            tracing::info!(avd = %name, ready = ready.is_ok(), seconds, "the stopped emulator is wanted again: it goes on");
+            state
+                .emulators
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(name.clone(), inst);
+            watch_screen(&state, serial);
+        } else {
+            let saved = match ready {
+                Ok(()) if fit => inst.end_saved(&|| ending.undisturbed()),
+                other => {
+                    // the state from before is older than what the apps have written since
+                    inst.stop_broken();
+                    other.and(Err("it did not wake up".into()))
+                }
+            };
+            let why = saved.as_ref().err();
+            tracing::info!(avd = %name, saved = saved.is_ok(), why, seconds = start.elapsed().as_secs_f32(), "emulator stopped");
+            drop_exact_snapshot(&state, &name);
+        }
+        endings(&state).remove(&name);
+    });
+    true
 }
 
 /// Stops every emulator the product started (Core shutdown).
@@ -2440,6 +2756,13 @@ pub fn stop_all(state: &ApiState) {
         .into_iter()
         .filter_map(|n| take_emulator(state, &n).map(|i| (n, i)))
         .collect();
+    let ending: Vec<String> = endings(state)
+        .iter()
+        .map(|(n, e)| {
+            e.hurry();
+            n.clone()
+        })
+        .collect();
     // side by side: each may take some seconds to save
     std::thread::scope(|s| {
         for (name, inst) in all {
@@ -2449,11 +2772,60 @@ pub fn stop_all(state: &ApiState) {
             });
         }
     });
+    wait_for_endings(state, &ending, ENDS);
 }
 
 #[cfg(test)]
 mod usb_tests {
-    use super::{frozen_note, is_frozen, restart_note, AppLooks, APP_BLACK, BROKEN};
+    use super::{
+        frozen_note, is_frozen, may_sleep, new_start, restart_note, AppLooks, Ending, APP_BLACK,
+        BROKEN,
+    };
+
+    /// TB-160
+    #[test]
+    fn a_stopped_emulator_goes_back_only_when_wanted_and_in_order() {
+        let (ok, early) = (
+            Ok(()),
+            Err(tumr_device::emulator::NOT_ASKED_ANY_MORE.to_string()),
+        );
+        let bad = Err("its screen did not draw".to_string());
+        let e = Ending::default();
+        assert!(e.undisturbed() && !e.goes_back(&ok), "nobody asked");
+        e.want_back();
+        assert!(!e.undisturbed(), "the waiting ends");
+        assert!(e.goes_back(&ok) && e.goes_back(&early));
+        assert!(!e.goes_back(&bad), "a broken one is started fresh");
+        e.hurry();
+        assert!(!e.goes_back(&ok), "TUMR ends");
+        e.want_back();
+        assert!(!e.goes_back(&ok), "and that stays");
+
+        // TB-161
+        let e = Ending::default();
+        assert!(e.sleeps());
+        e.no_sleep();
+        assert!(!e.sleeps() && e.undisturbed(), "its state is still saved");
+        let gb = 1u64 << 30;
+        assert!(
+            may_sleep(15, 8 * gb) && !may_sleep(0, 8 * gb),
+            "switched off"
+        );
+        assert!(
+            !may_sleep(15, 4 * gb) && !may_sleep(15, 0),
+            "the PC needs it"
+        );
+    }
+
+    /// TB-161
+    #[test]
+    fn a_new_start_is_noted_once() {
+        assert_eq!(new_start("emulator-161", None), None);
+        new_start("emulator-161", Some(true));
+        new_start("emulator-161", Some(false));
+        assert_eq!(new_start("emulator-161", None), Some(false), "the last one");
+        assert_eq!(new_start("emulator-161", None), None);
+    }
 
     /// TB-158
     #[test]

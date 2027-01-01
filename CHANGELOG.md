@@ -16,7 +16,13 @@ release it drafts, so add that section before you run it. Changes not released y
 - **Touch works on a turned phone:** clicks in the phone window and an agent's taps land where you see them, also in landscape, on every size and on a closed Fold.
 - **"System UI isn't responding" goes away by itself:** TUMR answers the dialog, and when Android keeps asking, it restarts Android's user interface. Your app stays open.
 - **Every start shows a picture:** TUMR looks at the emulator's screen again after the first app, and starts it fresh when nothing is drawn.
+- **A file of your app, from the window:** the Run page makes an APK to share, or the release files for a store, and shows them in their folder. It also runs your project's tests and names the file and line of what failed.
+- **You see what you allowed, and take it back:** Settings lists the folders you trust. The Agent page shows what each coding agent may do, which permissions you gave for good, and what it did.
+- **Everyday steps without a command:** stop the emulator or free its memory, start your app fresh, clear its data or uninstall it, copy the fingerprints of your signing key, and repair or remove a tool. Each place also shows its command.
 - **Restart the emulator with one click:** when the screen stays black or freezes, TUMR says so in the phone window and offers "Restart the emulator". It starts fresh, your apps and their data stay, and your project opens again. The same button is always in the bar above the phone.
+- **Stop an emulator, and it is back in a second:** a stopped emulator sleeps for 15 minutes without using your processor. Start it again, and your phone is there at once. It makes room by itself when your PC needs the memory, and `tumr device stop <size> --now` ends it right away.
+- **Quick starts are quicker and take less memory:** a saved emulator is ready sooner and loads only the parts of its memory that it needs. Stopping it writes far less to your disk, and your own app is what TUMR checks the picture with.
+- **The TUMR window rests with you:** its moving phone is lighter and stands still when nobody is at the window, so your PC stays quiet and your battery lasts.
 - **Half-open foldables fit the window:** Fold and Flip stay fully visible at every angle.
 - **Tidy up Home with a right-click:** run, rename or pin a project, open its folder or copy its path. "Remove from Home" takes it off the list and leaves its folder alone; "Delete project" asks first and moves the folder to the Windows Recycle Bin.
 - **TUMR's logo in Task Manager:** its background program is now called "TUMR Runtime Core" there.
