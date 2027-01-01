@@ -19,6 +19,7 @@ function mockFold(): string | null {
   return f === "book" ? "fold" : f === "flip" ? "flip" : null;
 }
 
+const mockGone = new Set<string>();
 const mockNames = new Map<string, string>();
 /** Two rings, in a colour of its own for each project. */
 /** Pictures for the guides show the samples' real icons: the page is given them (`name: base64`). */
@@ -61,8 +62,8 @@ const plan = {
 };
 
 const sampleProblems = [
-  { fingerprint: "a1b2c3d4e5f60718", category: "build", origin: "app", severity: "error", source: "dart", message: "Expected ';' after this.", file: "lib/main.dart", line: 30, count: 2, seq: 1, first_seen_ms: 1, stack_frames: 0 },
-  { fingerprint: "b1b2c3d4e5f60718", category: "crash", origin: "app", severity: "error", source: "logcat", message: "java.lang.NumberFormatException: For input string: \"abc\"", file: "Calc.kt", line: 8, count: 3, seq: 2, first_seen_ms: 2, stack_frames: 3 },
+  { fingerprint: "a1b2c3d4e5f60718", category: "build", origin: "app", severity: "error", source: "kotlin", message: "Unresolved reference 'spanTxt'.", file: "WorldTime.kt", line: 47, count: 2, seq: 1, first_seen_ms: 1, stack_frames: 0 },
+  { fingerprint: "b1b2c3d4e5f60718", category: "crash", origin: "app", severity: "error", source: "logcat", message: "java.util.NoSuchElementException: Collection contains no element matching the predicate.", file: "MainActivity.kt", line: 106, count: 3, seq: 2, first_seen_ms: 2, stack_frames: 2 },
   { fingerprint: "c1b2c3d4e5f60718", category: "network", origin: "environment", severity: "error", source: "gradle", message: "Could not GET 'https://dl.google.com/dl/android/maven2/x.pom'. Received status code 502", count: 1, seq: 3, first_seen_ms: 3, stack_frames: 0 },
 ];
 
@@ -289,7 +290,7 @@ export async function mockCall(method: string, _params: any): Promise<any> {
         if (p.rename) mockShelf = mockShelf.map((x) => (x.id === p.rename[0] ? { ...x, name: p.rename[1] } : x));
         if (p.forget) mockShelf = mockShelf.filter((x) => x.id !== p.forget);
         if (p.together !== undefined) mockTogether = p.together;
-        return { on: true, together: mockTogether, phones: mockShelf.map((x) => ({ ...x, beside: mockTogether && x.connected && !query("idle") && x.id !== mockShelf.find((y) => y.connected)?.id })), code_seconds: null, paired: 0, last: "" };
+        return { on: true, together: mockTogether, phones: mockShelf.map((x) => ({ ...x, beside: mockTogether && x.connected && (!query("idle") || query("live")) && x.id !== mockShelf.find((y) => y.connected)?.id })), code_seconds: null, paired: 0, last: "" };
       }
       return { on: true, phones: [{ id: "a", name: "Pixel 9", connected: !query("blocked"), device: "d-9" }], code_seconds: 300, paired: 0, last: "", blocked: query("blocked") };
     case "mate.pair":
@@ -332,15 +333,16 @@ export async function mockCall(method: string, _params: any): Promise<any> {
     case "diagnostics.get":
       return {
         ...(sampleProblems.find((p) => p.fingerprint === (_params as any)?.fingerprint) ?? sampleProblems[1]),
-        stack: ["at java.lang.Integer.parseInt(Integer.java:615)", "at com.example.demo.Calc.parse(Calc.kt:8)", "at com.example.demo.MainScreenKt.MainScreen(MainScreen.kt:94)"],
-        code: { first: 92, line: 94, lines: ["  val total = remember { mutableStateOf(0) }", "  Column {", '    Text(text = Calc.parse(input).toString())', "  }", "}"] },
+        stack: ["at com.tumr.samples.halden.MainActivityKt.HaldenScreen(MainActivity.kt:106)", "at com.tumr.samples.halden.MainActivity.onCreate(MainActivity.kt:82)"],
+        code: { first: 104, line: 106, lines: ["", "  var place by rememberSaveable { mutableStateOf(homeCity().name) }", "  val city = cities.first { it.name == place }", "  var travel by rememberSaveable { mutableStateOf(0) } // minutes from now", "  val at = minute + travel * MINUTE"] },
       };
     case "session.status":
       if (slowSince) {
         const t = Date.now() - slowSince;
         return { session: { avd: "tumr_standard_api36", profile: "standard", serial: "emulator-5554", state: t < 6000 ? "booting" : t < 19_000 ? "building" : "launching" } };
       }
-      return { session: { avd: `tumr_${mockFold() ?? "standard"}_api36`, profile: mockFold() ?? "standard", serial: "emulator-5554", state: "crashed" } };
+      // `?restartnote=1`: TUMR found the emulator's screen broken
+      return { restart_note: query("restartnote") ? "The emulator does not draw the app that is open. A restart helps: your apps and their data stay." : null, session: { avd: `tumr_${mockFold() ?? "standard"}_api36`, profile: mockFold() ?? "standard", serial: "emulator-5554", state: "crashed" } };
     case "diagnostics.flag":
       return { flagged: (_params as any)?.fingerprint };
     case "mate.remove":
@@ -354,16 +356,21 @@ export async function mockCall(method: string, _params: any): Promise<any> {
         : { version: null, devices: [] };
     case "home.icon":
       return { png: mockIcon(_params?.path ?? "") };
+    case "home.remove":
+    case "home.delete":
+      if (query("inuse") && method === "home.delete") throw "The project was not deleted: Windows could not move it (code 32); a program may still use a file in it.";
+      mockGone.add(_params.path);
+      return { removed: true };
     case "home.rename":
       mockNames.set(_params.path, _params.name);
       return { name: _params.name };
     case "home.summary": {
       const now = Date.now();
-      // `?empty=1`: nobody has run a project yet; `?idle=1`: nothing runs, several projects
+      // `?empty=1`: nobody has run a project yet; `?idle=1`: nothing runs, several projects (with `&live=1` one of them runs in TUMR Mate)
       if (query("empty")) return { recent: [], session: null, run: null, problems: { total: 0, by_category: {} }, feed: [], fixed_today: 0 };
       if (query("idle")) {
         const all = [["Orrin-Flutter", "flutter"], ["Halden-Kotlin", "gradle-android"], ["Maison-Vale-React_Native", "react-native"], ["Tern-Expo", "react-native"], ["Pois-Web", "web"], ["Alba-Java", "gradle-android"]];
-        return { recent: all.map(([n, adapter], i) => ({ path: `C:\\work\\${n}`, adapter, last_run_unix: now / 1000 - 3600 * (i * i * 7 + 1), runs: 12 - i, exists: true, name: mockNames.get(`C:\\work\\${n}`), icon: i % 3 === 2 && !realIcons ? null : n })), session: slowSince ? { state: Date.now() - slowSince < 6000 ? "booting" : "building", profile: "standard" } : slowDone ? { state: "running", profile: "standard" } : null, run: null, problems: { total: 0, by_category: {} }, feed: [{ at_ms: now - 60_000, kind: "fixed", message: "Expected ';' after this.", seconds: 41 }, { at_ms: now - 101_000, kind: "told", message: "Expected ';' after this." }], fixed_today: 1 };
+        return { recent: all.filter(([n]) => !mockGone.has(`C:\\work\\${n}`)).map(([n, adapter], i) => ({ path: `C:\\work\\${n}`, adapter, last_run_unix: now / 1000 - 3600 * (i * i * 7 + 1), runs: 12 - i, exists: true, name: mockNames.get(`C:\\work\\${n}`), icon: i % 3 === 2 && !realIcons ? null : n })), session: slowSince ? { state: Date.now() - slowSince < 6000 ? "booting" : "building", profile: "standard" } : slowDone ? { state: "running", profile: "standard" } : query("live") ? { state: "running", profile: "phone", app: "com.tumr.mate", serial: "d-11", project: "C:\\work\\Maison-Vale-React_Native" } : null, run: query("live") ? { project: "C:\\work\\Maison-Vale-React_Native", adapter: "react-native", package: "com.tumr.mate", serial: "d-11", route: "preview" } : null, problems: { total: 0, by_category: {} }, feed: [{ at_ms: now - 60_000, kind: "fixed", message: "Expected ';' after this.", seconds: 41 }, { at_ms: now - 101_000, kind: "told", message: "Expected ';' after this." }], fixed_today: 1 };
       }
       return {
         recent: [

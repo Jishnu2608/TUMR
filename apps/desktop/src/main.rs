@@ -63,6 +63,8 @@ const ALLOWED: &[&str] = &[
     methods::HOME_SUMMARY,
     methods::HOME_ICON,
     methods::HOME_RENAME,
+    methods::HOME_REMOVE,
+    methods::HOME_DELETE,
     methods::LOGS_TAIL,
     methods::APPROVALS_LIST,
     methods::APPROVALS_DECIDE,
@@ -226,6 +228,13 @@ fn open_docs(page: String, anchor: Option<String>) -> Result<(), String> {
 #[allow(clippy::needless_pass_by_value)] // Tauri passes command arguments by value
 fn open_terminal(folder: Option<String>) -> Result<(), String> {
     links::open_terminal(folder.as_deref())
+}
+
+/// Shows a project folder in Explorer.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes command arguments by value
+fn open_folder(folder: String) -> Result<(), String> {
+    links::open_folder(&folder)
 }
 
 /// Opens the docked live preview window.
@@ -568,6 +577,7 @@ fn main() {
             agent_cli,
             open_docs,
             open_terminal,
+            open_folder,
             open_preview_window,
             pick_folder,
             update_check,

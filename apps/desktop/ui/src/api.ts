@@ -74,6 +74,11 @@ export async function openTerminal(folder?: string): Promise<void> {
   if (inTauri) await invoke("open_terminal", { folder: folder || null });
 }
 
+/** Shows a project folder in Explorer. */
+export async function openFolder(folder: string): Promise<void> {
+  if (inTauri) await invoke("open_folder", { folder });
+}
+
 /** Opens a guide page in the browser. */
 export async function openDocs(page: DocsPage, anchor?: string): Promise<void> {
   if (vscode) {

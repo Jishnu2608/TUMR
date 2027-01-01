@@ -8,6 +8,7 @@ import { NextHint, type Journey, type Phase } from "./Journey";
 import { here, listed, openOn, useMyDevices, type MyDevice } from "./Devices";
 import { folderName, projectName } from "./names";
 import { firstLetter, ProjectGlyph } from "./ProjectGlyph";
+import { DeleteProject, ProjectMenu, type At } from "./ProjectMenu";
 import { MateProject, useMateAtHand, type Choice } from "./MateProjects";
 import { PixelPhone, type Mode, type Tone } from "./PixelPhone";
 
@@ -68,7 +69,7 @@ export const MOST_PINS = 3;
 
 /** Up to three projects that stay in front. Kept with what was last known of them, because the
  * Core remembers only the latest projects. */
-function usePins(recent: Recent[]): { list: Recent[]; pinned: (path: string) => boolean; full: boolean; toggle: (r: Recent) => void } {
+function usePins(recent: Recent[]): { list: Recent[]; pinned: (path: string) => boolean; full: boolean; toggle: (r: Recent) => void; drop: (path: string) => void } {
   const [pins, setPins] = useState<Recent[]>(() => {
     try {
       const v = JSON.parse(localStorage.getItem(PINS) ?? "[]");
@@ -91,6 +92,7 @@ function usePins(recent: Recent[]): { list: Recent[]; pinned: (path: string) => 
     list: [...now, ...recent.filter((r) => !pinned(r.path))],
     pinned,
     full: pins.length >= MOST_PINS,
+    drop: (path) => save(now.filter((p) => p.path !== path)),
     toggle: (r) => (pinned(r.path) ? save(now.filter((p) => p.path !== r.path)) : pins.length < MOST_PINS && save([...now, r])),
   };
 }
@@ -239,7 +241,12 @@ export function Home({ summary, journey, picked, onPick, onPhase, onAdd }: { sum
     if (d && tile) d.scrollTo({ left: tile.offsetLeft - (d.clientWidth - tile.clientWidth) / 2 });
   }, [picked]);
 
-  const pins = usePins(summary?.recent ?? []);
+  // the right-click menu; what was taken off stays away until it runs again
+  const [menu, setMenu] = useState<At | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [gone, setGone] = useState<Record<string, number>>({});
+  const [told, setTold] = useState("");
+  const pins = usePins((summary?.recent ?? []).filter((r) => gone[r.path] !== r.last_run_unix));
   const recent = pins.list;
   // which way the row of projects goes on
   const [ends, setEnds] = useState({ left: false, right: false });
@@ -279,6 +286,23 @@ export function Home({ summary, journey, picked, onPick, onPhase, onAdd }: { sum
   const missing = /still missing for this project/.test(said);
   const untrusted = /not trusted yet/.test(said);
   const mode: Mode = starting ? "starting" : isLive ? (problems.total > 0 ? "problem" : "running") : "idle";
+
+  const forget = (path: string, text: string) => {
+    const r = recent.find((x) => x.path === path);
+    pins.drop(path);
+    if (r) setGone((g) => ({ ...g, [path]: r.last_run_unix }));
+    setDeleting(null);
+    setTold(text);
+  };
+  const remove = async (path: string) => {
+    try {
+      await call("home.remove", { path });
+      forget(path, `${name(path)} is off Home. Its folder is still on your PC; bring it back with "Add a project".`);
+    } catch (e) {
+      setDeleting(null);
+      setTold(String(e));
+    }
+  };
 
   const runProject = async (path: string) => {
     const inMate = mate && mateFirst;
@@ -412,7 +436,16 @@ export function Home({ summary, journey, picked, onPick, onPhase, onAdd }: { sum
       {ends.left && <button className="dock-go" onClick={() => slide(-1)} aria-label="Projects before these"><ChevronLeft aria-hidden /></button>}
       <ul className={`dock${ends.left ? " cut-left" : ""}${ends.right ? " cut-right" : ""}`} ref={dock} onScroll={measure} onFocus={(e) => { if (e.target.matches(":focus-visible")) e.target.closest("li")?.scrollIntoView({ block: "nearest", inline: "center" }); }} aria-label="Your projects" onWheel={(e) => { if (!e.deltaX) dock.current?.scrollBy({ left: e.deltaY, behavior: "auto" }); }}>
         {recent.map((r, i) => (
-          <li key={r.path} className={pins.pinned(r.path) ? `pinned${recent[i + 1] && !pins.pinned(recent[i + 1].path) ? " last-pin" : ""}` : undefined}>
+          <li key={r.path} className={pins.pinned(r.path) ? `pinned${recent[i + 1] && !pins.pinned(recent[i + 1].path) ? " last-pin" : ""}` : undefined} onContextMenu={(e) => {
+            e.preventDefault();
+            // the menu key has no place of its own: the middle of the tile
+            const b = e.currentTarget.getBoundingClientRect();
+            const inside = e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom && e.button === 2;
+            setTold("");
+            // Escape comes back to it
+            e.currentTarget.querySelector<HTMLElement>(".tile")?.focus({ preventScroll: true });
+            setMenu({ path: r.path, x: inside ? e.clientX : b.left + b.width / 2, y: inside ? e.clientY : b.top + b.height / 2 });
+          }}>
             <button className={`tile ${tone(r.adapter)}`} aria-pressed={r.path === now.path} disabled={running !== null && r.path !== now.path} onClick={() => onPick(r.path)} onDoubleClick={() => r.exists && !running && runProject(r.path)} onKeyDown={(e) => walk(e, i)} title={r.path}>
               <ProjectGlyph path={r.path} />
               <span className="tile-name">{name(r.path)}</span>
@@ -427,6 +460,14 @@ export function Home({ summary, journey, picked, onPick, onPhase, onAdd }: { sum
       {/* outside the row that slides, so it is always in sight */}
       <button className="tile plain dock-new" onClick={() => onAdd("choose")}><span className="glyph" aria-hidden="true"><Plus /></span><span className="tile-name">Add a project</span><span className="tile-kind">yours or a new one</span></button>
       </div>
+
+      <p className="dock-said" role="status">{told}</p>
+      {menu && (() => {
+        const r = recent.find((x) => x.path === menu.path);
+        if (!r) return null;
+        return <ProjectMenu at={menu} exists={r.exists} live={live && run!.project === r.path} busy={running !== null || coming} named={r.runs > 0} pinned={pins.pinned(r.path)} full={pins.full} onClose={() => setMenu(null)} onRun={() => runProject(r.path)} onRename={() => { onPick(r.path); setNaming(name(r.path)); }} onPin={() => pins.toggle(r)} onRemove={() => remove(r.path)} onDelete={() => setDeleting(r.path)} onSaid={setTold} />;
+      })()}
+      {deleting && <DeleteProject path={deleting} onClose={() => setDeleting(null)} onRemove={() => remove(deleting)} onGone={() => forget(deleting, `${name(deleting)} is in the Recycle Bin.`)} />}
 
       {restart.map((app) => (
         <div key={app} className="note" role="status">

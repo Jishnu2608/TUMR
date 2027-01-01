@@ -3,9 +3,10 @@
 // switcher (PRV-007). The window reports its own timing so the Core can check NFR-02a / NFR-03.
 // PRV-016: the screen sits in a phone body (thin bezel, punch-hole camera) and shows an
 // in-display fingerprint sensor while the lock screen or an app's biometric prompt waits for one.
+import { bentScale, type Pose } from "./bent";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, Power, RefreshCw, RotateCwSquare, ScrollText, Square, TriangleAlert, Volume1, Volume2 } from "lucide-react";
+import { ArrowLeft, Camera, FolderOpen, Gauge, House, Layers, MonitorUp, Power, RefreshCw, RotateCwSquare, ScrollText, Square, TriangleAlert, Volume1, Volume2 } from "lucide-react";
 import { call, inApp, inTauri, setWindowTitle, widenWindow } from "./api";
 import { createRenderer, FrameRenderer, percentiles, type Renderer } from "./gl";
 import { Approvals, DiagnosticsPanel, RunBanner, useProblems } from "./Problems";
@@ -58,16 +59,16 @@ const SIZE_WAYS = [
     title: "Your own size, fast",
     button: "Fast own size",
     pros: ["Switching takes 1 to 2 seconds", "No extra disk space", "Your app lays itself out for exactly this size"],
-    cons: ["A shape very unlike a phone shows inside black edges", "The standard phone's hardware underneath"],
+    cons: ["A shape very unlike a phone looks less sharp", "The standard phone's hardware underneath"],
   },
   {
     key: "exact",
     title: "Your own size, exact",
     button: "Exact own size",
-    pros: ["The window has exactly this shape, no black edges", "Your app lays itself out for exactly this size"],
+    pros: ["Every pixel of this size, sharp for tablets and wide screens too", "Your app lays itself out for exactly this size"],
     cons: [
-      "Each switch to it restarts its emulator: about 1.5 minutes (the first start about 2.5)",
-      "About 1 GB of disk, once, for all exact sizes together",
+      "Each switch to it starts its emulator fresh: about half a minute, the first time about 1.5 minutes",
+      "6 GB of free disk space while it runs; about 1 GB of it stays, for all exact sizes together",
       "One exact size at a time; the standard phone's hardware otherwise",
     ],
   },
@@ -145,7 +146,7 @@ export function Preview() {
   const halfARef = useRef<HTMLCanvasElement>(null);
   const halfBRef = useRef<HTMLCanvasElement>(null);
   const bentRef = useRef<"book" | "flip" | null>(null);
-  const poseRef = useRef<{ kind: "book" | "flip"; a: number; b: number } | null>(null);
+  const poseRef = useRef<Pose | null>(null);
   const down = useRef(new Set<number>());
 
   const [status, setStatus] = useState("Connecting to the Runtime Core…");
@@ -163,6 +164,8 @@ export function Preview() {
   /** The emulator does not answer: the status says so until its next picture. */
   const paused = useRef(false);
   const frozen = useRef(false);
+  /** TB-158: why the emulator should be restarted now, in TUMR's words. */
+  const [restartNote, setRestartNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState(false);
   const mateThere = useMateAtHand();
@@ -217,8 +220,9 @@ export function Preview() {
   useEffect(() => {
     let last = "";
     const tick = () =>
-      call<{ session?: { app?: string | null; profile?: string; state?: string } | null; device_note?: string | null }>("session.status")
+      call<{ session?: { app?: string | null; profile?: string; state?: string } | null; device_note?: string | null; restart_note?: string | null }>("session.status")
         .then((s) => {
+          setRestartNote(s.restart_note ?? "");
           // TB-98: the emulator is there but does not answer; ends with the next picture, or here
           if (s.device_note) {
             frozen.current = true;
@@ -760,7 +764,7 @@ export function Preview() {
   const foldable = profiles.find((p) => p.profile.id === profile)?.profile.fold;
 
   // AUD-P1-45: what a device switch is doing now, with the time so far
-  const [switching, setSwitching] = useState<{ to: string; t0: number; cold: boolean } | null>(null);
+  const [switching, setSwitching] = useState<{ to: string; t0: number; cold: boolean; again?: boolean } | null>(null);
   const [switchStage, setSwitchStage] = useState("");
   useEffect(() => {
     if (!switching) {
@@ -768,7 +772,7 @@ export function Preview() {
       return;
     }
     const words: Record<string, string> = {
-      idle: "stopping the previous device",
+      idle: switching.again ? "stopping it" : "stopping the previous device",
       preparing: "getting ready",
       booting: switching.cold ? "starting the emulator for the first time (about 2 minutes, once)" : "starting the emulator",
       building: "installing your app",
@@ -780,7 +784,7 @@ export function Preview() {
       const s = await call<{ session?: { state?: string; profile?: string } | null }>("session.status").catch(() => null);
       const st = s?.session?.profile === switching.to ? s?.session?.state ?? "" : "idle";
       const secs = Math.round((Date.now() - switching.t0) / 1000);
-      if (!stop) setSwitchStage(`Switching to ${switching.to}: ${words[st] ?? st} · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`);
+      if (!stop) setSwitchStage(`${switching.again ? "Restarting" : "Switching to"} ${switching.to}: ${words[st] ?? st} · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`);
     };
     tick();
     const t = window.setInterval(tick, 1000);
@@ -789,6 +793,16 @@ export function Preview() {
       window.clearInterval(t);
     };
   }, [switching]);
+  /** TB-158: a full start of this emulator; the apps and their data stay, and the project opens again. */
+  const restartEmulator = () => {
+    setRestartNote("");
+    setSwitching({ to: profile, t0: Date.now(), cold: false, again: true });
+    act("Restarting the emulator", async () => {
+      const r = await call<{ run?: { status?: string; error?: string } }>("session.start", { profile, cold: true });
+      if (r.run && r.run.status !== "running") return `The emulator is fresh. Your project did not open: ${r.run.error ?? r.run.status}`;
+      return r.run ? "The emulator is fresh, and your project is open again" : "The emulator is fresh";
+    }).finally(() => setSwitching(null));
+  };
   /** AUD-P1-45: boots each device that has no snapshot yet, one after the other, in the background. */
   const prepareOthers = async () => {
     const todo = profiles.filter((p) => p.warm === false && !p.preparing && p.profile.id !== profile).map((p) => p.profile.id);
@@ -877,7 +891,7 @@ export function Preview() {
   //    like a lid closing. Either way both inner halves face the viewer and the angle between
   //    the halves is exactly the hinge angle (a + b = 180 − angle).
   const fold2 = 180 - shown;
-  const pose: { kind: "book" | "flip"; a: number; b: number } | null =
+  const pose: Pose | null =
     bent === "book" ? { kind: "book", a: fold2 / 2, b: fold2 / 2 } : bent === "flip" ? { kind: "flip", a: Math.max(0, fold2 - 90), b: Math.min(fold2, 90) } : null;
   poseRef.current = pose;
   // AUD-P1-44: Galaxy Z Fold7 and Z Flip7 read the fingerprint in the side key (the power button),
@@ -1018,6 +1032,13 @@ export function Preview() {
             const r = await call<{ path: string }>("device.screenshot", { any_app: true }) /* TB-21: the person pressed it and sees the whole screen anyway */;
             return `Saved ${r.path}`;
           })}><Camera /></IconButton>
+          {profile !== "phone" && (
+            <IconButton
+              label="Restart the emulator: for a black or frozen screen. About half a minute; your apps and their data stay"
+              disabled={busy || !profile}
+              onClick={restartEmulator}
+            ><MonitorUp /></IconButton>
+          )}
         </span>
         <span className="pv-group" role="group" aria-label="App">
           <IconButton
@@ -1103,7 +1124,7 @@ export function Preview() {
           <button type="button" onClick={() => setSizeForm(null)}>Cancel</button>
           <span className="pv-sizeform-note">
             {sizeForm.exact
-              ? "Exact: an emulator of its own with exactly this screen; each switch to it restarts it (about 1.5 minutes)."
+              ? "Exact: an emulator of its own with exactly this screen; each switch to it starts it fresh (about half a minute)."
               : "Fast: shown on the standard emulator, switching takes seconds."}
           </span>
           {sizeForm.error && <span className="pv-sizeform-error" role="alert">{sizeForm.error}</span>}
@@ -1174,7 +1195,7 @@ export function Preview() {
       <div className={tab === "mate" ? "pv-stage behind" : "pv-stage"} id="pv-screen" ref={stageRef}>
         <div
           className={["pv-phone", landscape && "land", bent && `bent ${bent}`, fold?.cover && "cover", kind && `foldable ${kind}`].filter(Boolean).join(" ")}
-          style={phoneStyle(stage, device, landscape)}
+          style={phoneStyle(stage, device, landscape, pose)}
           onPointerDown={onPointer("down")}
           onPointerMove={onPointer("move")}
           onPointerUp={onPointer("up")}
@@ -1234,6 +1255,12 @@ export function Preview() {
           )}
           {sideKey && !bent && keyButton}
           {(status || switchStage || noCable) && <div className="pv-overlay">{switchStage || (noCable ? `Plug ${phoneName(noCable)} in to see its screen here. Your project runs on it by Wi-Fi all the same.` : status)}</div>}
+          {restartNote && !switching && !noCable && profile !== "phone" && (
+            <div className="pv-restart" role="alert">
+              <span>{restartNote}</span>
+              <button type="button" disabled={busy || !profile} onClick={restartEmulator}>Restart the emulator</button>
+            </div>
+          )}
           {renderNote && !status && !switchStage && (
             <div className="pv-render-note" role="status">
               {renderNote}
@@ -1264,7 +1291,7 @@ export function Preview() {
  * canvas), a thin bezel around it, corner radii that follow the screen size. CSS variables drive
  * the camera hole and the sensor so they scale with the phone.
  */
-function phoneStyle(stage: { w: number; h: number }, device: Hello | null, landscape: boolean): React.CSSProperties {
+function phoneStyle(stage: { w: number; h: number }, device: Hello | null, landscape: boolean, pose: Pose | null): React.CSSProperties {
   const short = device ? Math.min(device.device_width, device.device_height) : 1080;
   const long = device ? Math.max(device.device_width, device.device_height) : 2400;
   const [aw, ah] = landscape ? [long, short] : [short, long];
@@ -1282,11 +1309,15 @@ function phoneStyle(stage: { w: number; h: number }, device: Hello | null, lands
   }
   sw = Math.round(sw);
   sh = Math.round(sh);
+  // TB-136: a bent foldable is drawn larger than flat; it is scaled down by just that much. Only
+  // the drawing: another layout size would ask the Core for a new stream at every step of the turn
+  const k = bentScale(sw + 2 * b, sh + 2 * b, room, pose);
   const screenShort = Math.min(sw, sh);
   const radius = Math.round(screenShort * 0.085);
   return {
     width: sw + 2 * b,
     height: sh + 2 * b,
+    transform: k < 1 ? `scale(${k})` : undefined,
     padding: b,
     borderRadius: radius + b,
     ["--screen-r" as string]: `${radius}px`,

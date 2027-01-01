@@ -449,6 +449,19 @@
 .tumr-main main .pin > svg { width: 14px; height: 14px; }
 .pin[aria-pressed="true"] svg { fill: currentColor; }
 
+/* the right-click menu of a project, and the question before one is deleted */
+.project-menu { position: fixed; z-index: 40; display: grid; min-width: 208px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); box-shadow: 0 12px 32px rgb(0 0 0 / 0.28); }
+.tumr-main main .project-menu.project-menu button { display: flex; justify-content: flex-start; gap: 11px; width: 100%; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--text); font-size: 14px; font-weight: 450; text-align: left; }
+.tumr-main main .project-menu.project-menu button:hover:not(:disabled), .tumr-main main .project-menu.project-menu button:focus-visible { background: var(--sunken); }
+.tumr-main main .project-menu.project-menu button > svg { width: 16px; height: 16px; color: var(--muted); }
+.tumr-main main .project-menu.project-menu .danger, .tumr-main main .project-menu.project-menu .danger > svg { color: var(--warn); }
+.project-menu hr { width: auto; margin: 6px 10px; border: 0; border-top: 1px solid var(--line); }
+.dock-said { min-height: 20px; margin: 6px 0 0; color: var(--text-2); font-size: 14px; }
+.dock-said:empty { min-height: 0; margin: 0; }
+.delete-project .folder-line { overflow-wrap: anywhere; }
+.delete-project .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.tumr-main main .delete-project .danger { border-color: var(--warn); color: var(--warn); }
+
 /* Break: small games on the pixel phone */
 .break { display: flex; flex-direction: column; justify-content: center; gap: 16px; height: 100%; padding: 22px clamp(20px, 2vw, 40px); }
 .break-kinds { display: flex; justify-content: center; gap: 4px; }

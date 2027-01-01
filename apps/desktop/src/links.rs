@@ -136,6 +136,22 @@ pub fn open_terminal(folder: Option<&str>) -> Result<(), String> {
         .map_err(|e| format!("cannot open PowerShell: {e}"))
 }
 
+/// Shows a folder in Explorer. Only a folder that is there: a file would be opened, or run.
+pub fn open_folder(folder: &str) -> Result<(), String> {
+    if folder.trim().is_empty() {
+        return Err("no folder was named".into());
+    }
+    let folder = terminal_folder(Some(folder))?;
+    Command::new("explorer.exe")
+        .arg(&folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("cannot open the folder: {e}"))
+}
+
 /// Starts the docked preview window (a second instance of this program with `--preview`).
 pub fn open_preview() -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
